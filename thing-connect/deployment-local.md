@@ -25,7 +25,7 @@ sudo bash thing-connect/scripts/deploy-local.sh update
 从当前源码仓库执行：
 
 ```bash
-cd /home/workspace/tirtc-server-example
+cd /home/workspace/xiaotai-server
 sudo env \
   PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin \
   bash thing-connect/scripts/deploy-local.sh install
@@ -152,10 +152,10 @@ sudo bash thing-connect/scripts/deploy-local.sh prepare
 数据库恢复演练确认：
 
 ```bash
-cd /home/workspace/tirtc-server-example
+cd /home/workspace/xiaotai-server
 sudo env \
   PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin \
-  SOURCE_ROOT=/home/workspace/tirtc-server-example \
+  SOURCE_ROOT=/home/workspace/xiaotai-server \
   bash thing-connect/scripts/deploy-local.sh update
 ```
 

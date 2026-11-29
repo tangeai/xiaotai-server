@@ -268,13 +268,13 @@ TiRTC App ID、Access Key ID 和 Secret Key ID 同样没有可运行默认值。
 
 ### 3.1 下载并运行安装脚本
 
-以下命令只下载首次安装入口。脚本会把完整仓库克隆到 `/opt/thing-connect/tirtc-server-example`，默认使用仓库的默认分支 `main`，适合开发与集成验证。`main` 包含待发布改动；生产应选择稳定版 tag，并按该版本的发布说明或受控发布流程部署。当前安装脚本没有固定 tag 或自动选择最新稳定版的参数；仅修改脚本下载 URL 不能固定后续克隆的源码版本。
+以下命令只下载首次安装入口。脚本会把完整仓库克隆到 `/opt/thing-connect/xiaotai-server`，默认使用仓库的默认分支 `main`，适合开发与集成验证。`main` 包含待发布改动；生产应选择稳定版 tag，并按该版本的发布说明或受控发布流程部署。当前安装脚本没有固定 tag 或自动选择最新稳定版的参数；仅修改脚本下载 URL 不能固定后续克隆的源码版本。
 
 ```bash
 (
   set -Eeuo pipefail
   curl -fsSLo /tmp/thing-connect-install.sh \
-    https://raw.githubusercontent.com/tangeai/tirtc-server-example/main/thing-connect/scripts/install.sh
+    https://raw.githubusercontent.com/tangeai/xiaotai-server/main/thing-connect/scripts/install.sh
   bash -n /tmp/thing-connect-install.sh
   chmod 0755 /tmp/thing-connect-install.sh
   sudo env \
@@ -290,7 +290,7 @@ TiRTC App ID、Access Key ID 和 Secret Key ID 同样没有可运行默认值。
 ```bash
 sudo env \
   PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin \
-  REPO_URL=git@example.com:team/tirtc-server-example.git \
+  REPO_URL=git@example.com:team/xiaotai-server.git \
   DEPLOY_ROOT=/opt/thing-connect \
   /tmp/thing-connect-install.sh
 ```
@@ -561,7 +561,7 @@ VoIP 使用微信稳定版接口凭据。微信拒绝缓存的 token 时，实�
   }
   sudo apt-get update
   sudo apt-get install -y nginx
-  cd /opt/thing-connect/tirtc-server-example/thing-connect
+  cd /opt/thing-connect/xiaotai-server/thing-connect
   sudo install -m 0644 deploy/nginx/thing-connect.nginx.conf \
     /etc/nginx/conf.d/thing-connect.conf
   sudo sed -i "s/thing\.example\.com/$THING_DOMAIN/g" \
@@ -868,7 +868,7 @@ User 的 `admin_user_commands` 探针按相同的采样周期和积压阈值上�
 `tests/presence-load` 用真实的共享订阅消费链路做容量验收：模拟设备连接测试 Broker 并发送心跳，在进程内启动多个与 Device 相同的消费者，每 5 秒输出 Redis 在线覆盖率和各消费者的队列、缓存、丢弃和核对指标。只能连接测试 Broker 和专用 Redis 库，工具退出时仅删除本次设备前缀对应的在线状态 key：
 
 ```bash
-cd /opt/thing-connect/tirtc-server-example/thing-connect
+cd /opt/thing-connect/xiaotai-server/thing-connect
 go run ./tests/presence-load -broker tcp://<测试Broker>:1883 -devices 10000 -consumers 2 \
   -redis <测试Redis>:6379 -redis-db 15 -jwt-secret '<测试 jwt_secret>' \
   -broker-api http://<测试Broker>:18083 -broker-api-key <key> -broker-api-secret <secret>

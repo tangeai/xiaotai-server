@@ -130,7 +130,7 @@ test_first_publish_never_creates_example_configs() (
 test_source_is_cloned_by_installer() (
     local origin="$TEST_ROOT/source-origin"
     DEPLOY_ROOT="$TEST_ROOT/source-clone-deploy"
-    REPO_PATH="$DEPLOY_ROOT/tirtc-server-example"
+    REPO_PATH="$DEPLOY_ROOT/xiaotai-server"
     BUILD_DIR="$REPO_PATH/thing-connect"
     mkdir -p "$origin/thing-connect"
     git -C "$origin" init -q -b main
@@ -151,7 +151,7 @@ test_source_is_cloned_by_installer() (
 
 test_non_git_source_is_never_overwritten() (
     DEPLOY_ROOT="$TEST_ROOT/non-git-deploy"
-    REPO_PATH="$DEPLOY_ROOT/tirtc-server-example"
+    REPO_PATH="$DEPLOY_ROOT/xiaotai-server"
     BUILD_DIR="$REPO_PATH/thing-connect"
     mkdir -p "$REPO_PATH"
     printf 'keep\n' >"$REPO_PATH/operator-file"
@@ -165,7 +165,7 @@ test_non_git_source_is_never_overwritten() (
 
 test_dirty_source_is_never_updated() (
     DEPLOY_ROOT="$TEST_ROOT/source-clone-deploy"
-    REPO_PATH="$DEPLOY_ROOT/tirtc-server-example"
+    REPO_PATH="$DEPLOY_ROOT/xiaotai-server"
     BUILD_DIR="$REPO_PATH/thing-connect"
     printf '\noperator change\n' >>"$BUILD_DIR/go.mod"
 

@@ -1,6 +1,6 @@
-# 探鸽小钛 · tirtc-server-example
+# 探鸽小钛 · xiaotai-server
 
-**探鸽小钛把 AI 语音聊天、设备互呼与多人对讲、设备呼叫微信、远程实时音视频接入你的硬件。** 开发者可以通过小钛固件、设备示例和控制台验证这些能力，再适配自己的设备。
+**xiaotai-server 是探鸽小钛的 Go 服务端。** 它负责用户鉴权、设备绑定和在线状态管理，并通过 MQTT 与 TiRTC 协调远程实时音视频、设备互呼、多人对讲、AI 语音对话和微信通话。开发者可以用仓库中的 H5 控制台、微信小程序和设备示例验证接入流程。
 
 ![探鸽小钛功能示意：AI 聊天、微信通话、设备对讲和远程实时音视频](images/xiaotai.gif)
 
@@ -48,8 +48,8 @@
 ### 步骤 1：准备环境和测试素材
 
 ```bash
-git clone https://github.com/tangeai/tirtc-server-example.git
-cd tirtc-server-example/thing-connect/device-sim/device-sim-py
+git clone https://github.com/tangeai/xiaotai-server.git
+cd xiaotai-server/thing-connect/device-sim/device-sim-py
 # Ubuntu/Debian（CPython 3.10–3.14、x86_64）：安装 Python
 sudo apt update
 sudo apt install -y python3 python3-venv
