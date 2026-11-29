@@ -13,7 +13,7 @@ type publicTutorial struct {
 	Sources                                      []tutorialLink
 }
 
-const sourceRoot = "https://github.com/tangeai/tirtc-server-example/blob/main/"
+const sourceRoot = "https://github.com/tangeai/xiaotai-server/blob/main/"
 
 var publicTutorials = []publicTutorial{
 	{
@@ -22,7 +22,7 @@ var publicTutorials = []publicTutorial{
 		Audience:    "第一次体验小钛的开发者", Boundary: "本页使用 Ubuntu x86_64 文件媒体模式。它验证设备接入与媒体传输，不验证摄像头、麦克风、扬声器或目标硬件性能。",
 		Prerequisites: []string{"Ubuntu x86_64、Git、CPython 3.10–3.14；Windows x64 与 macOS Apple Silicon 的命令见文末模拟器说明。", "可接收邮件的邮箱，以及可以访问体验平台的网络。", "从仓库根目录开始操作。仓库随附默认音视频素材和对应平台的 TiRTC SDK 2.5.0。"},
 		Steps: []tutorialStep{
-			{ID: "prepare", Heading: "01 · 下载代码，准备 Python 环境", Text: "在终端执行以下命令。使用虚拟环境安装依赖，避免修改系统 Python。", Code: "sudo apt update\nsudo apt install -y git python3 python3-venv\ngit clone https://github.com/tangeai/tirtc-server-example.git\ncd tirtc-server-example/thing-connect/device-sim/device-sim-py\npython3 -m venv .venv\n./.venv/bin/python -m pip install -r requirements.txt", Expected: "依赖安装完成，没有 Python 版本或 SDK 平台不匹配错误。"},
+			{ID: "prepare", Heading: "01 · 下载代码，准备 Python 环境", Text: "在终端执行以下命令。使用虚拟环境安装依赖，避免修改系统 Python。", Code: "sudo apt update\nsudo apt install -y git python3 python3-venv\ngit clone https://github.com/tangeai/xiaotai-server.git\ncd xiaotai-server/thing-connect/device-sim/device-sim-py\npython3 -m venv .venv\n./.venv/bin/python -m pip install -r requirements.txt", Expected: "依赖安装完成，没有 Python 版本或 SDK 平台不匹配错误。"},
 			{ID: "start", Heading: "02 · 启动模拟器，保留终端运行", Text: "首次启动不需要手工填写设备 ID 或设备密钥。默认读取仓库内的文件素材。", Code: "./.venv/bin/python device_sim_main.py", Expected: "终端显示六位绑定验证码和体验平台地址。不要关闭这个终端。"},
 			{ID: "bind", Heading: "03 · 登录平台，绑定这台模拟设备", Text: "打开 xiaotai.chat 注册或登录，在设备页面输入当前终端显示的六位验证码。绑定成功后，模拟器保存本地凭证并上线。后续启动沿用同一目录即可读取凭证。", Expected: "设备出现在当前账号的设备列表，终端提示实时流业务已就绪。"},
 			{ID: "verify", Heading: "04 · 打开设备，确认画面和声音", Text: "在设备列表打开这台设备，确认能看到默认素材画面并听到音频。状态未更新时点击列表的刷新按钮。退出查看页后，保持终端运行以继续其他场景。", Expected: "Web 实时查看正常。仅看到设备在线还不能证明媒体已经跑通。"},

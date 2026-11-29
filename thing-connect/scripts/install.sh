@@ -4,11 +4,15 @@ set -Eeuo pipefail
 
 PRODUCTION_DEPLOY_ROOT="/opt/thing-connect"
 DEFAULT_SERVICE_GROUP="thing-connect"
-DEFAULT_REPO_URL="https://github.com/tangeai/tirtc-server-example.git"
+DEFAULT_REPO_URL="https://github.com/tangeai/xiaotai-server.git"
 
 DEPLOY_ROOT="${DEPLOY_ROOT:-$PRODUCTION_DEPLOY_ROOT}"
 REPO_URL="${REPO_URL:-$DEFAULT_REPO_URL}"
-REPO_PATH="${REPO_PATH:-$DEPLOY_ROOT/tirtc-server-example}"
+# Reuse an existing checkout when upgrading installations made under the old name.
+if [[ -z "${REPO_PATH:-}" && ! -e "$DEPLOY_ROOT/xiaotai-server" && -e "$DEPLOY_ROOT/tirtc-server-example/.git" ]]; then
+    REPO_PATH="$DEPLOY_ROOT/tirtc-server-example"
+fi
+REPO_PATH="${REPO_PATH:-$DEPLOY_ROOT/xiaotai-server}"
 BUILD_DIR="${BUILD_DIR:-$REPO_PATH/thing-connect}"
 SERVICE_GROUP="${SERVICE_GROUP:-$DEFAULT_SERVICE_GROUP}"
 LOCAL_CONTROLLER="$DEPLOY_ROOT/service-local.sh"

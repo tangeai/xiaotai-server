@@ -27,7 +27,11 @@ if ! mkdir -p -- "$DEPLOY_ROOT_INPUT"; then
     exit 1
 fi
 DEPLOY_ROOT="$(cd "$DEPLOY_ROOT_INPUT" && pwd)"
-REPO_PATH="${REPO_PATH:-$DEPLOY_ROOT/tirtc-server-example}"
+# Reuse an existing checkout when upgrading installations made under the old name.
+if [[ -z "${REPO_PATH:-}" && ! -e "$DEPLOY_ROOT/xiaotai-server" && -e "$DEPLOY_ROOT/tirtc-server-example/.git" ]]; then
+    REPO_PATH="$DEPLOY_ROOT/tirtc-server-example"
+fi
+REPO_PATH="${REPO_PATH:-$DEPLOY_ROOT/xiaotai-server}"
 BUILD_DIR="${BUILD_DIR:-$REPO_PATH/thing-connect}"
 DEPLOY_SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
