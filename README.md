@@ -1,162 +1,65 @@
 # 探鸽小钛 · xiaotai-server
 
-**xiaotai-server 是探鸽小钛的 Go 服务端。** 它负责用户鉴权、设备绑定和在线状态管理，并通过 MQTT 与 TiRTC 协调远程实时音视频、设备互呼、多人对讲、AI 语音对话和微信通话。开发者可以用仓库中的 H5 控制台、微信小程序和设备示例验证接入流程。
+**简体中文** · [English](README.en.md)
 
-![探鸽小钛功能示意：AI 聊天、微信通话、设备对讲和远程实时音视频](images/xiaotai.gif)
+xiaotai-server 是探鸽小钛的 Go 服务端。它负责用户鉴权、设备绑定和在线状态管理，通过 MQTT 向设备下发来电信令，并为设备和客户端签发 TiRTC 连接凭证。开发者可以用它为硬件接入实时音视频、AI 语音对话、微信通话、设备互呼和多人对讲。仓库配套提供 Web 控制台、微信小程序、Python 设备模拟器和 Linux C 参考实现。
 
-[体验小钛控制台](https://xiaotai.chat) · [从设备模拟器开始](#首次体验跑通实时音视频)
+[体验 Web 控制台](https://xiaotai.chat) · [HTTP API](thing-connect/api-reference.md) · [自建部署](thing-connect/deployment.md) · [最新稳定版](https://github.com/tangeai/xiaotai-server/releases/latest)
 
-具体能力以设备型号、固件及服务配置为准。
-
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Go Version](https://img.shields.io/badge/Go-1.21+-00ADD8?logo=go)](thing-connect/go.mod)
-[![Gin](https://img.shields.io/badge/Gin-1.10-008ECF?logo=go&logoColor=white)](https://gin-gonic.com/)
-[![MySQL](https://img.shields.io/badge/MySQL-8+-4479A1?logo=mysql&logoColor=white)](https://www.mysql.com/)
-[![Redis](https://img.shields.io/badge/Redis-7+-DC382D?logo=redis&logoColor=white)](https://redis.io/)
-[![MQTT](https://img.shields.io/badge/MQTT-Broker-660066?logo=mqtt&logoColor=white)](https://mqtt.org/)
-[![Platform](https://img.shields.io/badge/Platform-WeChat%20IoT%20VoIP-07C160?logo=wechat)](https://developers.weixin.qq.com/miniprogram/dev/platform-capabilities/hardware-frame/IoT/voip.html)
-[![WeChat Mini Program](https://img.shields.io/badge/Frontend-WeChat%20Mini%20Program-07C160?logo=wechat&logoColor=white)](thing-connect-client/README.md)
-[![Tailwind CSS](https://img.shields.io/badge/Tailwind%20CSS-3.4-06B6D4?logo=tailwindcss&logoColor=white)](thing-connect/package.json)
-[![Python](https://img.shields.io/badge/Device%20Simulator-Python-3776AB?logo=python&logoColor=white)](thing-connect/device-sim/device-sim-py/README.md)
-[![C](https://img.shields.io/badge/Linux%20Device%20Reference-C-A8B9CC?logo=c&logoColor=black)](thing-connect/device-sim/device-sim-c/README.md)
-
-本仓库面向 IoT 嵌入式开发者，提供基于 [tange.ai TiRTC（IoT-RTC）](https://tange.ai) SDK 的服务端、用户控制台、小程序及设备接入示例。
-
-## 版本
-
-| 版本 | 状态 | 获取方式 |
-|---|---|---|
-| [v1.1.1](../../releases/tag/v1.1.1) | **稳定版** | `v1.1.1` 标签 |
-| [v1.0.0](../../releases/tag/v1.0.0) | 上一稳定版 | `v1.0.0` 标签 |
-
-生产部署使用稳定版本标签。`main` 分支和带 `-beta`、`-rc` 后缀的测试版用于开发与验收，接口和配置仍可能变化。发布从经过验证的 `main` 提交打 Tag，历史维护分支不作为当前发布入口。
-
-参与开发时，从最新 `main` 创建功能或修复分支，通过 Pull Request 和 CI 检查后合并。分支约定、测试要求与提交步骤见 [贡献指南](CONTRIBUTING.md)。
-
----
+![运行小钛固件的开发板连接 AI 语音对话、微信通话、设备对讲和远程实时音视频](images/xiaotai.gif)
 
 ## 首次体验：跑通实时音视频
 
-不需要硬件，也不用自行部署服务器。只需在电脑上启动一个 Python 设备模拟器，并将它绑定到官方 H5 演示平台，便可查看模拟器推送的实时画面和音频。
+用电脑模拟一台设备，绑定到官方 Web 控制台，就能在浏览器里看到测试画面并听到声音。这个流程无需开发板或自建服务。准备一个可接收邮件的邮箱，以及一台安装 **CPython 3.10–3.14** 的 Ubuntu/Debian x86_64 电脑。Apple Silicon Mac 和 Windows x86_64 用户请按[各平台启动说明](thing-connect/device-sim/device-sim-py/README.md#详细说明环境搭建)准备环境。
 
-### 开始前
-
-- 本页命令适用于 **Ubuntu/Debian x86_64**，需要 CPython 3.10–3.14 和 `sudo` 权限。
-- 请准备一个可接收邮件的邮箱，用于注册 H5 演示平台。
-- macOS（仅 Apple Silicon）和 Windows x86_64 请使用 [各平台启动说明](thing-connect/device-sim/device-sim-py/README.md#详细说明环境搭建)；Linux ARM 等未随仓库提供 SDK 的平台，需先获取匹配架构的 [TiRTC SDK](https://docs.tange.ai/products/tirtc/overview/what-is-tirtc.html)。
-
-### 步骤 1：准备环境和测试素材
+**1. 下载代码，启动模拟器。** 仓库自带测试音频和视频，首次运行可以直接使用。
 
 ```bash
+sudo apt update
+sudo apt install -y git python3 python3-venv
 git clone https://github.com/tangeai/xiaotai-server.git
 cd xiaotai-server/thing-connect/device-sim/device-sim-py
-# Ubuntu/Debian（CPython 3.10–3.14、x86_64）：安装 Python
-sudo apt update
-sudo apt install -y python3 python3-venv
-
-# 使用虚拟环境，避免新版系统拒绝修改全局 Python 环境
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
-```
-
-仓库已随附默认的 `audio.g711a` 与 `video.h264`，无需生成即可继续。需要测试 PCM、Opus、AMR 或 MJPEG 等扩展格式时，再按 [生成扩展测试素材](thing-connect/device-sim/device-sim-py/README.md#生成扩展测试素材) 安装 `ffmpeg`、`espeak-ng` 并运行生成脚本。音频默认优先使用 Microsoft Edge TTS；脚本会提示并尝试安装 `edge-tts`，安装或在线合成失败时自动回退到 `espeak-ng`。
-
-### 步骤 2：启动模拟器并获取验证码
-
-```bash
-# 以未绑定设备身份启动
 python device_sim_main.py --mac AA:BB:CC:DD:EE:FF
 ```
 
-终端会打印一个 **6 位验证码**（`验证码=xxxxxx`）和 H5 登录入口。保持模拟器运行，不要关闭终端。
+**2. 绑定设备。** 保持模拟器运行，找到终端输出的六位绑定码（`验证码=xxxxxx`）。用邮箱注册或登录[小钛控制台](https://xiaotai.chat)，在设备页输入绑定码。绑定成功后，模拟器会保存设备凭证并连接服务。绑定码过期时，重启模拟器获取新码。
 
-> 未看到验证码，或提示 SDK、依赖、素材文件错误时，先查看 [device-sim-py README](thing-connect/device-sim/device-sim-py/README.md#详细说明环境搭建) 的环境搭建与失败排查。验证码过期或绑定超时后，停止程序并重新执行本步骤即可。
+**3. 验证音视频。** 在设备列表中打开刚绑定的设备，确认能看到测试视频、听到测试音频。若启动失败，先核对 Python 版本、SDK 架构和媒体文件路径。其他平台需要匹配的 TiRTC SDK。[模拟器指南与故障排查](thing-connect/device-sim/device-sim-py/README.md) · [操作演示视频](https://github.com/user-attachments/assets/80ee6d4c-35dc-4425-813f-476e63ab1b40)
 
-### 步骤 3：注册或登录官方 H5 平台
+## 从模拟器接入真实设备
 
-浏览器打开 <a href="https://xiaotai.chat/" target="_blank" rel="noopener">https://xiaotai.chat/</a>，用邮箱注册账号并登录。
+| 开发目标 | 验证方法 | 入口 |
+|---|---|---|
+| 验证业务流程 | 在模拟器上验证设备上线与绑定，再按需体验 AI 对讲、微信 VoIP 和设备互呼。具体能力取决于固件和服务配置。 | [模拟器验证场景](thing-connect/device-sim/device-sim-py/README.md#按验证场景使用) |
+| 验证目标 Linux 平台 | 使用匹配 CPU 架构的 TiRTC C SDK 编译参考实现。先发送本地编码文件，确认浏览器能收到音视频，设备端能收到下行回调。 | [Linux C 参考实现](thing-connect/device-sim/device-sim-c/README.md) |
+| 适配产品硬件 | 接入摄像头、麦克风、扬声器和屏幕，在真机上验证采集、播放、设备身份持久化、会话释放及异常恢复。 | [设备移植指南](thing-connect/device-porting.md) |
+| 部署自己的服务 | 选择稳定版标签，配置 MySQL、Redis、MQTT Broker、TiRTC 凭证，以及所需的 AI 或微信服务。 | [部署与运维](thing-connect/deployment.md) |
 
-### 步骤 4：绑定模拟器设备
+## 服务端职责
 
-在 H5 设备页面输入步骤 2 终端中显示的 6 位验证码，完成绑定。绑定成功后模拟器自动保存设备凭证并建立长连接，开始推送实时音视频。
+设备通过 MQTT 接收微信及设备来电通知。发起 AI 对话时，设备向 AI 服务获取 token，再主动连接 TiRTC。各服务的接口与协议见[开发者文档](thing-connect/README.md)。
 
-### 步骤 5：查看实时画面
-
-在 H5 设备列表中点击刚绑定的设备，就能看到模拟器推送的实时画面并听到音频。
-
-https://github.com/user-attachments/assets/80ee6d4c-35dc-4425-813f-476e63ab1b40
-
----
-
-## 从模拟器走向真实设备
-
-Python 模拟器支持设备上线、用户绑定、MQTT 长连接和实时音视频验证。接入真实设备时，建议按下面的顺序推进：
-
-| 阶段 | 工作内容 | 参考 |
-|------|----------|------|
-| 1. 熟悉业务功能 | 继续使用 Python 模拟器体验 AI 对讲、微信 VoIP 和设备互呼，了解交互流程、设备侧行为和验收结果。 | [模拟器验证场景](thing-connect/device-sim/device-sim-py/README.md#按验证场景使用) |
-| 2. 验证目标 Linux 系统 | 使用匹配架构的 TiRTC C SDK 和 C 参考实现，先跑通文件媒体上行与下行回调。 | [设备移植指南](thing-connect/device-porting.md) |
-| 3. 接入真实硬件 | 将文件媒体替换为摄像头、麦克风、扬声器和屏幕，并逐项接入实时查看、AI 对讲、微信 VoIP 和设备互呼。 | [C 参考实现](thing-connect/device-sim/device-sim-c/README.md) |
-| 4. 接入生产系统 | 设备端验收通过后，自行部署本仓库服务，或在已有系统中实现相同的接口、鉴权和业务流程。 | [部署与运维](thing-connect/deployment.md) |
-
-### 在目标 Linux 系统上验证文件媒体
-
-接入摄像头、麦克风和扬声器前，建议先用本地编码文件验证目标系统。编译 C 参考实现和匹配的 TiRTC C SDK 后，由文件发送上行音视频。当 H5 能看到画面、听到声音，程序也能收到下行回调时，说明网络、SDK 集成、设备上线、MQTT 和媒体传输路径可以正常工作。
-
-这一步不验证麦克风或摄像头采集，也不验证扬声器播放和屏幕显示。
-
-操作步骤：
-
-1. 从 [TiRTC SDK 说明](https://docs.tange.ai/products/tirtc/download.html) 获取与目标 Linux 系统和 CPU 架构匹配的 C SDK。
-2. 按 [C 参考实现快速验证](thing-connect/device-porting.md) 在目标设备上直接编译或交叉编译 C 参考实现，并准备本地测试音视频文件。
-3. 启动 C 参考实现，按照本页的验证码流程完成 H5 绑定。
-4. 在 H5 设备列表中打开该设备，确认文件画面和音频可以正常上行。
-
-> Python 模拟器和 Linux C 参考实现使用相同的设备上线与业务协议。产品可以复用协议顺序和会话控制思路，但仍需自行适配平台、设备身份、真实媒体、用户交互、资源管理、异常恢复和量产安全，不能直接把文件媒体或 Linux/POSIX 适配当作产品实现。
-
----
-
-## 深入了解与自建部署
-
-完成模拟器体验后，如果要接入真实设备、修改服务端或私有化部署，可以从下面的项目组成和依赖平台开始了解。
-
-### 项目组成
-
-#### [thing-connect/](./thing-connect)
-
-一套覆盖**远程实时查看、AI 对讲、微信 VoIP 呼叫、设备间互呼、小程序异常提醒和后台管理**的 IoT 系统，包含七个业务服务及一个 Admin Server：
-
-| 子项目 | 说明 |
+| 服务 | 职责 |
 |---|---|
-| **device-server** | 设备端 HTTP 服务：设备上报物理标识获取验证码、签名换取 MQTT token |
-| **user-server** | 用户端 HTTP 服务：邮箱注册登录、设备绑定重置、TiRTC token 签发、H5 静态页面 |
-| **voip-server** | 微信 VoIP 服务：接收微信回调、下发呼叫通知、管理 VoIP 授权 |
-| **ai-server** | AI 对话服务：签发 TiRTC AI 连接 token，供设备接入 AI 语音对话 |
-| **call-server** | 设备间音视频通话服务：联系人、呼叫信令和房间管理 |
-| **recognition-server** | 音频识别服务：识别类型、异步分析、结果通知和语音合成 |
-| **push-server** | 将 AI 识别出的异常通过微信长期订阅消息通知设备主人 |
-| **admin-server/admin-web** | 用户、设备、权限、菜单、字典、动态配置、服务状态和审计管理 |
+| `device-server` | 处理设备上报与绑定码，验证设备签名，签发 MQTT token，维护设备在线状态。 |
+| `user-server` | 提供邮箱注册登录、设备绑定与重置、TiRTC token 签发和用户 Web 控制台。 |
+| `call-server` | 管理设备联系人、呼叫信令和通话房间。 |
+| `voip-server` | 管理微信 VoIP 授权、处理微信回调并下发设备呼叫通知。 |
+| `ai-server` | 为设备签发 TiRTC AI 连接 token。 |
+| `recognition-server` | 管理音频识别类型、异步分析、结果通知与语音合成。 |
+| `push-server` | 通过微信订阅消息将识别到的异常通知设备主人。 |
+| `admin-server` / `admin-web` | 管理用户、设备、权限和动态配置，提供服务状态与审计记录。 |
 
-八个服务共用 MySQL 和 Redis，需要 MQTT 的业务服务连接同一个 Broker。设备通过 MQTT 保持长连接，微信 VoIP 和设备互呼的来电通知通过 MQTT 下发；AI 对讲由设备从 `ai-server` 获取 token，再通过 TiRTC 主动建连。服务架构与接口详情见 [thing-connect/README.md](./thing-connect/README.md)，完整自托管步骤见 [部署指南](./thing-connect/deployment.md)。
-
-### 依赖平台
-
-| 平台或服务 | 说明 |
-|---|---|
-| [tange.ai TiRTC](https://tange.ai) | IoT 实时音视频 SDK，提供 WHIP 连接和 token 签发 |
-| 微信 IoT VoIP | 微信官方 IoT VoIP 能力，需在微信公众平台开通 |
-| 微信 wmpf-voip 插件 | 小程序侧通话 UI 插件（provider: `wxf830863afde621eb`） |
-
-微信 VoIP 体验需先使用微信扫描二维码：
+微信通话需要在微信公众平台开通 IoT VoIP，并在[微信小程序](thing-connect-client/README.md)中接入 `wmpf-voip` 插件。用微信扫描下方二维码可进入体验。
 
 ![微信 VoIP 体验二维码](images/voip/tangexiaotai-wx.png)
 
----
+## 版本与贡献
 
-## License
+生产部署使用[最新稳定版](https://github.com/tangeai/xiaotai-server/releases/latest)。开发与验收可使用 `main` 或带 `-beta`、`-rc` 后缀的预发布版。参与开发时，从最新 `main` 创建分支，提交 Pull Request 并通过 CI 检查。
 
-MIT © 探鸽智能
-
-参与开发见 [CONTRIBUTING.md](CONTRIBUTING.md)，安全问题见 [SECURITY.md](SECURITY.md)，第三方组件边界见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+[贡献指南](CONTRIBUTING.md) · [安全问题反馈](SECURITY.md) · [MIT 许可证](LICENSE) · [第三方组件声明](THIRD_PARTY_NOTICES.md)
