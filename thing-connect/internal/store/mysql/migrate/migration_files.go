@@ -217,6 +217,8 @@ func parseColumnClause(clause string) (string, ColumnShape, bool, bool, error) {
 	unique := false
 	for index := 2; index < len(fields); index++ {
 		switch strings.ToUpper(fields[index]) {
+		case "UNSIGNED":
+			shape.ColumnType += " unsigned"
 		case "NOT":
 			if index+1 < len(fields) && strings.EqualFold(fields[index+1], "NULL") {
 				shape.Nullable = false

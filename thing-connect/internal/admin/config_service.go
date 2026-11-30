@@ -254,6 +254,21 @@ func (s *ConfigService) Put(ctx context.Context, input ConfigWrite) (ConfigEntry
 		}
 		providerChanged = old.App != next.App
 	}
+	storageCredential := definitionID(input.Namespace, input.ConfigKey) == "system/ota.storage"
+	aad := configAAD(input.Namespace, input.ConfigKey, input.ScopeType, input.ScopeID)
+	if storageCredential && before.SecretValue.Valid {
+		if s.legacyCipher == nil {
+			return ConfigEntry{}, errors.New("固件存储缺少加密密钥")
+		}
+		plain, err := s.legacyCipher.Decrypt(before.SecretValue.String, aad)
+		if err != nil {
+			return ConfigEntry{}, err
+		}
+		old, _ := parseOTAConfig(json.RawMessage(before.Value))
+		next, _ := parseOTAConfig(input.Value)
+		providerChanged = old.Endpoint != next.Endpoint || old.AccessID != next.AccessID
+		before.SecretValue.String = string(plain)
+	}
 	secretValue := before.SecretValue
 	if input.SecretsProvided {
 		mergedSecrets := input.Secrets
@@ -281,6 +296,16 @@ func (s *ConfigService) Put(ctx context.Context, input ConfigWrite) (ConfigEntry
 		return ConfigEntry{}, err
 	}
 
+	if storageCredential && secretValue.Valid {
+		if s.legacyCipher == nil {
+			return ConfigEntry{}, errors.New("固件存储缺少加密密钥")
+		}
+		encrypted, err := s.legacyCipher.Encrypt([]byte(secretValue.String), aad)
+		if err != nil {
+			return ConfigEntry{}, err
+		}
+		secretValue.String = encrypted
+	}
 	var id, revision int64
 	if creating {
 		revision = 1
@@ -373,6 +398,16 @@ func (s *ConfigService) Resolved(ctx context.Context, namespace, key, scopeType,
 	if err != nil {
 		return nil, nil, 0, err
 	}
+	if stored.Valid && definitionID(namespace, key) == "system/ota.storage" {
+		if s.legacyCipher == nil {
+			return nil, nil, 0, errors.New("固件存储缺少解密密钥")
+		}
+		plain, err := s.legacyCipher.Decrypt(stored.String, configAAD(namespace, key, scopeType, scopeID))
+		if err != nil {
+			return nil, nil, 0, err
+		}
+		return value, plain, revision, nil
+	}
 	if stored.Valid {
 		var object map[string]any
 		if json.Unmarshal([]byte(stored.String), &object) != nil || object == nil {
@@ -386,7 +421,7 @@ func (s *ConfigService) Resolved(ctx context.Context, namespace, key, scopeType,
 // PopulateSecrets adds the stored plaintext secret object to an administrator
 // read model after the HTTP layer has authorized secret access.
 func (s *ConfigService) PopulateSecrets(ctx context.Context, entry *ConfigEntry) error {
-	if entry == nil || entry.ID == 0 || !entry.SecretConfigured {
+	if entry == nil || entry.ID == 0 || !entry.SecretConfigured || definitionID(entry.Namespace, entry.ConfigKey) == "system/ota.storage" {
 		return nil
 	}
 	var stored sql.NullString
@@ -534,6 +569,8 @@ func containsMaskedSecret(value any) bool {
 func validateSecretShape(namespace, key string, object map[string]any) error {
 	allowed := map[string]bool{}
 	switch definitionID(namespace, key) {
+	case "system/ota.storage":
+		allowed["access_key_secret"] = true
 	case "push-server/wechat.notifications":
 		allowed["app_secret"] = true
 	case "recognition-server/recognition.models":
@@ -633,7 +670,7 @@ func validateExistingSecretRequirement(namespace, key string, value json.RawMess
 	if strings.HasSuffix(definitionID(namespace, key), "/mqtt.connection") && !configured {
 		return errors.New("MQTT 连接必须填写密码")
 	}
-	if enabled, _ := public["enabled"].(bool); enabled && !configured && (definitionID(namespace, key) == "user-server/smtp" || definitionID(namespace, key) == "user-server/captcha") {
+	if enabled, _ := public["enabled"].(bool); enabled && !configured && (definitionID(namespace, key) == "user-server/smtp" || definitionID(namespace, key) == "user-server/captcha" || definitionID(namespace, key) == "system/ota.storage") {
 		return errors.New("启用该服务前必须先配置所需密钥")
 	}
 	if definitionID(namespace, key) == "voip-server/wechat.apps" && !configured {
@@ -655,6 +692,14 @@ func validateRequiredSecrets(namespace, key string, value, secrets json.RawMessa
 	var secretObject map[string]any
 	_ = json.Unmarshal(secrets, &secretObject)
 	switch definitionID(namespace, key) {
+	case "system/ota.storage":
+		c, err := resolveOTAConfig(value, secrets)
+		if err != nil {
+			return err
+		}
+		if c.Enabled && strings.TrimSpace(c.Secret) == "" {
+			return errors.New("启用固件上传须配置访问密钥")
+		}
 	case "device-server/mqtt.connection", "recognition-server/mqtt.connection", "user-server/mqtt.connection", "voip-server/mqtt.connection", "call-server/mqtt.connection":
 		password, _ := secretObject["password"].(string)
 		if strings.TrimSpace(password) == "" {

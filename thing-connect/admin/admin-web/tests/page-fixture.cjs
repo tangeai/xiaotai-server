@@ -1,6 +1,6 @@
 // Synthetic API fixtures for browser acceptance. Unknown endpoints fail closed.
 module.exports = async (page, allowedPaths) => {
- const paths=[['/overview','数据概览',0],['/users','用户管理',100],['/devices','设备管理',100],['/voip-devices','VoIP 授权设备',100],['/boards','开发板管理',100],['/recognition','AI识别',100],['/configs/device-server','设备服务',101],['/configs/user-server','用户服务',101],['/configs/voip-server','VoIP 服务',101],['/configs/ai-server','AI 服务',101],['/configs/call-server','呼叫服务',101],['/configs/recognition-server','识别服务',101],['/configs/common','通用配置',101],['/configs/system','系统配置',101],['/admin-users','管理员',102],['/access','权限与菜单',102],['/dictionaries','数据字典',102],['/jobs','任务中心',103],['/login-logs','登录日志',103],['/audit-logs','操作日志',103]];
+ const paths=[['/overview','数据概览',0],['/users','用户管理',100],['/devices','设备管理',100],['/voip-devices','VoIP 授权设备',100],['/boards','开发板管理',100],['/ota','固件升级',100],['/recognition','AI识别',100],['/configs/device-server','设备服务',101],['/configs/user-server','用户服务',101],['/configs/voip-server','VoIP 服务',101],['/configs/ai-server','AI 服务',101],['/configs/call-server','呼叫服务',101],['/configs/recognition-server','识别服务',101],['/configs/common','通用配置',101],['/configs/system','系统配置',101],['/admin-users','管理员',102],['/access','权限与菜单',102],['/dictionaries','数据字典',102],['/jobs','任务中心',103],['/login-logs','登录日志',103],['/audit-logs','操作日志',103]];
  const menus=[...['业务管理','服务配置','访问控制','运维审计'].map((name,i)=>({id:100+i,parent_id:0,name,menu_type:1,menu_code:'group'+i,sort_no:i})),...paths.map(([path,name,parent_id],i)=>({id:i+1,parent_id,path,name,menu_type:2,menu_code:path.slice(1),sort_no:i}))];
  const time='2026-11-13T10:00:00Z';
  const user={id:1,email:'user@example.test',status:1,device_count:2,bind_quota:8,created_at:time,last_login_at:time,registration_ip:'119.123.132.48',registration_ip_location:{status:'found',region:'中国–广东–深圳',isp:'中国电信'},last_login_ip:'240e:1234:5678:90ab:cdef:1234:5678:90ab',last_login_ip_location:{status:'found',region:'中国–广东–深圳',isp:'中国电信'}};
@@ -36,6 +36,9 @@ module.exports = async (page, allowedPaths) => {
   else if(p.endsWith('/recognition')) {if(p.includes('DEVICE-A')) await new Promise(r=>setTimeout(r,700)); data={...state,policy:{...state.policy,monthly_limit:p.includes('DEVICE-B')?200:100}};}
   else if(/^\/devices\/[^/]+$/.test(p)) data=device;
   else if(p==='/device-pool') data=paged({device_id:'POOL-DEVICE',status:0,ever_bound:false,created_at:time},1);
+  else if(p==='/ota/upload-capability') data={enabled:false,max_file_bytes:16777216,can_write:true,can_publish:true,revision:0};
+  else if(p==='/ota/releases') data=paged({id:'release',board_model:'OTA-S3',chip_model:'esp32s3',version:'1.2.0',publish_status:'draft',revision:1});
+  else if(p==='/ota/devices') data={items:[{device_id:'OTA-DEVICE',board_model:'OTA-S3',status:'succeeded',progress:100,current_version:'1.2.0'}],total:1,page:1,page_size:20};
   else if(p==='/boards') data={items:[{id:'board-1',name:'测试开发板',vendor:'测试厂商',model:'DEMO-S3',chip:'ESP32-S3',summary:'测试用开发板',capabilities:['实时音视频'],adaptation_status:'ready',publish_status:'draft',image_url:'',detail_slug:'demo-s3',revision:1,sort_order:1}]};
   else if(p==='/admin-users') data=paged(admin);
   else if(p.endsWith('/sessions')) data={items:[{id:1,family_id:'test-session',created_at:time,expires_at:'2027-01-01T00:00:00Z'}]};

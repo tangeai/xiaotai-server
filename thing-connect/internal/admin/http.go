@@ -25,6 +25,8 @@ import (
 const identityKey = "admin_identity"
 
 type HTTPServer struct {
+	ota              *OTAService
+	otaFiles         *OTAFiles
 	store            *Store
 	auth             *AuthService
 	access           *AccessController
@@ -116,6 +118,8 @@ func (s *HTTPServer) Register(r *gin.Engine) {
 	protected.POST("/ai-role-types", s.Require("ai_role_type.write"), s.saveRoleType)
 	protected.PUT("/ai-role-types/:id", s.Require("ai_role_type.write"), s.saveRoleType)
 	protected.PUT("/ai-role-types/:id/status", s.Require("ai_role_type.write"), s.saveRoleType)
+	s.registerOTA(protected)
+	s.registerOTA(r.Group("/admin/v1", s.AuthMiddleware()))
 	protected.GET("/boards", s.Require("board.read"), s.listBoards)
 	protected.POST("/boards/images", s.Require("board.write"), s.uploadBoardImage)
 	protected.POST("/boards", s.Require("board.write"), s.createBoard)
@@ -165,6 +169,10 @@ func (s *HTTPServer) RegisterInternal(r *gin.Engine, internalKey string) {
 		provided := c.GetHeader("X-Internal-Key")
 		if internalKey == "" || subtle.ConstantTimeCompare([]byte(provided), []byte(internalKey)) != 1 {
 			apiresp.Unauthorized(c)
+			return
+		}
+		if c.Param("namespace") == "system" && c.Param("config_key") == "ota.storage" {
+			apiresp.Fail(c, 403, 40301, "固件存储配置仅供管理服务使用")
 			return
 		}
 		value, secrets, revision, err := s.configs.Resolved(c, c.Param("namespace"), c.Param("config_key"), c.Query("scope_type"), c.Query("scope_id"))
@@ -790,6 +798,10 @@ func (s *HTTPServer) testConfig(c *gin.Context) {
 func (s *HTTPServer) writeConfigTestError(c *gin.Context, namespace, key string, err error) {
 	if !errors.Is(err, ErrConfigConnectionTestFailed) {
 		s.writeConfigError(c, err)
+		return
+	}
+	if definitionID(namespace, key) == "system/ota.storage" {
+		apiresp.Fail(c, 503, 503, "无法访问固件存储桶，请检查 Endpoint、区域、Bucket 和凭证权限")
 		return
 	}
 	var probeErr *configConnectionTestError

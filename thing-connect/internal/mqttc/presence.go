@@ -3,6 +3,7 @@ package mqttc
 import (
 	"context"
 	"encoding/json"
+	"github.com/redis/go-redis/v9"
 	"strings"
 	"time"
 
@@ -27,7 +28,15 @@ type PresenceSource interface {
 }
 
 func NewPresence(cfg config.MQTTCfg, observer PresenceObserver) (PresenceSource, error) {
-	return newBroker(cfg, nil, func(_ mqtt.Client, msg mqtt.Message) {
+	return newPresenceBroker(cfg, nil, observer)
+}
+
+func NewDeviceBroker(cfg config.MQTTCfg, rdb *redis.Client, observer PresenceObserver) (*Broker, error) {
+	return newPresenceBroker(cfg, rdb, observer)
+}
+
+func newPresenceBroker(cfg config.MQTTCfg, rdb *redis.Client, observer PresenceObserver) (*Broker, error) {
+	return newBroker(cfg, rdb, func(_ mqtt.Client, msg mqtt.Message) {
 		if o, ok := presenceObservation(msg.Topic(), msg.Payload(), msg.Retained(), time.Now()); ok {
 			observer.Observe(o)
 		}

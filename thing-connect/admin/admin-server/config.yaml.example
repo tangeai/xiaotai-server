@@ -43,3 +43,17 @@ job:
 # Startup-only optional offline data. Relative paths use the deployment root.
 ip_location:
   directory: "admin-server/ipdb"
+
+# 设备服务内网地址，用于单台设备 OTA 检查通知。
+device_internal_url: http://127.0.0.1:9001
+ota_storage:
+  enabled: false
+  endpoint: ""
+  region: auto
+  bucket: ""
+  access_key_id: ""
+  access_key_secret: ""
+  key_prefix: ota
+  public_base_url: ""
+  force_path_style: false
+  max_file_bytes: 16777216

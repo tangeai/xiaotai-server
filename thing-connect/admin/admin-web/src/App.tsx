@@ -56,6 +56,7 @@ const DevicesPage = lazy(() =>
 const AIServicePage = lazy(() =>
   import('./pages/configuration/ai-service').then((module) => ({ default: module.AIServicePage })),
 );
+const OTAPage = lazy(() => import('./pages/business/ota').then((m) => ({ default: m.OTAPage })));
 const BoardsPage = lazy(() =>
   import('./pages/business/boards').then((module) => ({ default: module.BoardsPage })),
 );
@@ -402,6 +403,7 @@ function Shell({ onLogout }: { onLogout: () => void }) {
     page = <RecognitionPage key="recognition-configuration" mode="configuration" />;
   else if (path === '/voip-devices') page = <VoIPDevicesPage />;
   else if (path === '/devices') page = <DevicesPage />;
+  else if (path === '/ota') page = <OTAPage />;
   else if (path === '/boards') page = <BoardsPage />;
   else if (path === '/configs/ai-server') page = <AIServicePage />;
   else if (path === '/configs/user-server') page = <UserServicePage />;

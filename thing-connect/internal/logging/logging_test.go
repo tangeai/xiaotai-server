@@ -77,3 +77,11 @@ func TestConversationBodiesAreNotLogged(t *testing.T) {
 		}
 	}
 }
+
+func TestOTADownloadURLsAreOmittedFromBodyLogs(t *testing.T) {
+	for _, path := range []string{"/v1/device/ota/check", "/v1/admin/ota/releases", "/admin/v1/ota/files"} {
+		if got := bodyForLog(path, `{"url":"https://cdn.example.test/ota?signature=private"}`); got != "[REDACTED]" {
+			t.Fatal(path, got)
+		}
+	}
+}

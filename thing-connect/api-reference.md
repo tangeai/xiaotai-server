@@ -7818,3 +7818,16 @@ speech.url 为识别服务相对路径，相对 recognition-srv 解析，并携�
 **调用方**：内部服务。
 
 识别服务在内部鉴权暂停期间使用此接口探测。凭证有效返回 HTTP 204，鉴权失败返回 403/40301。
+
+## 设备固件升级（OTA）
+
+设备通过正式 MQTT Token 调用两个 JSON 接口，传入 `Authorization: Bearer <mqtt_token>`。服务端以 Token 确定设备身份。无效凭证返回 HTTP 401、业务码 401，已解绑返回 HTTP 410、业务码 6006。请求只接受下列字段，参数错误返回 HTTP 400、业务码 40000。
+
+| POST 路径 | 正文 | 成功响应的 data |
+|---|---|---|
+| `/v1/device/ota/check` | `board_model`、`chip_model`、可选 `hw_rev`、`firmware_version`，最多 8 KiB | 无更新时为 `{"has_update":false}`。有更新时包含 `has_update:true`、`release_id`、`version`、`url`、`size`、`sha256`、`signature`、`force` 和 `changelog` |
+| `/v1/device/ota/status` | `board_model`、`chip_model`、可选 `hw_rev`、`current_version`、`status`、`progress`、`release_id`、`target_version`、可选 `error_code` 和 `error_message`，最多 4 KiB | HTTP 200、业务码 200 |
+
+型号忽略大小写，版本使用 SemVer，例如 `1.2.0-beta.1`。服务端过滤不适用当前版本、白名单和硬件的固件，再按硬件修订精确匹配、命中灰度、版本从高到低的顺序选包。相同或更低版本不会触发升级。
+
+设备收到 `device/sn_{device_id}/cmd` 上的 `{"type":"ota_check"}` 时向对应的 `ack` topic 确认。设备空闲后调用检查接口，从返回的 HTTPS 地址下载，写入前校验大小、SHA-256 和配置的签名。状态依次可为 `idle`、`downloading`、`verifying`、`rebooting`、`succeeded`，失败时使用 `failed` 或 `rolled_back`。除空闲外，状态上报须携带发布 UUID 和目标版本。进度范围为 0–100，成功时记录 100。检查时间和上报时间采用服务端接收时间。

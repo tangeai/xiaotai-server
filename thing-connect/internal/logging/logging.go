@@ -281,6 +281,10 @@ func bodyForLog(path, raw string) string {
 }
 
 func sensitiveBodyPath(path string) bool {
+	// Firmware links may contain signed object-store query parameters.
+	if strings.HasPrefix(path, "/v1/device/ota/") || strings.HasPrefix(path, "/v1/admin/ota/") || strings.HasPrefix(path, "/admin/v1/ota/") {
+		return true
+	}
 	if strings.HasPrefix(path, "/v1/ai/device/") && strings.Contains(path, "/conversations") {
 		return true
 	}

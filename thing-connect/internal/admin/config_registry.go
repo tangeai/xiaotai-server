@@ -106,6 +106,7 @@ func DefaultConfigRegistry() *ConfigRegistry {
 		def("call-server", "call.room_policy", "call", "房间策略", `{"room_ttl_hours":12}`, nil, []string{"call-server"}, validatePositiveFields("room_ttl_hours")),
 		testDef(restartDef(blockingDef(def("call-server", "mqtt.connection", "mqtt", "MQTT 连接", `{"broker":"","auth_mode":"username","username":"","client_id":""}`, []string{"password"}, []string{"call-server"}, validateMQTTConnection), "设备通话服务启动前必须配置可用的 MQTT 连接")), "mqtt"),
 		restartDef(blockingDef(def("common", "tirtc", "tirtc", "TiRTC", `{"endpoint":"","app_id":""}`, []string{"access_key_id", "secret_key_id"}, []string{"user-server", "voip-server", "ai-server", "call-server"}, validateTiRTC), "TiRTC 凭证缺失时，登录令牌、呼叫和 AI 能力不可用")),
+		testDef(def("system", "ota.storage", "ota", "OTA 固件对象存储（OSS）", otaDefaults, []string{"access_key_secret"}, []string{"admin-server"}, func(raw json.RawMessage) error { _, e := parseOTAConfig(raw); return e }), "ota_storage"),
 		def("system", "mfa.policy", "security", "MFA 策略", `{"enabled":true}`, nil, []string{"admin-server"}, validateMFAPolicy),
 		def("system", "admin.session_policy", "security", "管理员会话策略", `{"access_ttl":"15m","refresh_ttl":"168h","max_sessions":10,"login_window":"15m","login_max_attempts":5,"mfa_window":"5m","mfa_max_attempts":5}`, nil, []string{"admin-server"}, validateSessionPolicy),
 	}

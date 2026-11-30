@@ -16,6 +16,7 @@ import (
 	"thing-connect/internal/brokerapi"
 	"thing-connect/internal/dynamicconfig"
 	"thing-connect/internal/mqttc"
+	"thing-connect/internal/ota"
 	"thing-connect/internal/presence"
 
 	devhandler "thing-connect/device-server/handler"
@@ -127,7 +128,7 @@ func main() {
 	presenceCtx, presenceCancel := context.WithCancel(context.Background())
 	presenceDone := make(chan struct{})
 	go func() { defer close(presenceDone); projector.Run(presenceCtx) }()
-	presenceBroker, err := mqttc.NewPresence(mqttConfig, projector)
+	presenceBroker, err := mqttc.NewDeviceBroker(mqttConfig, rdb, projector)
 	if err != nil {
 		presenceCancel()
 		<-presenceDone
@@ -158,6 +159,7 @@ func main() {
 	probes := map[string]servicestatus.DependencyProbe{"database": servicestatus.SQLProbe(sqlDB), "redis": servicestatus.RedisProbe(rdb), "mqtt": presenceBroker.Ping, "presence": projector.Ping}
 	servicestatus.RegisterHealth(r, probes)
 	devhandler.NewServer(devSvc).Register(r)
+	devhandler.RegisterOTA(r, ota.New(mysqlstore.NewOTAStore(sqlDB), presenceBroker), cfg.JWTSecret, cfg.Internal.Key)
 	devhandler.RegisterDeviceProfile(r, deviceprofile.NewService(mysqlstore.NewDeviceProfileStore(sqlDB)), cfg.JWTSecret)
 	statusCtx, statusCancel := context.WithCancel(context.Background())
 	guard, guardErr := requestguard.New(cfg.Server.RequestLimits)
