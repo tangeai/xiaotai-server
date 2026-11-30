@@ -29,6 +29,7 @@ func (s *HTTPServer) registerOTA(g *gin.RouterGroup) {
 		identity, _ := identityFromContext(c)
 		apiresp.OK(c, gin.H{"can_write": s.access.Enforce(identity.UserID, "ota.write"), "can_publish": s.access.Enforce(identity.UserID, "ota.publish"), "enabled": b.cfg.Enabled, "max_file_bytes": b.cfg.Max, "revision": b.revision})
 	})
+	g.POST("/ota/files/authorize", s.Require("ota.write"), s.authorizeFirmware)
 	g.POST("/ota/files", s.Require("ota.write"), s.uploadFirmware)
 	g.POST("/ota/devices/:device_id/notify-check", s.Require("ota.publish"), s.notifyFirmware)
 }
@@ -141,4 +142,19 @@ func (s *HTTPServer) uploadFirmware(c *gin.Context) {
 	defer file.Close()
 	r, err := s.ota.Upload(c.Request.Context(), b, h.Filename, file, boardMeta(c, c.PostForm("reason")))
 	otaReply(c, r, err)
+}
+
+func (s *HTTPServer) authorizeFirmware(c *gin.Context) {
+	var q struct {
+		Name   string `json:"name"`
+		Size   int64  `json:"size"`
+		SHA256 string `json:"sha256"`
+		Reason string `json:"reason"`
+	}
+	if c.ShouldBindJSON(&q) != nil {
+		otaReply(c, nil, ota.ErrInvalid)
+		return
+	}
+	form, err := s.ota.authorizeUpload(c.Request.Context(), s.otaFiles.current.Load(), q.Name, q.Size, q.SHA256, boardMeta(c, q.Reason))
+	otaReply(c, form, err)
 }

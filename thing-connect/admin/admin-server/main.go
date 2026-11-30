@@ -245,11 +245,15 @@ func main() {
 	go publishConfigEvents(workerCtx, configService, redisClient)
 	go jobService.Run(workerCtx)
 
+	files, err := adminapp.NewOTAFiles(cfg.OTAStorage)
+	if err != nil {
+		log.Fatal(err)
+	}
 	r := gin.New()
 	if err := r.SetTrustedProxies(cfg.Server.TrustedProxies); err != nil {
 		log.Fatalf("trusted proxies: %v", err)
 	}
-	r.Use(gin.Recovery(), logging.RequestID("admin"), securityHeaders(), requestBodyLimit(1024*1024), logging.BodyLog(), gin.Logger())
+	r.Use(gin.Recovery(), logging.RequestID("admin"), securityHeaders(files), requestBodyLimit(1024*1024), logging.BodyLog(), gin.Logger())
 	r.GET("/health/live", func(c *gin.Context) { apiresp.OK(c, gin.H{"status": "live"}) })
 	r.GET("/health/ready", func(c *gin.Context) {
 		ctx, cancel := context.WithTimeout(c.Request.Context(), 2*time.Second)
@@ -289,10 +293,6 @@ func main() {
 	}()
 	adminHTTP.SetResourceQueries(adminapp.NewResourceService(adminmysql.NewResourceReadStore(sqlDB), admincache.NewAdminPresenceReader(redisClient), ipReader))
 	adminHTTP.SetRecognitionService(adminapp.NewRecognitionService(adminmysql.NewRecognitionStore(sqlDB)))
-	files, err := adminapp.NewOTAFiles(cfg.OTAStorage)
-	if err != nil {
-		log.Fatal(err)
-	}
 	notifier, err := newDeviceOTANotifier(cfg.DeviceInternalURL, cfg.Internal.Key)
 	if err != nil {
 		log.Fatal(err)
@@ -554,10 +554,16 @@ func resolveDeployRoot(configured, configPath string) (string, error) {
 	return filepath.Dir(absConfig), nil
 }
 
-func securityHeaders() gin.HandlerFunc {
+func securityHeaders(storage ...*adminapp.OTAFiles) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		headers := c.Writer.Header()
 		headers.Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; media-src 'self' https:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'")
+		if len(storage) > 0 {
+			if origin := storage[0].UploadOrigin(); origin != "" {
+				const directive = "connect-src 'self'"
+				headers.Set("Content-Security-Policy", strings.Replace(headers.Get("Content-Security-Policy"), directive, directive+" "+origin, 1))
+			}
+		}
 		headers.Set("X-Content-Type-Options", "nosniff")
 		headers.Set("X-Frame-Options", "DENY")
 		headers.Set("Referrer-Policy", "no-referrer")

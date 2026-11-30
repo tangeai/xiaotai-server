@@ -7,6 +7,7 @@ import {
   InputNumber,
   Modal,
   Select,
+  Radio,
   Space,
   Switch,
   Table,
@@ -57,6 +58,41 @@ type Row = {
   allowlist_device_ids: string[];
 };
 type Action = 'create' | 'edit' | 'status' | 'delete' | 'notify';
+async function uploadFirmware(file: File, reason: string) {
+  if (!crypto.subtle) throw new Error('请通过 HTTPS 打开管理后台，再上传固件');
+  const hash = await crypto.subtle.digest('SHA-256', await file.arrayBuffer());
+  const sha256 = Array.from(new Uint8Array(hash), (byte) =>
+    byte.toString(16).padStart(2, '0'),
+  ).join('');
+  const grant = await api<{ action: string; fields: Record<string, string>; download_url: string }>(
+    '/ota/files/authorize',
+    json('POST', { name: file.name, size: file.size, sha256, reason }),
+  );
+  const body = new FormData();
+  for (const [key, value] of Object.entries(grant.fields)) body.append(key, value);
+  body.append('file', file);
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), 120000);
+  try {
+    const response = await fetch(grant.action, {
+      method: 'POST',
+      body,
+      credentials: 'omit',
+      redirect: 'error',
+      referrerPolicy: 'no-referrer',
+      signal: controller.signal,
+    });
+    if (!response.ok)
+      throw new Error('对象存储拒绝上传（HTTP ' + response.status + '），请核对存储配置和写入权限');
+  } catch (error) {
+    if (error instanceof TypeError || controller.signal.aborted)
+      throw new Error('无法完成固件上传，请检查网络、存储桶 CORS 设置并刷新页面后重试');
+    throw error;
+  } finally {
+    window.clearTimeout(timer);
+  }
+  return { download_url: grant.download_url, file_size: file.size, sha256 };
+}
 function Panel({ devices }: { devices: boolean }) {
   const { message } = App.useApp();
   const [page, setPage] = useState(1);
@@ -82,10 +118,15 @@ function Panel({ devices }: { devices: boolean }) {
   const [action, setAction] = useState<Action>();
   const [selected, setSelected] = useState<Row>();
   const [busy, setBusy] = useState(false);
-  const [uploading, setUploading] = useState(false);
+  const [source, setSource] = useState<'link' | 'file'>('link');
+  const [file, setFile] = useState<File>();
+  const [uploaded, setUploaded] = useState<Awaited<ReturnType<typeof uploadFirmware>>>();
   const [form] = Form.useForm();
   const editing = action === 'create' || action === 'edit';
   const open = (a: Action, row?: Row) => {
+    setSource(a === 'create' && cap?.enabled ? 'file' : 'link');
+    setFile(undefined);
+    setUploaded(undefined);
     form.resetFields();
     form.setFieldsValue({
       ...row,
@@ -101,6 +142,12 @@ function Panel({ devices }: { devices: boolean }) {
     setBusy(true);
     try {
       const { reason, next_status, ...release } = fields;
+      if (editing && source === 'file') {
+        if (!file) throw new Error('请选择固件文件');
+        const meta = uploaded || (await uploadFirmware(file, reason));
+        setUploaded(meta);
+        Object.assign(release, meta);
+      }
       if (editing) release.board_id = release.board_id?.trim() || null;
       const base = '/ota/releases' + (selected ? '/' + encodeURIComponent(selected.id) : '');
       const revision = { reason, expected_revision: selected?.revision };
@@ -259,8 +306,10 @@ function Panel({ devices }: { devices: boolean }) {
         destroyOnHidden
         styles={{ body: { maxHeight: '65vh', overflowY: 'auto' } }}
         open={!!action}
-        onCancel={() => setAction(undefined)}
-        closable={!busy && !uploading}
+        onCancel={() => {
+          if (!busy) setAction(undefined);
+        }}
+        closable={!busy}
         maskClosable={false}
         onOk={() => void save().catch(() => {})}
         confirmLoading={busy}
@@ -268,14 +317,15 @@ function Panel({ devices }: { devices: boolean }) {
         cancelText="取消"
         okButtonProps={{
           icon: <CheckOutlined />,
-          disabled: uploading,
+          disabled: busy,
           danger: action === 'delete',
         }}
-        cancelButtonProps={{ icon: <CloseOutlined />, disabled: busy || uploading }}
+        cancelButtonProps={{ icon: <CloseOutlined />, disabled: busy }}
       >
         <Form
           name={devices ? 'ota-device-action' : 'ota-release-action'}
           form={form}
+          disabled={busy}
           layout="vertical"
           preserve={false}
         >
@@ -307,63 +357,72 @@ function Panel({ devices }: { devices: boolean }) {
               <Form.Item name="board_id" label="开发板目录 ID（可选）">
                 <Input placeholder="开发板目录中的 UUID" />
               </Form.Item>
-              {cap?.enabled ? (
+              <Form.Item label="固件来源">
+                <Radio.Group value={source} onChange={(e) => setSource(e.target.value)}>
+                  <Radio.Button value="file" disabled={!cap?.enabled}>
+                    上传文件
+                  </Radio.Button>
+                  <Radio.Button value="link">填写链接</Radio.Button>
+                </Radio.Group>
+              </Form.Item>
+              {source === 'file' && cap ? (
                 <Upload.Dragger
                   accept=".bin,.rbl,.ota,.img"
-                  disabled={busy || uploading}
+                  disabled={busy}
+                  multiple={false}
                   showUploadList={false}
-                  beforeUpload={async (file) => {
-                    if (file.size > cap.max_file_bytes) {
-                      message.error('文件超过大小上限');
-                      return false;
-                    }
-                    try {
-                      const { reason } = await form.validateFields(['reason']);
-                      setUploading(true);
-                      const body = new FormData();
-                      body.append('file', file);
-                      body.append('reason', reason);
-                      const r = await api<{ url: string; size: number; sha256: string }>(
-                        '/ota/files',
-                        { method: 'POST', body },
+                  beforeUpload={(f) => {
+                    if (
+                      !/\.(bin|rbl|ota|img)$/i.test(f.name) ||
+                      !f.size ||
+                      f.size > cap.max_file_bytes
+                    ) {
+                      setFile(undefined);
+                      setUploaded(undefined);
+                      message.error(
+                        '请选择支持的非空固件文件，大小不超过 ' +
+                          cap.max_file_bytes / 1048576 +
+                          ' MiB',
                       );
-                      form.setFieldsValue({
-                        download_url: r.url,
-                        file_size: r.size,
-                        sha256: r.sha256,
-                      });
-                    } catch (error) {
-                      reportError(error, '请核对操作理由和固件文件');
-                    } finally {
-                      setUploading(false);
+                    } else {
+                      setFile(f);
+                      setUploaded(undefined);
                     }
                     return false;
                   }}
                 >
-                  {uploading
-                    ? '正在上传…'
+                  {file
+                    ? file.name + '（' + file.size + ' 字节）'
                     : '选择或拖入固件（最大 ' + cap.max_file_bytes / 1048576 + ' MiB）'}
                 </Upload.Dragger>
               ) : (
-                <p>请填写已上传固件的 HTTPS 下载地址、字节数及 SHA-256。</p>
+                <>
+                  <Form.Item
+                    preserve
+                    name="download_url"
+                    label="HTTPS 下载地址"
+                    rules={[{ required: true, pattern: /^https:\/\// }]}
+                  >
+                    <Input />
+                  </Form.Item>
+                  <Form.Item
+                    preserve
+                    name="file_size"
+                    label="固件字节数"
+                    rules={[{ required: true }]}
+                  >
+                    <InputNumber min={1} precision={0} />
+                  </Form.Item>
+                  <Form.Item
+                    preserve
+                    name="sha256"
+                    label="SHA-256"
+                    rules={[{ required: true, pattern: /^[a-f0-9]{64}$/i }]}
+                  >
+                    <Input />
+                  </Form.Item>
+                </>
               )}
-              <Form.Item
-                name="download_url"
-                label="HTTPS 下载地址"
-                rules={[{ required: true, pattern: /^https:\/\// }]}
-              >
-                <Input />
-              </Form.Item>
-              <Form.Item name="file_size" label="固件字节数" rules={[{ required: true }]}>
-                <InputNumber min={1} precision={0} />
-              </Form.Item>
-              <Form.Item
-                name="sha256"
-                label="SHA-256"
-                rules={[{ required: true, pattern: /^[a-f0-9]{64}$/i }]}
-              >
-                <Input />
-              </Form.Item>
               <Form.Item name="signature" label="Ed25519 签名">
                 <Input />
               </Form.Item>

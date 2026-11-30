@@ -15,9 +15,10 @@ import (
 
 func TestOTAStorageProbe(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != "HEAD" || r.URL.Path != "/firmwares/" && r.URL.Path != "/firmwares" || r.Header.Get("Authorization") == "" {
+		if r.Method != "POST" || strings.TrimRight(r.URL.Path, "/") != "/firmwares" || r.FormValue("key") != "ota/.upload-check" || r.FormValue("x-amz-signature") == "" {
 			t.Errorf("unexpected probe %s %s", r.Method, r.URL.Path)
 		}
+
 	}))
 	defer server.Close()
 	cfg := defaultOTAConfig()
