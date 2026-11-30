@@ -56,11 +56,15 @@ func (t *ConfigTester) Test(ctx context.Context, input ConfigTestInput) (result 
 		return ConfigTestResult{}, false, nil
 	}
 	supported = true
-	if definition.TestKind != "mqtt" {
+	if definition.TestKind != "mqtt" && definition.TestKind != "ota_storage" {
 		return ConfigTestResult{}, true, errors.New("该配置项的在线测试类型尚未实现")
 	}
 	if err := t.configs.Validate(input.Namespace, input.ConfigKey, input.Value, input.Secrets, input.SecretsProvided); err != nil {
 		return ConfigTestResult{}, true, err
+	}
+	if definition.TestKind == "ota_storage" {
+		result, err := t.testOTAStorage(ctx, input)
+		return result, true, err
 	}
 	effectiveSecrets := input.Secrets
 	if !input.SecretsProvided {

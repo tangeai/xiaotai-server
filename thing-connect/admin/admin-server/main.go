@@ -289,6 +289,16 @@ func main() {
 	}()
 	adminHTTP.SetResourceQueries(adminapp.NewResourceService(adminmysql.NewResourceReadStore(sqlDB), admincache.NewAdminPresenceReader(redisClient), ipReader))
 	adminHTTP.SetRecognitionService(adminapp.NewRecognitionService(adminmysql.NewRecognitionStore(sqlDB)))
+	files, err := adminapp.NewOTAFiles(cfg.OTAStorage)
+	if err != nil {
+		log.Fatal(err)
+	}
+	notifier, err := newDeviceOTANotifier(cfg.DeviceInternalURL, cfg.Internal.Key)
+	if err != nil {
+		log.Fatal(err)
+	}
+	applyOTAStorage(workerCtx, configService, files)
+	adminHTTP.SetOTA(adminapp.NewOTAService(adminmysql.NewOTACommands(sqlDB), notifier, store), files)
 	adminHTTP.SetBoardService(boardService)
 	adminHTTP.SetRoleTypeService(adminapp.NewRoleTypeService(adminmysql.NewRoleTypeStore(sqlDB), tirtcapi.NewRoleTypeVoices(directConfigLoader{service: configService})))
 	adminHTTP.SetBoardImageService(boardImageService)
@@ -308,7 +318,7 @@ func main() {
 			}
 		}
 	}
-	go reconcileAdminRuntimeConfig(workerCtx, configService, authService, adminHTTP)
+	go reconcileAdminRuntimeConfig(workerCtx, configService, authService, adminHTTP, files)
 	adminHTTP.Register(r)
 	adminHTTP.RegisterInternal(r, cfg.Internal.Key)
 	setupOptions.StaticDir = cfg.Server.StaticDir
@@ -568,9 +578,10 @@ func requestBodyLimit(maxBytes int64) gin.HandlerFunc {
 	}
 }
 
-func reconcileAdminRuntimeConfig(ctx context.Context, configs *adminapp.ConfigService, auth *adminapp.AuthService, server *adminapp.HTTPServer) {
+func reconcileAdminRuntimeConfig(ctx context.Context, configs *adminapp.ConfigService, auth *adminapp.AuthService, server *adminapp.HTTPServer, files *adminapp.OTAFiles) {
 	revisions := map[string]int64{}
 	apply := func() {
+		applyOTAStorage(ctx, configs, files)
 		if value, _, revision, err := configs.Resolved(ctx, "system", "mfa.policy", "global", ""); err == nil && revision > revisions["mfa.policy"] {
 			var policy struct {
 				Enabled bool `json:"enabled"`
@@ -657,4 +668,14 @@ func serveStatic(r *gin.Engine, configured string) {
 		}
 	}
 	log.Printf("admin-web static directory not found: %s", configured)
+}
+
+func applyOTAStorage(ctx context.Context, configs *adminapp.ConfigService, files *adminapp.OTAFiles) {
+	value, secrets, revision, err := configs.Resolved(ctx, "system", "ota.storage", "global", "")
+	if err == nil {
+		err = files.Apply(value, secrets, revision)
+	}
+	if err != nil {
+		log.Print("无法加载固件对象存储配置")
+	}
 }

@@ -386,3 +386,21 @@ X-Internal-Key: <shared-internal-key>
 参数错误返回 HTTP 400 + `40000`；名称重复或修订冲突为 409 + `40901`；记录不存在为 404 + `40400`；音色目录不可用为 502 + `50200`；存储失败为 500 + `50000`。冲突后读取最新记录再编辑。
 
 `GET /v1/internal/ai-role-types` 供 AI 服务读取启用且已配置音色的条目，使用 `X-Internal-Key`，不经公网代理；无效凭证返回 403 + `40301`。返回形状与列表相同，响应不缓存。
+
+## 固件升级
+
+以下路径以 `/v1/admin/ota` 为前缀，也可使用 `/admin/v1/ota`。请求沿用 Admin Bearer Token。所有写操作须填写 `reason`。修改已有发布须传入列表中的 `expected_revision`，冲突时返回 HTTP 409、业务码 40901，请刷新并核对最新数据。
+
+| 方法及路径 | 权限 | 参数与结果 |
+|---|---|---|
+| GET `/releases` | ota.read | 支持 board_model、chip_model、publish_status 筛选，返回 items、total、page、page_size |
+| POST `/releases` | ota.write | 提交 `{release,reason}` 创建草稿，返回含 id、revision 的记录 |
+| PUT `/releases/:id` | ota.write | 提交 `{release,expected_revision,reason}` 编辑草稿 |
+| POST `/releases/:id/status` | ota.publish | 提交 `{status,expected_revision,reason}`，状态为 draft、canary、published 或 offline。灰度须有白名单 |
+| DELETE `/releases/:id` | ota.write | 提交 `{expected_revision,reason}`，只可删除草稿或已下架记录 |
+| GET `/upload-capability` | ota.read | 返回 enabled、max_file_bytes、当前存储配置 revision 和用户的 can_write、can_publish |
+| POST `/files` | ota.write | multipart 字段 file、reason，返回 url、size 和 sha256。支持 .bin、.rbl、.ota、.img |
+| GET `/devices` | ota.read | 可按 board_model、chip_model、status 筛选，返回设备 ID、固件版本、目标、进度、错误详情与检查/上报时间 |
+| POST `/devices/:device_id/notify-check` | ota.publish | 提交 `{reason}`，等待设备确认。未绑定、离线和确认超时的业务码分别为 6006、6002 和 5001 |
+
+列表分页默认每页 20 条，可用 page、page_size 指定页码和数量（每页最多 100）。release 必填 board_model、chip_model、version、download_url、file_size、sha256。可选 board_id、hw_rev、min_from_version、signature、force_upgrade、changelog、allowlist_device_ids。下载地址使用完整 HTTPS URL，SHA-256 使用 64 位十六进制。未配置存储时仍可手动录入外部文件元数据。

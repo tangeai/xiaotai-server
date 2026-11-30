@@ -61,11 +61,19 @@ func (s *Store) SeedDefaults(ctx context.Context) error {
 	}
 	menuIDs := make(map[string]int64, len(defaultMenus))
 	createdVoIPDevices := false
+	createdOTA := false
 	for _, menu := range defaultMenus {
 		parentID := menuIDs[menu.ParentCode]
 		result, err := tx.ExecContext(ctx, `INSERT IGNORE INTO admin_menus (parent_id,menu_code,name,path,permission_code,menu_type,sort_no) VALUES (?,?,?,?,?,?,?)`, parentID, menu.Code, menu.Name, menu.Path, menu.Permission, menu.MenuType, menu.Sort)
 		if err != nil {
 			return fmt.Errorf("seed menu %s: %w", menu.Code, err)
+		}
+		if menu.Code == "ota" {
+			n, err := result.RowsAffected()
+			if err != nil {
+				return err
+			}
+			createdOTA = n == 1
 		}
 		if menu.Code == "voip-devices" {
 			rows, err := result.RowsAffected()
@@ -79,6 +87,24 @@ func (s *Store) SeedDefaults(ctx context.Context) error {
 			return fmt.Errorf("load seeded menu %s: %w", menu.Code, err)
 		}
 		menuIDs[menu.Code] = menuID
+	}
+	// Grant OTA once when upgrading existing built-in roles. Later revocations survive restarts.
+	if createdOTA {
+		for _, role := range defaultRoles {
+			if role.Code != "operations_admin" && role.Code != "technical_support" {
+				continue
+			}
+			for _, perm := range role.Permissions {
+				if strings.HasPrefix(perm, "ota.") {
+					if _, err := tx.ExecContext(ctx, "INSERT IGNORE INTO admin_role_permissions(role_id,permission_code) VALUES(?,?)", roleIDs[role.Code], perm); err != nil {
+						return err
+					}
+				}
+			}
+			if _, err := tx.ExecContext(ctx, "INSERT IGNORE INTO admin_role_menus(role_id,menu_id) VALUES(?,?)", roleIDs[role.Code], menuIDs["ota"]); err != nil {
+				return err
+			}
+		}
 	}
 	// Split the original combined VoIP page without losing existing menu grants.
 	// Copy only on first creation so later explicit revocations stay revoked.

@@ -21,26 +21,11 @@ type ProfileReporter interface {
 
 func RegisterDeviceProfile(r *gin.Engine, reporter ProfileReporter, secret string) {
 	r.POST("/v1/device/profile", func(c *gin.Context) {
-		auth := c.GetHeader("Authorization")
-		if !strings.HasPrefix(auth, "Bearer ") {
-			apiresp.Unauthorized(c)
-			return
-		}
-		token, err := jwt.Parse(strings.TrimPrefix(auth, "Bearer "), func(*jwt.Token) (any, error) { return []byte(secret), nil }, jwt.WithValidMethods([]string{"HS256"}), jwt.WithExpirationRequired())
-		if err != nil || !token.Valid {
-			apiresp.Unauthorized(c)
-			return
-		}
-		claims, ok := token.Claims.(jwt.MapClaims)
+		deviceID, ok := deviceIdentity(c, secret)
 		if !ok {
-			apiresp.Unauthorized(c)
 			return
 		}
-		deviceID, _ := claims["device_id"].(string)
-		if deviceID == "" || len(deviceID) > 64 || strings.HasPrefix(deviceID, "tmp_") || claims["user_id"] != nil {
-			apiresp.Unauthorized(c)
-			return
-		}
+		var err error
 		var req deviceprofile.ReportInput
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 16*1024)
 		decoder := json.NewDecoder(c.Request.Body)
@@ -70,4 +55,29 @@ func RegisterDeviceProfile(r *gin.Engine, reporter ProfileReporter, secret strin
 		}
 		apiresp.OK(c, nil)
 	})
+}
+
+func deviceIdentity(c *gin.Context, secret string) (string, bool) {
+	auth := c.GetHeader("Authorization")
+	if !strings.HasPrefix(auth, "Bearer ") {
+		apiresp.Unauthorized(c)
+		return "", false
+	}
+	token, err := jwt.Parse(strings.TrimPrefix(auth, "Bearer "), func(*jwt.Token) (any, error) { return []byte(secret), nil }, jwt.WithValidMethods([]string{"HS256"}), jwt.WithExpirationRequired())
+	if err != nil || !token.Valid {
+		apiresp.Unauthorized(c)
+		return "", false
+	}
+	claims, ok := token.Claims.(jwt.MapClaims)
+	if !ok {
+		apiresp.Unauthorized(c)
+		return "", false
+	}
+	_, hasUserClaim := claims["user_id"]
+	deviceID, _ := claims["device_id"].(string)
+	if deviceID == "" || len(deviceID) > 64 || strings.HasPrefix(deviceID, "tmp_") || hasUserClaim {
+		apiresp.Unauthorized(c)
+		return "", false
+	}
+	return deviceID, true
 }

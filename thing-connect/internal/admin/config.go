@@ -43,15 +43,17 @@ type IPLocationConfig struct {
 }
 
 type AppConfig struct {
-	IPLocation IPLocationConfig       `yaml:"ip_location"`
-	Server     ServerConfig           `yaml:"server"`
-	Log        baseconfig.LogCfg      `yaml:"log"`
-	Database   baseconfig.DatabaseCfg `yaml:"database"`
-	Redis      baseconfig.RedisCfg    `yaml:"redis"`
-	Internal   baseconfig.InternalCfg `yaml:"internal"`
-	Admin      AdminAuthConfig        `yaml:"admin"`
-	Security   SecurityConfig         `yaml:"security"`
-	Job        JobConfig              `yaml:"job"`
+	OTAStorage        OTAStorageConfig       `yaml:"ota_storage"`
+	DeviceInternalURL string                 `yaml:"device_internal_url"`
+	IPLocation        IPLocationConfig       `yaml:"ip_location"`
+	Server            ServerConfig           `yaml:"server"`
+	Log               baseconfig.LogCfg      `yaml:"log"`
+	Database          baseconfig.DatabaseCfg `yaml:"database"`
+	Redis             baseconfig.RedisCfg    `yaml:"redis"`
+	Internal          baseconfig.InternalCfg `yaml:"internal"`
+	Admin             AdminAuthConfig        `yaml:"admin"`
+	Security          SecurityConfig         `yaml:"security"`
+	Job               JobConfig              `yaml:"job"`
 }
 
 func LoadAppConfig(path string) (*AppConfig, error) {
@@ -60,7 +62,7 @@ func LoadAppConfig(path string) (*AppConfig, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read admin config %s: %w", path, err)
 	}
-	var cfg AppConfig
+	cfg := AppConfig{OTAStorage: defaultOTAConfig(), DeviceInternalURL: "http://127.0.0.1:9001"}
 	decoder := yaml.NewDecoder(bytes.NewReader(raw))
 	decoder.KnownFields(true)
 	if err := decoder.Decode(&cfg); err != nil {
@@ -123,6 +125,9 @@ func LoadAppConfig(path string) (*AppConfig, error) {
 	key, err := base64.StdEncoding.DecodeString(cfg.Security.ConfigEncryptionKey)
 	if err != nil || len(key) != 32 {
 		return nil, fmt.Errorf("security.config_encryption_key must be Base64-encoded 32 random bytes")
+	}
+	if _, err := newOTABucket(cfg.OTAStorage); err != nil {
+		return nil, err
 	}
 	return &cfg, nil
 }
