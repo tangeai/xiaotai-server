@@ -2,6 +2,7 @@ package admin
 
 import (
 	"errors"
+	"log/slog"
 	"net/http"
 	"strconv"
 
@@ -64,14 +65,10 @@ func (s *HTTPServer) otaList(devices bool) gin.HandlerFunc {
 		if devices {
 			q.Status = c.Query("status")
 		}
-		if !validOTAFilter(q) {
-			otaReply(c, nil, ota.ErrInvalid)
-			return
-		}
 		if devices {
-			items, total, err = s.ota.store.Devices(c.Request.Context(), q)
+			items, total, err = s.ota.Devices(c.Request.Context(), q)
 		} else {
-			items, total, err = s.ota.store.Releases(c.Request.Context(), q)
+			items, total, err = s.ota.Releases(c.Request.Context(), q)
 		}
 		otaReply(c, gin.H{"items": items, "total": total, "page": page, "page_size": size}, err)
 	}
@@ -131,7 +128,11 @@ func (s *HTTPServer) uploadFirmware(c *gin.Context) {
 		otaReply(c, nil, ota.ErrInvalid)
 		return
 	}
-	defer c.Request.MultipartForm.RemoveAll()
+	defer func() {
+		if err := c.Request.MultipartForm.RemoveAll(); err != nil {
+			slog.WarnContext(c.Request.Context(), "clean up temporary firmware upload", "err", err)
+		}
+	}()
 	file, h, err := c.Request.FormFile("file")
 	if err != nil {
 		otaReply(c, nil, ota.ErrInvalid)

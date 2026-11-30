@@ -3,7 +3,6 @@ module thing-connect
 go 1.21
 
 require (
-	github.com/Masterminds/semver/v3 v3.3.1
 	github.com/alibabacloud-go/captcha-20230305 v1.1.3
 	github.com/alibabacloud-go/darabonba-openapi/v2 v2.1.13
 	github.com/alibabacloud-go/tea v1.3.13
@@ -22,6 +21,7 @@ require (
 	github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/common v1.3.164
 	github.com/yidun/yidun-golang-sdk v1.0.38
 	golang.org/x/crypto v0.26.0
+	golang.org/x/mod v0.17.0
 	golang.org/x/text v0.17.0
 	gopkg.in/yaml.v3 v3.0.1
 )

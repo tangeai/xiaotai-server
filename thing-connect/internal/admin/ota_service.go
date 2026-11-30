@@ -141,6 +141,20 @@ func (s *OTAService) Notify(ctx context.Context, id string, m BoardRequestMeta) 
 	return errors.Join(err, s.audit.Audit(ctx, a))
 }
 
+func (s *OTAService) Releases(ctx context.Context, q OTAFilter) ([]ota.Release, int, error) {
+	if !validOTAFilter(q) {
+		return nil, 0, ota.ErrInvalid
+	}
+	return s.store.Releases(ctx, q)
+}
+
+func (s *OTAService) Devices(ctx context.Context, q OTAFilter) ([]ota.DeviceState, int, error) {
+	if !validOTAFilter(q) {
+		return nil, 0, ota.ErrInvalid
+	}
+	return s.store.Devices(ctx, q)
+}
+
 func validOTAFilter(q OTAFilter) bool {
 	return q.Page >= 1 && q.Page <= 10000000 && q.Size >= 1 && q.Size <= 100 && len(strings.TrimSpace(q.Board)) <= 480 && len(q.Chip) <= 320
 }

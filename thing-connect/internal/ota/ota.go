@@ -13,8 +13,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/Masterminds/semver/v3"
 	"github.com/google/uuid"
+	"golang.org/x/mod/semver"
 )
 
 var (
@@ -119,20 +119,26 @@ func (h *Hardware) normalize() bool {
 	return h.BoardModel != "" && h.ChipModel != "" && fits(h.BoardModel, 120) && fits(h.ChipModel, 80) && fits(h.HWRev, 32)
 }
 
-func version(s string) *semver.Version {
+// x/mod accepts abbreviated versions for Go modules. Firmware versions always
+// include all three numeric components followed by optional SemVer suffixes.
+func version(s string) string {
 	if len(s) > 64 {
-		return nil
+		return ""
 	}
-	v, err := semver.StrictNewVersion(s)
-	if err != nil {
-		return nil
+	core := s
+	if suffix := strings.IndexAny(s, "-+"); suffix >= 0 {
+		core = s[:suffix]
+	}
+	v := "v" + s
+	if strings.Count(core, ".") != 2 || !semver.IsValid(v) {
+		return ""
 	}
 	return v
 }
 
 func HTTPS(s string) bool {
 	u, e := url.ParseRequestURI(s)
-	return e == nil && len(s) <= 2048 && u.Scheme == "https" && u.Hostname() != "" && u.User == nil && strings.IndexFunc(s, unicode.IsSpace) < 0
+	return e == nil && len(s) <= 2048 && u.Scheme == "https" && u.Hostname() != "" && u.User == nil && strings.IndexFunc(s, unicode.IsSpace) < 0 && strings.IndexFunc(s, unicode.IsControl) < 0
 }
 
 func ValidDeviceID(id string) bool {
@@ -141,7 +147,7 @@ func ValidDeviceID(id string) bool {
 
 func (r *Release) Validate() error {
 	digest, err := hex.DecodeString(r.SHA256)
-	if !r.Hardware.normalize() || version(r.Version) == nil || (r.MinFromVersion != "" && version(r.MinFromVersion) == nil) || !HTTPS(r.DownloadURL) || r.Size <= 0 || err != nil || len(digest) != 32 || len(r.Changelog) > 65535 {
+	if !r.normalize() || version(r.Version) == "" || (r.MinFromVersion != "" && version(r.MinFromVersion) == "") || !HTTPS(r.DownloadURL) || r.Size <= 0 || err != nil || len(digest) != 32 || len(r.Changelog) > 65535 {
 		return ErrInvalid
 	}
 	r.SHA256 = strings.ToLower(r.SHA256)
@@ -173,17 +179,17 @@ func (r *Release) Validate() error {
 func selectRelease(id string, q CheckInput, rs []Release) *Release {
 	current := version(q.FirmwareVersion)
 	var best *Release
-	var highest *semver.Version
+	var highest string
 	bestRank := -1
 	for i := range rs {
 		r := &rs[i]
 		v := version(r.Version)
-		if r.BoardModel != q.BoardModel || r.ChipModel != q.ChipModel || (r.HWRev != "" && r.HWRev != q.HWRev) || v == nil || !v.GreaterThan(current) {
+		if r.BoardModel != q.BoardModel || r.ChipModel != q.ChipModel || (r.HWRev != "" && r.HWRev != q.HWRev) || v == "" || semver.Compare(v, current) <= 0 {
 			continue
 		}
 		if r.MinFromVersion != "" {
 			min := version(r.MinFromVersion)
-			if min == nil || current.LessThan(min) {
+			if min == "" || semver.Compare(current, min) < 0 {
 				continue
 			}
 		}
@@ -201,7 +207,8 @@ func selectRelease(id string, q CheckInput, rs []Release) *Release {
 		default:
 			continue
 		}
-		if rank > bestRank || (rank == bestRank && (v.GreaterThan(highest) || (v.Equal(highest) && r.ID < best.ID))) {
+		order := semver.Compare(v, highest)
+		if rank > bestRank || (rank == bestRank && (order > 0 || (order == 0 && r.ID < best.ID))) {
 			best, bestRank, highest = r, rank, v
 		}
 	}
@@ -209,7 +216,7 @@ func selectRelease(id string, q CheckInput, rs []Release) *Release {
 }
 
 func (s *Service) Check(ctx context.Context, id string, q CheckInput) (CheckResult, error) {
-	if !q.normalize() || version(q.FirmwareVersion) == nil {
+	if !q.normalize() || version(q.FirmwareVersion) == "" {
 		return CheckResult{}, ErrInvalid
 	}
 	rs, err := s.store.CheckCandidates(ctx, id, q)
@@ -224,7 +231,7 @@ func (s *Service) Check(ctx context.Context, id string, q CheckInput) (CheckResu
 }
 
 func (s *Service) Report(ctx context.Context, id string, r StatusReport) error {
-	if !r.normalize() || version(r.CurrentVersion) == nil || !slices.Contains([]string{"idle", "downloading", "verifying", "rebooting", "succeeded", "failed", "rolled_back"}, r.Status) || r.Progress < 0 || r.Progress > 100 || !fits(r.ErrorCode, 64) || !fits(r.ErrorMessage, 255) {
+	if !r.normalize() || version(r.CurrentVersion) == "" || !slices.Contains([]string{"idle", "downloading", "verifying", "rebooting", "succeeded", "failed", "rolled_back"}, r.Status) || r.Progress < 0 || r.Progress > 100 || !fits(r.ErrorCode, 64) || !fits(r.ErrorMessage, 255) {
 		return ErrInvalid
 	}
 	if r.ReleaseID != "" || r.Status != "idle" {
@@ -232,7 +239,7 @@ func (s *Service) Report(ctx context.Context, id string, r StatusReport) error {
 			return ErrInvalid
 		}
 	}
-	if (r.TargetVersion != "" || r.Status != "idle") && version(r.TargetVersion) == nil {
+	if (r.TargetVersion != "" || r.Status != "idle") && version(r.TargetVersion) == "" {
 		return ErrInvalid
 	}
 	if r.Status == "succeeded" {
@@ -265,7 +272,7 @@ func (r StatusReport) Advances(previous StatusReport) bool {
 			return true
 		}
 		next, old := version(r.TargetVersion), version(previous.TargetVersion)
-		return next != nil && (old == nil || !next.LessThan(old))
+		return next != "" && (old == "" || semver.Compare(next, old) >= 0)
 	}
 	if r.Status == previous.Status {
 		return r.Progress >= previous.Progress

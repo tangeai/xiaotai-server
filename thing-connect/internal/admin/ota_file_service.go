@@ -129,7 +129,8 @@ func (b *otaBucket) Save(ctx context.Context, name string, reader io.Reader) (Up
 	sum := sha256.Sum256(data)
 	digest := hex.EncodeToString(sum[:])
 	key := path.Join(strings.Trim(b.cfg.Prefix, "/"), digest+ext)
-	download, err := url.JoinPath(b.cfg.PublicURL, key)
+	// JoinPath accepts escaped elements, while the S3 SDK accepts raw object keys.
+	download, err := url.JoinPath(b.cfg.PublicURL, (&url.URL{Path: key}).EscapedPath())
 	if err != nil || !ota.HTTPS(download) {
 		return UploadedFirmware{}, ota.ErrInvalid
 	}
@@ -142,15 +143,19 @@ func (b *otaBucket) Save(ctx context.Context, name string, reader io.Reader) (Up
 	return UploadedFirmware{download, int64(len(data)), digest}, nil
 }
 
-type OTAFiles struct{ current atomic.Pointer[otaBucket] }
+type OTAFiles struct {
+	current  atomic.Pointer[otaBucket]
+	fallback *otaBucket
+}
 
 func NewOTAFiles(cfg OTAStorageConfig) (*OTAFiles, error) {
 	b, err := newOTABucket(cfg)
 	if err != nil {
 		return nil, err
 	}
-	f := &OTAFiles{}
-	f.current.Store(b)
+	f := &OTAFiles{fallback: b}
+	// YAML is eligible only after the registry confirms no published entry exists.
+	f.current.Store(&otaBucket{cfg: defaultOTAConfig(), revision: -1})
 	return f, nil
 }
 
@@ -173,15 +178,18 @@ func (f *OTAFiles) Apply(value, secrets json.RawMessage, revision int64) error {
 	if revision <= f.current.Load().revision {
 		return nil
 	}
-	c, err := resolveOTAConfig(value, secrets)
-	if err != nil {
-		return err
+	b := f.fallback
+	if revision > 0 {
+		c, err := resolveOTAConfig(value, secrets)
+		if err != nil {
+			return err
+		}
+		b, err = newOTABucket(c)
+		if err != nil {
+			return err
+		}
+		b.revision = revision
 	}
-	b, err := newOTABucket(c)
-	if err != nil {
-		return err
-	}
-	b.revision = revision
 	for current := f.current.Load(); current.revision < revision; current = f.current.Load() {
 		if f.current.CompareAndSwap(current, b) {
 			break

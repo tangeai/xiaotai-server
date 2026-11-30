@@ -909,6 +909,6 @@ Admin → 服务配置 → 推送服务中的 `event.delivery_policy` 控制来�
 
 执行 core 23 迁移并为运行账号配置 OTA 两张表的 DML 权限。设备在 device-server 检查更新，固件从 HTTPS 对象存储或 CDN 下载。管理员可在“业务管理 → 固件升级”录入外链，也可在“系统管理 → 系统配置”设置 `system / ota.storage`。配置桶、区域、Endpoint、下载前缀和凭证后测试连接并发布。桶凭证须允许检查桶和写入固件前缀。设备须能匿名读取对应的 HTTPS 文件。上传默认上限 16 MiB，可设为 1–64 MiB，反向代理须为上传路径预留 multipart 开销。
 
-Admin 使用 `ota_storage` YAML 作为首次动态发布前的回退。动态发布后运行实例在 30 秒内加载配置，上传能力接口返回生效的 revision。动态配置中的访问密钥使用 Admin 的配置加密密钥加密保存，请在备份与恢复时保留该密钥。关闭 enabled 可恢复仅填写外链的工作方式。
+Admin 使用 `ota_storage` YAML 作为首次动态发布前的回退。动态发布后运行实例在 30 秒内加载配置，上传能力接口返回生效的 revision。启动时若无法确认已发布配置，直传暂时关闭，revision 为 -1；读取成功后恢复。动态配置中的访问密钥使用 Admin 的配置加密密钥加密保存，请在备份与恢复时保留该密钥。关闭 enabled 可恢复仅填写外链的工作方式。
 
 将 Admin 的 `device_internal_url` 指向可达的 device-server 内网地址（默认 `http://127.0.0.1:9001`）。仅通过内网使用共享的 `X-Internal-Key` 调用 `POST /v1/internal/ota/notify-check`，正文为携带 device_id 的 JSON 对象。为设备服务 MQTT 账号开放发布 `device/+/cmd` 和订阅 `device/+/ack` 的权限。验收时使用绑定且在线的测试设备加入灰度名单，通知检查后核对返回版本、文件摘要和状态上报，再全量发布。下架会停止后续检查选中该固件。

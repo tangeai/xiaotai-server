@@ -62,3 +62,25 @@ func TestLateReports(t *testing.T) {
 		t.Fatal("retry rejected")
 	}
 }
+
+func TestLargeNumericVersions(t *testing.T) {
+	q := CheckInput{Hardware: Hardware{BoardModel: "board", ChipModel: "chip"}, FirmwareVersion: "1.0.0-90000000000000000000"}
+	r := Release{Hardware: q.Hardware, Version: "1.0.0-100000000000000000000", PublishStatus: "published"}
+	if got := selectRelease("id", q, []Release{r}); got == nil {
+		t.Fatal("larger numeric prerelease was not selected")
+	}
+	q.FirmwareVersion, r.Version = r.Version, q.FirmwareVersion
+	if got := selectRelease("id", q, []Release{r}); got != nil {
+		t.Fatal("downgrade to smaller numeric prerelease was offered")
+	}
+	r.Version = "1.18446744073709551616.0"
+	if got := selectRelease("id", q, []Release{r}); got == nil {
+		t.Fatal("valid minor number above uint64 limit was ignored")
+	}
+}
+
+func TestFirmwareURLRejectsUnicodeControl(t *testing.T) {
+	if HTTPS("https://cdn.example.test/firm\u0080ware") {
+		t.Fatal("accepted a control character in the download URL")
+	}
+}
