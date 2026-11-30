@@ -2,6 +2,9 @@ import { useState } from 'react';
 import {
   App,
   Button,
+  Col,
+  Collapse,
+  Row as GridRow,
   Form,
   Input,
   InputNumber,
@@ -303,6 +306,8 @@ function Panel({ devices }: { devices: boolean }) {
               }[action]
             : ''
         }
+        width={editing ? 760 : undefined}
+        centered
         destroyOnHidden
         styles={{ body: { maxHeight: '65vh', overflowY: 'auto' } }}
         open={!!action}
@@ -313,7 +318,7 @@ function Panel({ devices }: { devices: boolean }) {
         maskClosable={false}
         onOk={() => void save().catch(() => {})}
         confirmLoading={busy}
-        okText="确认"
+        okText={editing ? '保存草稿' : '确认'}
         cancelText="取消"
         okButtonProps={{
           icon: <CheckOutlined />,
@@ -329,35 +334,12 @@ function Panel({ devices }: { devices: boolean }) {
           layout="vertical"
           preserve={false}
         >
-          <Form.Item name="reason" label="操作理由" rules={[{ required: true, whitespace: true }]}>
-            <Input maxLength={255} />
-          </Form.Item>
           {editing && (
             <>
-              {(
-                ['board_model', 'chip_model', 'hw_rev', 'version', 'min_from_version'] as const
-              ).map((key, i) => (
-                <Form.Item
-                  key={key}
-                  name={key}
-                  label={
-                    [
-                      '开发板型号',
-                      '芯片型号',
-                      '硬件修订（留空适用全部）',
-                      '固件版本',
-                      '最低当前版本',
-                    ][i]
-                  }
-                  rules={[{ required: [0, 1, 3].includes(i) }]}
-                >
-                  <Input />
-                </Form.Item>
-              ))}
-              <Form.Item name="board_id" label="开发板目录 ID（可选）">
-                <Input placeholder="开发板目录中的 UUID" />
-              </Form.Item>
-              <Form.Item label="固件来源">
+              <Form.Item
+                label="固件来源"
+                extra={!cap?.enabled && '要上传本地文件，请在系统配置中启用并发布 OTA 对象存储。'}
+              >
                 <Radio.Group value={source} onChange={(e) => setSource(e.target.value)}>
                   <Radio.Button value="file" disabled={!cap?.enabled}>
                     上传文件
@@ -366,35 +348,37 @@ function Panel({ devices }: { devices: boolean }) {
                 </Radio.Group>
               </Form.Item>
               {source === 'file' && cap ? (
-                <Upload.Dragger
-                  accept=".bin,.rbl,.ota,.img"
-                  disabled={busy}
-                  multiple={false}
-                  showUploadList={false}
-                  beforeUpload={(f) => {
-                    if (
-                      !/\.(bin|rbl|ota|img)$/i.test(f.name) ||
-                      !f.size ||
-                      f.size > cap.max_file_bytes
-                    ) {
-                      setFile(undefined);
-                      setUploaded(undefined);
-                      message.error(
-                        '请选择支持的非空固件文件，大小不超过 ' +
-                          cap.max_file_bytes / 1048576 +
-                          ' MiB',
-                      );
-                    } else {
-                      setFile(f);
-                      setUploaded(undefined);
-                    }
-                    return false;
-                  }}
-                >
-                  {file
-                    ? file.name + '（' + file.size + ' 字节）'
-                    : '选择或拖入固件（最大 ' + cap.max_file_bytes / 1048576 + ' MiB）'}
-                </Upload.Dragger>
+                <Form.Item label="固件文件" required>
+                  <Upload.Dragger
+                    accept=".bin,.rbl,.ota,.img"
+                    disabled={busy}
+                    multiple={false}
+                    showUploadList={false}
+                    beforeUpload={(f) => {
+                      if (
+                        !/\.(bin|rbl|ota|img)$/i.test(f.name) ||
+                        !f.size ||
+                        f.size > cap.max_file_bytes
+                      ) {
+                        setFile(undefined);
+                        setUploaded(undefined);
+                        message.error(
+                          '请选择支持的非空固件文件，大小不超过 ' +
+                            cap.max_file_bytes / 1048576 +
+                            ' MiB',
+                        );
+                      } else {
+                        setFile(f);
+                        setUploaded(undefined);
+                      }
+                      return false;
+                    }}
+                  >
+                    {file
+                      ? file.name + '（' + file.size + ' 字节）'
+                      : '选择或拖入固件（最大 ' + cap.max_file_bytes / 1048576 + ' MiB）'}
+                  </Upload.Dragger>
+                </Form.Item>
               ) : (
                 <>
                   <Form.Item
@@ -423,19 +407,73 @@ function Panel({ devices }: { devices: boolean }) {
                   </Form.Item>
                 </>
               )}
-              <Form.Item name="signature" label="Ed25519 签名">
-                <Input />
-              </Form.Item>
-              <Form.Item name="allowlist_device_ids" label="灰度设备 ID">
-                <Select mode="tags" tokenSeparators={[',', ' ']} />
-              </Form.Item>
-              <Form.Item name="force_upgrade" label="强制升级" valuePropName="checked">
-                <Switch />
-              </Form.Item>
-              <Form.Item name="changelog" label="更新说明">
-                <Input.TextArea />
-              </Form.Item>
+              <GridRow gutter={16}>
+                {(
+                  [
+                    ['board_model', '开发板型号'],
+                    ['chip_model', '芯片型号'],
+                    ['version', '固件版本'],
+                  ] as const
+                ).map(([key, label]) => (
+                  <Col xs={24} sm={8} key={key}>
+                    <Form.Item
+                      name={key}
+                      label={label}
+                      rules={[{ required: true, whitespace: true }]}
+                    >
+                      <Input placeholder={key === 'version' ? '例如 1.2.0' : undefined} />
+                    </Form.Item>
+                  </Col>
+                ))}
+              </GridRow>
             </>
+          )}
+          <Form.Item name="reason" label="操作理由" rules={[{ required: true, whitespace: true }]}>
+            <Input maxLength={255} />
+          </Form.Item>
+          {editing && (
+            <Collapse
+              key={action + (selected?.id || '')}
+              size="small"
+              items={[
+                {
+                  key: 'options',
+                  label: '更多选项（升级范围、签名和更新说明）',
+                  forceRender: true,
+                  children: (
+                    <>
+                      <GridRow gutter={16}>
+                        <Col xs={24} sm={12}>
+                          <Form.Item name="hw_rev" label="硬件修订">
+                            <Input placeholder="留空适用全部硬件修订" />
+                          </Form.Item>
+                        </Col>
+                        <Col xs={24} sm={12}>
+                          <Form.Item name="min_from_version" label="最低当前版本">
+                            <Input placeholder="留空允许所有较低版本" />
+                          </Form.Item>
+                        </Col>
+                      </GridRow>
+                      <Form.Item name="board_id" label="开发板目录 ID">
+                        <Input placeholder="可选，填写开发板目录中的 UUID" />
+                      </Form.Item>
+                      <Form.Item name="signature" label="Ed25519 签名">
+                        <Input />
+                      </Form.Item>
+                      <Form.Item name="allowlist_device_ids" label="灰度设备 ID">
+                        <Select mode="tags" tokenSeparators={[',', ' ']} />
+                      </Form.Item>
+                      <Form.Item name="force_upgrade" label="强制升级" valuePropName="checked">
+                        <Switch />
+                      </Form.Item>
+                      <Form.Item name="changelog" label="更新说明">
+                        <Input.TextArea />
+                      </Form.Item>
+                    </>
+                  ),
+                },
+              ]}
+            />
           )}
           {action === 'status' && (
             <Form.Item name="next_status" label="发布状态" rules={[{ required: true }]}>

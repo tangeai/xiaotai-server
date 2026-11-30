@@ -5,11 +5,15 @@ import (
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
+	"crypto/tls"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"mime/multipart"
+	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"path"
 	"strings"
@@ -113,14 +117,37 @@ func (f *OTAFiles) UploadOrigin() string {
 	if !b.cfg.Enabled {
 		return ""
 	}
-	endpoint, _ := url.Parse(b.cfg.Endpoint)
-	if !b.cfg.PathStyle || isAliyunOSS(endpoint) {
-		endpoint.Host = b.cfg.Bucket + "." + endpoint.Host
+	return b.cfg.uploadOrigin()
+}
+
+func (c OTAStorageConfig) uploadOrigin() string {
+	endpoint, err := url.Parse(c.Endpoint)
+	if err != nil || endpoint.Host == "" {
+		return ""
+	}
+	if !c.PathStyle || isAliyunOSS(endpoint) {
+		endpoint.Host = c.Bucket + "." + endpoint.Host
 	}
 	return endpoint.Scheme + "://" + endpoint.Host
 }
 
-func (b *otaBucket) probeWrite(ctx context.Context) bool {
+// SetOTAProbeStorage allows the storage origin provisioned in the server YAML.
+func (t *ConfigTester) SetOTAProbeStorage(cfg OTAStorageConfig) {
+	t.trustedOTAOrigin = cfg.uploadOrigin()
+}
+
+func publicProbeIP(ip netip.Addr) bool {
+	ip = ip.Unmap()
+	if !ip.IsGlobalUnicast() || ip.IsPrivate() {
+		return false
+	}
+	if ip.Is6() {
+		return netip.MustParsePrefix("2000::/3").Contains(ip) && !netip.MustParsePrefix("2002::/16").Contains(ip) && !netip.MustParsePrefix("2001::/32").Contains(ip)
+	}
+	return !netip.MustParsePrefix("100.64.0.0/10").Contains(ip) && !netip.MustParsePrefix("0.0.0.0/8").Contains(ip) && !netip.MustParsePrefix("240.0.0.0/4").Contains(ip) && ip.String() != "168.63.129.16"
+}
+
+func (b *otaBucket) probeWrite(ctx context.Context, trustedOrigin string) bool {
 	const marker = "OTA storage check\n"
 	digest := sha256.Sum256([]byte(marker))
 	key := path.Join(strings.Trim(b.cfg.Prefix, "/"), ".upload-check")
@@ -142,16 +169,67 @@ func (b *otaBucket) probeWrite(ctx context.Context) bool {
 	if _, err = part.Write([]byte(marker)); err != nil || writer.Close() != nil {
 		return false
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, form.Action, &body)
+	target, err := url.Parse(form.Action)
 	if err != nil {
 		return false
 	}
+	address, err := probeAddress(ctx, target, trustedOrigin)
+	if err != nil {
+		return false
+	}
+	// This transport connects only to the resolved destination. Use the storage
+	// authority for the virtual-host request and TLS identity.
+	dialer := net.Dialer{}
+	transport := &http.Transport{
+		DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
+			return dialer.DialContext(ctx, network, address)
+		},
+		TLSClientConfig: &tls.Config{ServerName: target.Hostname(), MinVersion: tls.VersionTLS12},
+	}
+	defer transport.CloseIdleConnections()
+	requestURL := url.URL{Scheme: "https", Host: "storage.invalid", Path: target.Path}
+	if target.Scheme == "http" {
+		requestURL.Scheme = "http"
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, requestURL.String(), &body)
+	if err != nil {
+		return false
+	}
+	req.Host = target.Host
 	req.Header.Set("Content-Type", writer.FormDataContentType())
-	client := http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	client := http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	response, err := client.Do(req)
 	if err != nil {
 		return false
 	}
 	defer response.Body.Close()
 	return response.StatusCode >= 200 && response.StatusCode < 300
+}
+
+func probeAddress(ctx context.Context, target *url.URL, trustedOrigin string) (string, error) {
+	host := target.Hostname()
+	port := target.Port()
+	if port == "" {
+		if target.Scheme == "https" {
+			port = "443"
+		} else {
+			port = "80"
+		}
+	}
+	if target.Scheme+"://"+target.Host == trustedOrigin {
+		return net.JoinHostPort(host, port), nil
+	}
+	addresses, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+	if err != nil {
+		return "", err
+	}
+	if len(addresses) == 0 {
+		return "", errors.New("存储地址无法解析")
+	}
+	for _, ip := range addresses {
+		if !publicProbeIP(ip) {
+			return "", errors.New("内网存储地址须由服务端配置")
+		}
+	}
+	return net.JoinHostPort(addresses[0].String(), port), nil
 }

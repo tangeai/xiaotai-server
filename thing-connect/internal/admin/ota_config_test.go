@@ -30,7 +30,12 @@ func TestOTAStorageProbe(t *testing.T) {
 	cfg.PublicURL = "https://cdn.example.com"
 	raw, _ := json.Marshal(cfg)
 	tester := NewConfigTester(NewConfigService(nil, DefaultConfigRegistry(), nil), nil)
-	_, supported, err := tester.Test(context.Background(), ConfigTestInput{Namespace: "system", ConfigKey: "ota.storage", Value: raw, Secrets: json.RawMessage(`{"access_key_secret":"example"}`), SecretsProvided: true})
+	input := ConfigTestInput{Namespace: "system", ConfigKey: "ota.storage", Value: raw, Secrets: json.RawMessage(`{"access_key_secret":"example"}`), SecretsProvided: true}
+	if _, _, err := tester.Test(context.Background(), input); err == nil {
+		t.Fatal("unexpected access to unconfigured local endpoint")
+	}
+	tester.SetOTAProbeStorage(cfg)
+	_, supported, err := tester.Test(context.Background(), input)
 	if !supported || err != nil {
 		t.Fatal(supported, err)
 	}

@@ -275,6 +275,7 @@ func main() {
 		log.Fatalf("board image service: %v", err)
 	}
 	configTester := adminapp.NewConfigTester(configService, adminMQTTConnectionProbe{})
+	configTester.SetOTAProbeStorage(cfg.OTAStorage)
 	adminHTTP := adminapp.NewHTTPServer(store, authService, access, configService, configTester, servicestatus.NewAggregator(redisClient), redisClient, jobService, deviceService, cfg.Admin.CookieSecure)
 	ipDirectory := cfg.IPLocation.Directory
 	if ipDirectory == "" {

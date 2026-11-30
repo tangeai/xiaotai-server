@@ -234,7 +234,7 @@ func (t *ConfigTester) testOTAStorage(ctx context.Context, input ConfigTestInput
 	}
 	probe, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	if !bucket.probeWrite(probe) {
+	if !bucket.probeWrite(probe, t.trustedOTAOrigin) {
 		return ConfigTestResult{}, &configConnectionTestError{cause: errors.New("无法写入固件存储前缀，请检查区域、凭证和写入权限")}
 	}
 	return ConfigTestResult{Kind: "ota_storage", Message: "固件存储前缀写入成功"}, nil
