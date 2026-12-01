@@ -7834,7 +7834,7 @@ speech.url 为识别服务相对路径，相对 recognition-srv 解析，并携�
 
 **调用方**：设备。
 
-请求包含 `board_model`、`chip_model`、`firmware_version` 和可选的 `hw_rev`、`firmware_family`，最多 8 KiB。无更新时 data 为 `{"has_update":false}`。有更新时返回 `has_update:true`、`release_id`、`version`、`url`、`size`、`sha256`、`signature`、`force` 和 `changelog`。
+请求包含 `board_model`、`chip_model`、`firmware_version` 和可选的 `hw_rev`、`firmware_family`、`build_number`，最多 8 KiB。`build_number` 为 0–4294967295 的整数，表示当前固件构建号；升级版本仍按 `firmware_version` 比较。无更新时 data 为 `{"has_update":false}`。有更新时返回 `has_update:true`、`release_id`、`version`、`url`、`size`、`sha256`、`signature`、`force` 和 `changelog`。
 
 `firmware_family` 是设备固件的来源标识，例如 `team/repo`，最多 128 个字符，去除首尾空白后区分大小写。只匹配相同来源；省略或留空只匹配默认来源。型号忽略大小写，版本使用 SemVer，例如 `1.2.0-beta.1`。服务端过滤不适用当前版本、白名单和硬件的固件，再按硬件修订精确匹配、命中灰度、版本从高到低的顺序选包。相同或更低版本不会触发升级。
 

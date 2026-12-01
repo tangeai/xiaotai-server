@@ -33,7 +33,8 @@ type Hardware struct {
 
 type CheckInput struct {
 	Hardware
-	FirmwareVersion string `json:"firmware_version"`
+	FirmwareVersion string  `json:"firmware_version"`
+	BuildNumber     *uint32 `json:"build_number,omitempty"`
 }
 
 type Release struct {
