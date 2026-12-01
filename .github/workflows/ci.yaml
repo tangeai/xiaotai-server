@@ -105,8 +105,11 @@ jobs:
           npm --prefix admin/admin-web ci
           npm --prefix admin/admin-web run check
       - name: Install user browser test engine
-        working-directory: thing-connect/user-server/user-web
+        working-directory: thing-connect-client
         run: npx playwright install --with-deps chromium
+      - name: Client H5 browser acceptance
+        working-directory: thing-connect-client
+        run: npm run test:browser
       - name: User browser acceptance
         working-directory: thing-connect/user-server/user-web
         run: npm run test:browser

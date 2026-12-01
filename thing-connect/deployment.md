@@ -581,14 +581,14 @@ VoIP 使用微信稳定版接口凭据。微信拒绝缓存的 token 时，实�
 | 其他路径 | User H5 |
 | 所有内部接口 | 明确拒绝，不向公网代理 |
 
-用户控制台使用 React、TypeScript 和 Vite，源码位于 `user-server/user-web`，构建产物位于 `user-server/static/app`，由 user-server 提供。默认入口承载登录、设备、联系人、角色、多人对讲和实时查看；首页和开发板目录由 user-server 服务端渲染，协议政策为静态内容页。AI、通话等业务服务提供 API，用户页面使用同源 `/v1/*` 地址调用；Admin Web 保持独立的管理入口和权限体系。
+用户登录、注册和登录后的控制台由 `thing-connect-client` 提供，浏览器与小程序共用业务页面。首页、开发板目录和公开指南由 user-server 渲染；浏览器播放器由 `thing-connect-client/player` 构建。业务 API 使用同源 `/v1/*` 路径，Admin 有独立的管理入口和权限体系。
 
-user-server 分别读取启动环境变量 `USER_PLAYER_ENTRY` 和 `USER_CONSOLE_ENTRY`。两者默认 `legacy`，使用 `static/app/index.html`。为独立播放器灰度时，先在各实例发布完整静态目录，再将 `USER_PLAYER_ENTRY=new`、`USER_CONSOLE_ENTRY=legacy` 写入对应进程的启动环境，滚动重启 user-server。`/player` 使用 `static/player/index.html`，控制台继续使用原入口。回退时仅将播放器开关改回 `legacy` 并重启。新控制台开关 `new` 需要已经部署 `static/console/index.html`；入口文件缺失或选择值无效时服务拒绝启动。切换窗口保留新旧入口及其带哈希资源。本地安装运行 `/opt/thing-connect/deploy-local.sh update` 后，可用 `/opt/thing-connect/deploy-local.sh console-new` 切换到新版，或用 `/opt/thing-connect/deploy-local.sh console-legacy` 回退。选择保存在安装目录的 `local-console-entry`，脚本只重启 user-server，播放器继续使用自己的入口配置。
+未设置入口环境变量时，user-server 从 `static/console/index.html` 提供用户控制台，从 `static/player/index.html` 提供 `/player`。`USER_CONSOLE_ENTRY` 与 `USER_PLAYER_ENTRY` 可分别设置为 `new` 或 `legacy`。完整源码构建时同时打包回退前端。只包含多端客户端的前端源码包可以省略 `user-server/user-web/`，此时须使用默认入口。需要回退时，确认已部署 `static/app/index.html` 及其资源，将相应开关设为 `legacy` 并重启 user-server。选定入口缺失时服务启动失败。本地安装也可用 `deploy-local.sh console-new` 或 `console-legacy` 切换控制台，播放器配置独立生效。
 
 客户端工程的 `npm run build:player` 校验固定 SDK 与两个 WASM 的 SHA-256 并生成独立播放器。预发在部署目录执行 `(cd user-server/static/js && sha256sum -c /绝对路径/sdk.sha256)`，清单位于源码 `thing-connect-client/player/sdk.sha256`。核对外部实际地址 `/static/js/tirtc.es.min.js`、`/librender.wasm` 和 `/plugin.wasm`。用已发布的小程序打开在线测试设备，验证返回、收听、按住说话及令牌失效后跳回登录；浏览器会话独立验证。
 
 
-`./build.sh user-server` 包含用户前端构建。单独开发前端可执行 `npm --prefix user-server/user-web ci`、`npm --prefix user-server/user-web run dev`，浏览器打开 `http://localhost:5174/login`。Vite 开发代理连接本机默认业务端口，生产环境使用上述 Nginx 分发；不能只启动 user-server 就访问其他服务的业务 API。
+`./build.sh user-server` 包含用户前端构建。单独构建和验收见[多端客户端说明](../thing-connect-client/README.md)。打开部署站点的 `/login` 进入控制台，联调时通过同源网关访问各服务的业务 API。
 
 角色页入口为 `/agent?device_id=...`，多人对讲入口为 `/room?device_id=...`。旧入口 `/v1/ai/agent` 与 `/v1/call/group/page` 保留同源跳转，查询参数及浏览器片段继续传递。小程序内嵌页与浏览器页面使用相同入口；设备端 API 和 MQTT 协议不依赖页面构建产物。
 

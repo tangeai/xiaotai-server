@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { errorText } from './api.ts';
+import { errorText } from '../src/platform/browser/api.ts';
 
 test('network and timeout errors use the site language', () => {
   const previous = Object.getOwnPropertyDescriptor(globalThis, 'window');

@@ -12,9 +12,9 @@ import (
 // Page groups select independently so a player rollback preserves console sessions.
 func userPageEntry(staticDir, setting, directory string) (string, error) {
 	switch os.Getenv(setting) {
-	case "", "legacy":
+	case "legacy":
 		directory = "app"
-	case "new":
+	case "", "new":
 	default:
 		return "", fmt.Errorf("%s must be legacy or new", setting)
 	}
@@ -70,7 +70,7 @@ func registerUserPages(r *gin.Engine, staticDir string) error {
 	for _, path := range []string{"/login", "/register", "/forgot-password", "/devices", "/bind", "/contacts", "/agent", "/room"} {
 		r.GET(path, serve(console))
 	}
-	if os.Getenv("USER_CONSOLE_ENTRY") == "new" {
+	if os.Getenv("USER_CONSOLE_ENTRY") != "legacy" {
 		for _, path := range []string{"/account", "/legal", "/history", "/recognition", "/notifications"} {
 			r.GET(path, serve(console))
 		}

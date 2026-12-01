@@ -1,7 +1,7 @@
 const {chromium} = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const assert = require('node:assert/strict');
 const path = require('node:path');
-const root = path.resolve(__dirname, '../../..');
+const root = path.resolve(__dirname, '../../thing-connect');
 const app = 'https://player.test';
 const sdk = `
   export const TiRtc={initialize(){},async videoOutputReady(){}};

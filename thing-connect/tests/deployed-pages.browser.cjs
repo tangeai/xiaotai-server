@@ -1,6 +1,6 @@
 // Read-only smoke acceptance against an already deployed Nginx entry.
 // No API interception, synthetic JWT, account mutation, mail or cloud calls.
-const {chromium}=require('../user-server/user-web/node_modules/playwright');
+const {chromium}=require('../../thing-connect-client/node_modules/playwright');
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
 const base=process.env.ACCEPTANCE_BASE_URL||'http://127.0.0.1:8080';
 const browserURL=new URL(base);if(process.env.ACCEPTANCE_HOST)browserURL.hostname=process.env.ACCEPTANCE_HOST;

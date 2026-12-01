@@ -1,7 +1,7 @@
 import { tr } from './translate';
 import { useEffect, useMemo, useSyncExternalStore } from 'react';
-import { KnowledgeDocuments } from '../../../thing-connect/user-server/user-web/src/lib/knowledge-documents';
-import { request, errorText } from '../../../thing-connect/user-server/user-web/src/lib/api';
+import { KnowledgeDocuments } from './browser/knowledge-documents';
+import { request, errorText } from './browser/api';
 
 export function Documents({ index, readonly }: { index: string; readonly: boolean }) {
   const model = useMemo(() => new KnowledgeDocuments(index, request), [index]);

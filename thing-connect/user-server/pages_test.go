@@ -4,29 +4,36 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/gin-gonic/gin"
 )
 
-func TestUserPagesServeOneApplicationWithoutAPIFallback(t *testing.T) {
+func TestDefaultUserPagesServeClientEntriesWithoutAPIFallback(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	dir := t.TempDir()
-	if err := os.Mkdir(filepath.Join(dir, "app"), 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "app", "index.html"), []byte("<html>user-app</html>"), 0600); err != nil {
-		t.Fatal(err)
+	t.Setenv("USER_CONSOLE_ENTRY", "")
+	t.Setenv("USER_PLAYER_ENTRY", "")
+	for _, entry := range []string{"console", "player"} {
+		if err := os.Mkdir(filepath.Join(dir, entry), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, entry, "index.html"), []byte(entry), 0600); err != nil {
+			t.Fatal(err)
+		}
 	}
 	r := gin.New()
 	if err := registerUserPages(r, dir); err != nil {
 		t.Fatal(err)
 	}
-	for _, path := range []string{"/login", "/register", "/forgot-password", "/devices", "/bind", "/player", "/contacts", "/agent", "/room"} {
+	for _, path := range []string{"/login", "/register", "/forgot-password", "/devices", "/bind", "/player", "/contacts", "/agent", "/room", "/account", "/legal", "/history", "/recognition", "/notifications"} {
 		w := httptest.NewRecorder()
 		r.ServeHTTP(w, httptest.NewRequest("GET", path+"?device_id=old-device", nil))
-		if w.Code != 200 || !strings.Contains(w.Body.String(), "user-app") || w.Header().Get("Cache-Control") != "no-cache" {
+		want := "console"
+		if path == "/player" {
+			want = "player"
+		}
+		if w.Code != 200 || w.Body.String() != want || w.Header().Get("Cache-Control") != "no-cache" {
 			t.Fatalf("%s: %d %s", path, w.Code, w.Body.String())
 		}
 	}

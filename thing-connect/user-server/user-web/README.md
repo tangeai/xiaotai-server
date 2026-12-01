@@ -1,4 +1,6 @@
-# 用户控制台
+# 用户控制台回退入口
+
+此目录用于显式选择 `legacy` 的控制台或播放器。默认入口与小程序由[多端客户端](../../../thing-connect-client/README.md)维护。
 
 React + TypeScript + Vite 用户前端。Go user-server 提供构建后的页面；AI、通话、VoIP 和识别请求由同源网关分发到各业务服务。Admin Web 使用独立入口。
 

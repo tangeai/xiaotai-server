@@ -144,4 +144,8 @@ AppID 和 ModelID 是公开标识。JWT、设备密钥和第三方密钥不写�
 | 设备改名后微信来电名称仍是原名 | 业务名称与微信授权名称是不同状态；按 [VoIP 名称规则](voip.md#设备名称与联系人备注)处理，不能把重复调用授权接口当作名称覆盖接口 |
 | 授权、通话或画面异常 | 按 [VoIP 排查表](voip.md#问题排查)核对微信状态、业务授权关系、插件版本与设备 profile |
 
+首页、开发板目录和公开指南由 user-server 提供。H5 控制台默认从 `/login` 或 `/devices` 进入，小程序使用自己的登录和设备页。实时播放入口 `/player` 使用本项目的独立播放器。
+
 H5 页面开发可运行 `npm run build:h5`，产物在 `dist/h5/`，部署到同源 `/static/console/`，从 `/devices` 进入。默认接口使用同源 `/v1/`，预览服务器需要配置代理；普通静态服务器不具备接口转发能力。显式使用跨域地址时需由服务端配置 CORS。
+
+验证浏览器入口时，在本目录执行 `npm ci`、`npm run build:h5` 和 `npm run build:player`，安装测试浏览器（`npx playwright install chromium`），然后运行 `npm run test:browser`。

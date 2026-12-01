@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { LatestIntent } from './latest-intent.ts';
+import { LatestIntent } from '../src/platform/browser/latest-intent.ts';
 
 function deferred<T>() {
   let resolve!: (value: T) => void;

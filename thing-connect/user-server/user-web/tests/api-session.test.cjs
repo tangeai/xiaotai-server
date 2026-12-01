@@ -2,7 +2,7 @@ const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
 const ts=require('typescript');
-const code=ts.transpileModule(fs.readFileSync(path.join(__dirname,'../src/lib/api.ts'),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
+const code=ts.transpileModule(fs.readFileSync(path.join(__dirname,'../../../../thing-connect-client/src/platform/browser/api.ts'),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
 function fixture(){
  const values=new Map([['token','old-session']]);let resolveFetch,resolveJSON;const redirects=[];
  const fetchPromise=new Promise(r=>{resolveFetch=r}),jsonPromise=new Promise(r=>{resolveJSON=r});

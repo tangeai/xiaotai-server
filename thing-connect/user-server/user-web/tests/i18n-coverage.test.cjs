@@ -10,7 +10,7 @@ const languageNames = new Set(['简体中文', '语言 / Language']);
 function files(dir) { return fs.readdirSync(dir, {withFileTypes:true}).flatMap(entry => entry.isDirectory() ? files(path.join(dir,entry.name)) : [path.join(dir,entry.name)]); }
 test('Chinese UI literals, including conditional labels, have English translations', () => {
  const missing=[];
- for(const file of files(path.join(root,'user-server/user-web/src')).filter(file=>/\.tsx?$/.test(file)&&!file.endsWith('.test.ts'))) {
+ for(const file of files(path.join(root,'user-server/user-web/src')).concat(files(path.join(root,'../thing-connect-client/src/platform/browser'))).filter(file=>/\.tsx?$/.test(file)&&!file.endsWith('.test.ts'))) {
   const source=ts.createSourceFile(file,fs.readFileSync(file,'utf8'),ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);
   function visit(node) {
    if((ts.isStringLiteralLike(node)||ts.isJsxText(node)) && han.test(node.text)) {

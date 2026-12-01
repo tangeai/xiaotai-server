@@ -59,7 +59,7 @@ THING_CONNECT_TEST_CONFIG=tests/testdata/config.yaml go test ./... -p 1 -count=1
 |---|---|
 | Go 文件 | 对修改文件运行 `gofmt`，运行相关测试和 `go vet ./...` |
 | 组合根、构建或跨服务改动 | `./build.sh <服务>`；跨服务改动执行完整 `./build.sh` |
-| 用户 Web | `npm --prefix user-server/user-web run check`；交互变化运行 `npm --prefix user-server/user-web run test:browser` |
+| 用户 H5 | 在仓库根目录的 `thing-connect-client/` 执行 `npm run build:h5`、`npm run build:player` 和 `npm run test:browser`；回退页面单独在 `user-server/user-web/` 验证 |
 | 微信小程序 | 从仓库根目录执行 `npm --prefix thing-connect-client run check` |
 | Python 模拟器 | 从 `device-sim/device-sim-py/` 执行 `python -m unittest discover -p 'test_*.py'` |
 | Linux C 参考实现 | 从 `device-sim/device-sim-c/` 执行 `make WERROR=1 test`；适配接口变化再执行 `make WERROR=1 framework adapter-template-check` |

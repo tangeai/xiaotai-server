@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { KnowledgeDocuments } from './knowledge-documents.ts';
+import { KnowledgeDocuments } from '../src/platform/browser/knowledge-documents.ts';
 
 function fixture() {
   let uploads = 0, writes = 0, reads = 0, visible = false, failLink = false;

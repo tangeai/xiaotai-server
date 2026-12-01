@@ -1,6 +1,6 @@
 const {chromium}=require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const fs=require('node:fs'),path=require('node:path'),http=require('node:http'),assert=require('node:assert/strict'),ts=require('typescript');
-const code=ts.transpileModule(fs.readFileSync(path.join(__dirname,'../src/lib/api.ts'),'utf8'),{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText;
+const code=ts.transpileModule(fs.readFileSync(path.join(__dirname,'../../../../thing-connect-client/src/platform/browser/api.ts'),'utf8'),{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText;
 const server=http.createServer((req,res)=>{
  if(req.url==='/api.js'){res.setHeader('Content-Type','text/javascript');res.end(code);return;}
  res.setHeader('Content-Type','text/html');res.end('<script type="module">import {request} from "/api.js";window.testRequest=request;</script>');

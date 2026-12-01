@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Text, View } from '@tarojs/components';
 import type { Device } from '../domain/devices';
-import { deviceRows, mediaRows } from '../../../thing-connect/user-server/user-web/src/lib/devices';
+import { deviceRows, mediaRows } from '../platform/browser/devices';
 import { tr } from '../platform/translate';
 import { Action, Sheet } from './ui';
 

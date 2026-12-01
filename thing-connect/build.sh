@@ -46,13 +46,17 @@ rm -f bin/.release-commit
 if contains_service user-server; then
     npm ci
     npm run build:css
-    npm --prefix user-server/user-web ci
-    npm --prefix user-server/user-web run build
     npm --prefix ../thing-connect-client ci
     npm --prefix ../thing-connect-client run build:player
     npm --prefix ../thing-connect-client run build:h5
     mkdir -p user-server/static/console
     cp -a ../thing-connect-client/dist/h5/. user-server/static/console/
+
+    # A source package may omit the optional legacy console and player.
+    if [[ -d user-server/user-web ]]; then
+        npm --prefix user-server/user-web ci
+        npm --prefix user-server/user-web run build
+    fi
 fi
 
 if contains_service admin-server; then

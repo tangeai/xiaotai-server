@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const root = path.resolve(__dirname, '../../../..');
+const root = path.resolve(__dirname, '../..');
 const build = path.join(root, 'thing-connect-client/dist/h5');
 const site = 'http://console.test';
 const device = { device_id: 'fixture', device_name: '客厅', status: 1, online: true };

@@ -442,7 +442,7 @@ local_gateway() {
 }
 
 local_switch_console() {
-    local target="$1" entry=app previous=legacy
+    local target="$1" entry=app previous=new
     local setting="$LOCAL_DEPLOY_ROOT/local-console-entry"
     local controller="$LOCAL_DEPLOY_ROOT/service-local.sh"
     [ "$target" != new ] || entry=console
