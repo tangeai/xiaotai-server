@@ -517,6 +517,7 @@ int device_sign(const char *device_id, const char *device_key,
 ```jsonc
 {
   "hardware": { // 可选，设备自报的硬件标识；字符串由设备定义，服务端不解释
+    "hw_rev": "1.3", // 可选，硬件修订
     "chip_model": "ESP32-S3", // 可选，芯片或 SoC 型号
     "board_model": "ESP32-S3-KORVO-2" // 可选，开发板或硬件平台型号
   },
@@ -576,7 +577,7 @@ int device_sign(const char *device_id, const char *device_key,
 }
 ```
 
-`profiles` 必须包含至少一个场景：`stream`（实时查看）、`call`（设备通话）、`voip`（微信 VoIP）。正文最大 16 KiB。每个场景的字段均可省略，未知字段和 `null` 被拒绝。`hardware.chip_model`、`hardware.board_model` 和 `firmware_version` 都是可选字符串；服务端不判断其命名、版本格式或取值含义。
+`profiles` 必须包含至少一个场景：`stream`（实时查看）、`call`（设备通话）、`voip`（微信 VoIP）。正文最大 16 KiB。每个场景的字段均可省略，未知字段和 `null` 被拒绝。`hardware.hw_rev`、`hardware.chip_model`、`hardware.board_model` 和 `firmware_version` 都是可选字符串；服务端不判断其命名、版本格式或取值含义。
 
 | 字段 | 类型 | 适用场景 | 必填 | 说明 |
 |---|---|---|:---:|---|
@@ -622,6 +623,7 @@ int device_sign(const char *device_id, const char *device_key,
 | 字段 | 类型 | 必填 | 说明 |
 |---|---|---|---|
 | `hardware` | object | 否 | 设备自报的硬件标识；省略时保留已存值 |
+| `hardware.hw_rev` | string | 否 | 硬件修订，例如 `"1.3"`；省略保留已上报值 |
 | `hardware.chip_model` | string | 否 | 芯片或 SoC 型号，任意字符串，服务端不解释 |
 | `hardware.board_model` | string | 否 | 开发板或硬件平台型号，任意字符串，服务端不解释 |
 | `firmware_version` | string | 否 | 当前固件版本，任意字符串，服务端不解释；省略时保留已存值 |
@@ -1169,6 +1171,7 @@ Authorization: Bearer <user_jwt>
       "bind_time": "2026-06-18T12:00:00", // 绑定时间，格式 YYYY-MM-DDTHH:MM:SS；无记录时为 null
       "online": true, // 设备当前是否在线
       "hardware": { // 可选，设备自报的硬件标识
+        "hw_rev": "1.3", // 可选，硬件修订
         "chip_model": "ESP32-S3", // 可选，芯片或 SoC 型号
         "board_model": "ESP32-S3-KORVO-2" // 可选，开发板或硬件平台型号
       },
@@ -1239,6 +1242,7 @@ Authorization: Bearer <user_jwt>
 | `data[].bind_time` | string 或 null | 绑定时间，格式 `YYYY-MM-DDTHH:MM:SS`；无记录时为 `null` |
 | `data[].online` | boolean | 设备当前是否在线 |
 | `data[].hardware` | object | 可选，设备自报的硬件标识；设备未上报时省略 |
+| `data[].hardware.hw_rev` | string | 可选，设备上报的硬件修订 |
 | `data[].hardware.chip_model` | string | 可选，芯片或 SoC 型号 |
 | `data[].hardware.board_model` | string | 可选，开发板或硬件平台型号 |
 | `data[].firmware_version` | string | 可选，设备自报的固件版本；设备未上报时省略 |

@@ -281,6 +281,11 @@ export function VoIPDevicesPage() {
                 children: profile.hardware?.board_model || '未上报',
               },
               {
+                key: 'hw_rev',
+                label: '硬件修订',
+                children: profile.hardware?.hw_rev || '未上报',
+              },
+              {
                 key: 'firmware_version',
                 label: '固件版本',
                 children: profile.firmware_version || '未上报',

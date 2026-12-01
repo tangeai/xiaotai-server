@@ -28,6 +28,7 @@ type Store interface {
 type Hardware struct {
 	ChipModel  *string `json:"chip_model,omitempty"`
 	BoardModel *string `json:"board_model,omitempty"`
+	HWRev      *string `json:"hw_rev,omitempty"`
 }
 
 // ReportInput is one device information snapshot. Profiles remain required;

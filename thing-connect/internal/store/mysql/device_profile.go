@@ -50,7 +50,7 @@ func (s *deviceProfileStore) Replace(ctx context.Context, deviceID string, repor
 	for scene, raw := range report.Profiles {
 		stored[scene] = raw
 	}
-	if report.Hardware != nil && (report.Hardware.ChipModel != nil || report.Hardware.BoardModel != nil) {
+	if report.Hardware != nil && (report.Hardware.ChipModel != nil || report.Hardware.BoardModel != nil || report.Hardware.HWRev != nil) {
 		hardware := make(map[string]json.RawMessage)
 		if current := stored["hardware"]; len(current) > 0 {
 			_ = json.Unmarshal(current, &hardware)
@@ -60,6 +60,9 @@ func (s *deviceProfileStore) Replace(ctx context.Context, deviceID string, repor
 		}
 		if report.Hardware.BoardModel != nil {
 			hardware["board_model"], _ = json.Marshal(*report.Hardware.BoardModel)
+		}
+		if report.Hardware.HWRev != nil {
+			hardware["hw_rev"], _ = json.Marshal(*report.Hardware.HWRev)
 		}
 		stored["hardware"], _ = json.Marshal(hardware)
 	}
