@@ -260,12 +260,14 @@ type ManagedDevice struct {
 	Profile            *string                               `db:"profile" json:"-"`
 	Profiles           map[string]map[string]json.RawMessage `db:"-" json:"profiles,omitempty"`
 	Hardware           *deviceprofile.Hardware               `db:"-" json:"hardware,omitempty"`
+	BuildNumber        *uint32                               `db:"-" json:"build_number,omitempty"`
 	FirmwareVersion    *string                               `db:"-" json:"firmware_version,omitempty"`
 }
 
 func (d *ManagedDevice) projectProfileMetadata() {
 	metadata := deviceprofile.PublicMetadata(d.Profile)
 	d.Hardware = metadata.Hardware
+	d.BuildNumber = metadata.BuildNumber
 	d.FirmwareVersion = metadata.FirmwareVersion
 	d.Profiles = deviceprofile.Public(d.Profile)
 }

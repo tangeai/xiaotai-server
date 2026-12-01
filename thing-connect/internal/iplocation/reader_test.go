@@ -112,14 +112,18 @@ func TestQQWryRedirectsAndBounds(t *testing.T) {
 }
 func TestActualDatabases(t *testing.T) {
 	dir := os.Getenv("THING_CONNECT_IPDB_TEST_DIR")
-	if dir == "" {
-		t.Skip("set THING_CONNECT_IPDB_TEST_DIR for private offline data")
+	useDefault := dir == ""
+	if useDefault {
+		dir = filepath.Join("..", "..", "resources", "ipdb")
 	}
 	r, err := Open(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer r.Close()
+	if useDefault && r.qq == nil && r.city == nil && r.asn == nil {
+		t.Skip("private databases absent from resources/ipdb; set THING_CONNECT_IPDB_TEST_DIR to use another directory")
+	}
 	if r.qq == nil || r.city == nil || r.asn == nil {
 		t.Fatal("all three datasets required")
 	}

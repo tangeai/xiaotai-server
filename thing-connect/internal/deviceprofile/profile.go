@@ -28,17 +28,20 @@ type Store interface {
 type Hardware struct {
 	ChipModel  *string `json:"chip_model,omitempty"`
 	BoardModel *string `json:"board_model,omitempty"`
+	HWRev      *string `json:"hw_rev,omitempty"`
 }
 
 // ReportInput is one device information snapshot. Profiles remain required;
 // optional metadata only replaces fields present in the request.
 type ReportInput struct {
+	BuildNumber     *uint32                    `json:"build_number,omitempty"`
 	Profiles        map[string]json.RawMessage `json:"profiles"`
 	Hardware        *Hardware                  `json:"hardware,omitempty"`
 	FirmwareVersion *string                    `json:"firmware_version,omitempty"`
 }
 
 type Metadata struct {
+	BuildNumber     *uint32
 	Hardware        *Hardware
 	FirmwareVersion *string
 }
@@ -272,13 +275,14 @@ func PublicMetadata(profile *string) Metadata {
 		return Metadata{}
 	}
 	var stored struct {
+		BuildNumber     *uint32   `json:"build_number"`
 		Hardware        *Hardware `json:"hardware"`
 		FirmwareVersion *string   `json:"firmware_version"`
 	}
 	if json.Unmarshal([]byte(*profile), &stored) != nil {
 		return Metadata{}
 	}
-	return Metadata{Hardware: stored.Hardware, FirmwareVersion: stored.FirmwareVersion}
+	return Metadata{BuildNumber: stored.BuildNumber, Hardware: stored.Hardware, FirmwareVersion: stored.FirmwareVersion}
 }
 
 func publicLegacyVoIP(input map[string]json.RawMessage) map[string]json.RawMessage {

@@ -36,6 +36,15 @@ func TestDeviceProfileReportsPersistAndIsolateScenes(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	buildNumber := uint32(0)
+	hwRev := "1.3"
+	if err := svc.ReportDevice(ctx, id, deviceprofile.ReportInput{
+		Profiles:    map[string]json.RawMessage{"stream": json.RawMessage(`{}`)},
+		Hardware:    &deviceprofile.Hardware{HWRev: &hwRev},
+		BuildNumber: &buildNumber,
+	}); err != nil {
+		t.Fatal(err)
+	}
 	var created time.Time
 	if err = db.Get(&created, `SELECT created_at FROM device_profile WHERE device_id=?`, id); err != nil {
 		t.Fatal(err)
@@ -63,7 +72,7 @@ func TestDeviceProfileReportsPersistAndIsolateScenes(t *testing.T) {
 	metadata := deviceprofile.PublicMetadata(rows[0].Profiles)
 	if metadata.Hardware == nil || metadata.Hardware.ChipModel == nil || metadata.Hardware.BoardModel == nil ||
 		*metadata.Hardware.ChipModel != chipModel || *metadata.Hardware.BoardModel != boardModel ||
-		metadata.FirmwareVersion == nil || *metadata.FirmwareVersion != firmwareVersion {
+		metadata.BuildNumber == nil || *metadata.BuildNumber != 0 || metadata.Hardware.HWRev == nil || *metadata.Hardware.HWRev != hwRev || metadata.FirmwareVersion == nil || *metadata.FirmwareVersion != firmwareVersion {
 		t.Fatalf("metadata=%+v", metadata)
 	}
 	profiles := deviceprofile.Public(rows[0].Profiles)

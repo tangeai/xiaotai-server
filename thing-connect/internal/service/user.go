@@ -25,6 +25,7 @@ import (
 
 // DeviceInfo is the service-layer device list item (online status added by service).
 type DeviceInfo struct {
+	BuildNumber     *uint32                               `json:"build_number,omitempty"`
 	Profiles        map[string]map[string]json.RawMessage `json:"profiles"`
 	Hardware        *deviceprofile.Hardware               `json:"hardware,omitempty"`
 	FirmwareVersion *string                               `json:"firmware_version,omitempty"`
@@ -625,6 +626,7 @@ func (s *UserService) DeviceList(ctx context.Context, userID int64, checker Onli
 		di := DeviceInfo{
 			Profiles:        deviceprofile.Public(r.Profiles),
 			Hardware:        metadata.Hardware,
+			BuildNumber:     metadata.BuildNumber,
 			FirmwareVersion: metadata.FirmwareVersion,
 			DeviceID:        r.DeviceID,
 			Online:          online[r.DeviceID],

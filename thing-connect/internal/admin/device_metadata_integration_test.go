@@ -30,7 +30,7 @@ func TestAdminVoipViewExposesOptionalProfileMetadata(t *testing.T) {
 		_, _ = db.Exec(`DELETE FROM device_profile WHERE device_id=?`, deviceID)
 		_, _ = db.Exec(`DELETE FROM device_bind WHERE device_id=?`, deviceID)
 	})
-	profile := `{"hardware":{"chip_model":"arm64","board_model":"board-a"},"firmware_version":"1.1.1","voip":{"audio_rate":8000}}`
+	profile := `{"hardware":{"chip_model":"arm64","board_model":"board-a","hw_rev":"1.3"},"firmware_version":"1.1.1","voip":{"audio_rate":8000}}`
 	if _, err := db.Exec(`INSERT INTO device_profile (device_id,profile) VALUES (?,?)`, deviceID, profile); err != nil {
 		t.Fatal(err)
 	}
@@ -51,6 +51,7 @@ func TestAdminVoipViewExposesOptionalProfileMetadata(t *testing.T) {
 				Hardware struct {
 					ChipModel  string `json:"chip_model"`
 					BoardModel string `json:"board_model"`
+					HWRev      string `json:"hw_rev"`
 				} `json:"hardware"`
 				FirmwareVersion string         `json:"firmware_version"`
 				Attributes      map[string]any `json:"attributes"`
@@ -59,7 +60,7 @@ func TestAdminVoipViewExposesOptionalProfileMetadata(t *testing.T) {
 		if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
 			t.Fatal(err)
 		}
-		if response.Data.Hardware.ChipModel != "arm64" || response.Data.Hardware.BoardModel != "board-a" || response.Data.FirmwareVersion != "1.1.1" {
+		if response.Data.Hardware.HWRev != "1.3" || response.Data.Hardware.ChipModel != "arm64" || response.Data.Hardware.BoardModel != "board-a" || response.Data.FirmwareVersion != "1.1.1" {
 			t.Fatalf("GET %s metadata=%+v firmware=%q", path, response.Data.Hardware, response.Data.FirmwareVersion)
 		}
 		if path == "/voip/devices/"+deviceID+"/profile" && response.Data.Attributes["audio_rate"] != float64(8000) {
