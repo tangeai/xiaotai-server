@@ -29,6 +29,18 @@ const out=path.resolve(__dirname,'../../output/playwright/deployed-pages');fs.mk
    await page.screenshot({path:path.join(out,(route.replaceAll('/','_')||'home')+'-'+width+'.png'),fullPage:true});
    results.push({route,width,status:'pass'});console.log('PASS',route,width);
   }
+  if(website){
+   const assets=['board-resources.js','boards.js','home.js','home-animation.js','home-connection.js','public-guide.js','public-guide-i18n.js','site-brand.js','site-i18n.js','css/board-resources.css','css/boards.css','css/home.css','css/home-board.css','css/public-guide.css','css/site-header.css'];
+   for(const asset of assets){
+    const old=await context.request.get(base+'/static/'+asset+'?v=1',{headers});
+    const current=await context.request.get(base+'/site-assets/'+asset,{headers});
+    assert.equal(current.status(),200,asset);
+    assert.equal(old.status(),200,'legacy '+asset);
+    assert.match(old.headers()['content-type'],asset.endsWith('.css')?/text\/css/:/javascript/);
+    assert.deepEqual(await old.body(),await current.body(),asset);
+    results.push({route:'/static/'+asset,scenario:'previous-website-asset',status:'pass'});
+   }
+  }
   for(const route of ['/devices','/bind','/contacts','/agent','/room','/player']){
    await page.goto(browserBase+route);await page.waitForURL('**/login');
    results.push({route,scenario:'anonymous-redirect',status:'pass'});
