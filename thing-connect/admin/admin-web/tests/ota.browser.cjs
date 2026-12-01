@@ -93,7 +93,7 @@ const server = http.createServer((req, res) => {
     });
     async function openDraft() {
       await page.getByRole('button',{name:'新建固件'}).click();
-      for(const [label,value] of [['操作理由','直传验收'],['开发板型号','demo'],['芯片型号','demo'],['固件版本','1.2.3']])
+      for(const [label,value] of [['操作理由','直传验收'],['开发板型号','demo'],['芯片型号','demo'],['固件版本','1.2.3'],['构建号','112']])
         await dialog.getByLabel(label,{exact:true}).fill(value);
     }
     await openDraft();
@@ -108,6 +108,9 @@ const server = http.createServer((req, res) => {
     await dialog.waitFor({state:'hidden'});
     assert.equal(grants.length,0);
     assert.equal(posts.length,0);
+    assert.equal(releases[0].firmware_version,'1.2.3');
+    assert.equal(releases[0].build_number,112);
+    assert.equal(Object.hasOwn(releases[0],'version'),false);
     assert.equal(releases[0].firmware_family,'team/repo');
     assert.equal(releases[0].download_url,'https://existing.example.test/upgrade.bin');
     await openDraft();

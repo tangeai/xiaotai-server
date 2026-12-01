@@ -365,4 +365,4 @@ Report 成功后，设备从 HTTP 响应中取得 `temp_client_id`（格式为 `
 
 收到 MQTT 通知后，先[确认 `ota_check`](api-reference.md#ota-device-flow)，空闲时[检查版本](api-reference.md#post-v1deviceotacheck)。有更新时[下载并校验固件](api-reference.md#ota-device-flow)，在下载、校验和重启各阶段[上报状态](api-reference.md#post-v1deviceotastatus)。
 
-若返回 `has_update: false`，先核对板型、芯片、来源标识（区分大小写）和硬件修订，再检查固件是否已发布、当前版本是否达到最低版本。若为灰度发布，还要检查白名单是否包含本设备。目标版本必须高于当前版本；仅增加构建号不会触发升级。
+若返回 `has_update: false`，先核对板型、芯片、来源标识（区分大小写）和硬件修订，再检查固件是否已发布、当前版本是否达到最低版本。若为灰度发布，还要检查白名单是否包含本设备。设备从响应的 `firmware_version` 和 `build_number` 读取目标版本和构建号。产品版本相同时，例如从 2.0.0 构建 109 升到构建 110，检查请求必须携带当前构建号。省略构建号的设备只匹配更高的产品版本。
