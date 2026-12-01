@@ -16,7 +16,14 @@ type OTAFilter struct {
 	Page, Size          int
 }
 
+var ErrOTAFamilyRollout = errors.New("请确认所有设备服务实例均已升级并上报固件来源匹配能力，再重试发布")
+
+type OTAFleet interface {
+	DeviceServersSupportOTAFamily(context.Context) (bool, error)
+}
+
 type OTACommandStore interface {
+	ReleaseFamily(context.Context, string, int64) (string, error)
 	Releases(context.Context, OTAFilter) ([]ota.Release, int, error)
 	Devices(context.Context, OTAFilter) ([]ota.DeviceState, int, error)
 	Create(context.Context, ota.Release, AuditEvent) error
@@ -34,16 +41,17 @@ type OTAAuditor interface {
 }
 
 type OTAService struct {
+	fleet    OTAFleet
 	store    OTACommandStore
 	notifier OTANotifier
 	audit    OTAAuditor
 }
 
-func NewOTAService(store OTACommandStore, n OTANotifier, a OTAAuditor) *OTAService {
-	if store == nil || n == nil || a == nil {
+func NewOTAService(store OTACommandStore, n OTANotifier, a OTAAuditor, fleet OTAFleet) *OTAService {
+	if store == nil || n == nil || a == nil || fleet == nil {
 		panic("missing OTA admin dependency")
 	}
-	return &OTAService{store, n, a}
+	return &OTAService{store: store, notifier: n, audit: a, fleet: fleet}
 }
 
 func otaAudit(meta BoardRequestMeta, action, id string) (AuditEvent, error) {
@@ -95,6 +103,18 @@ func (s *OTAService) Status(ctx context.Context, id, status string, rev int64, m
 	a, err := otaAudit(m, "status", id)
 	if err != nil {
 		return err
+	}
+	if status == "canary" || status == "published" {
+		family, err := s.store.ReleaseFamily(ctx, id, rev)
+		if err != nil {
+			return err
+		}
+		if family != "" {
+			supported, err := s.fleet.DeviceServersSupportOTAFamily(ctx)
+			if err != nil || !supported {
+				return ErrOTAFamilyRollout
+			}
+		}
 	}
 	a.After = marshalSafe(map[string]string{"publish_status": status})
 	return s.store.SetStatus(ctx, id, status, rev, a)

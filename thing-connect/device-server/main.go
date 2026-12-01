@@ -170,6 +170,7 @@ func main() {
 	if err != nil {
 		log.Fatalf("service status: %v", err)
 	}
+	reporter.SetCapabilities(servicestatus.OTAFirmwareFamily)
 	reporter.SetMetrics(servicestatus.MergeMetrics(projector.Metrics, presenceStore.Metrics, guard.Metrics, servicestatus.PoolMetrics(sqlDB, rdb)))
 	go reporter.Run(statusCtx)
 

@@ -38,6 +38,9 @@ const server = http.createServer((req, res) => {
       const bounds = await dialog.boundingBox();
       assert(bounds.width <= width);
       await dialog.getByRole('button',{name:/取\s*消/}).click();
+      await page.getByRole('button',{name:'发布状态'}).first().click();
+      for(const value of ['目标固件','默认','OTA-S3','esp32s3','1.2.0','全部']) await dialog.getByText(value,{exact:true}).waitFor();
+      await dialog.getByRole('button',{name:/取\s*消/}).click();
       await page.getByRole('tab',{name:'设备状态'}).click();
       await page.getByText('OTA-DEVICE',{exact:true}).waitFor();
       await page.getByRole('button',{name:'通知检查更新'}).click();
@@ -95,7 +98,6 @@ const server = http.createServer((req, res) => {
     }
     await openDraft();
     await dialog.locator('input[type=file]').setInputFiles({name:'upgrade.bin',mimeType:'application/octet-stream',buffer:Buffer.from('abc')});
-    await dialog.getByRole('button',{name:/更多选项/}).click();
     await dialog.getByLabel('固件来源标识（可选）').fill('team/repo');
     await dialog.getByText('填写链接',{exact:true}).click();
     await dialog.getByLabel('HTTPS 下载地址').fill('https://existing.example.test/upgrade.bin');

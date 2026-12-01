@@ -4,6 +4,7 @@ import {
   Button,
   Col,
   Collapse,
+  Descriptions,
   Row as GridRow,
   Form,
   Input,
@@ -52,6 +53,10 @@ const states = {
 const options = (names: Record<string, string>) =>
   Object.entries(names).map(([value, label]) => ({ value, label }));
 type Row = {
+  board_model: string;
+  chip_model: string;
+  hw_rev: string;
+  firmware_family: string;
   id: string;
   device_id: string;
   revision: number;
@@ -430,8 +435,43 @@ function Panel({ devices }: { devices: boolean }) {
                     </Form.Item>
                   </Col>
                 ))}
+                <Col span={24}>
+                  <Form.Item
+                    name="firmware_family"
+                    label="固件来源标识（可选）"
+                    extra="留空表示默认来源，会匹配未声明来源的同型号设备。"
+                    rules={[
+                      {
+                        validator: (_, value?: string) =>
+                          Array.from((value || '').trim()).length <= 128
+                            ? Promise.resolve()
+                            : Promise.reject(new Error('固件来源标识最多 128 个字符')),
+                      },
+                    ]}
+                  >
+                    <Input placeholder="例如 team/repo，与设备上报值一致" />
+                  </Form.Item>
+                </Col>
               </GridRow>
             </>
+          )}
+          {action === 'status' && selected && (
+            <Descriptions
+              title="目标固件"
+              size="small"
+              column={{ xs: 1, sm: 2 }}
+              items={[
+                { key: 'board', label: '开发板型号', children: selected.board_model },
+                { key: 'chip', label: '芯片型号', children: selected.chip_model },
+                {
+                  key: 'family',
+                  label: '固件来源标识',
+                  children: selected.firmware_family || '默认',
+                },
+                { key: 'hw', label: '硬件修订', children: selected.hw_rev || '全部' },
+                { key: 'version', label: '固件版本', children: selected.version },
+              ]}
+            />
           )}
           <Form.Item name="reason" label="操作理由" rules={[{ required: true, whitespace: true }]}>
             <Input maxLength={255} />
@@ -459,9 +499,6 @@ function Panel({ devices }: { devices: boolean }) {
                           </Form.Item>
                         </Col>
                       </GridRow>
-                      <Form.Item name="firmware_family" label="固件来源标识（可选）">
-                        <Input maxLength={128} placeholder="例如 team/repo，与设备上报值一致" />
-                      </Form.Item>
                       <Form.Item name="board_id" label="开发板目录 ID">
                         <Input placeholder="可选，填写开发板目录中的 UUID" />
                       </Form.Item>

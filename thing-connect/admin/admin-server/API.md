@@ -396,7 +396,7 @@ X-Internal-Key: <shared-internal-key>
 | GET `/releases` | ota.read | 支持 board_model、chip_model、publish_status 筛选，返回 items、total、page、page_size |
 | POST `/releases` | ota.write | 提交 `{release,reason}` 创建草稿，返回含 id、revision 的记录 |
 | PUT `/releases/:id` | ota.write | 提交 `{release,expected_revision,reason}` 编辑草稿 |
-| POST `/releases/:id/status` | ota.publish | 提交 `{status,expected_revision,reason}`，状态为 draft、canary、published 或 offline。灰度须有白名单 |
+| POST `/releases/:id/status` | ota.publish | 提交 `{status,expected_revision,reason}`，状态为 draft、canary、published 或 offline。灰度须有白名单。具名来源灰度或全量发布要求所有在线 device-server 实例心跳声明来源匹配能力；无法确认时返回 HTTP 409、业务码 40902 |
 | DELETE `/releases/:id` | ota.write | 提交 `{expected_revision,reason}`，只可删除草稿或已下架记录 |
 | GET `/upload-capability` | ota.read | 返回 enabled、max_file_bytes、当前存储配置 revision 和用户的 can_write、can_publish |
 | POST `/files/authorize` | ota.write | 提交 `{name,size,sha256,reason}`，返回 `{action,fields,download_url}`。10 分钟内向 action 提交 multipart POST，先附上全部 fields，最后附上 file。上传返回 2xx 后用 download_url、原始字节数及 SHA-256 保存版本。 |

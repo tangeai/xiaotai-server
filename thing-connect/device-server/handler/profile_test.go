@@ -40,6 +40,7 @@ func TestMediaProfileHTTPIdentityAndErrors(t *testing.T) {
 		status, code      int
 		called            bool
 	}{
+		{"ota family is not a profile field", device, `{"profiles":{"stream":{}},"firmware_family":"repo"}`, nil, 400, 40000, false},
 		{"valid", device, `{"profiles":{"stream":{}}}`, nil, 200, 200, true},
 		{"metadata", device, `{"hardware":{"chip_model":"任意芯片值","board_model":"任意开发板值"},"firmware_version":"任意版本值","profiles":{"stream":{}}}`, nil, 200, 200, true},
 		{"missing token", "", `{}`, nil, 401, 401, false},

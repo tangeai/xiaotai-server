@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"strings"
 
 	"github.com/jmoiron/sqlx"
@@ -99,6 +100,16 @@ func (s *OTACommands) Create(ctx context.Context, r ota.Release, a admin.AuditEv
 
 func (s *OTACommands) UpdateDraft(ctx context.Context, r ota.Release, rev int64, a admin.AuditEvent) error {
 	return s.write(ctx, a, `UPDATE ota_firmware_releases SET board_id=?,board_model=?,chip_model=?,hw_rev=?,firmware_family=?,version=?,min_from_version=?,download_url=?,file_size=?,sha256=?,signature=?,force_upgrade=?,changelog=?,allowlist_device_ids=?,updated_by=?,revision=revision+1 WHERE id=? AND revision=? AND publish_status='draft'`, append(metadata(r), a.AdminUserID, r.ID, rev)...)
+}
+
+// ReleaseFamily reads the same revision subsequently required by SetStatus.
+func (s *OTACommands) ReleaseFamily(ctx context.Context, id string, rev int64) (string, error) {
+	var family string
+	err := s.db.GetContext(ctx, &family, "SELECT firmware_family FROM ota_firmware_releases WHERE id=? AND revision=?", id, rev)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", admin.ErrConflict
+	}
+	return family, err
 }
 
 func (s *OTACommands) SetStatus(ctx context.Context, id, status string, rev int64, a admin.AuditEvent) error {

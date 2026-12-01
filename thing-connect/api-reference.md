@@ -7846,7 +7846,7 @@ speech.url 为识别服务相对路径，相对 recognition-srv 解析，并携�
 
 **调用方**：设备。
 
-正文最多 4 KiB，包含 `board_model`、`chip_model`、`current_version`、`status`、`progress` 和可选的 `hw_rev`、`firmware_family`、`error_code`、`error_message`。更换来源的设备先检查更新，服务端以新来源重新记录升级进度。状态上报须使用相同来源，旧来源的迟到上报会被忽略。升级期间同时传入 `release_id` 和 `target_version`。成功返回 HTTP 200、业务码 200。
+正文最多 4 KiB，包含 `board_model`、`chip_model`、`current_version`、`status`、`progress` 和可选的 `hw_rev`、`firmware_family`、`error_code`、`error_message`。更换来源的设备先检查更新，服务端以新来源重新记录升级进度。状态上报须使用相同来源，旧来源的迟到状态上报会被忽略。每次检查以当前请求的来源为准；设备切换来源后须取消旧来源的检查重试，重放旧检查会切回旧来源并重置进度。升级期间同时传入 `release_id` 和 `target_version`。成功返回 HTTP 200、业务码 200。
 
 设备收到 `device/sn_{device_id}/cmd` 上的 `{"type":"ota_check"}` 时向对应的 `ack` topic 确认。设备空闲后调用检查接口，从返回的 HTTPS 地址下载，写入前校验大小、SHA-256 和配置的签名。状态依次可为 `idle`、`downloading`、`verifying`、`rebooting`、`succeeded`，失败时使用 `failed` 或 `rolled_back`。除空闲外，状态上报须携带发布 UUID 和目标版本。进度范围为 0–100，成功时记录 100。检查时间和上报时间采用服务端接收时间。
 

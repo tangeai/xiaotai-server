@@ -171,3 +171,19 @@ func TestReporterDetectsLiveDuplicateInstanceID(t *testing.T) {
 		t.Fatalf("conflict not published as unhealthy dependency: %v %s", err, payload)
 	}
 }
+
+func TestOTAFamilyRequiresEveryLiveInstance(t *testing.T) {
+	ready := Instance{Capabilities: []string{OTAFirmwareFamily}}
+	duplicate := ready
+	duplicate.Dependencies = map[string]string{DependencyInstanceID: "unhealthy"}
+	for _, tc := range []struct {
+		fleet []Instance
+		want  bool
+	}{
+		{nil, false}, {[]Instance{ready, {}}, false}, {[]Instance{ready, duplicate}, false}, {[]Instance{ready, ready}, true},
+	} {
+		if got := allSupportOTAFamily(tc.fleet); got != tc.want {
+			t.Fatal(tc, got)
+		}
+	}
+}

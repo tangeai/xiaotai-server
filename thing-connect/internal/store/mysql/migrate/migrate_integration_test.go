@@ -188,3 +188,48 @@ func TestQueueObservationUpgradePreservesRowsAndActiveLeases(t *testing.T) {
 		t.Fatalf("legacy due=%d active lease=%d", due, held)
 	}
 }
+
+func TestOTAFamilyUpgradeFromCore23(t *testing.T) {
+	cfg := testenv.LoadConfigOrSkip(t, "../../../../tests/testdata/config.yaml")
+	db := testenv.OpenDBOrSkip(t, cfg)
+	defer db.Close()
+	resetTestSchema(t, db)
+	if err := migrate.Migrate(db); err != nil {
+		t.Fatal(err)
+	}
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := db.Exec(q, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec("ALTER TABLE ota_firmware_releases DROP INDEX uq_ota_release_target_ver, DROP COLUMN firmware_family, ADD UNIQUE KEY uq_ota_release_target_ver (board_model,chip_model,hw_rev,version)")
+	exec("ALTER TABLE device_ota_state DROP COLUMN firmware_family")
+	const forget = "DELETE FROM schema_migrations WHERE component='core' AND version=24"
+	exec(forget)
+	const columns = "id,board_model,chip_model,version,download_url,file_size,sha256,changelog,allowlist_device_ids"
+	const values = "?, 'board','chip','1.2.0','https://example.test/a',3,REPEAT('a',64),'',JSON_ARRAY()"
+	exec("INSERT INTO ota_firmware_releases ("+columns+") VALUES ("+values+")", "legacy")
+	exec("INSERT INTO device_ota_state(device_id,current_version,progress) VALUES('device','1.0.0',42)")
+	for i := 0; i < 2; i++ {
+		if err := migrate.Migrate(db); err != nil {
+			t.Fatal(err)
+		}
+		if i == 0 {
+			exec(forget)
+		} // Simulate a restart after DDL, before the ledger write.
+	}
+	for _, q := range []string{"SELECT COUNT(*) FROM ota_firmware_releases WHERE id='legacy' AND version='1.2.0' AND firmware_family=''", "SELECT COUNT(*) FROM device_ota_state WHERE device_id='device' AND current_version='1.0.0' AND progress=42 AND firmware_family=''"} {
+		var n int
+		if err := db.Get(&n, q); err != nil || n != 1 {
+			t.Fatal(q, n, err)
+		}
+	}
+	const named = "INSERT INTO ota_firmware_releases (" + columns + ",firmware_family) VALUES (" + values + ",'team/repo')"
+	exec(named, "named")
+	_, err := db.Exec(named, "duplicate")
+	var duplicate *mysql.MySQLError
+	if !errors.As(err, &duplicate) || duplicate.Number != 1062 {
+		t.Fatalf("expected same-family unique conflict: %v", err)
+	}
+}

@@ -125,6 +125,29 @@ func TestOTALifecycle(t *testing.T) {
 	if err != nil || len(states) != 1 || states[0].FirmwareFamily != dupe.FirmwareFamily {
 		t.Fatal(states, err)
 	}
+	// A replayed default-family check switches back; late named reports stay ignored.
+	check.FirmwareFamily = ""
+	if _, err = device.CheckCandidates(ctx, id, check); err != nil {
+		t.Fatal(err)
+	}
+	if err = device.RecordStatus(ctx, id, state); err != nil {
+		t.Fatal(err)
+	}
+	states, _, err = s.Devices(ctx, admin.OTAFilter{Board: model, Page: 1, Size: 20})
+	if err != nil || len(states) != 1 || states[0].FirmwareFamily != "" || states[0].Status != "idle" || states[0].Progress != 0 {
+		t.Fatal(states, err)
+	}
+	// A bound device may report before its first check.
+	if _, err = db.Exec("DELETE FROM device_ota_state WHERE device_id=?", id); err != nil {
+		t.Fatal(err)
+	}
+	if err = device.RecordStatus(ctx, id, state); err != nil {
+		t.Fatal(err)
+	}
+	states, _, err = s.Devices(ctx, admin.OTAFilter{Board: model, Page: 1, Size: 20})
+	if err != nil || len(states) != 1 || states[0].FirmwareFamily != dupe.FirmwareFamily || states[0].Progress != 42 {
+		t.Fatal(states, err)
+	}
 	if _, err = db.Exec("DELETE FROM device_bind WHERE device_id=?", id); err != nil {
 		t.Fatal(err)
 	}
