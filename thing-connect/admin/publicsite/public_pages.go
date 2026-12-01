@@ -1,4 +1,4 @@
-package handler
+package publicsite
 
 import (
 	"bytes"
@@ -88,6 +88,10 @@ func RegisterPublicPages(r *gin.Engine, staticDir string, site *sitebrand.State,
 	for path, tpl := range templates {
 		route, view := path, tpl
 		r.Match([]string{http.MethodGet, http.MethodHead}, route, func(c *gin.Context) {
+			// Only public board videos may embed the configured Bilibili player.
+			if policy := c.Writer.Header().Get("Content-Security-Policy"); policy != "" {
+				c.Header("Content-Security-Policy", policy+"; frame-src https://player.bilibili.com")
+			}
 			current := site.Current()
 			ctx, cancel := context.WithTimeout(c.Request.Context(), 2*time.Second)
 			defer cancel()
@@ -163,7 +167,7 @@ func RegisterPublicPages(r *gin.Engine, staticDir string, site *sitebrand.State,
 			}
 			if current.PublicURL != "" {
 				canonical = strings.TrimRight(current.PublicURL, "/") + pagePath
-				image = strings.TrimRight(current.PublicURL, "/") + "/static/xiaotai-logo-transparent.png"
+				image = strings.TrimRight(current.PublicURL, "/") + "/site-assets/xiaotai-logo-transparent.png"
 				if board != nil && board.ImageURL != "" {
 					image, imageAlt = board.ImageURL, board.Name+" 产品图"
 					if strings.HasPrefix(image, "/") {

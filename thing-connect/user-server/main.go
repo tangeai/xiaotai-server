@@ -23,6 +23,7 @@ import (
 	"thing-connect/internal/boardcatalog"
 	"thing-connect/internal/cache"
 	captchapkg "thing-connect/internal/captcha"
+	"thing-connect/internal/cataloghttp"
 	cleanupoutbox "thing-connect/internal/cleanup"
 	"thing-connect/internal/config"
 	"thing-connect/internal/db"
@@ -166,13 +167,10 @@ func main() {
 	servicestatus.RegisterHealth(r, probes)
 	webui.Register(r, "/v1", language, languageMessages)
 	usrhandler.RegisterNavigation(r, navigation)
-	usrhandler.RegisterSite(r, site)
+	cataloghttp.RegisterSite(r, site)
 	catalog := boardcatalog.New(mysqlstore.NewBoardCatalogStore(sqlDB))
-	usrhandler.RegisterBoards(r, catalog)
-	if err := usrhandler.RegisterPublicPages(r, staticDir, site, catalog); err != nil {
-		log.Fatalf("public pages: %v", err)
-	}
-	usrhandler.RegisterBoardImages(r, filepath.Join(filepath.Dir(filepath.Dir(staticDir)), "var", "board-images"))
+	cataloghttp.RegisterBoards(r, catalog)
+	cataloghttp.RegisterBoardImages(r, filepath.Join(filepath.Dir(filepath.Dir(staticDir)), "var", "board-images"))
 	usrhandler.RegisterAccount(r, usrhandler.JWTAuth(cfg.JWTSecret, rdb, sqlDB), service.NewAccountService(mysqlstore.NewAccountReader(sqlDB)))
 	if err := registerServiceDiscovery(r, cfg.Discovery); err != nil {
 		log.Fatalf("service discovery: %v", err)

@@ -114,6 +114,8 @@ TC-DEVICE-000001,replace-with-device-secret
 
 ## 官网名称与开发板
 
+管理后台从 `/admin/` 登录。安装 Admin Web 的 `website/` 资源时，admin-server 同时在 `/` 提供公开首页，在 `/boards` 提供开发板目录。对外通过网关单独转发官网路径，配置见[部署指南](../../deployment.md)。
+
 在“服务配置 → 用户服务 → 站点名称”发布 `web.site`。`name` 为站点名称，`name_en` 为英文名称（留空沿用站点名称），最多各 40 个字符；`public_url` 填写正式站点的 HTTPS 根地址，例如 `https://example.com`。首页和开发板页的导航、标题、分享信息与结构化数据使用此配置，下次打开页面生效。配置不含密钥，沿用配置发布权限、审计和实例 revision。
 
 未发布（revision 为 0）时使用 user-server YAML 的 `web.site`，省略时使用“探鸽 · 小钛”。Admin 暂时不可达时保留最后有效配置，启动依赖保持不变。未填写正式网址时不输出 canonical，`/sitemap.xml` 返回 404；填写后可提交该站点地图到搜索平台。

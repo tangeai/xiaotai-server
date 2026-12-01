@@ -37,6 +37,13 @@ func TestDefaultUserPagesServeClientEntriesWithoutAPIFallback(t *testing.T) {
 			t.Fatalf("%s: %d %s", path, w.Code, w.Body.String())
 		}
 	}
+	for _, method := range []string{"GET", "HEAD"} {
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(method, "/", nil))
+		if w.Code != 302 || w.Header().Get("Location") != "/login" {
+			t.Fatalf("default root: %d %s", w.Code, w.Header().Get("Location"))
+		}
+	}
 	for old, target := range map[string]string{"/static/public-guide.html": "/getting-started", "/static/auth.html": "/login", "/static/agent.html": "/agent", "/static/room.html": "/room", "/static/player.html": "/player"} {
 		w := httptest.NewRecorder()
 		r.ServeHTTP(w, httptest.NewRequest("GET", old+"?device_id=A%2FB", nil))

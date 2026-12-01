@@ -25,6 +25,7 @@ def registered_routes():
     """
     routes = set()
     files = sorted(ROOT.glob("*-server/handler/*.go"))
+    files.extend(sorted(ROOT.glob("internal/cataloghttp/*.go")))
     files.append(ROOT / "user-server/service_discovery.go")
     for path in files:
         if path.name.endswith("_test.go"):

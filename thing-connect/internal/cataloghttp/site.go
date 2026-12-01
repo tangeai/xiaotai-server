@@ -1,4 +1,4 @@
-package handler
+package cataloghttp
 
 import (
 	"github.com/gin-gonic/gin"

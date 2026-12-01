@@ -35,10 +35,10 @@ test('English legal documents preserve section anchors and use the site language
 
 test('all built-in guide and FAQ content has an English translation', () => {
  const vm=require('node:vm');let guideMessages;
- vm.runInNewContext(fs.readFileSync(path.join(root,'user-server/static/public-guide-i18n.js'),'utf8'),{window:{WebI18n:{addMessages:value=>{guideMessages=value;}}}});
+ vm.runInNewContext(fs.readFileSync(path.join(root,'admin/admin-web/public/website/assets/public-guide-i18n.js'),'utf8'),{window:{WebI18n:{addMessages:value=>{guideMessages=value;}}}});
  const missing=[];
  for(const file of ['public_content.go','public_tutorials.go']) {
-  const source=fs.readFileSync(path.join(root,'user-server/handler',file),'utf8');
+  const source=fs.readFileSync(path.join(root,'admin/publicsite',file),'utf8');
   for(const match of source.matchAll(/"(?:[^"\\]|\\.)*"/g)) {
    const text=JSON.parse(match[0]);
    if(han.test(text)&&(!guideMessages[text]||han.test(guideMessages[text])))missing.push(text);

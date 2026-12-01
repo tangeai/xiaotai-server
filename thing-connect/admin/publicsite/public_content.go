@@ -1,4 +1,4 @@
-package handler
+package publicsite
 
 // Public explanations are shared by the visible HTML and structured data.
 // Keep claims bounded by the repository's documented device and deployment support.

@@ -1,4 +1,4 @@
-package handler
+package publicsite
 
 // Tutorials summarize the checked-in device guides. Detailed protocol contracts
 // stay in their source documents; these pages describe a user's verification path.

@@ -1,4 +1,4 @@
-package handler
+package publicsite
 
 import (
 	"context"
@@ -14,6 +14,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"thing-connect/internal/boardcatalog"
+	"thing-connect/internal/cataloghttp"
 	"thing-connect/internal/sitebrand"
 )
 
@@ -26,10 +27,10 @@ func TestPublicPagesRenderCatalogAndMetadata(t *testing.T) {
 	router := gin.New()
 	flashURL := "https://flash.example/first"
 	boards := []boardcatalog.Board{{WebFlasherURL: &flashURL, RepositoryURL: "https://github.com/example/first", Name: "第一块开发板", DetailSlug: "first-board", Summary: "真实开发板介绍", Chip: "ESP32", Capabilities: []string{"实时音视频"}, FirmwareURL: "https://files.example/firmware", FlashingGuideURL: "https://docs.example/flash"}, {Name: "第二块"}, {Name: "第三块"}, {Name: "第四块"}}
-	if err := RegisterPublicPages(router, "../static", state, boardcatalog.New(boardReaderStub{boards: boards})); err != nil {
+	if err := RegisterPublicPages(router, "../admin-web/public/website/templates", state, boardcatalog.New(&publicCatalogStub{boards: boards})); err != nil {
 		t.Fatal(err)
 	}
-	RegisterSite(router, state)
+	cataloghttp.RegisterSite(router, state)
 	request := func(path string) *httptest.ResponseRecorder {
 		t.Helper()
 		response := httptest.NewRecorder()
@@ -103,7 +104,7 @@ func TestPublicPageEmptyCatalogIsReadyForHydration(t *testing.T) {
 		t.Fatal(err)
 	}
 	router := gin.New()
-	if err := RegisterPublicPages(router, "../static", state, boardcatalog.New(boardReaderStub{})); err != nil {
+	if err := RegisterPublicPages(router, "../admin-web/public/website/templates", state, boardcatalog.New(&publicCatalogStub{})); err != nil {
 		t.Fatal(err)
 	}
 	response := httptest.NewRecorder()
@@ -122,7 +123,7 @@ func TestPublicContentDiscoveryAndStructuredAnswers(t *testing.T) {
 	flashURL := "https://flash.example/test-board"
 	reader := &publicCatalogStub{boards: []boardcatalog.Board{{WebFlasherURL: &flashURL, Name: "测试开发板", DetailSlug: "test-board", Model: "Test-1", Chip: "ESP32-S3", Vendor: "测试厂商", Summary: "开发板的真实说明", ImageURL: "/v1/board-images/" + strings.Repeat("a", 64) + ".png", UpdatedAt: time.Date(2026, 10, 1, 12, 0, 0, 0, time.UTC), AdaptationStatus: "adapting", Capabilities: []string{"音视频"}, FirmwareURL: "https://files.example/test.bin"}}}
 	router := gin.New()
-	if err := RegisterPublicPages(router, "../static", state, boardcatalog.New(reader)); err != nil {
+	if err := RegisterPublicPages(router, "../admin-web/public/website/templates", state, boardcatalog.New(reader)); err != nil {
 		t.Fatal(err)
 	}
 	get := func(path string) *httptest.ResponseRecorder {

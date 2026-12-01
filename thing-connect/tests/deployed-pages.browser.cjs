@@ -9,7 +9,9 @@ const out=path.resolve(__dirname,'../../output/playwright/deployed-pages');fs.mk
 (async()=>{
  const browser=await chromium.launch({headless:true,args:['--no-sandbox',...(process.env.ACCEPTANCE_HOST?['--host-resolver-rules=MAP '+process.env.ACCEPTANCE_HOST+' 127.0.0.1']:[])]});const results=[];let successful=false;
  const context=await browser.newContext();
- const publicPaths=['/','/boards','/getting-started','/faq','/guides/simulator','/guides/wechat-voip','/guides/linux-device','/login','/register','/forgot-password','/static/legal/terms.html','/static/legal/privacy.html','/admin/'];
+ const website=process.env.ACCEPTANCE_PUBLIC_SITE==='1';
+ const websitePaths=['/boards','/getting-started','/faq','/guides/simulator','/guides/wechat-voip','/guides/linux-device'];
+ const publicPaths=['/',...(website?websitePaths:[]),'/login','/register','/forgot-password','/static/legal/terms.html','/static/legal/privacy.html','/admin/'];
  try{
   const page=await context.newPage();let errors=[],failedAssets=[];
   page.on('pageerror',e=>errors.push(e.message));
@@ -19,6 +21,7 @@ const out=path.resolve(__dirname,'../../output/playwright/deployed-pages');fs.mk
    const r=await page.goto(browserBase+route,{waitUntil:'domcontentloaded'});
    assert(r&&r.ok(),route+' HTTP status');
    await page.waitForFunction(()=>document.body.innerText.trim().length>20);
+   if(route==='/'&&!website) await page.waitForURL('**/login');
    if(route==='/admin/') await page.getByLabel('管理员邮箱',{exact:true}).waitFor({timeout:20000});
    const text=await page.locator('body').innerText();assert(text.trim().length>20,route+' empty page');
    assert.deepEqual(errors,[],route+' runtime errors');assert.deepEqual(failedAssets,[],route+' static assets');

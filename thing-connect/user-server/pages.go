@@ -58,6 +58,10 @@ func registerUserPages(r *gin.Engine, staticDir string) error {
 		}
 		c.Next()
 	})
+	r.Match([]string{http.MethodGet, http.MethodHead}, "/", func(c *gin.Context) {
+		c.Header("Cache-Control", "no-store")
+		c.Redirect(http.StatusFound, "/login")
+	})
 	r.Static("/static", staticDir)
 	serve := func(entry string) gin.HandlerFunc {
 		return func(c *gin.Context) {

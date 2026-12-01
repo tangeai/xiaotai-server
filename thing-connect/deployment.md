@@ -401,7 +401,9 @@ TiRTC 配置只检查字段完整性和格式，业务服务启动预检会再�
 
 未发布后台语言配置时，各服务使用自身 YAML 的 `web.language.default` 和 `web.language.allow_switch`；省略时为 `auto` 和 `true`。语言配置不改变启动时对 Admin 的依赖。英文页面翻译界面和操作提示；邮件模板、AI 对话语言以及云端资源描述需要单独配置。
 
-官网上线时，在 Admin 的用户服务配置中设置 `web.site.public_url` 为正式 HTTPS 根地址，并填写站点名称。反向代理将 `/`、`/boards`、`/boards/<detail_slug>`、`/getting-started`、`/faq`、`/guides/simulator`、`/guides/wechat-voip`、`/guides/linux-device`、`/robots.txt`、`/sitemap.xml` 交给 user-server，避免以静态 `index.html` 替代服务端页面。首页 HTML 包含核心能力、体验步骤和前三块已上架开发板；开发板页包含无脚本目录，独立详情页使用后台配置的详情标识作为地址，展示已上架型号的适配状态和接入资源。接入指南与常见问题可在无 JavaScript 环境阅读；常见问题的结构化数据与页面答案一致。站点地图包含公开内容页和已上架开发板；下架详情返回 404，目录依赖暂时不可用时站点地图返回 503 并提示稍后重试。标题、描述、Open Graph 和 JSON-LD 随站名配置生成；正式网址用于 canonical 和站点地图，避免使用请求 Host 推断网址。未配置网址时 `/sitemap.xml` 返回 404。登录及设备等用户页面发送 `X-Robots-Tag: noindex, nofollow`。搜索收录和 AI 引用由相应平台决定。
+默认部署访问 `/` 进入客户端登录页，已登录用户进入设备列表。部署小钛官网时，先部署带有 `static/website` 的 admin-server，再启用 Nginx 示例中官网的三条 location，指向 admin-server。登录、注册和用户 API 继续使用原有代理。二次开发部署可以省略 Admin 静态目录下的 `website/`。
+
+官网上线时，在 Admin 的用户服务配置中设置 `web.site.public_url` 为正式 HTTPS 根地址，并填写站点名称。反向代理将 `/`、`/boards`、`/boards/<detail_slug>`、`/getting-started`、`/faq`、`/guides/simulator`、`/guides/wechat-voip`、`/guides/linux-device`、`/robots.txt`、`/sitemap.xml` 以及 `/site-assets/` 交给 admin-server，避免以静态 `index.html` 替代服务端页面。首页 HTML 包含核心能力、体验步骤和前三块已上架开发板；开发板页包含无脚本目录，独立详情页使用后台配置的详情标识作为地址，展示已上架型号的适配状态和接入资源。接入指南与常见问题可在无 JavaScript 环境阅读；常见问题的结构化数据与页面答案一致。站点地图包含公开内容页和已上架开发板；下架详情返回 404，目录依赖暂时不可用时站点地图返回 503 并提示稍后重试。标题、描述、Open Graph 和 JSON-LD 随站名配置生成；正式网址用于 canonical 和站点地图，避免使用请求 Host 推断网址。未配置网址时 `/sitemap.xml` 返回 404。登录及设备等用户页面发送 `X-Robots-Tag: noindex, nofollow`。搜索收录和 AI 引用由相应平台决定。
 
 上线验收时，直接获取上述地址的 HTML，确认正文、canonical 正式域名与 JSON-LD 无需运行 JavaScript 即可读取；检查站点地图中的每个地址返回 200，已下架型号返回 404。使用手机和桌面浏览器验证接入指南、常见问题及开发板详情入口，保留原有 `/boards#<detail_slug>` 弹窗链接的可用性。在搜索平台站长工具中提交正式站点地图并检查收录；抓取、索引与 AI 引用结果需通过平台数据持续观察，不能仅凭页面标签判断。
 
@@ -415,7 +417,7 @@ python3 scripts/check-public-site.py --base-url https://你的正式域名 --jso
 
 脚本检查 robots、站点地图、所有地图地址的 HTTP 状态、canonical、标题与描述、原始 HTML 正文、JSON-LD、分享元数据，以及登录和设备页面的 noindex。失败时返回非零退出码；可以接入部署后的验收任务。响应时间和字节数仅用于定位单次请求，不代表 Core Web Vitals 或搜索排名。
 
-- `/robots.txt` 返回 404：当前代码始终提供该路由，应检查正在运行的 user-server 版本、反向代理和 CDN 规则。
+- `/robots.txt` 返回 404：检查 admin-server 是否安装官网资源，以及官网反向代理和 CDN 规则。
 - `/sitemap.xml` 返回 404、页面缺少 canonical：检查公开接口 `/v1/config/site` 的 `public_url`，再到 Admin 配置 `web.site.public_url`。不要使用请求 Host 或猜测的域名生成正式地址。
 - 站点地图返回 503：先恢复目录依赖，再重新验收；不要把临时失败的空目录当作已下架内容。
 - `/guides/*` 返回 404：检查已部署版本和根路径到 user-server 的转发。三个教程使用服务端 HTML，页面内容、来源链接和命令无需 JavaScript 即可读取。教程目前提供简体中文内容。
@@ -581,7 +583,7 @@ VoIP 使用微信稳定版接口凭据。微信拒绝缓存的 token 时，实�
 | 其他路径 | User H5 |
 | 所有内部接口 | 明确拒绝，不向公网代理 |
 
-用户登录、注册和登录后的控制台由 `thing-connect-client` 提供，浏览器与小程序共用业务页面。首页、开发板目录和公开指南由 user-server 渲染；浏览器播放器由 `thing-connect-client/player` 构建。业务 API 使用同源 `/v1/*` 路径，Admin 有独立的管理入口和权限体系。
+用户登录、注册和登录后的控制台由 `thing-connect-client` 提供，浏览器与小程序共用业务页面。首页、开发板目录和公开指南由 admin-server 渲染；浏览器播放器由 `thing-connect-client/player` 构建。业务 API 使用同源 `/v1/*` 路径，Admin 有独立的管理入口和权限体系。
 
 未设置入口环境变量时，user-server 从 `static/console/index.html` 提供用户控制台，从 `static/player/index.html` 提供 `/player`。`USER_CONSOLE_ENTRY` 与 `USER_PLAYER_ENTRY` 可分别设置为 `new` 或 `legacy`。完整源码构建时同时打包回退前端。只包含多端客户端的前端源码包可以省略 `user-server/user-web/`，此时须使用默认入口。需要回退时，确认已部署 `static/app/index.html` 及其资源，将相应开关设为 `legacy` 并重启 user-server。选定入口缺失时服务启动失败。本地安装也可用 `deploy-local.sh console-new` 或 `console-legacy` 切换控制台，播放器配置独立生效。
 

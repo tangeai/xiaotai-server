@@ -899,7 +899,7 @@ nav {
   display: block;
 }
 .site-header .brand-mark {
-  background-image: url("/static/xiaotai-logo-transparent.png");
+  background-image: url("/site-assets/xiaotai-logo-transparent.png");
 }
 .site-header .nav {
   max-width: 1320px;

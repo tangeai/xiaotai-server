@@ -9,9 +9,9 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"thing-connect/admin/publicsite"
 	"thing-connect/internal/boardcatalog"
 	"thing-connect/internal/sitebrand"
-	"thing-connect/user-server/handler"
 )
 
 type catalog struct{}
@@ -37,7 +37,7 @@ func main() {
 		panic(err)
 	}
 	router := gin.New()
-	if err := handler.RegisterPublicPages(router, "user-server/static", site, boardcatalog.New(catalog{})); err != nil {
+	if err := publicsite.RegisterPublicPages(router, "admin/admin-web/public/website/templates", site, boardcatalog.New(catalog{})); err != nil {
 		panic(err)
 	}
 	pages := map[string]string{}

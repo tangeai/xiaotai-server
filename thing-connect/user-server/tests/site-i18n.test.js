@@ -4,8 +4,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
-const staticDir = path.join(__dirname, '..', 'static');
-const source = fs.readFileSync(path.join(staticDir, 'site-i18n.js'), 'utf8');
+const staticDir = path.join(__dirname, '../../admin/admin-web/public/website');
+const source = fs.readFileSync(path.join(staticDir, 'assets/site-i18n.js'), 'utf8');
 
 function loadSiteI18n(savedLanguage = null) {
   const storage = new Map();
@@ -61,7 +61,7 @@ test('switching language updates UI, language metadata, and persists across page
 test('every marked home and boards UI string has an English translation', () => {
   const { window } = loadSiteI18n('en');
   for (const file of ['index.html', 'boards.html']) {
-    const html = fs.readFileSync(path.join(staticDir, file), 'utf8');
+    const html = fs.readFileSync(path.join(staticDir, "templates", file), 'utf8');
     for (const [, key] of html.matchAll(/data-i18n(?:-aria-label|-content|-alt)?="([^"]+)"/g)) {
       assert.notEqual(window.SiteI18n.t(key), key, `${file}: ${key}`);
     }
