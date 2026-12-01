@@ -187,3 +187,38 @@ func TestOTAFamilyRequiresEveryLiveInstance(t *testing.T) {
 		}
 	}
 }
+
+func TestOTAFamilyUnreadableHeartbeatBlocksUntilRecovery(t *testing.T) {
+	cfg := testenv.LoadConfigOrSkip(t, "../../tests/testdata/config.yaml")
+	client := testenv.OpenRedisOrSkip(t, cfg)
+	defer client.Close()
+	ctx := context.Background()
+	aggregator := NewAggregator(client)
+	keys := []string{heartbeatKey("device-server", "ota-ready"), heartbeatKey("device-server", "ota-recovering")}
+	defer client.Del(ctx, keys...)
+	defer client.SRem(ctx, instanceIndex, keys)
+	report := func(key, payload string) {
+		t.Helper()
+		if err := client.Set(ctx, key, payload, heartbeatTTL).Err(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ready := `{"service":"device-server","instance_id":"ota-ready","capabilities":["ota.firmware_family"]}`
+	report(keys[0], ready)
+	if err := client.SAdd(ctx, instanceIndex, keys).Err(); err != nil {
+		t.Fatal(err)
+	}
+	for _, payload := range []string{"{", "{}", ready} {
+		report(keys[1], payload)
+		if _, err := aggregator.List(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if allowed, err := aggregator.DeviceServersSupportOTAFamily(ctx); err != nil || allowed {
+			t.Fatalf("unconfirmed heartbeat %q: allowed=%t err=%v", payload, allowed, err)
+		}
+	}
+	report(keys[1], strings.Replace(ready, "ota-ready", "ota-recovering", 1))
+	if allowed, err := aggregator.DeviceServersSupportOTAFamily(ctx); err != nil || !allowed {
+		t.Fatalf("repaired heartbeat: allowed=%t err=%v", allowed, err)
+	}
+}
