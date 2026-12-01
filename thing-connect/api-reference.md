@@ -7870,7 +7870,7 @@ speech.url 为识别服务相对路径，相对 recognition-srv 解析，并携�
 
 正文最多 4 KiB，包含 `board_model`、`chip_model`、`current_version`、`status`、`progress` 和可选的 `hw_rev`、`firmware_family`、`error_code`、`error_message`。可选整数 `build_number`、`target_build_number` 分别表示当前和目标构建号，范围均为 0–4294967295。所有非 `idle` 状态须同时传入发布 UUID（`release_id`）和目标版本（`target_version`）。成功返回 HTTP 200、业务码 200。
 
-空闲状态使用 `idle`。进度范围为 0–100，成功时记录 100。检查时间和上报时间采用服务端接收时间。
+空闲状态使用 `idle`。进度范围为 0–100，成功时记录 100。一次升级失败或回滚后，设备重新检查并下载其他发布包时，应上报新包的 `release_id`、`target_version` 和 `downloading` 状态。即使新目标与失败包版本相同且构建号更小，也可以开始新的下载记录。检查时间和上报时间采用服务端接收时间。
 
 <a id="post-v1internalotanotifycheck"></a>
 
