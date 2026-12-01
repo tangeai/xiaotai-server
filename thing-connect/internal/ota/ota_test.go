@@ -20,7 +20,7 @@ func TestSelectRelease(t *testing.T) {
 			t.Fatalf("%s: got %+v", tc.id, got)
 		}
 	}
-	for _, change := range []func(*Release){func(r *Release) { r.MinFromVersion = "2.0.0" }, func(r *Release) { r.Version = "0.9.0" }, func(r *Release) { r.PublishStatus = "offline" }, func(r *Release) { r.ChipModel = "other" }} {
+	for _, change := range []func(*Release){func(r *Release) { r.FirmwareFamily = "repo" }, func(r *Release) { r.MinFromVersion = "2.0.0" }, func(r *Release) { r.Version = "0.9.0" }, func(r *Release) { r.PublishStatus = "offline" }, func(r *Release) { r.ChipModel = "other" }} {
 		x := r
 		change(&x)
 		if selectRelease("id", q, []Release{x}) != nil {
@@ -30,8 +30,8 @@ func TestSelectRelease(t *testing.T) {
 }
 
 func TestReleaseRequiresValidArtifact(t *testing.T) {
-	r := Release{Hardware: Hardware{BoardModel: " BOARD ", ChipModel: " Chip "}, Version: "1.0.0", Size: 10, DownloadURL: "https://cdn.example.test/a", SHA256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}
-	if err := r.Validate(); err != nil || r.BoardModel != "board" || r.ChipModel != "chip" {
+	r := Release{Hardware: Hardware{BoardModel: " BOARD ", ChipModel: " Chip ", FirmwareFamily: " Team/repo "}, Version: "1.0.0", Size: 10, DownloadURL: "https://cdn.example.test/a", SHA256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}
+	if err := r.Validate(); err != nil || r.BoardModel != "board" || r.ChipModel != "chip" || r.FirmwareFamily != "Team/repo" {
 		t.Fatalf("%+v %v", r, err)
 	}
 	for _, url := range []string{"http://cdn.test/a", "https://user@cdn.test/a", "/a", "https://cdn.test/a b", "https://"} {

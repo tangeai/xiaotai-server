@@ -404,4 +404,4 @@ X-Internal-Key: <shared-internal-key>
 | GET `/devices` | ota.read | 可按 board_model、chip_model、status 筛选，返回设备 ID、固件版本、目标、进度、错误详情与检查/上报时间 |
 | POST `/devices/:device_id/notify-check` | ota.publish | 提交 `{reason}`，等待设备确认。未绑定、离线和确认超时的业务码分别为 6006、6002 和 5001 |
 
-列表分页默认每页 20 条，可用 page、page_size 指定页码和数量（每页最多 100）。release 必填 board_model、chip_model、version、download_url、file_size、sha256。可选 board_id、hw_rev、min_from_version、signature、force_upgrade、changelog、allowlist_device_ids。下载地址使用完整 HTTPS URL，SHA-256 使用 64 位十六进制。未配置存储时仍可手动录入外部文件元数据。
+列表分页默认每页 20 条，可用 page、page_size 指定页码和数量（每页最多 100）。release 必填 board_model、chip_model、version、download_url、file_size、sha256。可选 firmware_family、board_id、hw_rev、min_from_version、signature、force_upgrade、changelog、allowlist_device_ids。firmware_family 最多 128 个字符，去除首尾空白后区分大小写。设备与发布的来源标识须一致，留空只匹配默认来源。同型号、同硬件修订的不同来源可使用相同版本号。下载地址使用完整 HTTPS URL，SHA-256 使用 64 位十六进制。未配置存储时仍可手动录入外部文件元数据。

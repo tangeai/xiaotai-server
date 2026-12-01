@@ -234,6 +234,11 @@ function Panel({ devices }: { devices: boolean }) {
           ...(devices ? [{ title: '设备 ID', dataIndex: 'device_id' }] : []),
           { title: '开发板', dataIndex: 'board_model' },
           { title: '芯片', dataIndex: 'chip_model' },
+          {
+            title: '固件来源标识',
+            dataIndex: 'firmware_family',
+            render: (v: string) => v || '默认',
+          },
           { title: '硬件修订', dataIndex: 'hw_rev' },
           ...(devices
             ? [
@@ -454,6 +459,9 @@ function Panel({ devices }: { devices: boolean }) {
                           </Form.Item>
                         </Col>
                       </GridRow>
+                      <Form.Item name="firmware_family" label="固件来源标识（可选）">
+                        <Input maxLength={128} placeholder="例如 team/repo，与设备上报值一致" />
+                      </Form.Item>
                       <Form.Item name="board_id" label="开发板目录 ID">
                         <Input placeholder="可选，填写开发板目录中的 UUID" />
                       </Form.Item>

@@ -95,6 +95,8 @@ const server = http.createServer((req, res) => {
     }
     await openDraft();
     await dialog.locator('input[type=file]').setInputFiles({name:'upgrade.bin',mimeType:'application/octet-stream',buffer:Buffer.from('abc')});
+    await dialog.getByRole('button',{name:/更多选项/}).click();
+    await dialog.getByLabel('固件来源标识（可选）').fill('team/repo');
     await dialog.getByText('填写链接',{exact:true}).click();
     await dialog.getByLabel('HTTPS 下载地址').fill('https://existing.example.test/upgrade.bin');
     await dialog.getByLabel('固件字节数').fill('3');
@@ -104,6 +106,7 @@ const server = http.createServer((req, res) => {
     await dialog.waitFor({state:'hidden'});
     assert.equal(grants.length,0);
     assert.equal(posts.length,0);
+    assert.equal(releases[0].firmware_family,'team/repo');
     assert.equal(releases[0].download_url,'https://existing.example.test/upgrade.bin');
     await openDraft();
     await dialog.locator('input[type=file]').setInputFiles({name:'upgrade.bin',mimeType:'application/octet-stream',buffer:Buffer.from('abc')});

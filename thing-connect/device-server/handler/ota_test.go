@@ -75,6 +75,16 @@ func TestOTARoutes(t *testing.T) {
 			t.Fatal(status)
 		}
 	}
+	store.releases[0].FirmwareFamily = "team/repo"
+	for _, tc := range []struct {
+		family string
+		match  bool
+	}{{"", false}, {"Team/repo", false}, {" team/repo ", true}} {
+		payload := strings.Replace(body, `"board_model"`, `"firmware_family":"`+tc.family+`","board_model"`, 1)
+		if got := post(check, payload, token, 200, 200); got["has_update"] != tc.match {
+			t.Fatalf("family %q: %v", tc.family, got)
+		}
+	}
 	post("/v1/device/ota/status", `{"board_model":"board","chip_model":"chip","release_id":"0608dcdc-248b-4716-9488-120000000000","current_version":"2.0.0","target_version":"2.0.0","progress":15,"status":"succeeded"}`, token, 200, 200)
 	if store.progress != 100 {
 		t.Fatal(store.progress)

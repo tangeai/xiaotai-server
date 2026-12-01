@@ -83,6 +83,48 @@ func TestOTALifecycle(t *testing.T) {
 	if err != nil || total != 1 || states[0].Progress != 42 || states[0].LastCheck == nil || states[0].TargetVersion != r.Version {
 		t.Fatalf("state %+v %v", states, err)
 	}
+	// The same hardware and version can be published by independent repositories.
+	dupe.FirmwareFamily = "team/repo"
+	familyAudit := a
+	familyAudit.ResourceID = dupe.ID
+	defer db.Exec("DELETE FROM admin_audit_log WHERE resource_id=?", dupe.ID)
+	if err = s.Create(ctx, dupe, familyAudit); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.SetStatus(ctx, dupe.ID, "published", 1, familyAudit); err != nil {
+		t.Fatal(err)
+	}
+	for _, family := range []string{"", "TEAM/repo", "team/repo"} {
+		check.FirmwareFamily = family
+		rows, err := device.CheckCandidates(ctx, id, check)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if family == "TEAM/repo" {
+			if len(rows) != 0 {
+				t.Fatal("matched different repository", rows)
+			}
+		} else if len(rows) != 1 || rows[0].FirmwareFamily != family {
+			t.Fatal(family, rows)
+		}
+	}
+	// A late report from the previous repository cannot repopulate the new attempt.
+	if err = device.RecordStatus(ctx, id, state); err != nil {
+		t.Fatal(err)
+	}
+	states, _, err = s.Devices(ctx, admin.OTAFilter{Board: model, Page: 1, Size: 20})
+	if err != nil || len(states) != 1 || states[0].Status != "idle" || states[0].ReleaseID != "" || states[0].FirmwareFamily != dupe.FirmwareFamily {
+		t.Fatal(states, err)
+	}
+	state.FirmwareFamily = dupe.FirmwareFamily
+	state.ReleaseID = dupe.ID
+	if err = device.RecordStatus(ctx, id, state); err != nil {
+		t.Fatal(err)
+	}
+	states, _, err = s.Devices(ctx, admin.OTAFilter{Board: model, Page: 1, Size: 20})
+	if err != nil || len(states) != 1 || states[0].FirmwareFamily != dupe.FirmwareFamily {
+		t.Fatal(states, err)
+	}
 	if _, err = db.Exec("DELETE FROM device_bind WHERE device_id=?", id); err != nil {
 		t.Fatal(err)
 	}
