@@ -41,7 +41,9 @@ func TestMediaProfileHTTPIdentityAndErrors(t *testing.T) {
 		called            bool
 	}{
 		{"valid", device, `{"profiles":{"stream":{}}}`, nil, 200, 200, true},
-		{"metadata", device, `{"hardware":{"chip_model":"任意芯片值","board_model":"任意开发板值"},"firmware_version":"任意版本值","profiles":{"stream":{}}}`, nil, 200, 200, true},
+		{"negative build", device, `{"build_number":-1,"profiles":{"stream":{}}}`, nil, 400, 40000, false},
+		{"fractional build", device, `{"build_number":1.3,"profiles":{"stream":{}}}`, nil, 400, 40000, false},
+		{"metadata", device, `{"hardware":{"chip_model":"任意芯片值","board_model":"任意开发板值","hw_rev":"1.3"},"build_number":112,"firmware_version":"任意版本值","profiles":{"stream":{}}}`, nil, 200, 200, true},
 		{"missing token", "", `{}`, nil, 401, 401, false},
 		{"user token", sign(jwt.MapClaims{"user_id": 1, "exp": time.Now().Add(time.Hour).Unix()}), `{}`, nil, 401, 401, false},
 		{"temporary token", sign(jwt.MapClaims{"device_id": "tmp_fake", "exp": time.Now().Add(time.Hour).Unix()}), `{}`, nil, 401, 401, false},
@@ -74,7 +76,7 @@ func TestMediaProfileHTTPIdentityAndErrors(t *testing.T) {
 				t.Fatal("identity was not taken from JWT")
 			}
 			if tt.name == "metadata" && (reporter.report.Hardware == nil || reporter.report.Hardware.ChipModel == nil ||
-				reporter.report.Hardware.BoardModel == nil || *reporter.report.Hardware.ChipModel != "任意芯片值" ||
+				reporter.report.BuildNumber == nil || *reporter.report.BuildNumber != 112 || reporter.report.Hardware.HWRev == nil || *reporter.report.Hardware.HWRev != "1.3" || reporter.report.Hardware.BoardModel == nil || *reporter.report.Hardware.ChipModel != "任意芯片值" ||
 				*reporter.report.Hardware.BoardModel != "任意开发板值" || reporter.report.FirmwareVersion == nil ||
 				*reporter.report.FirmwareVersion != "任意版本值") {
 				t.Fatalf("metadata not decoded: %+v", reporter.report)
