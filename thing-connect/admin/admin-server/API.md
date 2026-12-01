@@ -399,6 +399,7 @@ X-Internal-Key: <shared-internal-key>
 | POST `/releases/:id/status` | ota.publish | 提交 `{status,expected_revision,reason}`，状态为 draft、canary、published 或 offline。灰度须有白名单 |
 | DELETE `/releases/:id` | ota.write | 提交 `{expected_revision,reason}`，只可删除草稿或已下架记录 |
 | GET `/upload-capability` | ota.read | 返回 enabled、max_file_bytes、当前存储配置 revision 和用户的 can_write、can_publish |
+| POST `/files/authorize` | ota.write | 提交 `{name,size,sha256,reason}`，返回 `{action,fields,download_url}`。10 分钟内向 action 提交 multipart POST，先附上全部 fields，最后附上 file。上传返回 2xx 后用 download_url、原始字节数及 SHA-256 保存版本。 |
 | POST `/files` | ota.write | multipart 字段 file、reason，返回 url、size 和 sha256。支持 .bin、.rbl、.ota、.img |
 | GET `/devices` | ota.read | 可按 board_model、chip_model、status 筛选，返回设备 ID、固件版本、目标、进度、错误详情与检查/上报时间 |
 | POST `/devices/:device_id/notify-check` | ota.publish | 提交 `{reason}`，等待设备确认。未绑定、离线和确认超时的业务码分别为 6006、6002 和 5001 |

@@ -61,7 +61,7 @@ func (c OTAStorageConfig) validate() error {
 	}
 	u, e := url.Parse(c.Endpoint)
 	public, pe := url.Parse(c.PublicURL)
-	if e != nil || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Path != "" && u.Path != "/") || !ota.HTTPS(c.PublicURL) || pe != nil || public.RawQuery != "" || public.Fragment != "" || s3utils.CheckValidBucketNameStrict(c.Bucket) != nil || strings.TrimSpace(c.AccessID) == "" || c.Region == "" {
+	if e != nil || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https") || strings.ContainsAny(u.Host, ";*'") || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Path != "" && u.Path != "/") || !ota.HTTPS(c.PublicURL) || pe != nil || public.RawQuery != "" || public.Fragment != "" || s3utils.CheckValidBucketNameStrict(c.Bucket) != nil || strings.TrimSpace(c.AccessID) == "" || c.Region == "" {
 		return errors.New("请检查 OSS Endpoint、区域、Bucket、访问密钥 ID 和 HTTPS 下载前缀")
 	}
 	for _, part := range strings.Split(c.Prefix, "/") {
@@ -109,14 +109,20 @@ func newOTABucket(c OTAStorageConfig) (*otaBucket, error) {
 	return b, err
 }
 
+func validFirmwareExtension(ext string) bool {
+	switch ext {
+	case ".bin", ".rbl", ".ota", ".img":
+		return true
+	}
+	return false
+}
+
 func (b *otaBucket) Save(ctx context.Context, name string, reader io.Reader) (UploadedFirmware, error) {
 	if b.client == nil {
 		return UploadedFirmware{}, ErrOTAStorageDisabled
 	}
 	ext := strings.ToLower(path.Ext(name))
-	switch ext {
-	case ".bin", ".rbl", ".ota", ".img":
-	default:
+	if !validFirmwareExtension(ext) {
 		return UploadedFirmware{}, ota.ErrInvalid
 	}
 	data, err := io.ReadAll(io.LimitReader(reader, b.cfg.Max+1))
@@ -228,9 +234,8 @@ func (t *ConfigTester) testOTAStorage(ctx context.Context, input ConfigTestInput
 	}
 	probe, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	exists, err := bucket.client.BucketExists(probe, cfg.Bucket)
-	if err != nil || !exists {
-		return ConfigTestResult{}, &configConnectionTestError{cause: errors.New("无法访问固件存储桶")}
+	if !bucket.probeWrite(probe, t.trustedOTAOrigin) {
+		return ConfigTestResult{}, &configConnectionTestError{cause: errors.New("无法写入固件存储前缀，请检查区域、凭证和写入权限")}
 	}
-	return ConfigTestResult{Kind: "ota_storage", Message: "固件存储桶连接成功"}, nil
+	return ConfigTestResult{Kind: "ota_storage", Message: "固件存储前缀写入成功"}, nil
 }

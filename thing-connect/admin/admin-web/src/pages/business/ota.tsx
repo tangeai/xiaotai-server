@@ -2,11 +2,15 @@ import { useState } from 'react';
 import {
   App,
   Button,
+  Col,
+  Collapse,
+  Row as GridRow,
   Form,
   Input,
   InputNumber,
   Modal,
   Select,
+  Radio,
   Space,
   Switch,
   Table,
@@ -57,6 +61,41 @@ type Row = {
   allowlist_device_ids: string[];
 };
 type Action = 'create' | 'edit' | 'status' | 'delete' | 'notify';
+async function uploadFirmware(file: File, reason: string) {
+  if (!crypto.subtle) throw new Error('请通过 HTTPS 打开管理后台，再上传固件');
+  const hash = await crypto.subtle.digest('SHA-256', await file.arrayBuffer());
+  const sha256 = Array.from(new Uint8Array(hash), (byte) =>
+    byte.toString(16).padStart(2, '0'),
+  ).join('');
+  const grant = await api<{ action: string; fields: Record<string, string>; download_url: string }>(
+    '/ota/files/authorize',
+    json('POST', { name: file.name, size: file.size, sha256, reason }),
+  );
+  const body = new FormData();
+  for (const [key, value] of Object.entries(grant.fields)) body.append(key, value);
+  body.append('file', file);
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), 120000);
+  try {
+    const response = await fetch(grant.action, {
+      method: 'POST',
+      body,
+      credentials: 'omit',
+      redirect: 'error',
+      referrerPolicy: 'no-referrer',
+      signal: controller.signal,
+    });
+    if (!response.ok)
+      throw new Error('对象存储拒绝上传（HTTP ' + response.status + '），请核对存储配置和写入权限');
+  } catch (error) {
+    if (error instanceof TypeError || controller.signal.aborted)
+      throw new Error('无法完成固件上传，请检查网络、存储桶 CORS 设置并刷新页面后重试');
+    throw error;
+  } finally {
+    window.clearTimeout(timer);
+  }
+  return { download_url: grant.download_url, file_size: file.size, sha256 };
+}
 function Panel({ devices }: { devices: boolean }) {
   const { message } = App.useApp();
   const [page, setPage] = useState(1);
@@ -82,10 +121,15 @@ function Panel({ devices }: { devices: boolean }) {
   const [action, setAction] = useState<Action>();
   const [selected, setSelected] = useState<Row>();
   const [busy, setBusy] = useState(false);
-  const [uploading, setUploading] = useState(false);
+  const [source, setSource] = useState<'link' | 'file'>('link');
+  const [file, setFile] = useState<File>();
+  const [uploaded, setUploaded] = useState<Awaited<ReturnType<typeof uploadFirmware>>>();
   const [form] = Form.useForm();
   const editing = action === 'create' || action === 'edit';
   const open = (a: Action, row?: Row) => {
+    setSource(a === 'create' && cap?.enabled ? 'file' : 'link');
+    setFile(undefined);
+    setUploaded(undefined);
     form.resetFields();
     form.setFieldsValue({
       ...row,
@@ -101,6 +145,12 @@ function Panel({ devices }: { devices: boolean }) {
     setBusy(true);
     try {
       const { reason, next_status, ...release } = fields;
+      if (editing && source === 'file') {
+        if (!file) throw new Error('请选择固件文件');
+        const meta = uploaded || (await uploadFirmware(file, reason));
+        setUploaded(meta);
+        Object.assign(release, meta);
+      }
       if (editing) release.board_id = release.board_id?.trim() || null;
       const base = '/ota/releases' + (selected ? '/' + encodeURIComponent(selected.id) : '');
       const revision = { reason, expected_revision: selected?.revision };
@@ -256,127 +306,174 @@ function Panel({ devices }: { devices: boolean }) {
               }[action]
             : ''
         }
+        width={editing ? 760 : undefined}
+        centered
         destroyOnHidden
         styles={{ body: { maxHeight: '65vh', overflowY: 'auto' } }}
         open={!!action}
-        onCancel={() => setAction(undefined)}
-        closable={!busy && !uploading}
+        onCancel={() => {
+          if (!busy) setAction(undefined);
+        }}
+        closable={!busy}
         maskClosable={false}
         onOk={() => void save().catch(() => {})}
         confirmLoading={busy}
-        okText="确认"
+        okText={editing ? '保存草稿' : '确认'}
         cancelText="取消"
         okButtonProps={{
           icon: <CheckOutlined />,
-          disabled: uploading,
+          disabled: busy,
           danger: action === 'delete',
         }}
-        cancelButtonProps={{ icon: <CloseOutlined />, disabled: busy || uploading }}
+        cancelButtonProps={{ icon: <CloseOutlined />, disabled: busy }}
       >
         <Form
           name={devices ? 'ota-device-action' : 'ota-release-action'}
           form={form}
+          disabled={busy}
           layout="vertical"
           preserve={false}
         >
+          {editing && (
+            <>
+              <Form.Item
+                label="固件来源"
+                extra={!cap?.enabled && '要上传本地文件，请在系统配置中启用并发布 OTA 对象存储。'}
+              >
+                <Radio.Group value={source} onChange={(e) => setSource(e.target.value)}>
+                  <Radio.Button value="file" disabled={!cap?.enabled}>
+                    上传文件
+                  </Radio.Button>
+                  <Radio.Button value="link">填写链接</Radio.Button>
+                </Radio.Group>
+              </Form.Item>
+              {source === 'file' && cap ? (
+                <Form.Item label="固件文件" required>
+                  <Upload.Dragger
+                    accept=".bin,.rbl,.ota,.img"
+                    disabled={busy}
+                    multiple={false}
+                    showUploadList={false}
+                    beforeUpload={(f) => {
+                      if (
+                        !/\.(bin|rbl|ota|img)$/i.test(f.name) ||
+                        !f.size ||
+                        f.size > cap.max_file_bytes
+                      ) {
+                        setFile(undefined);
+                        setUploaded(undefined);
+                        message.error(
+                          '请选择支持的非空固件文件，大小不超过 ' +
+                            cap.max_file_bytes / 1048576 +
+                            ' MiB',
+                        );
+                      } else {
+                        setFile(f);
+                        setUploaded(undefined);
+                      }
+                      return false;
+                    }}
+                  >
+                    {file
+                      ? file.name + '（' + file.size + ' 字节）'
+                      : '选择或拖入固件（最大 ' + cap.max_file_bytes / 1048576 + ' MiB）'}
+                  </Upload.Dragger>
+                </Form.Item>
+              ) : (
+                <>
+                  <Form.Item
+                    preserve
+                    name="download_url"
+                    label="HTTPS 下载地址"
+                    rules={[{ required: true, pattern: /^https:\/\// }]}
+                  >
+                    <Input />
+                  </Form.Item>
+                  <Form.Item
+                    preserve
+                    name="file_size"
+                    label="固件字节数"
+                    rules={[{ required: true }]}
+                  >
+                    <InputNumber min={1} precision={0} />
+                  </Form.Item>
+                  <Form.Item
+                    preserve
+                    name="sha256"
+                    label="SHA-256"
+                    rules={[{ required: true, pattern: /^[a-f0-9]{64}$/i }]}
+                  >
+                    <Input />
+                  </Form.Item>
+                </>
+              )}
+              <GridRow gutter={16}>
+                {(
+                  [
+                    ['board_model', '开发板型号'],
+                    ['chip_model', '芯片型号'],
+                    ['version', '固件版本'],
+                  ] as const
+                ).map(([key, label]) => (
+                  <Col xs={24} sm={8} key={key}>
+                    <Form.Item
+                      name={key}
+                      label={label}
+                      rules={[{ required: true, whitespace: true }]}
+                    >
+                      <Input placeholder={key === 'version' ? '例如 1.2.0' : undefined} />
+                    </Form.Item>
+                  </Col>
+                ))}
+              </GridRow>
+            </>
+          )}
           <Form.Item name="reason" label="操作理由" rules={[{ required: true, whitespace: true }]}>
             <Input maxLength={255} />
           </Form.Item>
           {editing && (
-            <>
-              {(
-                ['board_model', 'chip_model', 'hw_rev', 'version', 'min_from_version'] as const
-              ).map((key, i) => (
-                <Form.Item
-                  key={key}
-                  name={key}
-                  label={
-                    [
-                      '开发板型号',
-                      '芯片型号',
-                      '硬件修订（留空适用全部）',
-                      '固件版本',
-                      '最低当前版本',
-                    ][i]
-                  }
-                  rules={[{ required: [0, 1, 3].includes(i) }]}
-                >
-                  <Input />
-                </Form.Item>
-              ))}
-              <Form.Item name="board_id" label="开发板目录 ID（可选）">
-                <Input placeholder="开发板目录中的 UUID" />
-              </Form.Item>
-              {cap?.enabled ? (
-                <Upload.Dragger
-                  accept=".bin,.rbl,.ota,.img"
-                  disabled={busy || uploading}
-                  showUploadList={false}
-                  beforeUpload={async (file) => {
-                    if (file.size > cap.max_file_bytes) {
-                      message.error('文件超过大小上限');
-                      return false;
-                    }
-                    try {
-                      const { reason } = await form.validateFields(['reason']);
-                      setUploading(true);
-                      const body = new FormData();
-                      body.append('file', file);
-                      body.append('reason', reason);
-                      const r = await api<{ url: string; size: number; sha256: string }>(
-                        '/ota/files',
-                        { method: 'POST', body },
-                      );
-                      form.setFieldsValue({
-                        download_url: r.url,
-                        file_size: r.size,
-                        sha256: r.sha256,
-                      });
-                    } catch (error) {
-                      reportError(error, '请核对操作理由和固件文件');
-                    } finally {
-                      setUploading(false);
-                    }
-                    return false;
-                  }}
-                >
-                  {uploading
-                    ? '正在上传…'
-                    : '选择或拖入固件（最大 ' + cap.max_file_bytes / 1048576 + ' MiB）'}
-                </Upload.Dragger>
-              ) : (
-                <p>请填写已上传固件的 HTTPS 下载地址、字节数及 SHA-256。</p>
-              )}
-              <Form.Item
-                name="download_url"
-                label="HTTPS 下载地址"
-                rules={[{ required: true, pattern: /^https:\/\// }]}
-              >
-                <Input />
-              </Form.Item>
-              <Form.Item name="file_size" label="固件字节数" rules={[{ required: true }]}>
-                <InputNumber min={1} precision={0} />
-              </Form.Item>
-              <Form.Item
-                name="sha256"
-                label="SHA-256"
-                rules={[{ required: true, pattern: /^[a-f0-9]{64}$/i }]}
-              >
-                <Input />
-              </Form.Item>
-              <Form.Item name="signature" label="Ed25519 签名">
-                <Input />
-              </Form.Item>
-              <Form.Item name="allowlist_device_ids" label="灰度设备 ID">
-                <Select mode="tags" tokenSeparators={[',', ' ']} />
-              </Form.Item>
-              <Form.Item name="force_upgrade" label="强制升级" valuePropName="checked">
-                <Switch />
-              </Form.Item>
-              <Form.Item name="changelog" label="更新说明">
-                <Input.TextArea />
-              </Form.Item>
-            </>
+            <Collapse
+              key={action + (selected?.id || '')}
+              size="small"
+              items={[
+                {
+                  key: 'options',
+                  label: '更多选项（升级范围、签名和更新说明）',
+                  forceRender: true,
+                  children: (
+                    <>
+                      <GridRow gutter={16}>
+                        <Col xs={24} sm={12}>
+                          <Form.Item name="hw_rev" label="硬件修订">
+                            <Input placeholder="留空适用全部硬件修订" />
+                          </Form.Item>
+                        </Col>
+                        <Col xs={24} sm={12}>
+                          <Form.Item name="min_from_version" label="最低当前版本">
+                            <Input placeholder="留空允许所有较低版本" />
+                          </Form.Item>
+                        </Col>
+                      </GridRow>
+                      <Form.Item name="board_id" label="开发板目录 ID">
+                        <Input placeholder="可选，填写开发板目录中的 UUID" />
+                      </Form.Item>
+                      <Form.Item name="signature" label="Ed25519 签名">
+                        <Input />
+                      </Form.Item>
+                      <Form.Item name="allowlist_device_ids" label="灰度设备 ID">
+                        <Select mode="tags" tokenSeparators={[',', ' ']} />
+                      </Form.Item>
+                      <Form.Item name="force_upgrade" label="强制升级" valuePropName="checked">
+                        <Switch />
+                      </Form.Item>
+                      <Form.Item name="changelog" label="更新说明">
+                        <Input.TextArea />
+                      </Form.Item>
+                    </>
+                  ),
+                },
+              ]}
+            />
           )}
           {action === 'status' && (
             <Form.Item name="next_status" label="发布状态" rules={[{ required: true }]}>

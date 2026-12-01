@@ -171,3 +171,15 @@ func (s *OTAService) Upload(ctx context.Context, bucket OTAFileStore, name strin
 	a.ResourceID = result.SHA256
 	return result, s.audit.Audit(ctx, a)
 }
+
+func (s *OTAService) authorizeUpload(ctx context.Context, b *otaBucket, name string, size int64, digest string, meta BoardRequestMeta) (firmwareForm, error) {
+	audit, err := otaAudit(meta, "authorize_upload", digest)
+	if err != nil {
+		return firmwareForm{}, err
+	}
+	form, err := b.prepare(ctx, name, size, digest)
+	if err != nil {
+		return firmwareForm{}, err
+	}
+	return form, s.audit.Audit(ctx, audit)
+}

@@ -40,8 +40,9 @@ type ConfigTestResult struct {
 }
 
 type ConfigTester struct {
-	configs   *ConfigService
-	mqttProbe MQTTConnectionProbe
+	configs          *ConfigService
+	mqttProbe        MQTTConnectionProbe
+	trustedOTAOrigin string
 }
 
 func NewConfigTester(configs *ConfigService, mqttProbe MQTTConnectionProbe) *ConfigTester {

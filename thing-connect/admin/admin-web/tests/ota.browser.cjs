@@ -27,6 +27,14 @@ const server = http.createServer((req, res) => {
       await page.getByRole('button',{name:'新建固件'}).click();
       const dialog = page.getByRole('dialog');
       await dialog.getByText('HTTPS 下载地址',{exact:true}).waitFor();
+      assert.equal(await dialog.getByLabel('硬件修订',{exact:true}).isVisible(),false);
+      const source=await dialog.getByText('填写链接',{exact:true}).boundingBox();
+      const board=await dialog.getByLabel('开发板型号',{exact:true}).boundingBox();
+      assert(source.y < board.y);
+      const advanced=dialog.getByRole('button',{name:/更多选项/});
+      await advanced.click();
+      await dialog.getByLabel('最低当前版本').fill('1.0.0');
+      await advanced.click();
       const bounds = await dialog.boundingBox();
       assert(bounds.width <= width);
       await dialog.getByRole('button',{name:/取\s*消/}).click();
@@ -63,6 +71,54 @@ const server = http.createServer((req, res) => {
     await page.waitForLoadState('networkidle');
     assert.equal(queries.at(-1).get('page'),'1');
     assert.equal(queries.at(-1).has('board_model'),false);
+    await page.route('**/v1/admin/ota/upload-capability',route=>route.fulfill({json:{code:200,data:{enabled:true,can_write:true,can_publish:true,max_file_bytes:1048576}}}));
+    await page.reload();
+    const dialog = page.getByRole('dialog');
+    const grants=[], posts=[], releases=[];
+    await page.route('**/v1/admin/ota/files/authorize',route=>{
+      grants.push(route.request().postDataJSON());
+      return route.fulfill({json:{code:200,data:{action:'https://bucket.example.test/',fields:{key:'test/file.bin'},download_url:'https://cdn.example.test/file.bin'}}});
+    });
+    let failUpload=true;
+    await page.route('https://bucket.example.test/',route=>{
+      posts.push(route.request());
+      return route.fulfill({status:failUpload ? 403 : 204,headers:{'Access-Control-Allow-Origin':'*'}});
+    });
+    await page.route('**/v1/admin/ota/releases',route=>{
+      releases.push(route.request().postDataJSON().release);
+      return route.fulfill({json:{code:200,data:{}}});
+    });
+    async function openDraft() {
+      await page.getByRole('button',{name:'新建固件'}).click();
+      for(const [label,value] of [['操作理由','直传验收'],['开发板型号','demo'],['芯片型号','demo'],['固件版本','1.2.3']])
+        await dialog.getByLabel(label,{exact:true}).fill(value);
+    }
+    await openDraft();
+    await dialog.locator('input[type=file]').setInputFiles({name:'upgrade.bin',mimeType:'application/octet-stream',buffer:Buffer.from('abc')});
+    await dialog.getByText('填写链接',{exact:true}).click();
+    await dialog.getByLabel('HTTPS 下载地址').fill('https://existing.example.test/upgrade.bin');
+    await dialog.getByLabel('固件字节数').fill('3');
+    const digest='ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad';
+    await dialog.getByLabel('SHA-256').fill(digest);
+    await dialog.getByRole('button',{name:'保存草稿'}).click();
+    await dialog.waitFor({state:'hidden'});
+    assert.equal(grants.length,0);
+    assert.equal(posts.length,0);
+    assert.equal(releases[0].download_url,'https://existing.example.test/upgrade.bin');
+    await openDraft();
+    await dialog.locator('input[type=file]').setInputFiles({name:'upgrade.bin',mimeType:'application/octet-stream',buffer:Buffer.from('abc')});
+    await dialog.getByRole('button',{name:'保存草稿'}).click();
+    await page.getByText(/对象存储拒绝上传/).first().waitFor();
+    assert.equal(releases.length,1);
+    failUpload=false;
+    await dialog.getByRole('button',{name:'保存草稿'}).click();
+    await dialog.waitFor({state:'hidden'});
+    assert.equal(grants[1].sha256,digest);
+    assert.equal(posts[1].headers().authorization,undefined);
+    assert.match(posts[1].postDataBuffer().toString(),/name="file"; filename="upgrade.bin"[\s\S]*abc/);
+    assert.equal(releases[1].download_url,'https://cdn.example.test/file.bin');
+    assert.equal(releases[1].sha256,digest);
+    assert.equal(releases[1].file_size,3);
     console.log('PASS OTA desktop/mobile, retry, pagination, reset and notification');
   } finally {
     await browser.close(); server.close();

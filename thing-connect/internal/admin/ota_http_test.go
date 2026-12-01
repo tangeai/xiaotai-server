@@ -36,7 +36,7 @@ func TestOTAPermissionsAndUploadCapability(t *testing.T) {
 	for _, tc := range []struct {
 		method, path string
 		status       int
-	}{{"GET", "upload-capability", 200}, {"POST", "releases", 403}, {"PUT", "releases/id", 403}, {"POST", "releases/id/status", 403}, {"DELETE", "releases/id", 403}, {"POST", "devices/id/notify-check", 403}, {"POST", "files", 403}} {
+	}{{"GET", "upload-capability", 200}, {"POST", "releases", 403}, {"PUT", "releases/id", 403}, {"POST", "releases/id/status", 403}, {"DELETE", "releases/id", 403}, {"POST", "devices/id/notify-check", 403}, {"POST", "files", 403}, {"POST", "files/authorize", 403}} {
 		w := httptest.NewRecorder()
 		router.ServeHTTP(w, httptest.NewRequest(tc.method, "/admin/v1/ota/"+tc.path, nil))
 		if w.Code != tc.status {
