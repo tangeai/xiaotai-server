@@ -8,7 +8,7 @@ const server=http.createServer((req,res)=>{const url=new URL(req.url,'http://loc
  const browser=await chromium.launch({headless:true,executablePath:process.env.PLAYWRIGHT_CHROMIUM,args:['--no-sandbox']});
  try {
   const page=await browser.newPage();const errors=[];page.on('pageerror',e=>errors.push(e.message));
-  let empty=false;const device={id:1,device_id:'test-device',device_name:'测试设备',user_id:1,online:false,presence_known:true,hardware:{chip_model:'ESP32-S3',hw_rev:'1.3'},firmware_version:'1.0',profiles:{stream:{up_video_mt:['h264','mjpeg'],up_audio_streamid:0},call:{no_video:true}}};
+  let empty=false;const device={id:1,device_id:'test-device',device_name:'测试设备',user_id:1,online:false,presence_known:true,hardware:{chip_model:'ESP32-S3',hw_rev:'1.3'},build_number:112,firmware_version:'1.0',profiles:{stream:{up_video_mt:['h264','mjpeg'],up_audio_streamid:0},call:{no_video:true}}};
   await page.route('**/v1/**',async route=>{const p=new URL(route.request().url()).pathname;let data={};
    if(p==='/v1/setup/status')return route.fulfill({status:404});
    if(p.endsWith('/auth/refresh'))data={access_token:'synthetic-token'};
@@ -21,6 +21,7 @@ const server=http.createServer((req,res)=>{const url=new URL(req.url,'http://loc
   });
   const open=async()=>{await page.goto('http://127.0.0.1:'+server.address().port+'/admin/devices');await page.getByRole('button',{name:'详情与上报属性'}).click();await page.getByText('设备上报属性',{exact:true}).waitFor();};
   await open();const drawer=page.getByRole('dialog');
+  await drawer.getByText('112',{exact:true}).waitFor();
   await drawer.getByText('1.3',{exact:true}).waitFor();
   await drawer.getByRole('tab',{name:'实时音视频',exact:true}).click();await drawer.getByText('h264 / mjpeg',{exact:true}).waitFor();
   await drawer.getByText('查看能力数据 JSON',{exact:true}).click();assert.match(await drawer.locator('.profile-json').innerText(),/"up_audio_streamid": 0/);

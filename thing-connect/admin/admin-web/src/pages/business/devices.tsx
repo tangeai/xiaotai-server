@@ -69,6 +69,7 @@ type ManagedDevice = {
     board_model?: string;
     hw_rev?: string;
   };
+  build_number?: number;
   firmware_version?: string;
   profiles?: ReportedProfiles;
 };
@@ -493,6 +494,11 @@ function UserDevicesPanel() {
                   key: 'hw_rev',
                   label: '硬件修订',
                   children: detail.device.hardware?.hw_rev || '未上报',
+                },
+                {
+                  key: 'build_number',
+                  label: '固件构建号',
+                  children: detail.device.build_number ?? '未上报',
                 },
                 {
                   key: 'firmware_version',
