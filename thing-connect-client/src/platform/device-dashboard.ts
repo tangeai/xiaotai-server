@@ -37,8 +37,8 @@ export function useDeviceDashboard() {
   function update(rows: Device[]) {
     const revision = ++generation.current, account = token();
     owner.current = account; changed.current = deviceRevision();
-    const devices = rows.map(({ device_id, device_name, status, online, profiles, hardware, mac, firmware_version, bind_time }) =>
-      ({ device_id, device_name, status, online, profiles, hardware, mac, firmware_version, bind_time }));
+    const devices = rows.map(({ device_id, device_name, status, online, profiles, hardware, mac, firmware_family, firmware_version, build_number, bind_time }) =>
+      ({ device_id, device_name, status, online, profiles, hardware, mac, firmware_family, firmware_version, build_number, bind_time }));
     snapshot.current = { devices, summaries: {} }; setSummaries({});
     void readCardStates(devices, () => revision === generation.current && account === token(), (id, value) => {
       snapshot.current.summaries = { ...snapshot.current.summaries, [id]: value };

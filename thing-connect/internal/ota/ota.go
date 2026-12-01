@@ -114,12 +114,19 @@ func fits(s string, max int) bool {
 	return utf8.ValidString(s) && utf8.RuneCountInString(s) <= max && strings.IndexFunc(s, unicode.IsControl) < 0
 }
 
+// NormalizeFirmwareFamily returns the case-sensitive identity shared by OTA and device reports.
+func NormalizeFirmwareFamily(raw string) (string, bool) {
+	family := strings.TrimSpace(raw)
+	return family, fits(family, 128)
+}
+
 func (h *Hardware) normalize() bool {
 	h.BoardModel = strings.ToLower(strings.TrimSpace(h.BoardModel))
 	h.ChipModel = strings.ToLower(strings.TrimSpace(h.ChipModel))
-	h.FirmwareFamily = strings.TrimSpace(h.FirmwareFamily)
+	family, validFamily := NormalizeFirmwareFamily(h.FirmwareFamily)
+	h.FirmwareFamily = family
 	h.HWRev = strings.ToLower(strings.TrimSpace(h.HWRev))
-	return h.BoardModel != "" && h.ChipModel != "" && fits(h.BoardModel, 120) && fits(h.ChipModel, 80) && fits(h.HWRev, 32) && fits(h.FirmwareFamily, 128)
+	return h.BoardModel != "" && h.ChipModel != "" && fits(h.BoardModel, 120) && fits(h.ChipModel, 80) && fits(h.HWRev, 32) && validFamily
 }
 
 // x/mod accepts abbreviated versions for Go modules. Firmware versions always

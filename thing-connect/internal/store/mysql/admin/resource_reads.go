@@ -16,7 +16,9 @@ type ResourceReadStore struct{ db *sqlx.DB }
 func NewResourceReadStore(db *sqlx.DB) *ResourceReadStore { return &ResourceReadStore{db: db} }
 
 const userSelect = `SELECT u.id,u.email,COALESCE(uc.registration_ip,'') registration_ip,COALESCE(uc.last_login_ip,'') last_login_ip,uc.last_login_at,u.bind_quota,u.status,u.disabled_at,u.auth_revision,u.created_at,u.updated_at,(SELECT COUNT(*) FROM device_bind d WHERE d.user_id=u.id) device_count FROM users u LEFT JOIN user_connection uc ON uc.user_id=u.id`
-const managedDeviceSelect = `SELECT COALESCE(dc.last_online_ip,'') last_online_ip,dc.last_online_at,d.id,d.device_id,d.mac,d.assign,d.device_name,d.user_id,COALESCE(u.email,'') user_email,d.last_user_id,d.active_time,d.bind_time,d.unbind_time,d.created_at,d.updated_at FROM device_bind d LEFT JOIN users u ON u.id=d.user_id LEFT JOIN device_connection dc ON dc.device_id=d.device_id`
+const managedDeviceSelect = `SELECT COALESCE(dc.last_online_ip,'') last_online_ip,dc.last_online_at,d.id,d.device_id,d.mac,d.assign,d.device_name,d.user_id,COALESCE(u.email,'') user_email,d.last_user_id,d.active_time,d.bind_time,d.unbind_time,d.created_at,d.updated_at,
+ JSON_OBJECT('firmware_family',p.profile->'$.firmware_family','firmware_version',p.profile->'$.firmware_version','build_number',p.profile->'$.build_number') AS profile
+ FROM device_bind d LEFT JOIN device_profile p ON p.device_id=d.device_id LEFT JOIN users u ON u.id=d.user_id LEFT JOIN device_connection dc ON dc.device_id=d.device_id`
 
 const managedDeviceDetailSelect = `SELECT COALESCE(dc.last_online_ip,'') last_online_ip,dc.last_online_at,d.id,d.device_id,d.mac,d.assign,d.device_name,d.user_id,COALESCE(u.email,'') user_email,d.last_user_id,d.active_time,d.bind_time,d.unbind_time,d.created_at,d.updated_at,p.profile FROM device_bind d LEFT JOIN users u ON u.id=d.user_id LEFT JOIN device_profile p ON p.device_id=d.device_id LEFT JOIN device_connection dc ON dc.device_id=d.device_id`
 

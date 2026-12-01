@@ -342,7 +342,7 @@ Report 成功后，设备从 HTTP 响应中取得 `temp_client_id`（格式为 `
 
 ## 上报设备媒体能力
 
-设备取得正式 `mqtt_token` 后，可调用[设备能力上报接口](api-reference.md#post-v1deviceprofile)。`profiles` 至少包含一个场景。即使只更新设备元数据，也要随请求发送至少一个场景的完整当前快照。发送空场景对象会清除该场景已上报的能力，完整请求示例见上述接口说明。设备可在顶层携带 `firmware_version` 和整数 `build_number`（0–4294967295），在 `hardware` 对象内携带 `board_model`、`chip_model` 和 `hw_rev`（例如 `"1.3"`）。此接口拒绝 `firmware_family`，携带该字段会返回 HTTP 400、业务码 `40000`。
+设备取得正式 `mqtt_token` 后，可调用[设备能力上报接口](api-reference.md#post-v1deviceprofile)。`profiles` 至少包含一个场景。即使只更新设备元数据，也要随请求发送至少一个场景的完整当前快照。发送空场景对象会清除该场景已上报的能力，完整请求示例见上述接口说明。设备可在顶层携带 `firmware_version` 和整数 `build_number`（0–4294967295），在 `hardware` 对象内携带 `board_model`、`chip_model` 和 `hw_rev`（例如 `"1.3"`）。顶层可携带 `firmware_family` 记录运行固件的来源。与 OTA 检查和状态上报使用相同标识；省略保留已存值，传空串表示默认来源。
 
 一次请求完整替换所携带场景的快照，未携带场景保留。设备级元数据只更新请求中实际携带的字段，只上报 `profiles` 时不会清除元数据；合并后的完整快照未变化时，服务端不重复更新数据库。场景内所有字段都可省略，显式 `false`、`0` 和空编码列表与未上报有不同含义。设备应只在上线、固件或媒体配置变化时上报，串行发送同场景快照，并对暂时失败进行有界退避；心跳和在线状态继续使用 MQTT。解绑、鉴权或参数错误应先恢复绑定或修正配置。详细字段、错误码和 VoIP 兼容规则见 API Reference。
 

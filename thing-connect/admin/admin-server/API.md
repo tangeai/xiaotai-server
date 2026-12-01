@@ -138,7 +138,9 @@ MFA 用于登录及首次绑定确认。登录后的管理写操作和恢复码�
 
 `online` 依据 Redis 中 150 秒有效期的 MQTT 在线记录判定；设备心跳或 Broker 连接事件会刷新记录。无法确认连接代次的断开事件不直接删除记录，设备离线可能需要等待最后一次有效观测后的 150 秒 TTL 到期。`presence_known=false` 表示 Admin Server 当时无法读取 Redis，不能按离线处理。在线设备的 `last_seen_at` 可能为空；设备产生下一次心跳后会写入最近观测时间。
 
-`GET /devices/:device_id` 还会在设备已经上报时返回可选的 `build_number`、`hardware.hw_rev`、`hardware.chip_model`、`hardware.board_model` 和 `firmware_version`。未上报这些字段的旧设备不返回对应字段。设备详情同时返回可选的 `profiles` 对象，包含已上报且通过校验的 `stream`（实时音视频）、`call`（设备通话）、`voip`（微信通话）能力字段；无可展示场景时省略。此字段沿用 `device.read` 权限，不依赖微信授权记录。敏感字段和未知场景不返回；VoIP 中的 `has_camera`、`has_screen`、`voip_room_type` 为根据上报值推导的能力。
+`GET /devices` 列表与设备详情可返回 `firmware_family`、`firmware_version` 和 `build_number`，来自最近的设备上报。
+
+`GET /devices/:device_id` 还可返回设备上报的 `hardware.hw_rev`、`hardware.chip_model` 和 `hardware.board_model`。未上报这些字段的旧设备不返回对应字段。设备详情同时返回可选的 `profiles` 对象，包含已上报且通过校验的 `stream`（实时音视频）、`call`（设备通话）、`voip`（微信通话）能力字段；无可展示场景时省略。此字段沿用 `device.read` 权限，不依赖微信授权记录。敏感字段和未知场景不返回；VoIP 中的 `has_camera`、`has_screen`、`voip_room_type` 为根据上报值推导的能力。
 
 用户和设备列表的排序规则如下：
 
@@ -161,7 +163,7 @@ MFA 用于登录及首次绑定确认。登录后的管理写操作和恢复码�
 
 列表默认按授权记录 ID 倒序排列。筛选条件同时作用于 `items` 和 `total`，Admin Web 使用 `page_size=20` 分页查询，不会一次加载全部授权记录。
 
-`GET /voip/devices/:device_id/profile` 保留原有 `profile` 和 `attributes` VoIP 属性，并在设备已经上报时增加可选的 `hardware` 与 `firmware_version`。
+`GET /voip/devices/:device_id/profile` 保留原有 `profile` 和 `attributes` VoIP 属性，并在设备已经上报时增加可选的 `hardware`、`firmware_family`、`firmware_version` 与 `build_number`。
 
 登录日志和操作日志保留稳定的英文动作码用于筛选与二次开发。`GET /login-logs` 的每条记录包含登录时提交的 `email`；`GET /audit-logs` 的每条记录包含 `admin_user_id` 和当前可查询到的 `email`，账号不存在或已离线清理时 `email` 为空。
 

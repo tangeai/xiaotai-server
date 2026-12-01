@@ -533,6 +533,9 @@ func adminDeviceProfileData(deviceID, storedProfile string, updatedAt time.Time)
 	if metadata.Hardware != nil {
 		data["hardware"] = metadata.Hardware
 	}
+	if metadata.FirmwareFamily != nil {
+		data["firmware_family"] = *metadata.FirmwareFamily
+	}
 	if metadata.BuildNumber != nil {
 		data["build_number"] = *metadata.BuildNumber
 	}

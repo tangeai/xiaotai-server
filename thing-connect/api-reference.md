@@ -521,6 +521,7 @@ int device_sign(const char *device_id, const char *device_key,
     "chip_model": "ESP32-S3", // 可选，芯片或 SoC 型号
     "board_model": "ESP32-S3-KORVO-2" // 可选，开发板或硬件平台型号
   },
+  "firmware_family": "xiaotai", // 可选，当前固件来源
   "build_number": 112, // 可选，当前固件构建号
   "firmware_version": "1.4.2+20260929", // 可选，当前运行的固件版本
   "profiles": { // 按场景保存的设备媒体能力
@@ -613,7 +614,7 @@ int device_sign(const char *device_id, const char *device_key,
 
 每次请求**完整替换携带场景的能力快照**，未携带的场景保留。`{"profiles":{"call":{}}}` 清除设备通话场景的已报字段。不要把同一场景拆成多次字段增量上报；同场景请求须串行，重试复用原快照。重复请求幂等；合并后的完整快照没有变化时，服务端不重复更新数据库。最后提交的不同快照生效，不同场景并发上报不会相互覆盖。
 
-设备级元数据按字段更新：未携带 `hardware`、`build_number` 或 `firmware_version` 时保留已存值；`hardware` 中只携带一个型号时，另一个型号同样保留。只携带 `profiles` 的请求不修改设备元数据。这些值来自设备自报，适合展示、诊断和统计，不能单独作为鉴权、可信硬件识别或 OTA 包兼容性判断依据。
+设备级元数据按字段更新：未携带 `firmware_family`、`hardware`、`build_number` 或 `firmware_version` 时保留已存值；`hardware` 中只携带一个型号时，另一个型号同样保留。只携带 `profiles` 的请求不修改设备元数据。这些值来自设备自报，适合展示、诊断和统计，不能单独作为鉴权、可信硬件识别或 OTA 包兼容性判断依据。
 
 **响应**：成功为 HTTP 200，`{"code":200,"msg":"ok"}`。参数错误为 HTTP 400 + `40000`；设备不存在或已解绑为 HTTP 410 + `6006`；存储失败为 HTTP 500 + `50000`。已解绑设备不能写入，设备能力不包含用户信息，重绑后仍可展示并由设备重新上报覆盖。
 
@@ -627,6 +628,7 @@ int device_sign(const char *device_id, const char *device_key,
 | `hardware.hw_rev` | string | 否 | 硬件修订，例如 `"1.3"`；省略保留已上报值 |
 | `hardware.chip_model` | string | 否 | 芯片或 SoC 型号，任意字符串，服务端不解释 |
 | `hardware.board_model` | string | 否 | 开发板或硬件平台型号，任意字符串，服务端不解释 |
+| `firmware_family` | string | 否 | 当前固件来源，去除首尾空白后最多 128 个字符，区分大小写，不含控制字符。省略保留已存值，显式空串表示默认来源 |
 | `build_number` | integer | 否 | 当前固件构建号，范围 0–4294967295，省略保留已存值 |
 | `firmware_version` | string | 否 | 当前固件版本，任意字符串，服务端不解释；省略时保留已存值 |
 | `profiles` | object | 是 | 场景快照集合，至少包含一个允许的场景 |
@@ -1149,7 +1151,7 @@ Authorization: Bearer <user_jwt>
 
 **调用方**：Web、小程序。
 
-响应设备条目的 `build_number`、`hardware`、`firmware_version` 和 `profiles` 来自 device-server 的设备信息上报接口。`profiles` 按业务场景提供明确上报的媒体字段，包含可选的 `stream`、`call`、`voip` 对象。没有场景键时表示该场景能力未上报，不能从其他场景补值。媒体字段只出现在 `profiles` 中；设备未上报的硬件或固件字段省略。
+响应设备条目的 `firmware_family`、`build_number`、`hardware`、`firmware_version` 和 `profiles` 来自 device-server 的设备信息上报接口。`profiles` 按业务场景提供明确上报的媒体字段，包含可选的 `stream`、`call`、`voip` 对象。没有场景键时表示该场景能力未上报，不能从其他场景补值。媒体字段只出现在 `profiles` 中；设备未上报的硬件或固件字段省略。
 
 
 获取当前用户已绑定设备列表（含在线状态）。
@@ -1247,6 +1249,7 @@ Authorization: Bearer <user_jwt>
 | `data[].hardware.hw_rev` | string | 可选，设备上报的硬件修订 |
 | `data[].hardware.chip_model` | string | 可选，芯片或 SoC 型号 |
 | `data[].hardware.board_model` | string | 可选，开发板或硬件平台型号 |
+| `data[].firmware_family` | string | 可选，设备自报的固件来源，未上报时省略 |
 | `data[].build_number` | integer | 可选，设备自报的固件构建号 |
 | `data[].firmware_version` | string | 可选，设备自报的固件版本；设备未上报时省略 |
 | `data[].profiles` | object | 按 `stream`、`call`、`voip` 场景组织的设备能力；未上报时为空对象 |

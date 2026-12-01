@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -41,6 +42,8 @@ func TestDeviceProfileReportToUserDeviceList(t *testing.T) {
 	otherToken := userJWT(t, cfg.JWTSecret, other)
 	post := func(body any) *apiResp { return doPost(t, s.devSrv.URL+"/v1/device/profile", deviceToken, body) }
 	type deviceInfo struct {
+		FirmwareFamily  *string                               `json:"firmware_family"`
+		BuildNumber     *uint32                               `json:"build_number"`
 		DeviceID        string                                `json:"device_id"`
 		Hardware        *deviceprofile.Hardware               `json:"hardware"`
 		FirmwareVersion *string                               `json:"firmware_version"`
@@ -60,6 +63,7 @@ func TestDeviceProfileReportToUserDeviceList(t *testing.T) {
 	snapshot := map[string]any{
 		"hardware":         map[string]any{"chip_model": "任意芯片值", "board_model": "任意开发板值"},
 		"firmware_version": "任意版本值",
+		"firmware_family":  "  Team/Repo  ", "build_number": 0,
 		"profiles": map[string]any{
 			"stream": map[string]any{"up_audio_mt": []string{"pcm"}, "up_video_mt": []string{}, "camera_rotation": 0, "hor_mirror": false,
 				"up_audio_streamid": 0, "up_video_streamid": 2, "down_audio_streamid": 3, "down_video_streamid": 15},
@@ -86,6 +90,9 @@ func TestDeviceProfileReportToUserDeviceList(t *testing.T) {
 	if len(rows) != 1 || rows[0].DeviceID != device {
 		t.Fatalf("owner devices=%+v", rows)
 	}
+	if rows[0].BuildNumber == nil || *rows[0].BuildNumber != 0 || rows[0].FirmwareFamily == nil || *rows[0].FirmwareFamily != "Team/Repo" {
+		t.Fatal("firmware metadata missing", rows[0])
+	}
 	profiles := rows[0].Profiles
 	if rows[0].Hardware == nil || rows[0].Hardware.ChipModel == nil || rows[0].Hardware.BoardModel == nil ||
 		*rows[0].Hardware.ChipModel != "任意芯片值" || *rows[0].Hardware.BoardModel != "任意开发板值" ||
@@ -110,6 +117,25 @@ func TestDeviceProfileReportToUserDeviceList(t *testing.T) {
 	}
 	if len(list(otherToken)) != 0 {
 		t.Fatal("other owner can see device profile")
+	}
+	for _, family := range []string{strings.Repeat("界", 129), "a\u0000b"} {
+		r := post(map[string]any{"profiles": map[string]any{"call": map[string]any{"audio_rate": 8000}}, "firmware_family": family})
+		if r.HTTPStatus != 400 || r.Code != 40000 {
+			t.Fatal("invalid firmware family accepted", r)
+		}
+	}
+	for _, input := range []map[string]any{{"profiles": map[string]any{"call": map[string]any{"audio_rate": 8000}}}, {"profiles": map[string]any{"call": map[string]any{"audio_rate": 8000}}, "firmware_family": "   "}} {
+		if r := post(input); r.Code != 200 {
+			t.Fatal(r)
+		}
+		got := list(ownerToken)[0]
+		want := "Team/Repo"
+		if _, ok := input["firmware_family"]; ok {
+			want = ""
+		}
+		if got.FirmwareFamily == nil || *got.FirmwareFamily != want || got.BuildNumber == nil || *got.BuildNumber != 0 {
+			t.Fatalf("partial report lost metadata: %+v", got)
+		}
 	}
 	var count int
 	if err := s.sqlDB.Get(&count, `SELECT COUNT(*) FROM device_profile WHERE device_id=?`, device); err != nil || count != 1 {
