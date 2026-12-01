@@ -136,7 +136,7 @@ MFA 用于登录及首次绑定确认。登录后的管理写操作和恢复码�
 {"online":true,"presence_known":true,"last_seen_at":"2026-08-20T12:30:45Z"}
 ```
 
-`online` 依据 Redis 中 150 秒有效期的 MQTT 在线记录判定；设备心跳或 Broker 连接事件会刷新记录。无法确认连接代次的断开事件不直接删除记录，设备离线可能需要等待最后一次有效观测后的 150 秒 TTL 到期。`presence_known=false` 表示 Admin Server 当时无法读取 Redis，不能按离线处理。兼容升级前值时设备仍可显示在线，但 `last_seen_at` 可能为空；设备产生下一次心跳后会写入最近观测时间。
+`online` 依据 Redis 中 150 秒有效期的 MQTT 在线记录判定；设备心跳或 Broker 连接事件会刷新记录。无法确认连接代次的断开事件不直接删除记录，设备离线可能需要等待最后一次有效观测后的 150 秒 TTL 到期。`presence_known=false` 表示 Admin Server 当时无法读取 Redis，不能按离线处理。在线设备的 `last_seen_at` 可能为空；设备产生下一次心跳后会写入最近观测时间。
 
 `GET /devices/:device_id` 还会在设备已经上报时返回可选的 `build_number`、`hardware.hw_rev`、`hardware.chip_model`、`hardware.board_model` 和 `firmware_version`。未上报这些字段的旧设备不返回对应字段。设备详情同时返回可选的 `profiles` 对象，包含已上报且通过校验的 `stream`（实时音视频）、`call`（设备通话）、`voip`（微信通话）能力字段；无可展示场景时省略。此字段沿用 `device.read` 权限，不依赖微信授权记录。敏感字段和未知场景不返回；VoIP 中的 `has_camera`、`has_screen`、`voip_room_type` 为根据上报值推导的能力。
 
@@ -401,7 +401,9 @@ X-Internal-Key: <shared-internal-key>
 | GET `/upload-capability` | ota.read | 返回 enabled、max_file_bytes、当前存储配置 revision 和用户的 can_write、can_publish |
 | POST `/files/authorize` | ota.write | 提交 `{name,size,sha256,reason}`，返回 `{action,fields,download_url}`。10 分钟内向 action 提交 multipart POST，先附上全部 fields，最后附上 file。上传返回 2xx 后用 download_url、原始字节数及 SHA-256 保存版本。 |
 | POST `/files` | ota.write | multipart 字段 file、reason，返回 url、size 和 sha256。支持 .bin、.rbl、.ota、.img |
-| GET `/devices` | ota.read | 可按 board_model、chip_model、status 筛选，返回设备 ID、固件版本、目标、进度、错误详情与检查/上报时间 |
+| GET `/devices` | ota.read | 可按 board_model、chip_model、status 筛选，返回设备 ID、固件来源 `firmware_family`、硬件修订 `hw_rev`、固件版本、目标、进度、错误详情与检查/上报时间 |
 | POST `/devices/:device_id/notify-check` | ota.publish | 提交 `{reason}`，等待设备确认。未绑定、离线和确认超时的业务码分别为 6006、6002 和 5001 |
 
-列表分页默认每页 20 条，可用 page、page_size 指定页码和数量（每页最多 100）。release 必填 board_model、chip_model、version、download_url、file_size、sha256。可选 firmware_family、board_id、hw_rev、min_from_version、signature、force_upgrade、changelog、allowlist_device_ids。firmware_family 最多 128 个字符，去除首尾空白后区分大小写。设备与发布的来源标识须一致，留空只匹配默认来源。同型号、同硬件修订的不同来源可使用相同版本号。下载地址使用完整 HTTPS URL，SHA-256 使用 64 位十六进制。未配置存储时仍可手动录入外部文件元数据。
+列表分页默认每页 20 条，可用 page、page_size 指定页码和数量（每页最多 100）。release 必填 board_model、chip_model、version、download_url、file_size、sha256。可选 firmware_family、board_id、hw_rev、min_from_version、signature、force_upgrade、changelog、allowlist_device_ids。firmware_family 最多 128 个字符，去除首尾空白后区分大小写。设备与发布的来源标识须一致，留空只匹配默认来源。同型号、同硬件修订的不同来源可使用相同版本号。下载地址使用完整 HTTPS URL，SHA-256 使用 64 位十六进制。未配置存储时可手动录入外部文件元数据。
+
+`signature` 为空表示未配置签名。配置时提供以十六进制或标准 Base64 编码的 64 字节 Ed25519 签名，由设备按产品约定验签。`force_upgrade` 作为升级提示返回给设备，是否打断用户操作以及何时安装由设备决定。

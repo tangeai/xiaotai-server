@@ -342,6 +342,27 @@ Report 成功后，设备从 HTTP 响应中取得 `temp_client_id`（格式为 `
 
 ## 上报设备媒体能力
 
-设备取得正式 `mqtt_token` 后，可调用 device-server 的 [`POST /v1/device/profile`](api-reference.md#post-v1deviceprofile)，按 `stream`、`call`、`voip` 场景提供当前媒体能力，并可在顶层携带 `build_number`（当前固件构建号，例如整数 112）、`hardware.hw_rev`（硬件修订，例如 `"1.3"`）、`hardware.chip_model`、`hardware.board_model` 和 `firmware_version`。这些硬件和固件值由设备定义，服务端原样保存，不判断格式或含义。固件或媒体配置变化时重新上报；设备信息页面按场景展示，缺失字段显示“未上报”。
+设备取得正式 `mqtt_token` 后，可调用[设备能力上报接口](api-reference.md#post-v1deviceprofile)。`profiles` 至少包含一个场景。即使只更新设备元数据，也要随请求发送至少一个场景的完整当前快照。发送空场景对象会清除该场景已上报的能力，完整请求示例见上述接口说明。设备可在顶层携带 `firmware_version` 和整数 `build_number`（0–4294967295），在 `hardware` 对象内携带 `board_model`、`chip_model` 和 `hw_rev`（例如 `"1.3"`）。此接口拒绝 `firmware_family`，携带该字段会返回 HTTP 400、业务码 `40000`。
 
-一次请求完整替换所携带场景的快照，未携带场景保留。设备级元数据只更新请求中实际携带的字段，旧设备只上报 `profiles` 时不会清除元数据；合并后的完整快照未变化时，服务端不重复更新数据库。场景内所有字段都可省略，显式 `false`、`0` 和空编码列表与未上报有不同含义。设备应只在上线、固件或媒体配置变化时上报，串行发送同场景快照，并对暂时失败进行有界退避；心跳和在线状态继续使用 MQTT。解绑、鉴权或参数错误应先恢复绑定或修正配置。详细字段、错误码和 VoIP 兼容规则见 API Reference。
+一次请求完整替换所携带场景的快照，未携带场景保留。设备级元数据只更新请求中实际携带的字段，只上报 `profiles` 时不会清除元数据；合并后的完整快照未变化时，服务端不重复更新数据库。场景内所有字段都可省略，显式 `false`、`0` 和空编码列表与未上报有不同含义。设备应只在上线、固件或媒体配置变化时上报，串行发送同场景快照，并对暂时失败进行有界退避；心跳和在线状态继续使用 MQTT。解绑、鉴权或参数错误应先恢复绑定或修正配置。详细字段、错误码和 VoIP 兼容规则见 API Reference。
+
+## 检查固件升级
+
+调用[OTA 检查接口](api-reference.md#post-v1deviceotacheck) 时，在请求顶层填写板型、芯片和当前固件版本。同一板型使用多个仓库的固件时，在检查和[状态上报](api-reference.md#post-v1deviceotastatus)中使用与发布记录一致的 `firmware_family`。未声明来源的设备只匹配默认来源的固件。
+
+发布记录指定硬件修订时，设备须在检查请求的顶层携带匹配的 `hw_rev`。例如，当前运行 `2.3.2`、构建号为 112 的设备可以发送以下检查请求。请将板型和芯片替换为发布记录中的实际值。
+
+```json
+{
+  "board_model": "example-board",
+  "chip_model": "example-chip",
+  "hw_rev": "1.3",
+  "firmware_family": "team/repo",
+  "firmware_version": "2.3.2",
+  "build_number": 112
+}
+```
+
+收到 MQTT 通知后，先[确认 `ota_check`](api-reference.md#ota-device-flow)，空闲时[检查版本](api-reference.md#post-v1deviceotacheck)。有更新时[下载并校验固件](api-reference.md#ota-device-flow)，在下载、校验和重启各阶段[上报状态](api-reference.md#post-v1deviceotastatus)。
+
+若返回 `has_update: false`，先核对板型、芯片、来源标识（区分大小写）和硬件修订，再检查固件是否已发布、当前版本是否达到最低版本。若为灰度发布，还要检查白名单是否包含本设备。目标版本必须高于当前版本；仅增加构建号不会触发升级。
