@@ -219,7 +219,7 @@ func TestOTAFamilyUpgradeFromCore23(t *testing.T) {
 			exec(forget)
 		} // Simulate a restart after DDL, before the ledger write.
 	}
-	for _, q := range []string{"SELECT COUNT(*) FROM ota_firmware_releases WHERE id='legacy' AND version='1.2.0' AND build_number=0 AND firmware_family=''", "SELECT COUNT(*) FROM device_ota_state WHERE device_id='device' AND current_version='1.0.0' AND progress=42 AND firmware_family=''"} {
+	for _, q := range []string{"SELECT COUNT(*) FROM ota_firmware_releases WHERE id='legacy' AND version='1.2.0' AND build_number=1 AND firmware_family=''", "SELECT COUNT(*) FROM device_ota_state WHERE device_id='device' AND current_version='1.0.0' AND progress=42 AND firmware_family=''"} {
 		var n int
 		if err := db.Get(&n, q); err != nil || n != 1 {
 			t.Fatal(q, n, err)

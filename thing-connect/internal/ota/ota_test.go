@@ -4,7 +4,7 @@ import "testing"
 
 func TestSelectRelease(t *testing.T) {
 	q := CheckInput{Hardware: Hardware{BoardModel: "board", ChipModel: "chip", HWRev: "v2"}, FirmwareVersion: "1.0.0"}
-	r := Release{Hardware: q.Hardware, FirmwareVersion: "1.2.0-beta.2", PublishStatus: "published"}
+	r := Release{BuildNumber: 1, Hardware: q.Hardware, FirmwareVersion: "1.2.0-beta.2", PublishStatus: "published"}
 	generic := r
 	generic.HWRev = ""
 	generic.FirmwareVersion = "9.0.0"
@@ -30,9 +30,14 @@ func TestSelectRelease(t *testing.T) {
 }
 
 func TestReleaseRequiresValidArtifact(t *testing.T) {
-	r := Release{Hardware: Hardware{BoardModel: " BOARD ", ChipModel: " Chip ", FirmwareFamily: " Team/repo "}, FirmwareVersion: "1.0.0", Size: 10, DownloadURL: "https://cdn.example.test/a", SHA256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}
+	r := Release{BuildNumber: 1, Hardware: Hardware{BoardModel: " BOARD ", ChipModel: " Chip ", FirmwareFamily: " Team/repo "}, FirmwareVersion: "1.0.0", Size: 10, DownloadURL: "https://cdn.example.test/a", SHA256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}
 	if err := r.Validate(); err != nil || r.BoardModel != "board" || r.ChipModel != "chip" || r.FirmwareFamily != "Team/repo" {
 		t.Fatalf("%+v %v", r, err)
+	}
+	zero := r
+	zero.BuildNumber = 0
+	if zero.Validate() == nil {
+		t.Fatal("accepted build zero")
 	}
 	for _, url := range []string{"http://cdn.test/a", "https://user@cdn.test/a", "/a", "https://cdn.test/a b", "https://"} {
 		bad := r
@@ -65,7 +70,7 @@ func TestLateReports(t *testing.T) {
 
 func TestLargeNumericVersions(t *testing.T) {
 	q := CheckInput{Hardware: Hardware{BoardModel: "board", ChipModel: "chip"}, FirmwareVersion: "1.0.0-90000000000000000000"}
-	r := Release{Hardware: q.Hardware, FirmwareVersion: "1.0.0-100000000000000000000", PublishStatus: "published"}
+	r := Release{BuildNumber: 1, Hardware: q.Hardware, FirmwareVersion: "1.0.0-100000000000000000000", PublishStatus: "published"}
 	if got := selectRelease("id", q, []Release{r}); got == nil {
 		t.Fatal("larger numeric prerelease was not selected")
 	}
@@ -97,7 +102,7 @@ func TestSelectReleaseBuildOrder(t *testing.T) {
 	}{
 		{"2.0.0", 110, &current, true}, {"2.0.0", 109, &current, false}, {"2.0.0", 108, &current, false},
 		{"2.0.0+other", 110, &current, true}, {"1.9.9", 200, &current, false}, {"2.0.1", 1, &current, true},
-		{"2.0.0", 110, nil, false}, {"2.0.1", 0, nil, true},
+		{"2.0.0", 110, nil, false}, {"2.0.1", 0, nil, false}, {"2.0.1", 1, nil, true},
 	} {
 		q.BuildNumber = tc.reported
 		release.FirmwareVersion, release.BuildNumber = tc.v, tc.build
@@ -112,6 +117,21 @@ func TestSelectReleaseBuildOrder(t *testing.T) {
 	for _, pair := range [][]Release{{release, later}, {later, release}} {
 		if got := selectRelease("id", q, pair); got == nil || got.BuildNumber != 111 {
 			t.Errorf("selected %v", got)
+		}
+	}
+}
+
+func TestRetryLowerBuildAfterFailure(t *testing.T) {
+	higher, lower := uint32(113), uint32(112)
+	previous := StatusReport{ReleaseID: "a", TargetVersion: "2.0.0", TargetBuildNumber: &higher}
+	next := StatusReport{ReleaseID: "b", TargetVersion: "2.0.0", TargetBuildNumber: &lower, Status: "downloading"}
+	for _, tc := range []struct {
+		status string
+		want   bool
+	}{{"failed", true}, {"rolled_back", true}, {"downloading", false}, {"succeeded", false}} {
+		previous.Status = tc.status
+		if next.Advances(previous) != tc.want {
+			t.Errorf("previous %s: want %t", tc.status, tc.want)
 		}
 	}
 }

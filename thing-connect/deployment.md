@@ -907,9 +907,9 @@ Admin → 服务配置 → 推送服务中的 `event.delivery_policy` 控制来�
 
 ### 固件升级服务
 
-1. 执行至 core 25 迁移，为运行账号配置 OTA 两张表的 DML 权限。未指定来源的固件发布和设备属于默认来源。
+1. 执行至 core 25 迁移，为运行账号配置 OTA 两张表的 DML 权限。既有发布记录的构建号默认为 1。升级前核对仍在分发的镜像，实际构建号不同的包应先下架，再按镜像的真实构建号建档发布。未指定来源的固件发布和设备属于默认来源。
 2. 升级所有提供固件管理接口的 admin-server 实例，确认旧 Admin 已退出管理流量，再创建具名来源的固件草稿。Admin Web 与 admin-server 配套部署，固件发布字段使用 `firmware_version`。旧 Admin 能按记录 ID 发布草稿，无法执行来源能力检查。
-3. 升级所有 device-server 实例，并从负载均衡或服务入口确认旧实例已退出流量，再发布具名来源固件或同版本的新构建。检查设备的 OTA 客户端能读取响应中的 `firmware_version` 与 `build_number`，只识别 `version` 的客户端须先适配。在此之前向旧实例发送含 `firmware_family` 或 `build_number` 的 OTA 检查请求会收到 HTTP 400。
+3. 升级所有 device-server 实例，并从负载均衡或服务入口确认旧实例已退出流量，再发布具名来源固件或同版本的新构建。检查设备的 OTA 客户端能读取响应中的 `firmware_version` 与 `build_number`，只识别 `version` 的客户端须先适配。v1.5.0 的 OTA 检查遇到 `firmware_family` 或 `build_number` 会返回 HTTP 400。v1.5.1 的检查接口接受这两个字段，其状态上报接口遇到 `build_number` 会返回 HTTP 400。
 
 具名来源发布返回 HTTP 409、业务码 `40902` 时，检查 Admin 到 Redis 的连接及每个在线 device-server 的心跳。至少要有一个在线实例，每个实例都须上报 `ota.firmware_family` 能力。逐个核对 `SERVICE_INSTANCE_ID` 是否唯一，并在「服务状态」页确认对应实例显示健康。处理异常实例，等有效心跳恢复后重试。已过期的心跳不参与检查，须另从流量入口核对旧实例是否下线。
 

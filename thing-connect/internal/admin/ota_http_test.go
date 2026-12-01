@@ -1,6 +1,8 @@
 package admin
 
 import (
+	"context"
+	"encoding/json"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -8,6 +10,8 @@ import (
 	casbin "github.com/casbin/casbin/v3"
 	model "github.com/casbin/casbin/v3/model"
 	"github.com/gin-gonic/gin"
+
+	"thing-connect/internal/ota"
 )
 
 func TestOTAPermissionsAndUploadCapability(t *testing.T) {
@@ -53,5 +57,30 @@ func TestOTAPermissionsAndUploadCapability(t *testing.T) {
 	router.ServeHTTP(w, httptest.NewRequest("POST", "/admin/v1/ota/files", nil))
 	if w.Code != 400 || !strings.Contains(w.Body.String(), ErrOTAStorageDisabled.Error()) {
 		t.Fatal(w.Body.String())
+	}
+}
+
+type firmwareDraftStore struct{ OTACommandStore }
+
+func (firmwareDraftStore) Create(context.Context, ota.Release, AuditEvent) error { return nil }
+
+func TestFirmwareDraftBuildNumber(t *testing.T) {
+	server := HTTPServer{ota: &OTAService{store: firmwareDraftStore{}}}
+	router := gin.New()
+	router.POST("/ota/releases", func(c *gin.Context) { c.Set(identityKey, AccessIdentity{UserID: 1}) }, server.saveFirmware)
+	for _, tc := range []struct {
+		field  string
+		status int
+		build  uint32
+	}{
+		{"", 200, 1}, {`,"build_number":0`, 400, 0}, {`,"build_number":112`, 200, 112},
+	} {
+		body := `{"reason":"测试","release":{"board_model":"board","chip_model":"chip","firmware_version":"2.0.0","download_url":"https://cdn.test/fw","file_size":1,"sha256":"` + strings.Repeat("a", 64) + `"` + tc.field + `}}`
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, httptest.NewRequest("POST", "/ota/releases", strings.NewReader(body)))
+		var result struct{ Data ota.Release }
+		if w.Code != tc.status || json.Unmarshal(w.Body.Bytes(), &result) != nil || result.Data.BuildNumber != tc.build {
+			t.Fatal(tc, w.Body.String())
+		}
 	}
 }

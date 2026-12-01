@@ -162,7 +162,7 @@ func ValidDeviceID(id string) bool {
 
 func (r *Release) Validate() error {
 	digest, err := hex.DecodeString(r.SHA256)
-	if !r.normalize() || version(r.FirmwareVersion) == "" || (r.MinFromVersion != "" && version(r.MinFromVersion) == "") || !HTTPS(r.DownloadURL) || r.Size <= 0 || err != nil || len(digest) != 32 || len(r.Changelog) > 65535 {
+	if r.BuildNumber == 0 || !r.normalize() || version(r.FirmwareVersion) == "" || (r.MinFromVersion != "" && version(r.MinFromVersion) == "") || !HTTPS(r.DownloadURL) || r.Size <= 0 || err != nil || len(digest) != 32 || len(r.Changelog) > 65535 {
 		return ErrInvalid
 	}
 	r.SHA256 = strings.ToLower(r.SHA256)
@@ -199,7 +199,7 @@ func selectRelease(id string, q CheckInput, rs []Release) *Release {
 	for i := range rs {
 		r := &rs[i]
 		v := version(r.FirmwareVersion)
-		if r.FirmwareFamily != q.FirmwareFamily || r.BoardModel != q.BoardModel || r.ChipModel != q.ChipModel || (r.HWRev != "" && r.HWRev != q.HWRev) || v == "" {
+		if r.BuildNumber == 0 || r.FirmwareFamily != q.FirmwareFamily || r.BoardModel != q.BoardModel || r.ChipModel != q.ChipModel || (r.HWRev != "" && r.HWRev != q.HWRev) || v == "" {
 			continue
 		}
 		distance := semver.Compare(v, current)
@@ -294,12 +294,12 @@ func (r StatusReport) Advances(previous StatusReport) bool {
 		if r.ReleaseID == "" {
 			return false
 		}
+		if (previous.Status == "failed" || previous.Status == "rolled_back") && r.Status == "downloading" {
+			return true
+		}
 		next, old := version(r.TargetVersion), version(previous.TargetVersion)
 		if semver.Compare(next, old) == 0 && previous.TargetBuildNumber != nil && r.TargetBuildNumber != nil && *r.TargetBuildNumber < *previous.TargetBuildNumber {
 			return false
-		}
-		if (previous.Status == "failed" || previous.Status == "rolled_back") && r.Status == "downloading" {
-			return true
 		}
 		return next != "" && (old == "" || semver.Compare(next, old) >= 0)
 	}

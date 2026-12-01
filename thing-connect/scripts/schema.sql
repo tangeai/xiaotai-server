@@ -507,7 +507,7 @@ CREATE TABLE IF NOT EXISTS ota_firmware_releases (
     hw_rev VARCHAR(32) NOT NULL DEFAULT '' COMMENT '可选硬件修订版，空串表示通用',
     firmware_family VARCHAR(128) COLLATE utf8mb4_bin NOT NULL DEFAULT '' COMMENT '固件来源标识，空串匹配未指定来源的固件',
     version VARCHAR(64) COLLATE utf8mb4_bin NOT NULL COMMENT 'SemVer 固件版本号，如 1.2.0',
-    build_number INT UNSIGNED NOT NULL DEFAULT 0 COMMENT '目标固件构建号',
+    build_number INT UNSIGNED NOT NULL DEFAULT 1 COMMENT '目标固件构建号' CHECK (build_number >= 1),
     min_from_version VARCHAR(64) NOT NULL DEFAULT '' COMMENT '允许升级的最低当前版本，空串表示不限',
     download_url VARCHAR(2048) NOT NULL COMMENT '完整 OSS/CDN HTTPS 固件下载地址',
     file_size BIGINT NOT NULL COMMENT '固件字节大小',

@@ -446,10 +446,10 @@ function Panel({ devices }: { devices: boolean }) {
                     name="build_number"
                     label="构建号"
                     extra="同版本下，设备只会收到构建号更大的固件。"
-                    initialValue={0}
-                    rules={[{ required: true, type: 'integer', min: 0, max: 4294967295 }]}
+                    initialValue={1}
+                    rules={[{ required: true, type: 'integer', min: 1, max: 4294967295 }]}
                   >
-                    <InputNumber min={0} max={4294967295} precision={0} />
+                    <InputNumber min={1} max={4294967295} precision={0} />
                   </Form.Item>
                 </Col>
                 <Col xs={24} sm={16}>

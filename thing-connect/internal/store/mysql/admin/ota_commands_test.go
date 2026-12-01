@@ -26,7 +26,7 @@ func TestOTALifecycle(t *testing.T) {
 	ctx := context.Background()
 	id := uuid.NewString()
 	model := "ota-" + id
-	r := ota.Release{ID: id, Hardware: ota.Hardware{BoardModel: model, ChipModel: "chip"}, FirmwareVersion: "1.2.0", DownloadURL: "https://cdn.example.com/firmware.bin", Size: 3, SHA256: strings.Repeat("a", 64), Allowlist: []string{id}}
+	r := ota.Release{BuildNumber: 113, ID: id, Hardware: ota.Hardware{BoardModel: model, ChipModel: "chip"}, FirmwareVersion: "1.2.0", DownloadURL: "https://cdn.example.com/firmware.bin", Size: 3, SHA256: strings.Repeat("a", 64), Allowlist: []string{id}}
 	a := admin.AuditEvent{Resource: "ota_firmware", ResourceID: id, AdminUserID: 1, Success: true, Reason: "OTA test"}
 	defer db.Exec("DELETE FROM admin_audit_log WHERE resource_id=?", id)
 	defer db.Exec("DELETE FROM ota_firmware_releases WHERE board_model=?", model)
@@ -80,7 +80,7 @@ func TestOTALifecycle(t *testing.T) {
 		t.Fatalf("candidates %+v %v", rs, err)
 	}
 	states, total, err := s.Devices(ctx, admin.OTAFilter{Board: model, Page: 1, Size: 20})
-	if err != nil || total != 1 || states[0].Progress != 42 || states[0].LastCheck == nil || states[0].TargetVersion != r.FirmwareVersion {
+	if err != nil || total != 1 || states[0].Progress != 42 || states[0].LastCheck == nil || states[0].TargetVersion != r.FirmwareVersion || states[0].TargetBuildNumber == nil || *states[0].TargetBuildNumber != 113 {
 		t.Fatalf("state %+v %v", states, err)
 	}
 	// The same hardware and version can be published by independent repositories.

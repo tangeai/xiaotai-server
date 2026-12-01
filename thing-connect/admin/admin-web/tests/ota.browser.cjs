@@ -93,6 +93,7 @@ const server = http.createServer((req, res) => {
     });
     async function openDraft() {
       await page.getByRole('button',{name:'新建固件'}).click();
+      assert.equal(await dialog.getByLabel('构建号',{exact:true}).inputValue(),'1');
       for(const [label,value] of [['操作理由','直传验收'],['开发板型号','demo'],['芯片型号','demo'],['固件版本','1.2.3'],['构建号','112']])
         await dialog.getByLabel(label,{exact:true}).fill(value);
     }

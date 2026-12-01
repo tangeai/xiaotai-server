@@ -7853,7 +7853,7 @@ speech.url 为识别服务相对路径，相对 recognition-srv 解析，并携�
 
 **调用方**：设备。
 
-请求包含 `board_model`、`chip_model`、`firmware_version` 和可选的 `hw_rev`、`firmware_family`、`build_number`，最多 8 KiB。`build_number` 为 0–4294967295 的整数，表示当前固件构建号；服务端优先比较 `firmware_version` 的 SemVer 优先级。优先级相同时，只有设备上报了构建号且目标构建号更大才可升级。无更新时 data 为 `{"has_update":false}`。有更新时返回 `has_update:true`、`release_id`、`firmware_version`、`build_number`、`url`、`size`、`sha256`、`signature`、`force` 和 `changelog`。
+请求包含 `board_model`、`chip_model`、`firmware_version` 和可选的 `hw_rev`、`firmware_family`、`build_number`，最多 8 KiB。`build_number` 为 0–4294967295 的整数，表示当前固件构建号；服务端优先比较 `firmware_version` 的 SemVer 优先级。优先级相同时，只有设备上报了构建号且目标构建号更大才可升级。无更新时 data 为 `{"has_update":false}`。有更新时返回 `has_update:true`、`release_id`、`firmware_version`、`build_number`、`url`、`size`、`sha256`、`signature`、`force` 和 `changelog`。响应中的 `build_number` 是目标固件构建号，范围为 1–4294967295。
 
 - `signature` 原样返回 Admin 录入的 64 字节 Ed25519 签名，使用十六进制或标准 Base64 编码。空字符串表示该版本未配置签名。服务端校验编码和长度；验签由设备执行，被签名的内容和公钥分发方式由产品固件约定。
 - `force` 对应发布记录的 `force_upgrade`，用于提示设备强制升级意图。是否打断用户操作、何时安装由设备决定；服务端不会据此启动安装。
