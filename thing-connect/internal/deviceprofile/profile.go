@@ -11,6 +11,8 @@ import (
 	"math"
 	"regexp"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 var (
@@ -33,6 +35,7 @@ type Hardware struct {
 // ReportInput is one device information snapshot. Profiles remain required;
 // optional metadata only replaces fields present in the request.
 type ReportInput struct {
+	FirmwareFamily  string                     `json:"firmware_family,omitempty"`
 	Profiles        map[string]json.RawMessage `json:"profiles"`
 	Hardware        *Hardware                  `json:"hardware,omitempty"`
 	FirmwareVersion *string                    `json:"firmware_version,omitempty"`
@@ -53,10 +56,20 @@ type Service struct{ store Store }
 func NewService(store Store) *Service { return &Service{store: store} }
 
 func (s *Service) Report(ctx context.Context, deviceID string, profiles map[string]json.RawMessage) error {
-	return s.ReportDevice(ctx, deviceID, ReportInput{Profiles: profiles})
+	if err := Validate(profiles); err != nil {
+		return err
+	}
+	return s.replace(ctx, deviceID, ReportInput{Profiles: profiles})
 }
 
 func (s *Service) ReportDevice(ctx context.Context, deviceID string, report ReportInput) error {
+	if report.Hardware == nil || report.Hardware.BoardModel == nil || strings.TrimSpace(*report.Hardware.BoardModel) == "" {
+		return ErrInvalid
+	}
+	report.FirmwareFamily = strings.TrimSpace(report.FirmwareFamily)
+	if utf8.RuneCountInString(report.FirmwareFamily) > 128 || strings.IndexFunc(report.FirmwareFamily, unicode.IsControl) >= 0 {
+		return ErrInvalid
+	}
 	if err := Validate(report.Profiles); err != nil {
 		return err
 	}

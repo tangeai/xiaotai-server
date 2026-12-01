@@ -198,3 +198,28 @@ func TestOtherScenesStreamIDContractUnchanged(t *testing.T) {
 		}
 	}
 }
+
+func TestBoardRequiredWithOptionalFirmwareFamily(t *testing.T) {
+	service := NewService(&storeStub{bound: true})
+	for _, tc := range []struct {
+		body  string
+		valid bool
+	}{
+		{`{}`, false}, {`{"hardware":{"board_model":null}}`, false},
+		{`{"hardware":{"board_model":"  "}}`, false},
+		{`{"hardware":{"board_model":""}}`, false},
+		{`{"hardware":{"board_model":"board"}}`, true},
+		{`{"hardware":{"board_model":"board"},"firmware_family":""}`, true},
+		{`{"hardware":{"board_model":"board"},"firmware_family":"xiaotai"}`, true},
+	} {
+		var report ReportInput
+		if err := json.Unmarshal([]byte(tc.body), &report); err != nil {
+			t.Fatal(err)
+		}
+		report.Profiles = map[string]json.RawMessage{"stream": json.RawMessage(`{}`)}
+		err := service.ReportDevice(context.Background(), "device", report)
+		if (err == nil) != tc.valid {
+			t.Errorf("%s: %v", tc.body, err)
+		}
+	}
+}

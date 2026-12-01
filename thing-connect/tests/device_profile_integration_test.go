@@ -133,7 +133,7 @@ func TestDeviceProfileReportToUserDeviceList(t *testing.T) {
 	if denied.HTTPStatus != 401 || denied.Code != 401 {
 		t.Fatal("user token accepted for device report", denied)
 	}
-	cleared := post(map[string]any{"profiles": map[string]any{"stream": map[string]any{}, "voip": map[string]any{}}})
+	cleared := post(map[string]any{"hardware": snapshot["hardware"], "profiles": map[string]any{"stream": map[string]any{}, "voip": map[string]any{}}})
 	if cleared.Code != 200 {
 		t.Fatal(cleared)
 	}

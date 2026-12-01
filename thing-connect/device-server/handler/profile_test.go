@@ -41,7 +41,7 @@ func TestMediaProfileHTTPIdentityAndErrors(t *testing.T) {
 		called            bool
 	}{
 		{"valid", device, `{"profiles":{"stream":{}}}`, nil, 200, 200, true},
-		{"metadata", device, `{"hardware":{"chip_model":"任意芯片值","board_model":"任意开发板值"},"firmware_version":"任意版本值","profiles":{"stream":{}}}`, nil, 200, 200, true},
+		{"metadata", device, `{"hardware":{"chip_model":"任意芯片值","board_model":"任意开发板值"},"firmware_family":"xiaotai","firmware_version":"任意版本值","profiles":{"stream":{}}}`, nil, 200, 200, true},
 		{"missing token", "", `{}`, nil, 401, 401, false},
 		{"user token", sign(jwt.MapClaims{"user_id": 1, "exp": time.Now().Add(time.Hour).Unix()}), `{}`, nil, 401, 401, false},
 		{"temporary token", sign(jwt.MapClaims{"device_id": "tmp_fake", "exp": time.Now().Add(time.Hour).Unix()}), `{}`, nil, 401, 401, false},
@@ -73,7 +73,7 @@ func TestMediaProfileHTTPIdentityAndErrors(t *testing.T) {
 			if tt.called && reporter.id != "device-a" {
 				t.Fatal("identity was not taken from JWT")
 			}
-			if tt.name == "metadata" && (reporter.report.Hardware == nil || reporter.report.Hardware.ChipModel == nil ||
+			if tt.name == "metadata" && (reporter.report.FirmwareFamily != "xiaotai" || reporter.report.Hardware == nil || reporter.report.Hardware.ChipModel == nil ||
 				reporter.report.Hardware.BoardModel == nil || *reporter.report.Hardware.ChipModel != "任意芯片值" ||
 				*reporter.report.Hardware.BoardModel != "任意开发板值" || reporter.report.FirmwareVersion == nil ||
 				*reporter.report.FirmwareVersion != "任意版本值") {

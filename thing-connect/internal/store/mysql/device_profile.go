@@ -59,6 +59,7 @@ func (s *deviceProfileStore) Replace(ctx context.Context, deviceID string, repor
 			hardware["chip_model"], _ = json.Marshal(*report.Hardware.ChipModel)
 		}
 		if report.Hardware.BoardModel != nil {
+			stored["firmware_family"], _ = json.Marshal(report.FirmwareFamily)
 			hardware["board_model"], _ = json.Marshal(*report.Hardware.BoardModel)
 		}
 		stored["hardware"], _ = json.Marshal(hardware)
