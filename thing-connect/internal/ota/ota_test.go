@@ -4,23 +4,23 @@ import "testing"
 
 func TestSelectRelease(t *testing.T) {
 	q := CheckInput{Hardware: Hardware{BoardModel: "board", ChipModel: "chip", HWRev: "v2"}, FirmwareVersion: "1.0.0"}
-	r := Release{Hardware: q.Hardware, Version: "1.2.0-beta.2", PublishStatus: "published"}
+	r := Release{BuildNumber: 1, Hardware: q.Hardware, FirmwareVersion: "1.2.0-beta.2", PublishStatus: "published"}
 	generic := r
 	generic.HWRev = ""
-	generic.Version = "9.0.0"
+	generic.FirmwareVersion = "9.0.0"
 	canary := r
 	canary.PublishStatus = "canary"
 	canary.Allowlist = []string{"allowed"}
-	canary.Version = "1.1.0"
+	canary.FirmwareVersion = "1.1.0"
 	newer := r
-	newer.Version = "1.2.0-beta.10"
+	newer.FirmwareVersion = "1.2.0-beta.10"
 	for _, tc := range []struct{ id, want string }{{"allowed", "1.1.0"}, {"other", "1.2.0-beta.10"}} {
 		got := selectRelease(tc.id, q, []Release{generic, r, canary, newer})
-		if got == nil || got.Version != tc.want {
+		if got == nil || got.FirmwareVersion != tc.want {
 			t.Fatalf("%s: got %+v", tc.id, got)
 		}
 	}
-	for _, change := range []func(*Release){func(r *Release) { r.FirmwareFamily = "repo" }, func(r *Release) { r.MinFromVersion = "2.0.0" }, func(r *Release) { r.Version = "0.9.0" }, func(r *Release) { r.PublishStatus = "offline" }, func(r *Release) { r.ChipModel = "other" }} {
+	for _, change := range []func(*Release){func(r *Release) { r.FirmwareFamily = "repo" }, func(r *Release) { r.MinFromVersion = "2.0.0" }, func(r *Release) { r.FirmwareVersion = "0.9.0" }, func(r *Release) { r.PublishStatus = "offline" }, func(r *Release) { r.ChipModel = "other" }} {
 		x := r
 		change(&x)
 		if selectRelease("id", q, []Release{x}) != nil {
@@ -30,9 +30,14 @@ func TestSelectRelease(t *testing.T) {
 }
 
 func TestReleaseRequiresValidArtifact(t *testing.T) {
-	r := Release{Hardware: Hardware{BoardModel: " BOARD ", ChipModel: " Chip ", FirmwareFamily: " Team/repo "}, Version: "1.0.0", Size: 10, DownloadURL: "https://cdn.example.test/a", SHA256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}
+	r := Release{BuildNumber: 1, Hardware: Hardware{BoardModel: " BOARD ", ChipModel: " Chip ", FirmwareFamily: " Team/repo "}, FirmwareVersion: "1.0.0", Size: 10, DownloadURL: "https://cdn.example.test/a", SHA256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}
 	if err := r.Validate(); err != nil || r.BoardModel != "board" || r.ChipModel != "chip" || r.FirmwareFamily != "Team/repo" {
 		t.Fatalf("%+v %v", r, err)
+	}
+	zero := r
+	zero.BuildNumber = 0
+	if zero.Validate() == nil {
+		t.Fatal("accepted build zero")
 	}
 	for _, url := range []string{"http://cdn.test/a", "https://user@cdn.test/a", "/a", "https://cdn.test/a b", "https://"} {
 		bad := r
@@ -43,7 +48,7 @@ func TestReleaseRequiresValidArtifact(t *testing.T) {
 	}
 	for _, v := range []string{"1.0", "v1.0.0", "01.2.3", "1.2.3-beta.01"} {
 		bad := r
-		bad.Version = v
+		bad.FirmwareVersion = v
 		if bad.Validate() == nil {
 			t.Errorf("accepted %s", v)
 		}
@@ -65,15 +70,15 @@ func TestLateReports(t *testing.T) {
 
 func TestLargeNumericVersions(t *testing.T) {
 	q := CheckInput{Hardware: Hardware{BoardModel: "board", ChipModel: "chip"}, FirmwareVersion: "1.0.0-90000000000000000000"}
-	r := Release{Hardware: q.Hardware, Version: "1.0.0-100000000000000000000", PublishStatus: "published"}
+	r := Release{BuildNumber: 1, Hardware: q.Hardware, FirmwareVersion: "1.0.0-100000000000000000000", PublishStatus: "published"}
 	if got := selectRelease("id", q, []Release{r}); got == nil {
 		t.Fatal("larger numeric prerelease was not selected")
 	}
-	q.FirmwareVersion, r.Version = r.Version, q.FirmwareVersion
+	q.FirmwareVersion, r.FirmwareVersion = r.FirmwareVersion, q.FirmwareVersion
 	if got := selectRelease("id", q, []Release{r}); got != nil {
 		t.Fatal("downgrade to smaller numeric prerelease was offered")
 	}
-	r.Version = "1.18446744073709551616.0"
+	r.FirmwareVersion = "1.18446744073709551616.0"
 	if got := selectRelease("id", q, []Release{r}); got == nil {
 		t.Fatal("valid minor number above uint64 limit was ignored")
 	}
@@ -82,5 +87,51 @@ func TestLargeNumericVersions(t *testing.T) {
 func TestFirmwareURLRejectsUnicodeControl(t *testing.T) {
 	if HTTPS("https://cdn.example.test/firm\u0080ware") {
 		t.Fatal("accepted a control character in the download URL")
+	}
+}
+
+func TestSelectReleaseBuildOrder(t *testing.T) {
+	current := uint32(109)
+	q := CheckInput{FirmwareVersion: "2.0.0", BuildNumber: &current}
+	release := Release{FirmwareVersion: "2.0.0", PublishStatus: "published"}
+	for _, tc := range []struct {
+		v        string
+		build    uint32
+		reported *uint32
+		want     bool
+	}{
+		{"2.0.0", 110, &current, true}, {"2.0.0", 109, &current, false}, {"2.0.0", 108, &current, false},
+		{"2.0.0+other", 110, &current, true}, {"1.9.9", 200, &current, false}, {"2.0.1", 1, &current, true},
+		{"2.0.0", 110, nil, false}, {"2.0.1", 0, nil, false}, {"2.0.1", 1, nil, true},
+	} {
+		q.BuildNumber = tc.reported
+		release.FirmwareVersion, release.BuildNumber = tc.v, tc.build
+		if got := selectRelease("id", q, []Release{release}); (got != nil) != tc.want {
+			t.Errorf("version %s build %d reported %v: got %v", tc.v, tc.build, tc.reported, got)
+		}
+	}
+	q.BuildNumber = &current
+	release.FirmwareVersion, release.BuildNumber = "2.0.0", 110
+	later := release
+	later.BuildNumber++
+	for _, pair := range [][]Release{{release, later}, {later, release}} {
+		if got := selectRelease("id", q, pair); got == nil || got.BuildNumber != 111 {
+			t.Errorf("selected %v", got)
+		}
+	}
+}
+
+func TestRetryLowerBuildAfterFailure(t *testing.T) {
+	higher, lower := uint32(113), uint32(112)
+	previous := StatusReport{ReleaseID: "a", TargetVersion: "2.0.0", TargetBuildNumber: &higher}
+	next := StatusReport{ReleaseID: "b", TargetVersion: "2.0.0", TargetBuildNumber: &lower, Status: "downloading"}
+	for _, tc := range []struct {
+		status string
+		want   bool
+	}{{"failed", true}, {"rolled_back", true}, {"downloading", false}, {"succeeded", false}} {
+		previous.Status = tc.status
+		if next.Advances(previous) != tc.want {
+			t.Errorf("previous %s: want %t", tc.status, tc.want)
+		}
 	}
 }

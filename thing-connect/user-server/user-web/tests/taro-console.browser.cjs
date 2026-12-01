@@ -41,7 +41,7 @@ async function verify(browser, width) {
           deviceReads++;
           assert.equal(route.request().headers().authorization, 'Bearer fixture');
           if (unavailable) return route.fulfill({ status: 503, json: { code: 503, msg: '设备在线状态暂不可用，请稍后刷新' } });
-          return route.fulfill({ json: { code: 200, data: [device] } });
+          return route.fulfill({ json: { code: 200, data: [width === 320 ? device : {...device, firmware_family:"Team/Repo",firmware_version:"2.0.0",build_number:0}] } });
         }
         let data = { items: [] };
         if (pathname === '/v1/call/user/contacts') { contactReads++; data = { contacts: [] }; }
@@ -134,6 +134,13 @@ async function verify(browser, width) {
     await page.getByText('客厅', { exact: true }).waitFor();
     assert.equal(deviceReads, readsBeforeLeaving, 'Back should restore the device list');
     assert.equal(await page.locator('.devices-page .notice').count(), 0, 'Restoring the list should be silent');
+    await states.locator('.device-head .action').click();
+    await page.locator('.device-menu-item').filter({hasText:'设备信息'}).click();
+    for (const [label, value] of [['固件来源','Team/Repo'], ['固件版本','2.0.0'], ['固件构建号','0']]) {
+      const row = page.locator('.device-info-row').filter({has:page.getByText(label,{exact:true})});
+      assert.equal(await row.locator(':scope > *').last().innerText(), width === 320 ? '' : value);
+    }
+    await page.locator('.sheet .action').filter({hasText:'关闭'}).click();
     await page.locator('.device-feature-links taro-button-core').filter({ hasText: 'AI 角色' }).click();
     await page.waitForURL(url => url.pathname === '/agent' && url.searchParams.get('device_id') === 'fixture');
     await page.reload();

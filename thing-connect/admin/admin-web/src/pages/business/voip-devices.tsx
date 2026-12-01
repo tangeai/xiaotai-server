@@ -288,12 +288,17 @@ export function VoIPDevicesPage() {
               {
                 key: 'build_number',
                 label: '固件构建号',
-                children: profile.build_number ?? '未上报',
+                children: profile.build_number ?? '',
+              },
+              {
+                key: 'firmware_family',
+                label: '固件来源',
+                children: profile.firmware_family ?? '',
               },
               {
                 key: 'firmware_version',
                 label: '固件版本',
-                children: profile.firmware_version || '未上报',
+                children: profile.firmware_version ?? '',
               },
             ]}
           />

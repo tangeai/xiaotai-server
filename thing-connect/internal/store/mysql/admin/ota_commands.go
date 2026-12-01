@@ -61,7 +61,7 @@ func (s *OTACommands) Devices(ctx context.Context, q admin.OTAFilter) ([]ota.Dev
 		return nil, 0, err
 	}
 	rows := []ota.DeviceState{}
-	err := s.db.SelectContext(ctx, &rows, "SELECT device_id,board_model,chip_model,hw_rev,firmware_family,current_version,COALESCE(target_release_id,'') release_id,target_version,status,progress,error_code,error_message,last_check_at,last_report_at FROM device_ota_state"+where+" ORDER BY updated_at DESC,device_id LIMIT ? OFFSET ?", append(args, q.Size, (q.Page-1)*q.Size)...)
+	err := s.db.SelectContext(ctx, &rows, "SELECT device_id,board_model,chip_model,hw_rev,firmware_family,current_version,current_build_number,target_build_number,COALESCE(target_release_id,'') release_id,target_version,status,progress,error_code,error_message,last_check_at,last_report_at FROM device_ota_state"+where+" ORDER BY updated_at DESC,device_id LIMIT ? OFFSET ?", append(args, q.Size, (q.Page-1)*q.Size)...)
 	return rows, total, err
 }
 
@@ -91,15 +91,15 @@ func (s *OTACommands) write(ctx context.Context, a admin.AuditEvent, query strin
 
 func metadata(r ota.Release) []any {
 	ids, _ := json.Marshal(r.Allowlist)
-	return []any{r.BoardID, r.BoardModel, r.ChipModel, r.HWRev, r.FirmwareFamily, r.Version, r.MinFromVersion, r.DownloadURL, r.Size, r.SHA256, r.Signature, r.Force, r.Changelog, string(ids)}
+	return []any{r.BoardID, r.BoardModel, r.ChipModel, r.HWRev, r.FirmwareFamily, r.FirmwareVersion, r.BuildNumber, r.MinFromVersion, r.DownloadURL, r.Size, r.SHA256, r.Signature, r.Force, r.Changelog, string(ids)}
 }
 
 func (s *OTACommands) Create(ctx context.Context, r ota.Release, a admin.AuditEvent) error {
-	return s.write(ctx, a, `INSERT INTO ota_firmware_releases (board_id,board_model,chip_model,hw_rev,firmware_family,version,min_from_version,download_url,file_size,sha256,signature,force_upgrade,changelog,allowlist_device_ids,id,created_by,updated_by) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, append(metadata(r), r.ID, a.AdminUserID, a.AdminUserID)...)
+	return s.write(ctx, a, `INSERT INTO ota_firmware_releases (board_id,board_model,chip_model,hw_rev,firmware_family,version,build_number,min_from_version,download_url,file_size,sha256,signature,force_upgrade,changelog,allowlist_device_ids,id,created_by,updated_by) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, append(metadata(r), r.ID, a.AdminUserID, a.AdminUserID)...)
 }
 
 func (s *OTACommands) UpdateDraft(ctx context.Context, r ota.Release, rev int64, a admin.AuditEvent) error {
-	return s.write(ctx, a, `UPDATE ota_firmware_releases SET board_id=?,board_model=?,chip_model=?,hw_rev=?,firmware_family=?,version=?,min_from_version=?,download_url=?,file_size=?,sha256=?,signature=?,force_upgrade=?,changelog=?,allowlist_device_ids=?,updated_by=?,revision=revision+1 WHERE id=? AND revision=? AND publish_status='draft'`, append(metadata(r), a.AdminUserID, r.ID, rev)...)
+	return s.write(ctx, a, `UPDATE ota_firmware_releases SET board_id=?,board_model=?,chip_model=?,hw_rev=?,firmware_family=?,version=?,build_number=?,min_from_version=?,download_url=?,file_size=?,sha256=?,signature=?,force_upgrade=?,changelog=?,allowlist_device_ids=?,updated_by=?,revision=revision+1 WHERE id=? AND revision=? AND publish_status='draft'`, append(metadata(r), a.AdminUserID, r.ID, rev)...)
 }
 
 // ReleaseFamily reads the same revision subsequently required by SetStatus.

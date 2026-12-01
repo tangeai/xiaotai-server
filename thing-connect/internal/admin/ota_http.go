@@ -83,6 +83,7 @@ func (s *HTTPServer) saveFirmware(c *gin.Context) {
 		Reason  string      `json:"reason"`
 		Rev     int64       `json:"expected_revision"`
 	}
+	q.Release.BuildNumber = 1
 	if c.ShouldBindJSON(&q) != nil {
 		otaReply(c, nil, ota.ErrInvalid)
 		return

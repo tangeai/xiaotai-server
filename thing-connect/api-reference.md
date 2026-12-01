@@ -521,6 +521,7 @@ int device_sign(const char *device_id, const char *device_key,
     "chip_model": "ESP32-S3", // 可选，芯片或 SoC 型号
     "board_model": "ESP32-S3-KORVO-2" // 可选，开发板或硬件平台型号
   },
+  "firmware_family": "xiaotai", // 可选，当前固件来源
   "build_number": 112, // 可选，当前固件构建号
   "firmware_version": "1.4.2+20260929", // 可选，当前运行的固件版本
   "profiles": { // 按场景保存的设备媒体能力
@@ -613,7 +614,7 @@ int device_sign(const char *device_id, const char *device_key,
 
 每次请求**完整替换携带场景的能力快照**，未携带的场景保留。`{"profiles":{"call":{}}}` 清除设备通话场景的已报字段。不要把同一场景拆成多次字段增量上报；同场景请求须串行，重试复用原快照。重复请求幂等；合并后的完整快照没有变化时，服务端不重复更新数据库。最后提交的不同快照生效，不同场景并发上报不会相互覆盖。
 
-设备级元数据按字段更新：未携带 `hardware`、`build_number` 或 `firmware_version` 时保留已存值；`hardware` 中只携带一个型号时，另一个型号同样保留。只携带 `profiles` 的请求不修改设备元数据。这些值来自设备自报，适合展示、诊断和统计，不能单独作为鉴权、可信硬件识别或 OTA 包兼容性判断依据。
+设备级元数据按字段更新：未携带 `firmware_family`、`hardware`、`build_number` 或 `firmware_version` 时保留已存值；`hardware` 中只携带一个型号时，另一个型号同样保留。只携带 `profiles` 的请求不修改设备元数据。这些值来自设备自报，适合展示、诊断和统计，不能单独作为鉴权、可信硬件识别或 OTA 包兼容性判断依据。
 
 **响应**：成功为 HTTP 200，`{"code":200,"msg":"ok"}`。参数错误为 HTTP 400 + `40000`；设备不存在或已解绑为 HTTP 410 + `6006`；存储失败为 HTTP 500 + `50000`。已解绑设备不能写入，设备能力不包含用户信息，重绑后仍可展示并由设备重新上报覆盖。
 
@@ -627,6 +628,7 @@ int device_sign(const char *device_id, const char *device_key,
 | `hardware.hw_rev` | string | 否 | 硬件修订，例如 `"1.3"`；省略保留已上报值 |
 | `hardware.chip_model` | string | 否 | 芯片或 SoC 型号，任意字符串，服务端不解释 |
 | `hardware.board_model` | string | 否 | 开发板或硬件平台型号，任意字符串，服务端不解释 |
+| `firmware_family` | string | 否 | 当前固件来源，去除首尾空白后最多 128 个字符，区分大小写，不含控制字符。省略保留已存值，显式空串表示默认来源 |
 | `build_number` | integer | 否 | 当前固件构建号，范围 0–4294967295，省略保留已存值 |
 | `firmware_version` | string | 否 | 当前固件版本，任意字符串，服务端不解释；省略时保留已存值 |
 | `profiles` | object | 是 | 场景快照集合，至少包含一个允许的场景 |
@@ -1149,7 +1151,7 @@ Authorization: Bearer <user_jwt>
 
 **调用方**：Web、小程序。
 
-响应设备条目的 `build_number`、`hardware`、`firmware_version` 和 `profiles` 来自 device-server 的设备信息上报接口。`profiles` 按业务场景提供明确上报的媒体字段，包含可选的 `stream`、`call`、`voip` 对象。没有场景键时表示该场景能力未上报，不能从其他场景补值。媒体字段只出现在 `profiles` 中；设备未上报的硬件或固件字段省略。
+响应设备条目的 `firmware_family`、`build_number`、`hardware`、`firmware_version` 和 `profiles` 来自 device-server 的设备信息上报接口。`profiles` 按业务场景提供明确上报的媒体字段，包含可选的 `stream`、`call`、`voip` 对象。没有场景键时表示该场景能力未上报，不能从其他场景补值。媒体字段只出现在 `profiles` 中；设备未上报的硬件或固件字段省略。
 
 
 获取当前用户已绑定设备列表（含在线状态）。
@@ -1247,6 +1249,7 @@ Authorization: Bearer <user_jwt>
 | `data[].hardware.hw_rev` | string | 可选，设备上报的硬件修订 |
 | `data[].hardware.chip_model` | string | 可选，芯片或 SoC 型号 |
 | `data[].hardware.board_model` | string | 可选，开发板或硬件平台型号 |
+| `data[].firmware_family` | string | 可选，设备自报的固件来源，未上报时省略 |
 | `data[].build_number` | integer | 可选，设备自报的固件构建号 |
 | `data[].firmware_version` | string | 可选，设备自报的固件版本；设备未上报时省略 |
 | `data[].profiles` | object | 按 `stream`、`call`、`voip` 场景组织的设备能力；未上报时为空对象 |
@@ -7850,12 +7853,12 @@ speech.url 为识别服务相对路径，相对 recognition-srv 解析，并携�
 
 **调用方**：设备。
 
-请求包含 `board_model`、`chip_model`、`firmware_version` 和可选的 `hw_rev`、`firmware_family`、`build_number`，最多 8 KiB。`build_number` 为 0–4294967295 的整数，表示当前固件构建号；服务端按 `firmware_version` 比较版本，`build_number` 不参与比较。无更新时 data 为 `{"has_update":false}`。有更新时返回 `has_update:true`、`release_id`、`version`、`url`、`size`、`sha256`、`signature`、`force` 和 `changelog`。
+请求包含 `board_model`、`chip_model`、`firmware_version` 和可选的 `hw_rev`、`firmware_family`、`build_number`，最多 8 KiB。`build_number` 为 0–4294967295 的整数，表示当前固件构建号；服务端优先比较 `firmware_version` 的 SemVer 优先级。优先级相同时，只有设备上报了构建号且目标构建号更大才可升级。无更新时 data 为 `{"has_update":false}`。有更新时返回 `has_update:true`、`release_id`、`firmware_version`、`build_number`、`url`、`size`、`sha256`、`signature`、`force` 和 `changelog`。响应中的 `build_number` 是目标固件构建号，范围为 1–4294967295。
 
 - `signature` 原样返回 Admin 录入的 64 字节 Ed25519 签名，使用十六进制或标准 Base64 编码。空字符串表示该版本未配置签名。服务端校验编码和长度；验签由设备执行，被签名的内容和公钥分发方式由产品固件约定。
 - `force` 对应发布记录的 `force_upgrade`，用于提示设备强制升级意图。是否打断用户操作、何时安装由设备决定；服务端不会据此启动安装。
 
-`firmware_family` 是设备固件的来源标识，例如 `team/repo`，最多 128 个字符，去除首尾空白后区分大小写。只匹配相同来源；省略或留空只匹配默认来源。型号忽略大小写，版本使用 SemVer，例如 `1.2.0-beta.1`。服务端过滤不适用当前版本、白名单和硬件的固件，再按硬件修订精确匹配、命中灰度、版本从高到低的顺序选包。相同或更低版本不会触发升级。
+`firmware_family` 是设备固件的来源标识，例如 `team/repo`，最多 128 个字符，去除首尾空白后区分大小写。只匹配相同来源；省略或留空只匹配默认来源。型号忽略大小写，版本使用 SemVer，例如 `1.2.0-beta.1`。服务端过滤不适用当前版本、白名单和硬件的固件，再按硬件修订精确匹配、命中灰度、SemVer 优先级、构建号从高到低的顺序选包。
 
 <a id="post-v1deviceotastatus"></a>
 
@@ -7865,7 +7868,7 @@ speech.url 为识别服务相对路径，相对 recognition-srv 解析，并携�
 
 **调用方**：设备。
 
-正文最多 4 KiB，包含 `board_model`、`chip_model`、`current_version`、`status`、`progress` 和可选的 `hw_rev`、`firmware_family`、`error_code`、`error_message`。所有非 `idle` 状态须同时传入发布 UUID（`release_id`）和目标版本（`target_version`）。成功返回 HTTP 200、业务码 200。
+正文最多 4 KiB，包含 `board_model`、`chip_model`、`current_version`、`status`、`progress` 和可选的 `hw_rev`、`firmware_family`、`error_code`、`error_message`。可选整数 `build_number`、`target_build_number` 分别表示当前和目标构建号，范围均为 0–4294967295。所有非 `idle` 状态须同时传入发布 UUID（`release_id`）和目标版本（`target_version`）。成功返回 HTTP 200、业务码 200。
 
 空闲状态使用 `idle`。进度范围为 0–100，成功时记录 100。检查时间和上报时间采用服务端接收时间。
 

@@ -37,7 +37,7 @@ module.exports = async (page, allowedPaths) => {
   else if(/^\/devices\/[^/]+$/.test(p)) data=device;
   else if(p==='/device-pool') data=paged({device_id:'POOL-DEVICE',status:0,ever_bound:false,created_at:time},1);
   else if(p==='/ota/upload-capability') data={enabled:false,max_file_bytes:16777216,can_write:true,can_publish:true,revision:0};
-  else if(p==='/ota/releases') data=paged({id:'release',board_model:'OTA-S3',chip_model:'esp32s3',version:'1.2.0',publish_status:'draft',revision:1});
+  else if(p==='/ota/releases') data=paged({id:'release',board_model:'OTA-S3',chip_model:'esp32s3',build_number:110,firmware_version:'1.2.0',publish_status:'draft',revision:1});
   else if(p==='/ota/devices') data={items:[{device_id:'OTA-DEVICE',board_model:'OTA-S3',status:'succeeded',progress:100,current_version:'1.2.0'}],total:1,page:1,page_size:20};
   else if(p==='/boards') data={items:[{id:'board-1',name:'测试开发板',vendor:'测试厂商',model:'DEMO-S3',chip:'ESP32-S3',summary:'测试用开发板',capabilities:['实时音视频'],adaptation_status:'ready',publish_status:'draft',image_url:'',detail_slug:'demo-s3',revision:1,sort_order:1}]};
   else if(p==='/admin-users') data=paged(admin);

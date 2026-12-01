@@ -111,7 +111,9 @@
       ["MAC", device?.mac || WebI18n.t("未上报")],
       [WebI18n.t("芯片型号"), device?.hardware?.chip_model || WebI18n.t("未上报")],
       [WebI18n.t("开发板型号"), device?.hardware?.board_model || WebI18n.t("未上报")],
-      [WebI18n.t("固件版本"), device?.firmware_version || WebI18n.t("未上报")],
+      [WebI18n.t("固件来源"), device?.firmware_family ?? ""],
+      [WebI18n.t("固件版本"), device?.firmware_version ?? ""],
+      [WebI18n.t("固件构建号"), String(device?.build_number ?? "")],
       [WebI18n.t("绑定时间"), device?.bind_time || WebI18n.t("未上报")],
     ];
   }

@@ -71,6 +71,7 @@ type ManagedDevice = {
   };
   build_number?: number;
   firmware_version?: string;
+  firmware_family?: string;
   profiles?: ReportedProfiles;
 };
 
@@ -370,6 +371,18 @@ function UserDevicesPanel() {
             ),
           },
           {
+            title: '固件来源',
+            dataIndex: 'firmware_family',
+          },
+          {
+            title: '固件版本',
+            dataIndex: 'firmware_version',
+          },
+          {
+            title: '固件构建号',
+            dataIndex: 'build_number',
+          },
+          {
             title: '在线状态',
             render: (_, row) => (
               <>
@@ -498,12 +511,17 @@ function UserDevicesPanel() {
                 {
                   key: 'build_number',
                   label: '固件构建号',
-                  children: detail.device.build_number ?? '未上报',
+                  children: detail.device.build_number ?? '',
+                },
+                {
+                  key: 'firmware_family',
+                  label: '固件来源',
+                  children: detail.device.firmware_family ?? '',
                 },
                 {
                   key: 'firmware_version',
                   label: '固件版本',
-                  children: detail.device.firmware_version || '未上报',
+                  children: detail.device.firmware_version ?? '',
                 },
                 {
                   key: 'owner',
