@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -36,7 +37,10 @@ var BuildVersion, BuildCommit string
 
 type DependencyProbe func(context.Context) error
 
+const OTAFirmwareFamily = "ota.firmware_family"
+
 type Instance struct {
+	Capabilities   []string          `json:"capabilities,omitempty"`
 	Service        string            `json:"service"`
 	InstanceID     string            `json:"instance_id"`
 	Node           string            `json:"node"`
@@ -79,6 +83,9 @@ func NewReporter(client *redis.Client, service string, probes map[string]Depende
 		instance: Instance{Service: service, InstanceID: instanceID, Node: node, Zone: os.Getenv("SERVICE_ZONE"), Version: firstNonEmpty(os.Getenv("BUILD_VERSION"), BuildVersion), Commit: firstNonEmpty(os.Getenv("BUILD_COMMIT"), BuildCommit), StartedAt: started},
 	}, nil
 }
+
+// SetCapabilities declares the protocols this binary supports before Run starts.
+func (r *Reporter) SetCapabilities(names ...string) { r.instance.Capabilities = slices.Clone(names) }
 
 // SetMetrics attaches a non-blocking snapshot before Run starts.
 func (r *Reporter) SetMetrics(snapshot func() map[string]int64) { r.metrics = snapshot }
@@ -225,6 +232,29 @@ func (a *Aggregator) List(ctx context.Context) ([]ServiceSummary, error) {
 		_ = a.client.SRem(ctx, instanceIndex, stale...).Err()
 	}
 	return summarizeServices(byService), nil
+}
+
+// DeviceServersSupportOTAFamily checks the live device-server heartbeats.
+func (a *Aggregator) DeviceServersSupportOTAFamily(ctx context.Context) (bool, error) {
+	summaries, err := a.List(ctx)
+	if err != nil {
+		return false, err
+	}
+	for _, s := range summaries {
+		if s.Service != "device-server" {
+			continue
+		}
+		return allSupportOTAFamily(s.Instances), nil
+	}
+	return false, nil
+}
+func allSupportOTAFamily(instances []Instance) bool {
+	for _, instance := range instances {
+		if instance.Dependencies[DependencyInstanceID] == "unhealthy" || !slices.Contains(instance.Capabilities, OTAFirmwareFamily) {
+			return false
+		}
+	}
+	return len(instances) > 0
 }
 
 func summarizeServices(byService map[string][]Instance) []ServiceSummary {

@@ -198,3 +198,16 @@ func TestOtherScenesStreamIDContractUnchanged(t *testing.T) {
 		}
 	}
 }
+
+func TestReportDeviceAcceptsLegacyProfilesOnly(t *testing.T) {
+	for _, body := range []string{`{"profiles":{"stream":{}}}`, `{"profiles":{"stream":{}},"hardware":{"board_model":""}}`} {
+		var input ReportInput
+		if err := json.Unmarshal([]byte(body), &input); err != nil {
+			t.Fatal(err)
+		}
+		store := &storeStub{bound: true}
+		if err := NewService(store).ReportDevice(context.Background(), "device", input); err != nil || string(store.written["stream"]) != "{}" {
+			t.Fatal(body, store.written, err)
+		}
+	}
+}

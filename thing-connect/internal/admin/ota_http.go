@@ -42,6 +42,8 @@ func otaReply(c *gin.Context, data any, err error) {
 		apiresp.BadParam(c, "请检查固件字段、版本、文件大小及操作理由")
 	case errors.Is(err, ErrOTAStorageDisabled):
 		apiresp.BadParam(c, ErrOTAStorageDisabled.Error())
+	case errors.Is(err, ErrOTAFamilyRollout):
+		apiresp.Fail(c, 409, 40902, ErrOTAFamilyRollout.Error())
 	case errors.Is(err, ErrConflict):
 		apiresp.Fail(c, 409, 40901, "请刷新后核对版本、发布状态及灰度白名单")
 	case errors.Is(err, ota.ErrOffline):

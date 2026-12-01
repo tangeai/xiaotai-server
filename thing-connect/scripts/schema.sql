@@ -505,6 +505,7 @@ CREATE TABLE IF NOT EXISTS ota_firmware_releases (
     board_model VARCHAR(120) NOT NULL COMMENT '开发板型号，忽略大小写匹配',
     chip_model VARCHAR(80) NOT NULL COMMENT '芯片型号，如 esp32s3、bk7258',
     hw_rev VARCHAR(32) NOT NULL DEFAULT '' COMMENT '可选硬件修订版，空串表示通用',
+    firmware_family VARCHAR(128) COLLATE utf8mb4_bin NOT NULL DEFAULT '' COMMENT '固件来源标识，空串匹配未指定来源的固件',
     version VARCHAR(64) COLLATE utf8mb4_bin NOT NULL COMMENT 'SemVer 固件版本号，如 1.2.0',
     min_from_version VARCHAR(64) NOT NULL DEFAULT '' COMMENT '允许升级的最低当前版本，空串表示不限',
     download_url VARCHAR(2048) NOT NULL COMMENT '完整 OSS/CDN HTTPS 固件下载地址',
@@ -522,7 +523,7 @@ CREATE TABLE IF NOT EXISTS ota_firmware_releases (
     created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) COMMENT '创建时间',
     updated_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6) COMMENT '更新时间',
     PRIMARY KEY (id),
-    UNIQUE KEY uq_ota_release_target_ver (board_model, chip_model, hw_rev, version),
+    UNIQUE KEY uq_ota_release_target_ver (board_model, chip_model, firmware_family, hw_rev, version),
     KEY idx_ota_release_lookup (board_model, chip_model, publish_status, updated_at),
     KEY idx_ota_release_board_id (board_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='OTA 固件发布版本';
@@ -532,6 +533,7 @@ CREATE TABLE IF NOT EXISTS device_ota_state (
     board_model VARCHAR(120) NOT NULL DEFAULT '' COMMENT '设备上报的开发板型号',
     chip_model VARCHAR(80) NOT NULL DEFAULT '' COMMENT '设备上报的芯片型号',
     hw_rev VARCHAR(32) NOT NULL DEFAULT '' COMMENT '设备上报的硬件修订版',
+    firmware_family VARCHAR(128) COLLATE utf8mb4_bin NOT NULL DEFAULT '' COMMENT '固件来源标识，空串匹配未指定来源的固件',
     current_version VARCHAR(64) NOT NULL DEFAULT '' COMMENT '设备当前运行固件版本',
     target_release_id CHAR(36) NULL COMMENT '目标固件发布 ID',
     target_version VARCHAR(64) NOT NULL DEFAULT '' COMMENT '目标固件版本',
@@ -556,7 +558,7 @@ INSERT IGNORE INTO schema_migrations (component, version) VALUES
     ('core', 7),
     ('core', 8),
     ('core', 9),
-    ('core', 10), ('core', 11), ('core', 12), ('core', 13), ('core', 14), ('core', 15), ('core', 16), ('core', 17), ('core', 18), ('core', 19), ('core', 20), ('core', 21), ('core', 22), ('core', 23);
+    ('core', 10), ('core', 11), ('core', 12), ('core', 13), ('core', 14), ('core', 15), ('core', 16), ('core', 17), ('core', 18), ('core', 19), ('core', 20), ('core', 21), ('core', 22), ('core', 23), ('core', 24);
 CREATE TABLE IF NOT EXISTS ai_recognition_policy (
  device_id VARCHAR(64) NOT NULL COMMENT '设备标识',
  enabled BOOLEAN NOT NULL DEFAULT FALSE COMMENT '是否启用媒体识别',

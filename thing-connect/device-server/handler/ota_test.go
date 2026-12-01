@@ -69,10 +69,22 @@ func TestOTARoutes(t *testing.T) {
 	if got := post(check, body, token, 200, 200); len(got) != 1 || got["has_update"] != false {
 		t.Fatal(got)
 	}
+	post(check, `{"board_model":"board","chip_model":"chip","firmware_family":"xiaotai","firmware_version":"2.3.2","build_number":112}`, token, 200, 200)
+	post(check, `{"board_model":"board","chip_model":"chip","firmware_version":"2.3.2","build_number":-1}`, token, 400, 40000)
 	for _, status := range []string{"published", "canary"} {
 		store.releases = []ota.Release{{Hardware: ota.Hardware{BoardModel: "board", ChipModel: "chip"}, Version: "2.0.0", PublishStatus: status, Allowlist: []string{"allowed"}}}
 		if post(check, body, token, 200, 200)["version"] != "2.0.0" {
 			t.Fatal(status)
+		}
+	}
+	store.releases[0].FirmwareFamily = "team/repo"
+	for _, tc := range []struct {
+		family string
+		match  bool
+	}{{"", false}, {"Team/repo", false}, {" team/repo ", true}} {
+		payload := strings.Replace(body, `"board_model"`, `"firmware_family":"`+tc.family+`","board_model"`, 1)
+		if got := post(check, payload, token, 200, 200); got["has_update"] != tc.match {
+			t.Fatalf("family %q: %v", tc.family, got)
 		}
 	}
 	post("/v1/device/ota/status", `{"board_model":"board","chip_model":"chip","release_id":"0608dcdc-248b-4716-9488-120000000000","current_version":"2.0.0","target_version":"2.0.0","progress":15,"status":"succeeded"}`, token, 200, 200)

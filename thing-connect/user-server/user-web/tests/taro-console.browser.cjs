@@ -176,6 +176,7 @@ async function verify(browser, width) {
     await page.locator('.settings-link').filter({ hasText: '测试角色' }).click();
     await page.locator('.tabs taro-button-core').filter({ hasText: '扩展能力' }).click();
     await tools.click();
+    await rows.filter({ hasText: '新闻' }).getByRole('checkbox').waitFor();
     assert.deepEqual(await rows.locator('input').evaluateAll(items => items.map(item => item.checked)), [false, true, false]);
     await page.locator('.role-tool-link').filter({ hasText: '地图' }).click();
     await page.getByText('地图工具详情', { exact: true }).waitFor();

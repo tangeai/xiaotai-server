@@ -25,14 +25,16 @@ var (
 )
 
 type Hardware struct {
-	BoardModel string `json:"board_model" db:"board_model"`
-	ChipModel  string `json:"chip_model" db:"chip_model"`
-	HWRev      string `json:"hw_rev" db:"hw_rev"`
+	FirmwareFamily string `json:"firmware_family" db:"firmware_family"`
+	BoardModel     string `json:"board_model" db:"board_model"`
+	ChipModel      string `json:"chip_model" db:"chip_model"`
+	HWRev          string `json:"hw_rev" db:"hw_rev"`
 }
 
 type CheckInput struct {
 	Hardware
-	FirmwareVersion string `json:"firmware_version"`
+	FirmwareVersion string  `json:"firmware_version"`
+	BuildNumber     *uint32 `json:"build_number,omitempty"`
 }
 
 type Release struct {
@@ -115,8 +117,9 @@ func fits(s string, max int) bool {
 func (h *Hardware) normalize() bool {
 	h.BoardModel = strings.ToLower(strings.TrimSpace(h.BoardModel))
 	h.ChipModel = strings.ToLower(strings.TrimSpace(h.ChipModel))
+	h.FirmwareFamily = strings.TrimSpace(h.FirmwareFamily)
 	h.HWRev = strings.ToLower(strings.TrimSpace(h.HWRev))
-	return h.BoardModel != "" && h.ChipModel != "" && fits(h.BoardModel, 120) && fits(h.ChipModel, 80) && fits(h.HWRev, 32)
+	return h.BoardModel != "" && h.ChipModel != "" && fits(h.BoardModel, 120) && fits(h.ChipModel, 80) && fits(h.HWRev, 32) && fits(h.FirmwareFamily, 128)
 }
 
 // x/mod accepts abbreviated versions for Go modules. Firmware versions always
@@ -184,7 +187,7 @@ func selectRelease(id string, q CheckInput, rs []Release) *Release {
 	for i := range rs {
 		r := &rs[i]
 		v := version(r.Version)
-		if r.BoardModel != q.BoardModel || r.ChipModel != q.ChipModel || (r.HWRev != "" && r.HWRev != q.HWRev) || v == "" || semver.Compare(v, current) <= 0 {
+		if r.FirmwareFamily != q.FirmwareFamily || r.BoardModel != q.BoardModel || r.ChipModel != q.ChipModel || (r.HWRev != "" && r.HWRev != q.HWRev) || v == "" || semver.Compare(v, current) <= 0 {
 			continue
 		}
 		if r.MinFromVersion != "" {

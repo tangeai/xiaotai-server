@@ -276,7 +276,8 @@ func main() {
 	}
 	configTester := adminapp.NewConfigTester(configService, adminMQTTConnectionProbe{})
 	configTester.SetOTAProbeStorage(cfg.OTAStorage)
-	adminHTTP := adminapp.NewHTTPServer(store, authService, access, configService, configTester, servicestatus.NewAggregator(redisClient), redisClient, jobService, deviceService, cfg.Admin.CookieSecure)
+	fleet := servicestatus.NewAggregator(redisClient)
+	adminHTTP := adminapp.NewHTTPServer(store, authService, access, configService, configTester, fleet, redisClient, jobService, deviceService, cfg.Admin.CookieSecure)
 	ipDirectory := cfg.IPLocation.Directory
 	if ipDirectory == "" {
 		ipDirectory = filepath.Join(root, "admin-server", "ipdb")
@@ -299,7 +300,7 @@ func main() {
 		log.Fatal(err)
 	}
 	applyOTAStorage(workerCtx, configService, files)
-	adminHTTP.SetOTA(adminapp.NewOTAService(adminmysql.NewOTACommands(sqlDB), notifier, store), files)
+	adminHTTP.SetOTA(adminapp.NewOTAService(adminmysql.NewOTACommands(sqlDB), notifier, store, fleet), files)
 	adminHTTP.SetBoardService(boardService)
 	adminHTTP.SetRoleTypeService(adminapp.NewRoleTypeService(adminmysql.NewRoleTypeStore(sqlDB), tirtcapi.NewRoleTypeVoices(directConfigLoader{service: configService})))
 	adminHTTP.SetBoardImageService(boardImageService)

@@ -7841,9 +7841,9 @@ speech.url 为识别服务相对路径，相对 recognition-srv 解析，并携�
 
 **调用方**：设备。
 
-请求包含 `board_model`、`chip_model`、`firmware_version` 和可选的 `hw_rev`，最多 8 KiB。无更新时 data 为 `{"has_update":false}`。有更新时返回 `has_update:true`、`release_id`、`version`、`url`、`size`、`sha256`、`signature`、`force` 和 `changelog`。
+请求包含 `board_model`、`chip_model`、`firmware_version` 和可选的 `hw_rev`、`firmware_family`、`build_number`，最多 8 KiB。`build_number` 为 0–4294967295 的整数，表示当前固件构建号；升级版本仍按 `firmware_version` 比较。无更新时 data 为 `{"has_update":false}`。有更新时返回 `has_update:true`、`release_id`、`version`、`url`、`size`、`sha256`、`signature`、`force` 和 `changelog`。
 
-型号忽略大小写，版本使用 SemVer，例如 `1.2.0-beta.1`。服务端过滤不适用当前版本、白名单和硬件的固件，再按硬件修订精确匹配、命中灰度、版本从高到低的顺序选包。相同或更低版本不会触发升级。
+`firmware_family` 是设备固件的来源标识，例如 `team/repo`，最多 128 个字符，去除首尾空白后区分大小写。只匹配相同来源；省略或留空只匹配默认来源。型号忽略大小写，版本使用 SemVer，例如 `1.2.0-beta.1`。服务端过滤不适用当前版本、白名单和硬件的固件，再按硬件修订精确匹配、命中灰度、版本从高到低的顺序选包。相同或更低版本不会触发升级。
 
 <a id="post-v1deviceotastatus"></a>
 
@@ -7853,7 +7853,7 @@ speech.url 为识别服务相对路径，相对 recognition-srv 解析，并携�
 
 **调用方**：设备。
 
-正文最多 4 KiB，包含 `board_model`、`chip_model`、`current_version`、`status`、`progress` 和可选的 `hw_rev`、`error_code`、`error_message`。升级期间同时传入 `release_id` 和 `target_version`。成功返回 HTTP 200、业务码 200。
+正文最多 4 KiB，包含 `board_model`、`chip_model`、`current_version`、`status`、`progress` 和可选的 `hw_rev`、`firmware_family`、`error_code`、`error_message`。更换来源的设备先检查更新，服务端以新来源重新记录升级进度。状态上报须使用相同来源，旧来源的迟到状态上报会被忽略。每次检查以当前请求的来源为准；设备切换来源后须取消旧来源的检查重试，重放旧检查会切回旧来源并重置进度。升级期间同时传入 `release_id` 和 `target_version`。成功返回 HTTP 200、业务码 200。
 
 设备收到 `device/sn_{device_id}/cmd` 上的 `{"type":"ota_check"}` 时向对应的 `ack` topic 确认。设备空闲后调用检查接口，从返回的 HTTPS 地址下载，写入前校验大小、SHA-256 和配置的签名。状态依次可为 `idle`、`downloading`、`verifying`、`rebooting`、`succeeded`，失败时使用 `failed` 或 `rolled_back`。除空闲外，状态上报须携带发布 UUID 和目标版本。进度范围为 0–100，成功时记录 100。检查时间和上报时间采用服务端接收时间。
 
