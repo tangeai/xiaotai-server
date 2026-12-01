@@ -18,16 +18,22 @@ test('device details show optional hardware and firmware with legacy fallbacks',
     mac: 'AA:BB:CC:DD:EE:FF',
     hardware: {chip_model: 'x86_64', board_model: 'thingconnect-device-sim-py'},
     firmware_version: '1.0.0',
+    firmware_family: 'xiaotai',
+    build_number: 0,
     bind_time: '2026-09-29T16:00:00+08:00',
   }));
   assert.equal(rows['芯片型号'], 'x86_64');
   assert.equal(rows['开发板型号'], 'thingconnect-device-sim-py');
   assert.equal(rows['固件版本'], '1.0.0');
+  assert.equal(rows['固件来源'], 'xiaotai');
+  assert.equal(rows['固件构建号'], '0');
 
   const legacy = Object.fromEntries(view.deviceRows({device_id: 'legacy-device'}));
   assert.equal(legacy['芯片型号'], '未上报');
   assert.equal(legacy['开发板型号'], '未上报');
-  assert.equal(legacy['固件版本'], '未上报');
+  assert.equal(legacy['固件版本'], '');
+  assert.equal(legacy['固件来源'], '');
+  assert.equal(legacy['固件构建号'], '');
 });
 
 test('explicit zero, false, empty video and missing data remain distinct', () => {
