@@ -222,9 +222,15 @@ func (a *Aggregator) List(ctx context.Context) ([]ServiceSummary, error) {
 			continue
 		}
 		var instance Instance
-		if err := json.Unmarshal([]byte(value.(string)), &instance); err != nil {
-			stale = append(stale, keys[index])
-			continue
+		key := keys[index]
+		if err := json.Unmarshal([]byte(value.(string)), &instance); err != nil || heartbeatKey(instance.Service, instance.InstanceID) != key {
+			id, device := strings.CutPrefix(key, heartbeatKey("device-server", ""))
+			if !device {
+				continue
+			}
+			// Keep the live device visible until its heartbeat is repaired or expires.
+			// Its capabilities cannot be trusted while the payload or identity is invalid.
+			instance = Instance{Service: "device-server", InstanceID: id, Dependencies: map[string]string{"heartbeat": "unhealthy"}}
 		}
 		byService[instance.Service] = append(byService[instance.Service], instance)
 	}
