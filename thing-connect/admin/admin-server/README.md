@@ -173,15 +173,19 @@ tar -czf /tmp/thing-connect-ipdb.tar.gz -C resources/ipdb qqwry.dat GeoLite2-Cit
 - **填写链接**：填入设备可访问的 HTTPS 下载地址、文件字节数和 SHA-256。保存草稿只记录这些信息。
 - **上传文件**：选择或拖入 `.bin`、`.rbl`、`.ota` 或 `.img` 文件，点击「保存草稿」。浏览器计算字节数和 SHA-256，直接上传到配置好的对象存储，上传成功后保存草稿。
 
-「上传文件」需要在「系统管理 → 系统配置」启用并发布 `system / ota.storage`。阿里云深圳地域可按下表填写。
+「上传文件」需要在「系统管理 → 系统配置」启用并发布 `system / ota.storage`。
 
-| 配置字段 | 填写内容 |
-|---|---|
-| `region` | `cn-shenzhen` |
-| `endpoint` | `https://oss-cn-shenzhen.aliyuncs.com` |
-| `bucket` | 运维分配的桶名 |
-| `key_prefix` | 凭证允许写入的对象前缀，例如 `xiaotai/firmware` |
-| `public_base_url` | 设备可匿名下载的 HTTPS 根地址，例如 `https://<桶名>.oss-cn-shenzhen.aliyuncs.com`。对象前缀由系统拼接 |
-| `access_key_id`、`access_key_secret` | 上传用 RAM 用户的 AccessKey ID 和 Secret |
+| 配置字段 | 默认值 | 含义与填写要求 |
+|---|---|---|
+| `enabled` | `false` | 设为 `true` 启用对象存储上传。关闭时可填写外部 HTTPS 链接。 |
+| `endpoint` | 空 | 启用时填写存储服务的 HTTP 或 HTTPS 入口。只填协议、主机及可选端口，不含对象路径、用户信息、查询参数或片段。 |
+| `region` | `auto` | 存储服务的签名区域，启用时不能为空。OSS 填桶所在地域，例如 `cn-shenzhen`。 |
+| `bucket` | 空 | 填写有效的目标桶名，启用时必填。 |
+| `key_prefix` | `ota` | 上传对象的路径前缀，凭证需有该前缀的写权限。路径段不能为 `.` 或 `..`。 |
+| `public_base_url` | 空 | 启用时填写设备可匿名访问的 HTTPS 下载根地址，不含用户信息、查询参数或片段。下载地址由根地址拼接完整对象路径组成。 |
+| `force_path_style` | `false` | 默认使用桶域名寻址。MinIO 等部署需要在 URL 路径中指定桶名时设为 `true`。 |
+| `max_file_bytes` | `16777216`（16 MiB） | 单个固件的大小上限，按字节填写，允许 1–64 MiB。 |
+| `access_key_id` | 空 | 具有目标前缀写权限的访问密钥 ID，启用时必填。 |
+| `access_key_secret` | 空 | 与 ID 配对的密钥，启用时在密钥配置中填写。 |
 
 测试连接并发布配置后，通过 HTTPS 打开管理后台。浏览器上传失败时，核对桶的 CORS 是否允许管理后台来源发起 POST。保存草稿后，在「发布状态」选择白名单灰度或全量发布。具名来源发布返回 `40902` 时，按[部署指南的 OTA 升级顺序](../../deployment.md#固件升级服务)检查设备服务。

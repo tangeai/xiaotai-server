@@ -91,7 +91,7 @@
 - `busy` 和 `timeout` 分别提示占线和无人接听，并释放本地当前房间。
 - `cancelVoip`、`abortVoip`、`hangUpVoip`、`joinFailCaller` 清理当前房间，并在账号会话仍匹配时通知 `/v1/voip/user/cancel`。
 - `rejectVoip`、`endVoip`、`finishVoip` 可结束对应本地状态；`finishVoip` 是晚于结束事件的结算事件，不依赖它才能释放状态。
-- 已处理或旧房间的事件不再改变当前通话。
+- 已处理或旧房间的事件不会改变当前通话。
 
 创建房间成功但通话页打开失败时，先解除本地房间关联，再调用 `forceHangUpVoip(roomId)` 和服务端取消。任一清理失败不会阻止另一侧执行；未完全确认结束时给出提示。强制结束必须传房间号，避免误挂其他通话。
 

@@ -613,7 +613,7 @@ int device_sign(const char *device_id, const char *device_key,
 
 每次请求**完整替换携带场景的能力快照**，未携带的场景保留。`{"profiles":{"call":{}}}` 清除设备通话场景的已报字段。不要把同一场景拆成多次字段增量上报；同场景请求须串行，重试复用原快照。重复请求幂等；合并后的完整快照没有变化时，服务端不重复更新数据库。最后提交的不同快照生效，不同场景并发上报不会相互覆盖。
 
-设备级元数据按字段更新：未携带 `hardware`、`build_number` 或 `firmware_version` 时保留已存值；`hardware` 中只携带一个型号时，另一个型号同样保留。旧设备只上报 `profiles` 的请求保持原有行为。这些值来自设备自报，适合展示、诊断和统计，不能单独作为鉴权、可信硬件识别或 OTA 包兼容性判断依据。
+设备级元数据按字段更新：未携带 `hardware`、`build_number` 或 `firmware_version` 时保留已存值；`hardware` 中只携带一个型号时，另一个型号同样保留。只携带 `profiles` 的请求不修改设备元数据。这些值来自设备自报，适合展示、诊断和统计，不能单独作为鉴权、可信硬件识别或 OTA 包兼容性判断依据。
 
 **响应**：成功为 HTTP 200，`{"code":200,"msg":"ok"}`。参数错误为 HTTP 400 + `40000`；设备不存在或已解绑为 HTTP 410 + `6006`；存储失败为 HTTP 500 + `50000`。已解绑设备不能写入，设备能力不包含用户信息，重绑后仍可展示并由设备重新上报覆盖。
 
@@ -7436,7 +7436,7 @@ curl "$RECOGNITION_SERVER/v1/recognition/requests" \
 
 父任务按顺序聚合：整体取消时，有可交付内容为 partial_failed，否则 cancelled；其他情况下任一类型 unknown 则暂停后续处理；仍有待处理类型时保持 queued（从未开始）或 processing（已经开始）；全部结束后，全部成功为 succeeded，存在失败或取消但仍有可交付内容为 partial_failed，无可交付内容且有明确失败为 failed，其余全部取消为 cancelled。纯语音的内部分析文字不算可交付内容。明确失败允许继续下一个类型，unknown 不自动重试模型调用。
 
-历史任务查询从任务保存的发布快照补出名称，并按已有阶段结果计算整体状态，不重新执行模型或扣费。升级前已生成的待投递 MQTT 快照、旧服务实例仍可能不含扩展字段；客户端必须允许字段缺失，回退组合分析和语音状态。按 request_id/status_revision 过滤旧快照，不因字段缺失新建付费任务。
+历史任务查询从任务保存的发布快照补出名称，并按已有阶段结果计算整体状态，不重新执行模型或扣费。待投递的 MQTT 快照和其他服务实例发出的消息可能不含扩展字段；客户端必须允许字段缺失，回退组合分析和语音状态。按 request_id/status_revision 过滤旧快照，不因字段缺失新建付费任务。
 
 返回方式按每个已选类型的发布版本独立执行，不由上传参数覆盖：
 
@@ -7833,6 +7833,15 @@ speech.url 为识别服务相对路径，相对 recognition-srv 解析，并携�
 
 设备通过正式 MQTT Token 调用两个 JSON 接口，传入 `Authorization: Bearer <mqtt_token>`。服务端以 Token 确定设备身份。无效凭证返回 HTTP 401、业务码 401，已解绑返回 HTTP 410、业务码 6006。请求只接受下列字段，参数错误返回 HTTP 400、业务码 40000。
 
+<a id="ota-device-flow"></a>
+
+1. 收到 `device/sn_{device_id}/cmd` 上的 `ota_check` 命令时，先向对应的 `ack` topic 确认收到通知。
+2. 设备空闲时调用检查接口。若 `has_update` 为 `false`，本次检查结束。
+3. 有更新时，从返回的 HTTPS 地址下载固件。写入前核对文件字节数和 SHA-256；配置了签名的版本还须按产品约定验签。
+4. 在下载、校验和重启各阶段分别上报 `downloading`、`verifying` 和 `rebooting`。重启并确认新版本运行后，以新版本号作为 `current_version` 上报 `succeeded`。失败或回滚时分别上报 `failed` 或 `rolled_back`。
+
+设备切换固件来源时，先取消旧来源的检查重试，再以新来源检查更新并上报状态。每次检查以请求中的来源为准；切换来源会重置升级进度。旧来源的迟到状态会被忽略，但重放旧检查会将来源切回并重置进度。
+
 <a id="post-v1deviceotacheck"></a>
 
 ### 检查固件版本
@@ -7841,7 +7850,10 @@ speech.url 为识别服务相对路径，相对 recognition-srv 解析，并携�
 
 **调用方**：设备。
 
-请求包含 `board_model`、`chip_model`、`firmware_version` 和可选的 `hw_rev`、`firmware_family`、`build_number`，最多 8 KiB。`build_number` 为 0–4294967295 的整数，表示当前固件构建号；升级版本仍按 `firmware_version` 比较。无更新时 data 为 `{"has_update":false}`。有更新时返回 `has_update:true`、`release_id`、`version`、`url`、`size`、`sha256`、`signature`、`force` 和 `changelog`。
+请求包含 `board_model`、`chip_model`、`firmware_version` 和可选的 `hw_rev`、`firmware_family`、`build_number`，最多 8 KiB。`build_number` 为 0–4294967295 的整数，表示当前固件构建号；服务端按 `firmware_version` 比较版本，`build_number` 不参与比较。无更新时 data 为 `{"has_update":false}`。有更新时返回 `has_update:true`、`release_id`、`version`、`url`、`size`、`sha256`、`signature`、`force` 和 `changelog`。
+
+- `signature` 原样返回 Admin 录入的 64 字节 Ed25519 签名，使用十六进制或标准 Base64 编码。空字符串表示该版本未配置签名。服务端校验编码和长度；验签由设备执行，被签名的内容和公钥分发方式由产品固件约定。
+- `force` 对应发布记录的 `force_upgrade`，用于提示设备强制升级意图。是否打断用户操作、何时安装由设备决定；服务端不会据此启动安装。
 
 `firmware_family` 是设备固件的来源标识，例如 `team/repo`，最多 128 个字符，去除首尾空白后区分大小写。只匹配相同来源；省略或留空只匹配默认来源。型号忽略大小写，版本使用 SemVer，例如 `1.2.0-beta.1`。服务端过滤不适用当前版本、白名单和硬件的固件，再按硬件修订精确匹配、命中灰度、版本从高到低的顺序选包。相同或更低版本不会触发升级。
 
@@ -7853,9 +7865,9 @@ speech.url 为识别服务相对路径，相对 recognition-srv 解析，并携�
 
 **调用方**：设备。
 
-正文最多 4 KiB，包含 `board_model`、`chip_model`、`current_version`、`status`、`progress` 和可选的 `hw_rev`、`firmware_family`、`error_code`、`error_message`。更换来源的设备先检查更新，服务端以新来源重新记录升级进度。状态上报须使用相同来源，旧来源的迟到状态上报会被忽略。每次检查以当前请求的来源为准；设备切换来源后须取消旧来源的检查重试，重放旧检查会切回旧来源并重置进度。升级期间同时传入 `release_id` 和 `target_version`。成功返回 HTTP 200、业务码 200。
+正文最多 4 KiB，包含 `board_model`、`chip_model`、`current_version`、`status`、`progress` 和可选的 `hw_rev`、`firmware_family`、`error_code`、`error_message`。所有非 `idle` 状态须同时传入发布 UUID（`release_id`）和目标版本（`target_version`）。成功返回 HTTP 200、业务码 200。
 
-设备收到 `device/sn_{device_id}/cmd` 上的 `{"type":"ota_check"}` 时向对应的 `ack` topic 确认。设备空闲后调用检查接口，从返回的 HTTPS 地址下载，写入前校验大小、SHA-256 和配置的签名。状态依次可为 `idle`、`downloading`、`verifying`、`rebooting`、`succeeded`，失败时使用 `failed` 或 `rolled_back`。除空闲外，状态上报须携带发布 UUID 和目标版本。进度范围为 0–100，成功时记录 100。检查时间和上报时间采用服务端接收时间。
+空闲状态使用 `idle`。进度范围为 0–100，成功时记录 100。检查时间和上报时间采用服务端接收时间。
 
 <a id="post-v1internalotanotifycheck"></a>
 
