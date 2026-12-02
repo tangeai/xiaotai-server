@@ -13,6 +13,10 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/google/uuid"
 
 	"github.com/minio/minio-go/v7"
 	"github.com/minio/minio-go/v7/pkg/credentials"
@@ -109,21 +113,38 @@ func newOTABucket(c OTAStorageConfig) (*otaBucket, error) {
 	return b, err
 }
 
-func validFirmwareExtension(ext string) bool {
-	switch ext {
+// Keep the visible filename stable even when two instances upload it in the same second.
+func (b *otaBucket) uploadTarget(name string, now time.Time) (key, download string, err error) {
+	name = path.Base(strings.ReplaceAll(name, `\`, "/"))
+	ext := path.Ext(name)
+	stem := strings.TrimSuffix(name, ext)
+	switch strings.ToLower(ext) {
 	case ".bin", ".rbl", ".ota", ".img":
-		return true
+	default:
+		return "", "", ota.ErrInvalid
 	}
-	return false
+	if strings.TrimSpace(stem) == "" || strings.IndexFunc(name, unicode.IsControl) >= 0 || !utf8.ValidString(name) || strings.Contains(name, "${") {
+		return "", "", ota.ErrInvalid
+	}
+	filename := stem + "_" + now.UTC().Format("20060102150405") + ext
+	key = path.Join(strings.Trim(b.cfg.Prefix, "/"), uuid.NewString(), filename)
+	if len(key) > 1024 {
+		return "", "", ota.ErrInvalid
+	}
+	download, err = url.JoinPath(b.cfg.PublicURL, (&url.URL{Path: key}).EscapedPath())
+	if err != nil || !ota.ValidDownloadURL(download) {
+		return "", "", ota.ErrInvalid
+	}
+	return key, download, nil
 }
 
 func (b *otaBucket) Save(ctx context.Context, name string, reader io.Reader) (UploadedFirmware, error) {
 	if b.client == nil {
 		return UploadedFirmware{}, ErrOTAStorageDisabled
 	}
-	ext := strings.ToLower(path.Ext(name))
-	if !validFirmwareExtension(ext) {
-		return UploadedFirmware{}, ota.ErrInvalid
+	key, download, err := b.uploadTarget(name, time.Now())
+	if err != nil {
+		return UploadedFirmware{}, err
 	}
 	data, err := io.ReadAll(io.LimitReader(reader, b.cfg.Max+1))
 	if err != nil {
@@ -134,12 +155,6 @@ func (b *otaBucket) Save(ctx context.Context, name string, reader io.Reader) (Up
 	}
 	sum := sha256.Sum256(data)
 	digest := hex.EncodeToString(sum[:])
-	key := path.Join(strings.Trim(b.cfg.Prefix, "/"), digest+ext)
-	// JoinPath accepts escaped elements, while the S3 SDK accepts raw object keys.
-	download, err := url.JoinPath(b.cfg.PublicURL, (&url.URL{Path: key}).EscapedPath())
-	if err != nil || !ota.ValidDownloadURL(download) {
-		return UploadedFirmware{}, ota.ErrInvalid
-	}
 	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
 	_, err = b.client.PutObject(ctx, b.cfg.Bucket, key, bytes.NewReader(data), int64(len(data)), minio.PutObjectOptions{ContentType: "application/octet-stream", DisableMultipart: true})
