@@ -179,7 +179,7 @@ tar -czf /tmp/thing-connect-ipdb.tar.gz -C resources/ipdb qqwry.dat GeoLite2-Cit
 
 | 配置字段 | 默认值 | 含义与填写要求 |
 |---|---|---|
-| `enabled` | `false` | 设为 `true` 启用对象存储上传。关闭时可填写外部 HTTPS 链接。 |
+| `enabled` | `false` | 设为 `true` 启用对象存储上传。关闭时可填写外部 HTTP 或 HTTPS 链接。 |
 | `endpoint` | 空 | 启用时填写存储服务的 HTTP 或 HTTPS 入口。只填协议、主机及可选端口，不含对象路径、用户信息、查询参数或片段。 |
 | `region` | `auto` | 存储服务的签名区域，启用时不能为空。OSS 填桶所在地域，例如 `cn-shenzhen`。 |
 | `bucket` | 空 | 填写有效的目标桶名，启用时必填。 |
@@ -203,6 +203,6 @@ tar -czf /tmp/thing-connect-ipdb.tar.gz -C resources/ipdb qqwry.dat GeoLite2-Cit
 
 `x-oss-signature`、`x-oss-date` 等签名参数随文件放在表单正文里，无需加入允许的请求头。保存规则后，通过 HTTPS 打开 Admin，上传测试固件并确认草稿出现在列表中。[阿里云 OSS 跨域配置说明](https://help.aliyun.com/zh/oss/user-guide/configure-cross-origin-resource-sharing)
 
-**文件已在桶中，页面仍提示上传失败**：Admin 的「测试连接」从服务端访问存储桶，即使通过，浏览器仍需要匹配的跨域规则。若浏览器控制台提示 CORS 错误，核对请求的 `Origin` 与规则中的来源，并确认允许 `POST`。文件写入成功但浏览器未能读取响应时，页面会停在保存草稿之前。核对桶中对象的字节数和 SHA-256 与本地固件一致后，可选择「填写链接」，使用该对象的 HTTPS 下载地址保存草稿。
+**文件已在桶中，页面仍提示上传失败**：Admin 的「测试连接」从服务端访问存储桶，即使通过，浏览器仍需要匹配的跨域规则。若浏览器控制台提示 CORS 错误，核对请求的 `Origin` 与规则中的来源，并确认允许 `POST`。文件写入成功但浏览器未能读取响应时，页面会停在保存草稿之前。核对桶中对象的字节数和 SHA-256 与本地固件一致后，可选择「填写链接」，使用该对象的 HTTP 或 HTTPS 下载地址保存草稿。
 
 保存草稿后，在「发布状态」选择白名单灰度或全量发布。具名来源发布返回 `40902` 时，按[部署指南的 OTA 升级顺序](../../deployment.md#固件升级服务)检查设备服务。

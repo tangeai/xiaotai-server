@@ -7926,7 +7926,7 @@ speech.url 为识别服务相对路径，相对 recognition-srv 解析，并携�
 | `data.release_id` | string | 发布记录的 UUID。从下载到重启确认，各阶段均使用此 ID [上报升级状态](#post-v1deviceotastatus) |
 | `data.firmware_version` | string | 目标固件版本 |
 | `data.build_number` | integer | 目标构建号，范围 1–4294967295 |
-| `data.url` | string | 固件文件的 HTTPS 下载地址 |
+| `data.url` | string | 固件文件的 HTTP 或 HTTPS 下载地址 |
 | `data.size` | integer | 文件字节数。写入固件前核对实际下载大小 |
 | `data.sha256` | string | 文件的 SHA-256 摘要，64 位十六进制字符串。写入前与下载文件的摘要核对 |
 | `data.signature` | string | 空字符串表示未配置签名；非空时为 64 字节 Ed25519 签名的十六进制或标准 Base64 编码。服务端校验编码与长度，设备按产品约定的签名内容及公钥验签 |
