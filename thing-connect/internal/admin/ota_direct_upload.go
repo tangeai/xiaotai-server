@@ -30,7 +30,7 @@ type firmwareForm struct {
 	DownloadURL string            `json:"download_url"`
 }
 
-func (b *otaBucket) prepare(ctx context.Context, name string, size int64, sha string) (firmwareForm, error) {
+func (b *otaBucket) prepare(ctx context.Context, name string, size int64, sha string, now time.Time) (firmwareForm, error) {
 	if !b.cfg.Enabled {
 		return firmwareForm{}, ErrOTAStorageDisabled
 	}
@@ -38,13 +38,25 @@ func (b *otaBucket) prepare(ctx context.Context, name string, size int64, sha st
 	if err != nil || len(digest) != sha256.Size || size < 1 || size > b.cfg.Max {
 		return firmwareForm{}, ota.ErrInvalid
 	}
-	key, download, err := b.uploadTarget(name, time.Now())
+	key, download, err := b.uploadTarget(name, now)
 	if err != nil {
 		return firmwareForm{}, err
 	}
 	form, err := b.postPolicy(ctx, key, size, digest, false)
 	if err != nil {
 		return firmwareForm{}, err
+	}
+	// S3 POST policies cannot express If-None-Match. Claim this exact key
+	// atomically before handing the client a form that can write to it.
+	endpoint, _ := url.Parse(b.cfg.Endpoint)
+	if !isAliyunOSS(endpoint) {
+		ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		opts := minio.PutObjectOptions{ContentType: "application/octet-stream", DisableMultipart: true}
+		opts.SetMatchETagExcept("*")
+		if _, err := b.client.PutObject(ctx, b.cfg.Bucket, key, bytes.NewReader(nil), 0, opts); err != nil {
+			return firmwareForm{}, firmwareWriteError(err)
+		}
 	}
 	form.DownloadURL = download
 	return form, nil

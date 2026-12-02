@@ -1,6 +1,9 @@
 package ota
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestSelectRelease(t *testing.T) {
 	q := CheckInput{Hardware: Hardware{BoardModel: "board", ChipModel: "chip", HWRev: "v2"}, FirmwareVersion: "1.0.0"}
@@ -33,6 +36,17 @@ func TestReleaseRequiresValidArtifact(t *testing.T) {
 	r := Release{BuildNumber: 1, Hardware: Hardware{BoardModel: " BOARD ", ChipModel: " Chip ", FirmwareFamily: " Team/repo "}, FirmwareVersion: "1.0.0", Size: 10, DownloadURL: "https://cdn.example.test/a", SHA256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}
 	if err := r.Validate(); err != nil || r.BoardModel != "board" || r.ChipModel != "chip" || r.FirmwareFamily != "Team/repo" {
 		t.Fatalf("%+v %v", r, err)
+	}
+	// Include the scheme, host and multibyte path in the device buffer budget.
+	base := "https://cdn.test/钛"
+	boundary := r
+	boundary.DownloadURL = base + strings.Repeat("a", 255-len(base))
+	if boundary.Validate() != nil {
+		t.Fatal("rejected 255-byte download URL")
+	}
+	boundary.DownloadURL += "b"
+	if boundary.Validate() == nil {
+		t.Fatal("accepted 256-byte download URL")
 	}
 	zero := r
 	zero.BuildNumber = 0

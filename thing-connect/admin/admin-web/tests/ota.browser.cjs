@@ -49,10 +49,11 @@ const server = http.createServer((req, res) => {
       await dialog.waitFor({state:'hidden'});
       assert(await page.evaluate(()=>window.__adminRequests.some(r=>r.path.endsWith('/OTA-DEVICE/notify-check')&&JSON.parse(r.body).reason==='灰度验收')));
     }
+    const longURL = 'https://cdn.example.test/xiaotai/firmware/'+'x'.repeat(96)+'.bin';
     const reader = await browser.newPage();
     await fixture(reader, ['/ota']);
     await reader.route('**/v1/admin/ota/upload-capability', route => route.fulfill({json:{code:200,data:{can_write:false,can_publish:false}}}));
-    await reader.route('**/v1/admin/ota/releases?**', route => route.fulfill({json:{code:200,data:{items:[{id:'released',publish_status:'published',board_model:'OTA-S3',chip_model:'esp32s3',firmware_family:'team/repo',firmware_version:'2.0.0',build_number:110,download_url:'https://cdn.example.test/fw.bin',file_size:1234,sha256:'a'.repeat(64),changelog:'修复重连'}],total:1}}}));
+    await reader.route('**/v1/admin/ota/releases?**', route => route.fulfill({json:{code:200,data:{items:[{id:'released',publish_status:'published',board_model:'OTA-S3',chip_model:'esp32s3',firmware_family:'team/repo',firmware_version:'2.0.0',build_number:110,download_url:longURL,file_size:1234,sha256:'a'.repeat(64),changelog:'修复重连'}],total:1}}}));
     const writes=[];
     reader.on('request',req=>{if(req.url().includes('/ota/') && req.method()!=='GET')writes.push(req.url());});
     for (const width of [1440,390]) {
@@ -60,8 +61,13 @@ const server = http.createServer((req, res) => {
       await reader.goto('http://127.0.0.1:'+server.address().port+'/admin/ota');
       await reader.getByRole('button',{name:'查看详情'}).click();
       const details=reader.getByRole('dialog',{name:'固件详情'});
-      for (const value of ['全量发布','2.0.0','110','team/repo','1234','https://cdn.example.test/fw.bin','a'.repeat(64),'修复重连'])
+      for (const value of ['全量发布','2.0.0','110','team/repo','1234',longURL,'a'.repeat(64),'修复重连'])
         await details.getByText(value,{exact:true}).waitFor();
+      const urlCell = details.getByText(longURL,{exact:true}).locator('xpath=ancestor::td[1]');
+      const cell = await urlCell.boundingBox();
+      const modal = await details.boundingBox();
+      assert(cell.width >= modal.width * 0.8, 'download URL should have a full row');
+      assert(cell.x + cell.width <= modal.x + modal.width, 'download URL overflow');
       assert.equal(await details.locator('input,textarea,select').count(),0);
       assert.equal(await details.getByRole('button').count(),1);
       await details.getByRole('button').click();

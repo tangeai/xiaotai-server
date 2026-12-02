@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -197,7 +198,7 @@ func (s *OTAService) authorizeUpload(ctx context.Context, b *otaBucket, name str
 	if err != nil {
 		return firmwareForm{}, err
 	}
-	form, err := b.prepare(ctx, name, size, digest)
+	form, err := b.prepare(ctx, name, size, digest, time.Now())
 	if err != nil {
 		return firmwareForm{}, err
 	}
