@@ -140,6 +140,19 @@ func TestDeviceProfileReportToUserDeviceList(t *testing.T) {
 			t.Fatalf("partial report lost metadata: %+v", got)
 		}
 	}
+	legacy := map[string]any{"firmware_version": "1.2.0+build.112", "profiles": snapshot["profiles"]}
+	for _, explicit := range []bool{false, true} {
+		if explicit {
+			legacy["build_number"] = 112
+		}
+		if r := post(legacy); r.Code != 200 {
+			t.Fatalf("legacy report: %+v", r)
+		}
+		got := list(ownerToken)[0]
+		if got.FirmwareVersion == nil || *got.FirmwareVersion != "1.2.0" || got.BuildNumber == nil || *got.BuildNumber != 112 {
+			t.Fatalf("legacy metadata not normalized: %+v", got)
+		}
+	}
 	var count int
 	if err := s.sqlDB.Get(&count, `SELECT COUNT(*) FROM device_profile WHERE device_id=?`, device); err != nil || count != 1 {
 		t.Fatalf("duplicate report rows=%d err=%v", count, err)
@@ -149,6 +162,10 @@ func TestDeviceProfileReportToUserDeviceList(t *testing.T) {
 	}
 	var before string
 	_ = s.sqlDB.Get(&before, `SELECT profile FROM device_profile WHERE device_id=?`, device)
+	legacy["build_number"] = 113
+	if r := post(legacy); r.HTTPStatus != 400 || r.Code != 40000 {
+		t.Fatalf("conflicting build numbers accepted: %+v", r)
+	}
 	invalid := post(map[string]any{"profiles": map[string]any{"stream": map[string]any{"device_key": "not-allowed"}}})
 	if invalid.HTTPStatus != 400 || invalid.Code != 40000 {
 		t.Fatal("invalid field accepted", invalid)

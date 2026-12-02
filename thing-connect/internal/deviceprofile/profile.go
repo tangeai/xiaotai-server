@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"math"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"thing-connect/internal/ota"
@@ -65,12 +66,36 @@ func (s *Service) Report(ctx context.Context, deviceID string, profiles map[stri
 
 var firmwareVersionPattern = regexp.MustCompile(`^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`)
 
+func (r *ReportInput) normalizeFirmwareVersion() error {
+	if r.FirmwareVersion == nil {
+		return nil
+	}
+	version, suffix, hasBuild := strings.Cut(*r.FirmwareVersion, "+build.")
+	if !firmwareVersionPattern.MatchString(version) {
+		return fmt.Errorf("%w：firmware_version 须为 x.y.z，例如 1.4.2，构建号请填写 build_number", ErrInvalid)
+	}
+	if !hasBuild {
+		return nil
+	}
+	build, err := strconv.ParseUint(suffix, 10, 32)
+	if err != nil {
+		return fmt.Errorf("%w：构建号须为 0–4294967295 的整数", ErrInvalid)
+	}
+	number := uint32(build)
+	if r.BuildNumber != nil && *r.BuildNumber != number {
+		return fmt.Errorf("%w：固件版本中的构建号与 build_number 不一致", ErrInvalid)
+	}
+	r.FirmwareVersion = &version
+	r.BuildNumber = &number
+	return nil
+}
+
 func (s *Service) ReportDevice(ctx context.Context, deviceID string, report ReportInput) error {
 	if err := Validate(report.Profiles); err != nil {
 		return err
 	}
-	if report.FirmwareVersion != nil && !firmwareVersionPattern.MatchString(*report.FirmwareVersion) {
-		return fmt.Errorf("%w：firmware_version 须为 x.y.z，例如 1.4.2，构建号请填写 build_number", ErrInvalid)
+	if err := report.normalizeFirmwareVersion(); err != nil {
+		return err
 	}
 	if report.FirmwareFamily != nil {
 		family, ok := ota.NormalizeFirmwareFamily(*report.FirmwareFamily)

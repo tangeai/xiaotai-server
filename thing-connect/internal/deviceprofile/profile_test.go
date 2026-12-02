@@ -218,7 +218,9 @@ func TestReportedFirmwareVersion(t *testing.T) {
 		valid bool
 	}{
 		{"0.0.0", true}, {"10.20.301", true}, {"1.4.2+20260929", false}, {"1.4.2-beta.1", false},
-		{"v1.4.2", false}, {"1.4", false}, {"1.4.2.3", false}, {"01.4.2", false}, {" 1.4.2", false}, {"", false},
+		{"1.2.0+build.0", true}, {"1.2.0+build.4294967295", true}, {"1.2.0+build.4294967296", false},
+		{"1.2.0+build.", false}, {"1.2.0+build.-1", false}, {"1.2.0+build.+1", false}, {"1.2.0+build.1.2", false},
+		{"01.2.0+build.1", false}, {"v1.4.2", false}, {"1.4", false}, {"1.4.2.3", false}, {"01.4.2", false}, {" 1.4.2", false}, {"", false},
 	} {
 		store := &storeStub{bound: true}
 		err := NewService(store).ReportDevice(context.Background(), "device", ReportInput{FirmwareVersion: &tc.value, Profiles: map[string]json.RawMessage{"stream": json.RawMessage(`{}`)}})
