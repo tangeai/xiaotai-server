@@ -7853,12 +7853,101 @@ speech.url 为识别服务相对路径，相对 recognition-srv 解析，并携�
 
 **调用方**：设备。
 
-请求包含 `board_model`、`chip_model`、`firmware_version` 和可选的 `hw_rev`、`firmware_family`、`build_number`，最多 8 KiB。`build_number` 为 0–4294967295 的整数，表示当前固件构建号；服务端优先比较 `firmware_version` 的 SemVer 优先级。优先级相同时，只有设备上报了构建号且目标构建号更大才可升级。无更新时 data 为 `{"has_update":false}`。有更新时返回 `has_update:true`、`release_id`、`firmware_version`、`build_number`、`url`、`size`、`sha256`、`signature`、`force` 和 `changelog`。响应中的 `build_number` 是目标固件构建号，范围为 1–4294967295。
+设备上报正在运行的固件版本，查询是否有适用于本机的升级包。先检查响应的 `data.has_update`，为 `true` 时再读取目标版本和下载地址。
 
-- `signature` 原样返回 Admin 录入的 64 字节 Ed25519 签名，使用十六进制或标准 Base64 编码。空字符串表示该版本未配置签名。服务端校验编码和长度；验签由设备执行，被签名的内容和公钥分发方式由产品固件约定。
-- `force` 对应发布记录的 `force_upgrade`，用于提示设备强制升级意图。是否打断用户操作、何时安装由设备决定；服务端不会据此启动安装。
+**鉴权**：正式设备 JWT，在请求头中发送 `Authorization: Bearer <mqtt_token>`。服务端从 Token 确定设备身份。
 
-`firmware_family` 是设备固件的来源标识，例如 `team/repo`，最多 128 个字符，去除首尾空白后区分大小写。只匹配相同来源；省略或留空只匹配默认来源。型号忽略大小写，版本使用 SemVer，例如 `1.2.0-beta.1`。服务端过滤不适用当前版本、白名单和硬件的固件，再按硬件修订精确匹配、命中灰度、SemVer 优先级、构建号从高到低的顺序选包。
+**请求体**
+
+使用 `Content-Type: application/json`，正文最多 8 KiB。所有字段均位于请求体顶层。
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|:---:|---|
+| `board_model` | string | 是 | 开发板型号，最多 120 个字符 |
+| `chip_model` | string | 是 | 芯片型号，最多 80 个字符 |
+| `firmware_version` | string | 是 | 当前运行的固件版本，最多 64 字节。小钛设备填写三段式版本号，例如 `1.4.2` |
+| `build_number` | integer | 否 | 当前构建号，范围 0–4294967295。省略时只能匹配更高的固件版本 |
+| `firmware_family` | string | 否 | 固件来源标识，最多 128 个字符。去除首尾空白后区分大小写；省略或留空只匹配默认来源 |
+| `hw_rev` | string | 否 | 硬件修订，例如 `"1.3"`，最多 32 个字符。省略时只能匹配适用全部修订的包 |
+
+**请求示例**
+
+```jsonc
+{
+  "board_model": "lckfb-esp32s3",
+  "chip_model": "ESP32-S3",
+  "firmware_version": "1.4.2",
+  "build_number": 112,
+  "firmware_family": "xiaotai",
+  "hw_rev": "1.3"
+}
+```
+
+**成功响应**（HTTP 200）
+
+没有适用的更新时，本次检查结束：
+
+```jsonc
+{
+  "code": 200,
+  "msg": "ok",
+  "data": {
+    "has_update": false
+  }
+}
+```
+
+有更新时，下面的示例表示设备可以从 `1.4.2` 构建 `112` 升到同版本的构建 `113`：
+
+```jsonc
+{
+  "code": 200,
+  "msg": "ok",
+  "data": {
+    "has_update": true,
+    "release_id": "0de87b52-b793-42d0-a03b-807b340a9b07",
+    "firmware_version": "1.4.2",
+    "build_number": 113,
+    "url": "https://cdn.example.com/firmware/1.4.2/113/upgrade.bin",
+    "size": 1048576,
+    "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+    "signature": "",
+    "force": false,
+    "changelog": "修复设备重连问题"
+  }
+}
+```
+
+**返回字段**
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `data.has_update` | boolean | 是否有适用的升级包。为 `false` 时，`data` 只包含此字段 |
+| `data.release_id` | string | 发布记录的 UUID。从下载到重启确认，各阶段均使用此 ID [上报升级状态](#post-v1deviceotastatus) |
+| `data.firmware_version` | string | 目标固件版本 |
+| `data.build_number` | integer | 目标构建号，范围 1–4294967295 |
+| `data.url` | string | 固件文件的 HTTPS 下载地址 |
+| `data.size` | integer | 文件字节数。写入固件前核对实际下载大小 |
+| `data.sha256` | string | 文件的 SHA-256 摘要，64 位十六进制字符串。写入前与下载文件的摘要核对 |
+| `data.signature` | string | 空字符串表示未配置签名；非空时为 64 字节 Ed25519 签名的十六进制或标准 Base64 编码。服务端校验编码与长度，设备按产品约定的签名内容及公钥验签 |
+| `data.force` | boolean | Admin 发布记录的 `force_upgrade` 标志，表示是否要求强制升级。设备决定何时安装、是否打断当前操作 |
+| `data.changelog` | string | 此次发布的更新说明 |
+
+**选包规则**
+
+1. 匹配开发板、芯片和固件来源。板型、芯片和硬件修订忽略大小写。指定硬件修订的包只适用于该修订；灰度包只对名单内的设备可见。发布记录设置了最低当前版本时，设备版本须达到该门槛。
+2. 按 SemVer 比较版本，版本更高即可升级。版本优先级相同时，设备须上报 `build_number`，且目标构建号须更大。
+3. 若仍有多个候选包，依次优先选取硬件修订精确匹配的包、命中灰度的包、版本更高的包、构建号更大的包。
+
+**常见错误**
+
+| HTTP 状态 | 业务码 | 设备如何处理 |
+|---|---|---|
+| 400 | 40000 | 检查必填字段、字段类型及正文大小，移除未知字段后重试 |
+| 401 | 401 | 使用有效的正式设备 Token 重新请求 |
+| 410 | 6006 | 设备已解绑，完成绑定后再检查更新 |
+
+---
 
 <a id="post-v1deviceotastatus"></a>
 
