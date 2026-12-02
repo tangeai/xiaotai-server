@@ -63,11 +63,18 @@ const server = http.createServer((req, res) => {
       const details=reader.getByRole('dialog',{name:'固件详情'});
       for (const value of ['全量发布','2.0.0','110','team/repo','1234',longURL,'a'.repeat(64),'修复重连'])
         await details.getByText(value,{exact:true}).waitFor();
-      const urlCell = details.getByText(longURL,{exact:true}).locator('xpath=ancestor::td[1]');
-      const cell = await urlCell.boundingBox();
-      const modal = await details.boundingBox();
-      assert(cell.width >= modal.width * 0.8, 'download URL should have a full row');
-      assert(cell.x + cell.width <= modal.x + modal.width, 'download URL overflow');
+      const bounds = await details.getByText(longURL,{exact:true}).evaluate(value => {
+        // Compare the same animation frame. The dialog scales during entry.
+        const cell = value.closest('td').getBoundingClientRect();
+        const body = value.closest('.ant-modal-body');
+        const modal = value.closest('[role="dialog"]').getBoundingClientRect();
+        return { left: cell.left - modal.left, right: modal.right - cell.right,
+          widthRatio: cell.width / modal.width, scrollWidth: body.scrollWidth, clientWidth: body.clientWidth };
+      });
+      const layout = JSON.stringify({viewport:width, ...bounds});
+      assert(bounds.widthRatio >= 0.8, 'download URL should have a full row: ' + layout);
+      assert(bounds.left >= 0 && bounds.right >= 0 && bounds.scrollWidth <= bounds.clientWidth,
+        'download URL overflow: ' + layout);
       assert.equal(await details.locator('input,textarea,select').count(),0);
       assert.equal(await details.getByRole('button').count(),1);
       await details.getByRole('button').click();
