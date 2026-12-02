@@ -8,8 +8,8 @@
 
 准备至少两台已上线、已绑定的设备，每台使用独立的设备身份。
 
-- **Windows Python 模拟器**：使用 `--with-mic` 启动，可通过本机麦克风和扬声器对讲。安装方法见 [Python 示例](device-sim/device-sim-py/README.md)。
-- **Linux C 示例**：默认发送音频文件；播放声音需要通过 `DeviceAdapterV1` 接入播放 sink。接入方法见 [C 示例](device-sim/device-sim-c/README.md)。
+- **Windows Python 模拟器**：使用 `--with-mic` 启动，可通过本机麦克风和扬声器对讲。安装方法见 [Python 示例](https://github.com/tangeai/xiaotai-sim/blob/main/device-sim-py/README.md)。
+- **Linux C 示例**：默认发送音频文件；播放声音需要通过 `DeviceAdapterV1` 接入播放 sink。接入方法见 [C 示例](https://github.com/tangeai/xiaotai-sim/blob/main/device-sim-c/README.md)。
 
 ## 2. 创建和加入房间
 

@@ -10,15 +10,15 @@ xiaotai-server 是探鸽小钛的 Go 服务端。它负责用户鉴权、设备�
 
 ## 首次体验：跑通实时音视频
 
-用电脑模拟一台设备，绑定到官方 Web 控制台，就能在浏览器里看到测试画面并听到声音。这个流程无需开发板或自建服务。准备一个可接收邮件的邮箱，以及一台安装 **CPython 3.10–3.14** 的 Ubuntu/Debian x86_64 电脑。Apple Silicon Mac 和 Windows x86_64 用户请按[各平台启动说明](thing-connect/device-sim/device-sim-py/README.md#详细说明环境搭建)准备环境。
+用电脑模拟一台设备，绑定到官方 Web 控制台，就能在浏览器里看到测试画面并听到声音。这个流程无需开发板或自建服务。准备一个可接收邮件的邮箱，以及一台安装 **CPython 3.10–3.14** 的 Ubuntu/Debian x86_64 电脑。Apple Silicon Mac 和 Windows x86_64 用户请按[各平台启动说明](https://github.com/tangeai/xiaotai-sim/blob/main/device-sim-py/README.md#详细说明环境搭建)准备环境。
 
 **1. 下载代码，启动模拟器。** 仓库自带测试音频和视频，首次运行可以直接使用。
 
 ```bash
 sudo apt update
 sudo apt install -y git python3 python3-venv
-git clone https://github.com/tangeai/xiaotai-server.git
-cd xiaotai-server/thing-connect/device-sim/device-sim-py
+git clone https://github.com/tangeai/xiaotai-sim.git
+cd xiaotai-sim/device-sim-py
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install --upgrade pip
@@ -28,14 +28,14 @@ python device_sim_main.py --mac AA:BB:CC:DD:EE:FF
 
 **2. 绑定设备。** 保持模拟器运行，找到终端输出的六位绑定码（`验证码=xxxxxx`）。用邮箱注册或登录[小钛控制台](https://xiaotai.chat)，在设备页输入绑定码。绑定成功后，模拟器会保存设备凭证并连接服务。绑定码过期时，重启模拟器获取新码。
 
-**3. 验证音视频。** 在设备列表中打开刚绑定的设备，确认能看到测试视频、听到测试音频。若启动失败，先核对 Python 版本、SDK 架构和媒体文件路径。其他平台需要匹配的 TiRTC SDK。[模拟器指南与故障排查](thing-connect/device-sim/device-sim-py/README.md) · [操作演示视频](https://github.com/user-attachments/assets/80ee6d4c-35dc-4425-813f-476e63ab1b40)
+**3. 验证音视频。** 在设备列表中打开刚绑定的设备，确认能看到测试视频、听到测试音频。若启动失败，先核对 Python 版本、SDK 架构和媒体文件路径。其他平台需要匹配的 TiRTC SDK。[模拟器指南与故障排查](https://github.com/tangeai/xiaotai-sim/blob/main/device-sim-py/README.md) · [操作演示视频](https://github.com/user-attachments/assets/80ee6d4c-35dc-4425-813f-476e63ab1b40)
 
 ## 从模拟器接入真实设备
 
 | 开发目标 | 验证方法 | 入口 |
 |---|---|---|
-| 验证业务流程 | 在模拟器上验证设备上线与绑定，再按需体验 AI 对讲、微信 VoIP 和设备互呼。具体能力取决于固件和服务配置。 | [模拟器验证场景](thing-connect/device-sim/device-sim-py/README.md#按验证场景使用) |
-| 验证目标 Linux 平台 | 使用匹配 CPU 架构的 TiRTC C SDK 编译参考实现。先发送本地编码文件，确认浏览器能收到音视频，设备端能收到下行回调。 | [Linux C 参考实现](thing-connect/device-sim/device-sim-c/README.md) |
+| 验证业务流程 | 在模拟器上验证设备上线与绑定，再按需体验 AI 对讲、微信 VoIP 和设备互呼。具体能力取决于固件和服务配置。 | [模拟器验证场景](https://github.com/tangeai/xiaotai-sim/blob/main/device-sim-py/README.md#按验证场景使用) |
+| 验证目标 Linux 平台 | 使用匹配 CPU 架构的 TiRTC C SDK 编译参考实现。先发送本地编码文件，确认浏览器能收到音视频，设备端能收到下行回调。 | [Linux C 参考实现](https://github.com/tangeai/xiaotai-sim/blob/main/device-sim-c/README.md) |
 | 适配产品硬件 | 接入摄像头、麦克风、扬声器和屏幕，在真机上验证采集、播放、设备身份持久化、会话释放及异常恢复。 | [设备移植指南](thing-connect/device-porting.md) |
 | 部署自己的服务 | 选择稳定版标签，配置 MySQL、Redis、MQTT Broker、TiRTC 凭证，以及所需的 AI 或微信服务。 | [部署与运维](thing-connect/deployment.md) |
 

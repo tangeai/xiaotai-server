@@ -61,8 +61,8 @@ THING_CONNECT_TEST_CONFIG=tests/testdata/config.yaml go test ./... -p 1 -count=1
 | 组合根、构建或跨服务改动 | `./build.sh <服务>`；跨服务改动执行完整 `./build.sh` |
 | 用户 Web | `npm --prefix user-server/user-web run check`；交互变化运行 `npm --prefix user-server/user-web run test:browser` |
 | 微信小程序 | 从仓库根目录执行 `npm --prefix thing-connect-client run check` |
-| Python 模拟器 | 从 `device-sim/device-sim-py/` 执行 `python -m unittest discover -p 'test_*.py'` |
-| Linux C 参考实现 | 从 `device-sim/device-sim-c/` 执行 `make WERROR=1 test`；适配接口变化再执行 `make WERROR=1 framework adapter-template-check` |
+
+设备模拟器和 Linux C 参考实现在 [xiaotai-sim](https://github.com/tangeai/xiaotai-sim) 仓库维护，验证命令见该仓库 README。
 
 本地依赖不可用可能导致集成测试跳过，必须单独报告，不能将跳过视为完整通过。SDK、真实设备、微信开发者工具和外部服务验收应按影响面补充。CI 的具体命令以 [ci.yaml](.github/workflows/ci.yaml) 为准。
 

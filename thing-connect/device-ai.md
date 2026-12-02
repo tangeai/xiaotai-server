@@ -229,9 +229,9 @@ TiRtcSendAudioStream(hconn, &fi, audio_frame);
 
 相关代码：
 
-- C 会话状态与完整实现：[device-sim/device-sim-c/src/tirtc_ai.c](device-sim/device-sim-c/src/tirtc_ai.c)
-- C 方法声明：[device-sim/device-sim-c/src/tirtc_ai.h](device-sim/device-sim-c/src/tirtc_ai.h)
-- C 主循环调用点：[device-sim/device-sim-c/src/main.c](device-sim/device-sim-c/src/main.c)
+- C 会话状态与完整实现：[xiaotai-sim/device-sim-c/src/tirtc_ai.c](https://github.com/tangeai/xiaotai-sim/blob/main/device-sim-c/src/tirtc_ai.c)
+- C 方法声明：[xiaotai-sim/device-sim-c/src/tirtc_ai.h](https://github.com/tangeai/xiaotai-sim/blob/main/device-sim-c/src/tirtc_ai.h)
+- C 主循环调用点：[xiaotai-sim/device-sim-c/src/main.c](https://github.com/tangeai/xiaotai-sim/blob/main/device-sim-c/src/main.c)
 
 ### 4. 结束会话
 
@@ -248,7 +248,7 @@ AI 会话结束时，设备应：
 
 Linux AI 模块将 HTTP、WHIP 回调、`0x2100` JSON-RPC 和已编码文件音频发送封装在 `tirtc_ai.c`。下面的代码展示这些 Linux API 的调用顺序。`need_hangup` 和 `platform_sleep_ms()` 只用于说明控制循环，不是参考实现 API。
 
-产品应保留协议顺序和回调约束，并用自己的网络、采集、播放、任务和超时实现替换 Linux 模块。函数声明见 [tirtc_ai.h](device-sim/device-sim-c/src/tirtc_ai.h)，实际调用点见 [main.c](device-sim/device-sim-c/src/main.c)。
+产品应保留协议顺序和回调约束，并用自己的网络、采集、播放、任务和超时实现替换 Linux 模块。函数声明见 [tirtc_ai.h](https://github.com/tangeai/xiaotai-sim/blob/main/device-sim-c/src/tirtc_ai.h)，实际调用点见 [main.c](https://github.com/tangeai/xiaotai-sim/blob/main/device-sim-c/src/main.c)。
 
 ~~~c
 #include "tirtc_ai.h"
@@ -430,4 +430,4 @@ AI 的角色管理属于 H5 管理端职责，不在设备侧处理，但设备�
 - AI 没有说话但设备已经开始上行：建议按参考实现，收到 `start_session` 成功响应后再启动采集
 - 角色不对：检查 H5 管理端是否给该设备做了角色绑定；设备侧下一次重新调 [`/v1/ai/token`](api-reference.md#get-v1aitoken) 才会看到新角色
 
-> 使用 Linux C 参考实现联调：启动 [device-sim/device-sim-c/README.md](device-sim/device-sim-c/README.md) 后，在终端输入 `aicall`；它调用 `ai_get_token()`、`ai_start_session()`，并由 `ai_poll()` 在业务线程里完成延迟信令和文件音频发送。需要可用账号、服务和 TiRTC SDK；仓库单元测试本身不证明外部端到端链路已通过。
+> 使用 Linux C 参考实现联调：启动 [xiaotai-sim/device-sim-c/README.md](https://github.com/tangeai/xiaotai-sim/blob/main/device-sim-c/README.md) 后，在终端输入 `aicall`；它调用 `ai_get_token()`、`ai_start_session()`，并由 `ai_poll()` 在业务线程里完成延迟信令和文件音频发送。需要可用账号、服务和 TiRTC SDK；仓库单元测试本身不证明外部端到端链路已通过。
