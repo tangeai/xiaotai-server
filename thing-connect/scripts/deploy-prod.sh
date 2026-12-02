@@ -82,6 +82,8 @@ MIGRATION_CONFIG="${MIGRATION_CONFIG:-}"
 MIGRATIONS_PENDING=0
 SKIP_MIGRATIONS="${SKIP_MIGRATIONS:-0}"
 FORCE_UPDATE="${FORCE_UPDATE:-0}"
+# Empty releases origin/main; a value releases that exact tag.
+RELEASE_TAG="${RELEASE_TAG:-}"
 ALLOW_INSECURE_ADMIN_COOKIE="${ALLOW_INSECURE_ADMIN_COOKIE:-1}"
 MIGRATION_CHANGED=0
 MIGRATION_OUTPUT_FILE=""
@@ -743,7 +745,9 @@ validate_configs() {
 }
 
 # ================== 拉代码 ==================
-prepare_main_source() {
+# Selects the release commit: origin/main by default, or RELEASE_TAG when set.
+# "update" moves the checkout; "verify" only proves HEAD is that commit.
+prepare_release_source() {
     local mode="$1" branch upstream worktree_status target head
 
     [ -d "$REPO_PATH/.git" ] || {
@@ -755,15 +759,25 @@ prepare_main_source() {
         err "生产构建目录必须属于发布仓库: $REPO_PATH/thing-connect"
         return 1
     fi
-    branch="$(git -C "$REPO_PATH" symbolic-ref -q HEAD)" || branch=""
-    upstream="$(git -C "$REPO_PATH" rev-parse --symbolic-full-name '@{upstream}' 2>/dev/null)" || upstream=""
-    if [ "$branch" != refs/heads/main ] || [ "$upstream" != refs/remotes/origin/main ]; then
-        err "生产发布只允许本地 main 跟踪 origin/main，请核对 $REPO_PATH"
-        return 1
-    fi
     worktree_status="$(git -C "$REPO_PATH" status --porcelain --untracked-files=normal)" || return 1
     if [ -n "$worktree_status" ]; then
         err "源码目录存在未提交修改，拒绝覆盖: $REPO_PATH"
+        return 1
+    fi
+    if [ -n "$RELEASE_TAG" ]; then
+        prepare_tag_source "$mode"
+        return
+    fi
+    branch="$(git -C "$REPO_PATH" symbolic-ref -q HEAD)" || branch=""
+    if [ -z "$branch" ] && [ "$mode" = update ] &&
+       git -C "$REPO_PATH" describe --exact-match --tags HEAD >/dev/null 2>&1; then
+        # A previous tag release left HEAD detached; return to the main line.
+        return_to_main_branch || return 1
+        branch=refs/heads/main
+    fi
+    upstream="$(git -C "$REPO_PATH" rev-parse --symbolic-full-name '@{upstream}' 2>/dev/null)" || upstream=""
+    if [ "$branch" != refs/heads/main ] || [ "$upstream" != refs/remotes/origin/main ]; then
+        err "默认发布只允许本地 main 跟踪 origin/main，请核对 $REPO_PATH；发布 tag 时设置 RELEASE_TAG"
         return 1
     fi
     git -C "$REPO_PATH" fetch origin refs/heads/main:refs/remotes/origin/main || return 1
@@ -779,8 +793,44 @@ prepare_main_source() {
     log "待发布版本: $head (origin/main)"
 }
 
+return_to_main_branch() {
+    git -C "$REPO_PATH" fetch origin refs/heads/main:refs/remotes/origin/main || return 1
+    if ! git -C "$REPO_PATH" show-ref --verify --quiet refs/heads/main; then
+        git -C "$REPO_PATH" branch -q --track main refs/remotes/origin/main || return 1
+    fi
+    git -C "$REPO_PATH" switch -q main || return 1
+    log "已从 tag 发布切回 main"
+}
+
+prepare_tag_source() {
+    local mode="$1" target head
+    if ! [[ "$RELEASE_TAG" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] ||
+       [[ "$RELEASE_TAG" == *..* || "$RELEASE_TAG" == *.lock ]]; then
+        err "RELEASE_TAG 不是有效的 tag 名: $RELEASE_TAG"
+        return 1
+    fi
+    # A tag that differs from the local copy is rejected instead of being moved.
+    git -C "$REPO_PATH" fetch --no-tags origin "refs/tags/$RELEASE_TAG:refs/tags/$RELEASE_TAG" || {
+        err "无法从 origin 获取 tag $RELEASE_TAG，或本地同名 tag 与远端不一致"
+        return 1
+    }
+    target="$(git -C "$REPO_PATH" rev-parse --verify -q "refs/tags/$RELEASE_TAG^{commit}")" || {
+        err "tag $RELEASE_TAG 没有指向提交"
+        return 1
+    }
+    if [ "$mode" = update ]; then
+        git -C "$REPO_PATH" switch -q --detach "$target" || return 1
+    fi
+    head="$(git -C "$REPO_PATH" rev-parse HEAD)" || return 1
+    if [ "$head" != "$target" ]; then
+        err "本地 HEAD 与 tag $RELEASE_TAG 不一致，拒绝使用该提交发布；请先执行 update"
+        return 1
+    fi
+    log "待发布版本: $head (tag $RELEASE_TAG)"
+}
+
 pull_code() {
-    prepare_main_source update
+    prepare_release_source update
 }
 
 # ================== 编译 ==================
@@ -1810,7 +1860,7 @@ pull_action() {
 }
 
 build_action() {
-    prepare_main_source verify || return 1
+    prepare_release_source verify || return 1
     validate_paths || return 1
     run_batch build "${ALL_SERVICES[@]}" || return 1
     validate_build_release "${ALL_SERVICES[@]}" || return 1
@@ -1818,7 +1868,7 @@ build_action() {
 }
 
 deploy_files_action() {
-    prepare_main_source verify || return 1
+    prepare_release_source verify || return 1
     validate_paths || return 1
     validate_build_release "${ALL_SERVICES[@]}" || return 1
     validate_configs || return 1
@@ -1846,7 +1896,7 @@ restart_action() {
 
 migrate_action() {
 	local status
-    prepare_main_source verify || return 1
+    prepare_release_source verify || return 1
     validate_build_release admin-server || return 1
     validate_paths || return 1
     validate_release_options || return 1
@@ -1891,7 +1941,7 @@ usage() {
 
 高级命令：
   init-admin     仅手工配置部署时初始化首个管理员
-  pull           仅快进拉取代码
+  pull           仅拉取代码：快进 main，或切换到 RELEASE_TAG
   build          仅编译全部服务
   deploy         仅发布已编译文件，不迁移、不重启
   help           显示此帮助
@@ -1900,6 +1950,8 @@ usage() {
 平台处理 DDL 时可显式设置 SKIP_MIGRATIONS=1 后执行 update。Supervisor 可选；
 默认自动停启；SERVICE_MANAGER=manual 才要求手动 stop-all/start-all。
 同一 Git commit 需要重新构建和发布时，显式设置 FORCE_UPDATE=1。
+默认发布 origin/main；设置 RELEASE_TAG=<tag> 时发布该 tag，build、deploy、
+migrate 需使用与 update 相同的 RELEASE_TAG。
 USAGE
 }
 

@@ -149,6 +149,45 @@ test_source_is_cloned_by_installer() (
     [ -z "$(git -C "$REPO_PATH" status --porcelain)" ]
 )
 
+test_release_tag_installs_exact_tag() (
+    local origin="$TEST_ROOT/tag-origin" tagged
+    DEPLOY_ROOT="$TEST_ROOT/tag-clone-deploy"
+    REPO_PATH="$DEPLOY_ROOT/xiaotai-server"
+    BUILD_DIR="$REPO_PATH/thing-connect"
+    mkdir -p "$origin/thing-connect"
+    git -C "$origin" init -q -b main
+    printf 'module example.invalid/fixture\n\ngo 1.21\n' >"$origin/thing-connect/go.mod"
+    printf '#!/usr/bin/env bash\nexit 0\n' >"$origin/thing-connect/build.sh"
+    chmod +x "$origin/thing-connect/build.sh"
+    git -C "$origin" add thing-connect
+    git -C "$origin" -c user.name=installer-test -c user.email=installer@example.invalid \
+        commit -q -m tagged
+    git -C "$origin" tag v9.9.9
+    tagged="$(git -C "$origin" rev-parse HEAD)"
+    git -C "$origin" -c user.name=installer-test -c user.email=installer@example.invalid \
+        commit -q --allow-empty -m later
+    REPO_URL="$origin"
+    RELEASE_TAG=v9.9.9
+
+    pull_source >/dev/null
+
+    assert_eq "$tagged" "$(git -C "$REPO_PATH" rev-parse HEAD)" "installer must check out RELEASE_TAG"
+    # Re-running with the same tag reuses the clean checkout.
+    pull_source >/dev/null
+    assert_eq "$tagged" "$(git -C "$REPO_PATH" rev-parse HEAD)" "installer resume must keep RELEASE_TAG"
+
+    RELEASE_TAG=missing-tag
+    if pull_source >/dev/null 2>&1; then
+        echo "FAIL: missing RELEASE_TAG was accepted" >&2
+        exit 1
+    fi
+    RELEASE_TAG='bad..tag'
+    if validate_options >/dev/null 2>&1; then
+        echo "FAIL: invalid RELEASE_TAG passed option validation" >&2
+        exit 1
+    fi
+)
+
 test_non_git_source_is_never_overwritten() (
     DEPLOY_ROOT="$TEST_ROOT/non-git-deploy"
     REPO_PATH="$DEPLOY_ROOT/xiaotai-server"
@@ -247,6 +286,38 @@ test_install_flow_stays_short_and_publishes_daily_entry() (
         "$(<"$capture")" "first install flow"
 )
 
+test_old_toolchain_rejected() (
+    go() { echo 'go1.18.0'; }
+    node() { echo '12.0.0'; }
+    npm() { echo '6.0.0'; }
+    if require_commands >"$TEST_ROOT/tools.log" 2>&1; then
+        echo "FAIL: outdated toolchain was accepted" >&2
+        exit 1
+    fi
+    grep -q 'Go' "$TEST_ROOT/tools.log"
+    grep -q 'Node' "$TEST_ROOT/tools.log"
+    grep -q 'npm' "$TEST_ROOT/tools.log"
+)
+
+test_resume_does_not_pull_build_or_overwrite() (
+    DEPLOY_ROOT="$TEST_ROOT/resume"
+    LOCAL_CONTROLLER="$DEPLOY_ROOT/service-local.sh"
+    mkdir -p "$DEPLOY_ROOT/var/installer" "$DEPLOY_ROOT/admin-server"
+    printf 'saved-state' >"$DEPLOY_ROOT/var/installer/state.json"
+    touch "$DEPLOY_ROOT/var/installer/first-run.allowed"
+    printf '#!/bin/sh\nexit 0\n' >"$DEPLOY_ROOT/admin-server/admin-server"
+    chmod +x "$DEPLOY_ROOT/admin-server/admin-server"
+    cp "$DEPLOY_ROOT/admin-server/admin-server" "$LOCAL_CONTROLLER"
+    require_commands() { return 91; }
+    pull_source() { return 92; }
+    build_release() { return 93; }
+    prepare_setup() { echo 'token-fixture'; }
+    start_setup_server() { echo 'resumed' >"$TEST_ROOT/resumed"; }
+    run_install >"$TEST_ROOT/resume.log" 2>&1
+    [ -f "$TEST_ROOT/resumed" ]
+    assert_eq saved-state "$(<"$DEPLOY_ROOT/var/installer/state.json")" "resume must keep installer state"
+)
+
 test_install_help_is_single_purpose
 test_service_catalog_addition_updates_install_inventory
 test_installed_deployment_is_never_reopened
@@ -256,9 +327,12 @@ test_orphan_config_revision_is_never_overwritten
 test_partial_installer_state_is_never_overwritten
 test_first_publish_never_creates_example_configs
 test_source_is_cloned_by_installer
+test_release_tag_installs_exact_tag
 test_non_git_source_is_never_overwritten
 test_dirty_source_is_never_updated
 test_operational_scripts_are_published_atomically
 test_failed_setup_start_stops_admin_runner
 test_install_flow_stays_short_and_publishes_daily_entry
+test_old_toolchain_rejected
+test_resume_does_not_pull_build_or_overwrite
 echo "PASS: install.sh"
