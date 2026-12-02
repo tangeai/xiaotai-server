@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import ts from 'typescript';
 const root = path.resolve(import.meta.dirname, '../../thing-connect');
-const messages = Object.assign({}, ...['internal/webui/common.json', 'user-server/static/user-i18n.json', 'ai-server/static/ai-i18n.json', 'call-server/handler/call-i18n.json'].map(file => JSON.parse(fs.readFileSync(path.join(root, file), 'utf8'))));
+const messages = Object.assign({}, ...['internal/webui/common.json', 'user-server/user-i18n.json', 'ai-server/static/ai-i18n.json', 'call-server/handler/call-i18n.json'].map(file => JSON.parse(fs.readFileSync(path.join(root, file), 'utf8'))));
 const han = /[\u3400-\u9fff]/;
 const languageNames = new Set(['简体中文', '语言 / Language']);
 function files(dir) { return fs.readdirSync(dir, {withFileTypes:true}).flatMap(entry => entry.isDirectory() ? files(path.join(dir,entry.name)) : [path.join(dir,entry.name)]); }

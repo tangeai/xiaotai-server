@@ -35,7 +35,7 @@ async function verify(browser, width) {
       if (pathname.startsWith('/static/console/')) return route.fulfill({ path: path.join(build, pathname.slice('/static/console/'.length)) });
       if (pathname === '/v1/config/language.js') return route.fulfill({ contentType: 'text/javascript', body:
         'window.WebLanguageConfig={default:"zh-CN",allow_switch:true};' + fs.readFileSync(path.join(root, 'thing-connect/internal/webui/runtime.js'), 'utf8') });
-      if (pathname.startsWith('/static/')) return route.fulfill({ path: path.join(root, 'thing-connect/user-server', pathname) });
+      if (pathname.startsWith('/static/')) return route.fulfill({ path: path.join(root, 'thing-connect-client/src/assets/web', pathname.slice('/static/'.length)) });
       if (pathname.startsWith('/v1/')) {
         if (pathname === '/v1/user/device/list') {
           deviceReads++;

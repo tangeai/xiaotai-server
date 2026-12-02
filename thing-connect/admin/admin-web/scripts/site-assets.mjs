@@ -8,7 +8,9 @@ const source = fileURLToPath(new URL('../../../www/', import.meta.url));
 if (existsSync(source)) {
   cpSync(path.join(source, 'templates'), path.join(output, '../templates'), { recursive: true });
   cpSync(path.join(source, 'assets'), output, { recursive: true });
-  const shared = fileURLToPath(new URL('../../../user-server/static/', import.meta.url));
+  const shared = fileURLToPath(
+    new URL('../../../../thing-connect-client/src/assets/web/', import.meta.url),
+  );
   for (const name of [
     'favicon.png',
     'favicon.svg',

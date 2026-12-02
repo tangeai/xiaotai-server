@@ -1,4 +1,4 @@
-import userMessages from '../../../../thing-connect/user-server/static/user-i18n.json';
+import userMessages from '../../../../thing-connect/user-server/user-i18n.json';
 import callMessages from '../../../../thing-connect/call-server/handler/call-i18n.json';
 import aiMessages from '../../../../thing-connect/ai-server/static/ai-i18n.json';
 

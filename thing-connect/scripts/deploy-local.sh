@@ -126,7 +126,7 @@ local_prepare() {
     }
     (
         cd "$LOCAL_SNAPSHOT/repository/thing-connect"
-        find bin user-server/static ai-server/static admin/admin-web/dist -type f -print0 |
+        find bin ai-server/static admin/admin-web/dist -type f -print0 |
             sort -z | xargs -0 sha256sum
     ) >"$LOCAL_SNAPSHOT/artifacts.sha256"
     [ -z "$(git -C "$LOCAL_SNAPSHOT/repository" status --porcelain --untracked-files=normal)" ] || {

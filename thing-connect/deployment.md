@@ -941,7 +941,7 @@ python3 scripts/check-public-site.py --base-url https://你的正式域名 --jso
 
 ### 用户前端入口
 
-H5 与小程序共用 `thing-connect-client` 的业务页面。运行 `./build.sh user-server` 构建用户前端，由 user-server 提供控制台和独立播放器。单独构建见[多端客户端说明](../thing-connect-client/README.md)。部署时注意：
+H5 与小程序共用 `thing-connect-client` 的业务页面。运行 `./build.sh user-server` 构建用户前端。构建目录 `bin/static/` 随二进制安装到 `user-server/static/`，由 user-server 提供控制台和独立播放器。单独构建见[多端客户端说明](../thing-connect-client/README.md)。部署时注意：
 
 - 用户页面使用同源 `/v1/*` 地址调用 AI、通话等业务服务，必须经 [Nginx 单一入口](#44-可选配置-nginx-单一入口)分发；只启动 user-server 无法访问其他服务的业务 API。
 - 角色页入口为 `/agent?device_id=...`，多人对讲入口为 `/room?device_id=...`。旧入口 `/v1/ai/agent` 与 `/v1/call/group/page` 同源跳转，并传递查询参数及浏览器片段。

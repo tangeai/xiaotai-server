@@ -828,7 +828,7 @@ test_deploy_uses_catalog_static_directory() (
 test_h5_release_keeps_one_previous_bundle() (
     DEPLOY_ROOT="$TEST_ROOT/h5-release"
     BUILD_DIR="$DEPLOY_ROOT/source"
-    local source="$BUILD_DIR/user-server/static" live="$DEPLOY_ROOT/user-server/static"
+    local source="$BUILD_DIR/bin/static" live="$DEPLOY_ROOT/user-server/static"
     local group generation
     mkdir -p "$BUILD_DIR/bin"
     touch "$BUILD_DIR/bin/user-server"
@@ -889,9 +889,10 @@ test_build_marks_artifacts_from_modified_worktree() (
     cp "$scripts_dir/../build.sh" "$root/thing-connect/"
     cp "$scripts_dir/service-catalog.sh" "$root/thing-connect/scripts/"
     cp "$scripts_dir/../internal/installer/service_catalog.tsv" "$root/thing-connect/internal/installer/"
-    printf 'bin/\nnode_modules/\nthing-connect-client/dist/\nthing-connect/user-server/static/console/\nthing-connect/user-server/static/legal/\n' >"$root/.gitignore"
-    mkdir -p "$root/thing-connect-client/src/legal"
+    printf 'bin/\nnode_modules/\nthing-connect-client/dist/\n' >"$root/.gitignore"
+    mkdir -p "$root/thing-connect-client/src/legal" "$root/thing-connect-client/src/assets/web" "$root/thing-connect-client/player/sdk" "$root/thing-connect-client/dist/player" "$root/thing-connect/user-server"
     printf 'fixture' >"$root/thing-connect-client/src/legal/privacy.html"
+    echo '{}' >"$root/thing-connect/user-server/user-i18n.json"
     # Stubs replace the toolchain: only the marker behavior is under test.
     cat >"$root/stub-bin/npm" <<'BASH'
 #!/usr/bin/env bash

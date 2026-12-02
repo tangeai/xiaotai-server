@@ -148,4 +148,4 @@ AppID 和 ModelID 是公开标识。JWT、设备密钥和第三方密钥不写�
 
 H5 页面开发可运行 `npm run build:h5`，产物在 `dist/h5/`，部署到同源 `/static/console/`，从 `/devices` 进入。默认接口使用同源 `/v1/`，预览服务器需要配置代理；普通静态服务器不具备接口转发能力。显式使用跨域地址时需由服务端配置 CORS。
 
-验证浏览器入口时，在本目录执行 `npm ci`、`npm run build:h5` 和 `npm run build:player`，安装测试浏览器（`npx playwright install chromium`），然后运行 `npm run test:browser`。
+验证浏览器入口时，在本目录执行 `npm ci`、`npm run build:h5` 和 `npm run build:player`。播放器产物位于 `dist/player/`，SDK 原始文件位于 `player/sdk/`。安装测试浏览器（`npx playwright install chromium`），然后运行 `npm run test:browser`。

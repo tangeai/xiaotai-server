@@ -103,7 +103,7 @@ jobs:
           npm ci
           node --test user-server/tests/*.test.js
           npm run build:css
-          git diff --exit-code -- user-server/static/css/tailwind.css
+          git diff --exit-code -- ../thing-connect-client/src/assets/web/css/tailwind.css
           node --test www/tests/*.test.cjs
           npm --prefix ../thing-connect-client ci
           npm --prefix ../thing-connect-client run build:player
@@ -115,7 +115,7 @@ jobs:
         with:
           name: web-build
           path: |
-            thing-connect/user-server/static/player/
+            thing-connect-client/dist/player/
             thing-connect-client/dist/h5/
             thing-connect/admin/admin-web/dist/
           if-no-files-found: error

@@ -1,7 +1,7 @@
 const {chromium} = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const assert = require('node:assert/strict');
 const path = require('node:path');
-const root = path.resolve(__dirname, '../../thing-connect');
+const root = path.resolve(__dirname, '..');
 const app = 'https://player.test';
 const sdk = `
   export const TiRtc={initialize(){},async videoOutputReady(){}};
@@ -28,7 +28,7 @@ async function check(browser, embedded, expiry) {
     await page.route(app+'/**', async route => {
       const url = new URL(route.request().url());
       assert.equal(url.searchParams.has('mini_token'),false);
-      if(url.pathname==='/v1/config/language.js')return route.fulfill({contentType:'text/javascript',body:'window.WebLanguageConfig={default:"zh-CN",allow_switch:true};'+require('node:fs').readFileSync(path.join(root,'internal/webui/runtime.js'),'utf8')});
+      if(url.pathname==='/v1/config/language.js')return route.fulfill({contentType:'text/javascript',body:'window.WebLanguageConfig={default:"zh-CN",allow_switch:true};'+require('node:fs').readFileSync(path.join(root,'../thing-connect/internal/webui/runtime.js'),'utf8')});
       if(url.pathname.startsWith('/v1/user/')){
         requests.push(route.request().headers().authorization);
         if(expiry==='late') await page.waitForFunction(()=>!!window.wx?.miniProgram);
@@ -37,9 +37,10 @@ async function check(browser, embedded, expiry) {
         return route.fulfill({json:{code:200,data}});
       }
       if(url.pathname==='/static/js/tirtc.es.min.js')return route.fulfill({contentType:'text/javascript',body:sdk});
-      const file=url.pathname==='/player'?'static/player/index.html':url.pathname.slice(1);
-      if(!file.startsWith('static/'))return route.abort();
-      return route.fulfill({path:path.join(root,'user-server',file)});
+      if(url.pathname==='/static/js/mini-program-page.js') return route.fulfill({path:path.join(root,'src/assets/web/js/mini-program-page.js')});
+      const file=url.pathname==='/player'?'index.html':url.pathname.startsWith('/static/player/')?url.pathname.slice('/static/player/'.length):null;
+      if(!file)return route.abort();
+      return route.fulfill({path:path.join(root,'dist/player',file)});
     });
     await page.goto(app+'/player?device_id=one'+(embedded?'&source=miniprogram#mini_token=native':''),{waitUntil:'domcontentloaded'});
     if(expiry){

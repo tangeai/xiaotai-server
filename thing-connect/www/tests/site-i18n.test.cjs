@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
-const staticDir = path.join(__dirname, '../../www');
+const staticDir = path.join(__dirname, '..');
 const source = fs.readFileSync(path.join(staticDir, 'assets/site-i18n.js'), 'utf8');
 
 function loadSiteI18n(savedLanguage = null) {

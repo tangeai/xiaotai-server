@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties }
 import { createRoot } from 'react-dom/client';
 import { MediaSession, type Credential, type MediaSDK, type PlayerState, type StreamProfile } from './session';
 import { get, sessionToken } from './api';
-import messages from '../../thing-connect/user-server/static/user-i18n.json';
+import messages from '../../thing-connect/user-server/user-i18n.json';
 import './player.css';
 
 window.WebI18n?.addMessages(messages);

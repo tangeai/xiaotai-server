@@ -1,11 +1,11 @@
-const assert = require('node:assert/strict')
-const test = require('node:test')
-const fs = require('node:fs')
-const path = require('node:path')
-const vm = require('node:vm')
-const languageRuntime = require('../../tests/helpers/web-i18n.cjs')
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import fs from 'node:fs'
+import vm from 'node:vm'
+import languageRuntime from '../../thing-connect/tests/helpers/web-i18n.cjs'
+
+const source = fs.readFileSync(new URL('../src/assets/web/js/mini-program-page.js', import.meta.url), 'utf8')
 test('H5 过期等待微信 SDK 就绪后自动返回登录首页，并去重', () => {
-  const source = fs.readFileSync(path.join(__dirname, '../static/js/mini-program-page.js'), 'utf8')
   const navigations = []
   let sdk, panel
   const window = {}
@@ -32,7 +32,6 @@ test('H5 过期等待微信 SDK 就绪后自动返回登录首页，并去重', 
 })
 
 test('H5 登录隔离：先清理片段，内嵌页面不读取或改写浏览器账号', () => {
-  const source = fs.readFileSync(path.join(__dirname, '../static/js/mini-program-page.js'), 'utf8')
   for (const embedded of [true, false]) {
     const calls = []
     const window = {}

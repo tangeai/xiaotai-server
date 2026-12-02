@@ -46,7 +46,7 @@ import (
 	usrhandler "thing-connect/user-server/handler"
 )
 
-//go:embed static/user-i18n.json
+//go:embed user-i18n.json
 var languageMessages string
 
 func main() {
@@ -264,11 +264,7 @@ func main() {
 	log.Printf("user-server stopped")
 }
 
-// findStaticDir locates the static/ directory relative to the executable so
-// the server works regardless of the process's working directory (e.g. when
-// started by systemd with an unrelated WorkingDirectory). It supports both
-// the dist/ package layout (static/ next to the binary) and running the
-// binary from the repo root (static/ under user-server/).
+// Both the repository build and the installed service keep static next to the binary.
 func findStaticDir() string {
 	exe, err := os.Executable()
 	if err != nil {
@@ -276,16 +272,9 @@ func findStaticDir() string {
 	}
 	exeDir := filepath.Dir(exe)
 
-	candidates := []string{
-		filepath.Join(exeDir, "static"),
-		filepath.Join(exeDir, "user-server", "static"),
-		filepath.Join(exeDir, "..", "user-server", "static"),
+	dir := filepath.Join(exeDir, "static")
+	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+		log.Fatalf("static directory not found: %s", dir)
 	}
-	for _, dir := range candidates {
-		if info, err := os.Stat(dir); err == nil && info.IsDir() {
-			return dir
-		}
-	}
-	log.Fatalf("static directory not found (tried %v)", candidates)
-	return ""
+	return dir
 }
