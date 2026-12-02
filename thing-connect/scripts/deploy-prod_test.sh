@@ -138,6 +138,89 @@ BASH
     fi
 )
 
+test_runtime_config_can_check_current_schema() (
+    DEPLOY_ROOT="$TEST_ROOT/runtime-migration"
+    BUILD_DIR="$TEST_ROOT/runtime-migration-build"
+    mkdir -p "$DEPLOY_ROOT/config-current/admin-server" "$BUILD_DIR/bin"
+    touch "$DEPLOY_ROOT/config-current/admin-server/config.yaml"
+    cat >"$BUILD_DIR/bin/admin-server" <<'SH'
+#!/bin/sh
+case " $* " in *' -migration-check-only '*) echo 'migration_result=unchanged';; *) exit 91;; esac
+SH
+    chmod +x "$BUILD_DIR/bin/admin-server"
+    MIGRATION_CONFIG="" DATABASE_BACKUP_FILE="" DATABASE_BACKUP_RESTORE_VERIFIED=0
+    run_migrations >/dev/null
+)
+
+test_pending_migration_requires_explicit_credentials() (
+    DEPLOY_ROOT="$TEST_ROOT/pending-credentials"
+    BUILD_DIR="$TEST_ROOT/pending-credentials-build"
+    mkdir -p "$DEPLOY_ROOT/config-current/admin-server" "$BUILD_DIR/bin"
+    touch "$DEPLOY_ROOT/config-current/admin-server/config.yaml"
+    printf '#!/bin/sh\necho migration_result=pending\n' >"$BUILD_DIR/bin/admin-server"
+    chmod +x "$BUILD_DIR/bin/admin-server"
+    MIGRATION_CONFIG=""
+    if inspect_migrations >"$TEST_ROOT/pending-credentials.log" 2>&1; then
+        echo "FAIL: pending migration ran without an explicit migration account" >&2
+        exit 1
+    fi
+    grep -q 'DDL' "$TEST_ROOT/pending-credentials.log"
+)
+
+test_local_readiness_retries_without_supervisor() (
+    ACTIVE_SERVICE_MANAGER=local HEALTH_WAIT_SECONDS=3
+    service_health_url() { echo http://fixture/health/ready; }
+    supervisor_state() { echo 'unexpected supervisor call' >>"$TEST_ROOT/unexpected-supervisor"; return 99; }
+    curl() { if [ -f "$TEST_ROOT/readiness-retried" ]; then return 0; fi; touch "$TEST_ROOT/readiness-retried"; return 1; }
+    sleep() { :; }
+    wait_for_readiness user-server >/dev/null
+    [ ! -e "$TEST_ROOT/unexpected-supervisor" ]
+)
+
+test_update_prepares_before_downtime() (
+    DEPLOY_ROOT="$TEST_ROOT/ordering"; mkdir -p "$DEPLOY_ROOT"
+    local events="$TEST_ROOT/ordering-events" scenario result
+    event() { echo "$*" >>"$events"; }
+    validate_deploy_root() { :; }; validate_release_options() { :; }
+    resolve_active_services() { ACTIVE_SERVICES=(admin-server user-server); ACTIVE_STOP_ORDER=(user-server admin-server); }
+    pull_code() { :; }; load_deployment_service_catalog() { :; }
+    release_state_is_current() { return 1; }; invalidate_release_state() { :; }
+    validate_backup_retention() { :; }; validate_paths() { :; }
+    prepare_update_service_control() { ACTIVE_SERVICE_MANAGER=local; }
+    run_batch() { event build; [ "$scenario" != build-failure ]; }
+    validate_build_release() { :; }; prepare_service_configs() { :; }; validate_configs() { :; }
+    backup_release() { BACKUP_DIR="$DEPLOY_ROOT/backup"; }
+    inspect_migrations() { event inspect; [ "$scenario" != migration-preflight-failure ]; }
+    mark_backup_failed() { :; }
+    preflight_business_services() { event preflight; [ "$scenario" != business-preflight-failure ]; }
+    stop_one() { event "stop $1"; }
+    validate_manual_services_stopped() { :; }
+    run_migrations() { event migrate; }
+    deploy_one() { event "publish $1"; }
+    start_one() { event "ready $1"; }
+    mark_backup_successful() { event success; }
+    publish_service_catalog() { :; }; publish_local_service_script() { :; }
+    publish_deploy_script() { :; }; publish_release_state() { :; }; prune_successful_backups() { :; }
+    git() { echo fixture; }
+    for scenario in build-failure migration-preflight-failure business-preflight-failure success; do
+        : >"$events"; result=0
+        full_deploy >/dev/null 2>&1 || result=$?
+        if [ "$scenario" != success ]; then
+            [ "$result" != 0 ] || { echo "FAIL: $scenario was reported as success" >&2; exit 1; }
+            if grep -Eq 'stop|publish|ready|success|^migrate$' "$events"; then
+                echo "FAIL: $scenario caused downtime or publication" >&2
+                exit 1
+            fi
+        else
+            assert_eq 0 "$result" "successful update"
+            printf '%s\n' build inspect preflight 'stop user-server' 'stop admin-server' migrate \
+                'publish admin-server' 'publish user-server' 'ready admin-server' preflight 'ready user-server' success \
+                >"$TEST_ROOT/ordering-expected"
+            diff -u "$TEST_ROOT/ordering-expected" "$events"
+        fi
+    done
+)
+
 test_yaml_section_headers_allow_valid_whitespace() {
     local cfg="$TEST_ROOT/whitespace.yaml"
     cat >"$cfg" <<'YAML'
@@ -625,7 +708,7 @@ test_running_admin_is_restarted_after_init() (
 )
 
 test_initialize_admin_is_noninteractive_and_refreshes_running_service() (
-    prepare_main_source() { :; }
+    prepare_release_source() { :; }
     validate_build_release() { :; }
     local capture="$TEST_ROOT/admin-init.capture"
     mkdir -p "$TEST_ROOT/admin-server"
@@ -869,10 +952,10 @@ test_production_only_releases_origin_main() (
     git clone -q "$remote" "$REPO_PATH"
     git -C "$seed" -c commit.gpgSign=false commit --allow-empty -qm next
     git -C "$seed" push -q origin main
-    if prepare_main_source verify; then exit 1; fi
+    if prepare_release_source verify; then exit 1; fi
     pull_code
     assert_eq "$(git -C "$seed" rev-parse HEAD)" "$(git -C "$REPO_PATH" rev-parse HEAD)" "must fast-forward to origin/main"
-    prepare_main_source verify
+    prepare_release_source verify
     git -C "$REPO_PATH" switch -qc feature --track origin/feature
     validate_paths() { echo reached-build >> "$root/unexpected"; }
     for cmd in pull_code build_action deploy_files_action migrate_action; do
@@ -887,6 +970,83 @@ test_production_only_releases_origin_main() (
     git -C "$REPO_PATH" branch --set-upstream-to=origin/main main
     git -C "$REPO_PATH" -c user.name=test -c user.email=test@localhost -c commit.gpgSign=false commit --allow-empty -qm unpublished
     if pull_code; then exit 1; fi
+)
+
+test_release_tag_selects_exact_tag_and_returns_to_main() (
+    set -e
+    local root="$TEST_ROOT/release-tag" remote seed v1 next
+    mkdir -p "$root"
+    remote="$root/remote.git"
+    seed="$root/seed"
+    REPO_PATH="$root/checkout"
+    BUILD_DIR="$REPO_PATH/thing-connect"
+    git init -q --bare -b main "$remote"
+    git clone -q "$remote" "$seed"
+    git -C "$seed" config user.name test
+    git -C "$seed" config user.email test@localhost
+    mkdir -p "$seed/thing-connect"
+    touch "$seed/thing-connect/go.mod"
+    git -C "$seed" add .
+    git -C "$seed" -c commit.gpgSign=false commit -qm initial
+    git -C "$seed" tag v1.0.0
+    v1="$(git -C "$seed" rev-parse HEAD)"
+    git -C "$seed" -c commit.gpgSign=false commit --allow-empty -qm next
+    next="$(git -C "$seed" rev-parse HEAD)"
+    git -C "$seed" push -q origin main v1.0.0
+    git clone -q "$remote" "$REPO_PATH"
+
+    RELEASE_TAG=v1.0.0
+    if prepare_release_source verify; then exit 1; fi
+    pull_code
+    assert_eq "$v1" "$(git -C "$REPO_PATH" rev-parse HEAD)" "update must check out the tag commit"
+    prepare_release_source verify
+    RELEASE_TAG=missing-tag
+    if pull_code; then exit 1; fi
+    assert_eq "$v1" "$(git -C "$REPO_PATH" rev-parse HEAD)" "missing tag must keep the checkout"
+    for RELEASE_TAG in -v1 'v1..0' 'v1/x' 'v1.lock'; do
+        if pull_code; then exit 1; fi
+    done
+
+    # A moved remote tag is rejected instead of silently replacing the local one.
+    git -C "$seed" tag -f v1.0.0 "$next" >/dev/null
+    git -C "$seed" push -qf origin v1.0.0
+    RELEASE_TAG=v1.0.0
+    if pull_code; then exit 1; fi
+    assert_eq "$v1" "$(git -C "$REPO_PATH" rev-parse HEAD)" "moved tag must not be followed"
+
+    RELEASE_TAG=""
+    if prepare_release_source verify; then exit 1; fi
+    pull_code
+    assert_eq "$next" "$(git -C "$REPO_PATH" rev-parse HEAD)" "default update must return to origin/main"
+    assert_eq refs/heads/main "$(git -C "$REPO_PATH" symbolic-ref -q HEAD)" "default update must use the main branch"
+    prepare_release_source verify
+)
+
+test_main_release_recreates_missing_local_main_after_tag_install() (
+    set -e
+    local root="$TEST_ROOT/release-tag-clone" remote seed head
+    mkdir -p "$root"
+    remote="$root/remote.git"
+    seed="$root/seed"
+    REPO_PATH="$root/checkout"
+    BUILD_DIR="$REPO_PATH/thing-connect"
+    git init -q --bare -b main "$remote"
+    git clone -q "$remote" "$seed"
+    mkdir -p "$seed/thing-connect"
+    touch "$seed/thing-connect/go.mod"
+    git -C "$seed" add .
+    git -C "$seed" -c user.name=test -c user.email=test@localhost -c commit.gpgSign=false commit -qm initial
+    git -C "$seed" tag v2.0.0
+    git -C "$seed" push -q origin main v2.0.0
+    head="$(git -C "$seed" rev-parse HEAD)"
+    git clone -q --branch v2.0.0 "$remote" "$REPO_PATH" 2>/dev/null
+    git -C "$REPO_PATH" branch -q -D main 2>/dev/null || true
+    RELEASE_TAG=""
+    pull_code
+    assert_eq refs/heads/main "$(git -C "$REPO_PATH" symbolic-ref -q HEAD)" "missing local main must be recreated"
+    assert_eq refs/remotes/origin/main \
+        "$(git -C "$REPO_PATH" rev-parse --symbolic-full-name '@{upstream}')" "recreated main must track origin/main"
+    assert_eq "$head" "$(git -C "$REPO_PATH" rev-parse HEAD)" "recreated main must be origin/main"
 )
 
 test_pull_never_clones_missing_daily_source() (
@@ -1238,7 +1398,7 @@ BASH
 )
 
 test_standalone_migration_failure_quiesces_services() (
-    prepare_main_source() { :; }
+    prepare_release_source() { :; }
     validate_build_release() { :; }
     local capture="$TEST_ROOT/migrate-quiesce.capture" result=0
     validate_paths() { return 0; }
@@ -1412,6 +1572,22 @@ test_missing_business_config_publishes_admin_without_stopping_business migration
 test_build_prepares_missing_service_directories_and_templates
 test_missing_template_fails_before_partial_config_creation
 test_same_commit_missing_config_is_prepared_before_release_mutations
+
+test_ip_database_only_update_is_not_skipped() (
+    DEPLOY_ROOT="$TEST_ROOT/ipdb-release"
+    BUILD_DIR="$TEST_ROOT/ipdb-build"
+    ACTIVE_SERVICES=(admin-server)
+    FORCE_UPDATE=0
+    mkdir -p "$DEPLOY_ROOT/admin-server/ipdb" "$BUILD_DIR/resources/ipdb"
+    git() { printf '%040d\n' 1; }
+    publish_release_state >/dev/null
+    release_state_is_current
+    printf new >"$BUILD_DIR/resources/ipdb/qqwry.dat"
+    if release_state_is_current; then return 1; fi
+    cp "$BUILD_DIR/resources/ipdb/qqwry.dat" "$DEPLOY_ROOT/admin-server/ipdb/"
+    release_state_is_current
+)
+
 test_http_admin_cookie_is_allowed_by_default
 test_migration_refuses_missing_or_unverified_database_backup
 test_current_database_skips_backup_gate
@@ -1448,6 +1624,8 @@ test_menu_starts_with_maintenance_update
 test_first_install_is_not_a_deploy_command
 test_pull_never_clones_missing_daily_source
 test_production_only_releases_origin_main
+test_release_tag_selects_exact_tag_and_returns_to_main
+test_main_release_recreates_missing_local_main_after_tag_install
 test_optional_services_are_not_treated_as_installed_without_config
 test_status_reports_every_service_even_when_one_is_missing
 test_migration_requires_runtime_target_match_and_reports_schema_change
@@ -1463,21 +1641,9 @@ test_supervisor_preflight_counts_every_instance
 test_rollback_restore_skips_start_preflight
 test_single_instance_start_runs_preflight
 test_multi_instance_restart_preserves_configuration_pause
-echo "PASS: deploy-prod.sh"
-
-
-test_ip_database_only_update_is_not_skipped() (
-    DEPLOY_ROOT="$TEST_ROOT/ipdb-release"
-    BUILD_DIR="$TEST_ROOT/ipdb-build"
-    ACTIVE_SERVICES=(admin-server)
-    FORCE_UPDATE=0
-    mkdir -p "$DEPLOY_ROOT/admin-server/ipdb" "$BUILD_DIR/resources/ipdb"
-    git() { printf '%040d\n' 1; }
-    publish_release_state >/dev/null
-    release_state_is_current
-    printf new >"$BUILD_DIR/resources/ipdb/qqwry.dat"
-    if release_state_is_current; then return 1; fi
-    cp "$BUILD_DIR/resources/ipdb/qqwry.dat" "$DEPLOY_ROOT/admin-server/ipdb/"
-    release_state_is_current
-)
+test_runtime_config_can_check_current_schema
+test_pending_migration_requires_explicit_credentials
+test_local_readiness_retries_without_supervisor
+test_update_prepares_before_downtime
 test_ip_database_only_update_is_not_skipped
+echo "PASS: deploy-prod.sh"

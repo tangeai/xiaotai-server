@@ -248,6 +248,39 @@ test_unknown_service_is_rejected() {
     fi
 }
 
+test_enabled_service_list() (
+    DEPLOY_ROOT="$TEST_ROOT/enabled-list"
+    source "$SOURCE_LOADER"
+    load_service_catalog "$SOURCE_CATALOG"
+    mkdir -p "$DEPLOY_ROOT"
+    printf 'admin-server\ndevice-server\nuser-server\n' >"$DEPLOY_ROOT/enabled-services"
+    service_is_enabled user-server || fail "enabled service was not recognized"
+    if service_is_enabled voip-server; then fail "service outside enabled-services was enabled"; fi
+    printf 'not-a-service\n' >>"$DEPLOY_ROOT/enabled-services"
+    if validate_enabled_services >/dev/null 2>&1; then fail "unknown enabled service was accepted"; fi
+)
+
+test_optional_service_enable_disable() (
+    local stopped="$TEST_ROOT/stopped-optional" calls="$TEST_ROOT/enabled-starts"
+    DEPLOY_ROOT="$TEST_ROOT/optional-enable"
+    source "$SOURCE_SCRIPT"
+    initialize_enabled_services
+    stop_one() { echo "$1" >"$stopped"; }
+    set_service_enabled ai-server 1
+    service_is_enabled ai-server || fail "enable did not persist"
+    set_service_enabled ai-server 0
+    if service_is_enabled ai-server; then fail "disable did not persist"; fi
+    [ "$(<"$stopped")" = ai-server ] || fail "disable did not stop the service"
+    if set_service_enabled user-server 0 >/dev/null 2>&1; then fail "required service was disabled"; fi
+    service_is_enabled user-server || fail "required service lost its enabled state"
+    start_one() { echo "$1" >>"$calls"; }
+    wait_ready() { return 0; }
+    config_exists() { return 0; }
+    preflight_service() { [ "$1" != ai-server ]; }
+    start_all >/dev/null
+    [ "$(<"$calls")" = $'admin-server\ndevice-server\nuser-server' ] || fail "start-all ignored enabled-services: $(<"$calls")"
+)
+
 prepare_controller
 test_status_protocol_and_lifecycle
 test_runner_restarts_failed_child
@@ -260,4 +293,6 @@ test_start_all_only_uses_existing_configs
 test_start_all_stops_service_that_never_becomes_ready
 test_start_all_checks_every_instance
 test_unknown_service_is_rejected
+test_enabled_service_list
+test_optional_service_enable_disable
 echo "PASS: service-local.sh"
