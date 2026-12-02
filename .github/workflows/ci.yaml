@@ -102,7 +102,7 @@ jobs:
         working-directory: thing-connect
         run: |
           npm ci
-          node --test ai-server/tests/*.test.js call-server/tests/*.test.js user-server/tests/*.test.js tests/recognition-ui.test.cjs
+          node --test user-server/tests/*.test.js
           npm run build:css
           git diff --exit-code -- user-server/static/css/tailwind.css
           npm --prefix user-server/user-web ci

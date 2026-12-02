@@ -1,6 +1,6 @@
 # ThingConnect 微信小程序
 
-本工程使用 Taro、React 和 TypeScript，为 ThingConnect 提供微信小程序客户端。开发者在本目录安装依赖、构建并导入微信开发者工具。服务端部署、设备协议和接口定义分别见[部署指南](../thing-connect/deployment.md)、[设备接入](../thing-connect/device-integration.md)和 [API Reference](../thing-connect/api-reference.md)。
+本工程使用 Taro、React 和 TypeScript，维护 ThingConnect 用户 H5 和微信小程序。开发者在本目录安装依赖、构建并导入微信开发者工具。服务端部署、设备协议和接口定义分别见[部署指南](../thing-connect/deployment.md)、[设备接入](../thing-connect/device-integration.md)和 [API Reference](../thing-connect/api-reference.md)。
 
 ## 功能与边界
 
@@ -45,7 +45,7 @@ npm ci
 npm run check
 ```
 
-`check` 包含类型检查、测试、小程序构建及产物检查。构建时读取同一仓库中的服务端法律文本，因此需要完整检出仓库。
+`check` 包含类型检查、测试、小程序构建及产物检查。用户协议和隐私政策的中英文源文件位于 [src/legal/](src/legal/)，H5 和小程序共用协议正文。
 
 在微信开发者工具中导入 **`thing-connect-client/`**。[project.config.json](project.config.json) 的 `miniprogramRoot` 指向 `dist/weapp/`。把 `appid` 改为自己的正式 AppID；本地工具偏好放在不提交的 `project.private.config.json` 中。
 
@@ -106,7 +106,7 @@ AppID 和 ModelID 是公开标识。JWT、设备密钥和第三方密钥不写�
 | `src/hooks/device-workspace.ts` | 功能页的设备上下文、操作互斥和卸载后的响应隔离 |
 | `src/platform/media.weapp.ts`、`src/platform/voip/` | 微信插件生命周期、来电参数解析及视频配置 |
 | `src/platform/captcha.weapp.tsx`、`src/native/captcha/` | 易盾原生组件桥接及验证生命周期 |
-| `scripts/prepare-assets.cjs` | 从服务端法律页面提取正文，并生成内嵌登录头像；`src/generated/` 不提交 |
+| `scripts/prepare-assets.cjs` | 从本项目的法律页面提取正文，并生成内嵌登录头像；`src/generated/` 不提交 |
 
 共享页面通过平台适配处理微信插件与浏览器能力。所有业务 HTTP 请求经过 `services/api.ts`：同时检查 HTTP 状态和数值业务码，VoIP 接口成功码为 `0`，其他业务接口通常为 `200`；不按错误文案判断业务分支。
 

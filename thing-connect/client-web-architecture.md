@@ -11,7 +11,7 @@
 
 ## 页面和数据归属
 
-- **thing-connect-client** 维护微信小程序和 Web 客户端。账号、设备和登录后的业务页面在客户端实现。浏览器媒体播放由独立播放器处理，小程序使用其平台适配。Web 构建产物随 user-server 部署，浏览器沿用同源业务 API。
+- **thing-connect-client** 维护微信小程序和 Web 客户端。账号、设备和登录后的业务页面在客户端实现。浏览器媒体播放由独立播放器处理，小程序使用其平台适配。用户协议和隐私政策的中英文源文件在 `thing-connect-client/src/legal/`，完整构建也将独立文档发布到 `/static/legal/`。Web 构建产物随 user-server 部署，浏览器沿用同源业务 API。
 - **user-server** 提供用户账号、设备列表与绑定等客户端接口，承载 Web 入口及静态构建产物。其他业务域的 API 由网关转给对应服务。
 - **admin-web 和 admin-server** 提供可选的小钛官网及管理后台。官网模板和专用样式、脚本位于 `admin/admin-web/public/website/`。admin-server 通过 `admin/publicsite` 渲染页面。开发板目录由管理员编辑、排序、上架或下架，公开页面仅读取已上架条目。目录和详情数据在请求时读取，编辑内容无需重新构建前端。
 - **品牌与语言**沿用用户服务的 `web.site` 和 `web.language` 配置。官网根据正式网址生成 canonical 和站点地图；目录、指南和 FAQ 的正文可以在关闭 JavaScript 时阅读。
@@ -20,7 +20,7 @@
 
 默认网关把根路径交给 user-server。部署官网时，先安装含 `website/` 的 Admin Web 产物，再将示例中的官网页面与 `/site-assets/` 转给 admin-server。二次开发部署可以省略官网资源。用户登录入口、公开目录 API、管理 API 和内部 API 保持各自原有的路由及访问控制。
 
-Web 控制台与播放器分别读取 `USER_CONSOLE_ENTRY` 和 `USER_PLAYER_ENTRY`，默认选择客户端产物。需要临时回退时，对应入口可以设为 `legacy`，前提是部署包包含旧版构建产物。管理后台固定从 `/admin/` 访问。
+Web 控制台与播放器分别读取 `USER_CONSOLE_ENTRY` 和 `USER_PLAYER_ENTRY`，默认选择客户端产物。需要临时回退时，对应入口可以设为 `legacy`，前提是部署包包含旧版构建产物。回退期内，`user-server/user-web/` 仅维护旧版回退所需的修复。结束回退前，应确认所有实例都已选择新版入口，并在一次完整发布中验证旧标签页、播放器和登录流程。管理后台固定从 `/admin/` 访问。
 
 ## 验收
 

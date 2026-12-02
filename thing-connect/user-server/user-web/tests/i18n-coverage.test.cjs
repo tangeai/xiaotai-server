@@ -25,8 +25,8 @@ test('Chinese UI literals, including conditional labels, have English translatio
 });
 test('English legal documents preserve section anchors and use the site language bootstrap', () => {
  for(const name of ['terms','privacy']) {
-  const chinese=fs.readFileSync(path.join(root,'user-server/static/legal',name+'.html'),'utf8');
-  const english=fs.readFileSync(path.join(root,'user-server/static/legal',name+'.en.html'),'utf8');
+  const chinese=fs.readFileSync(path.join(root,'../thing-connect-client/src/legal',name+'.html'),'utf8');
+  const english=fs.readFileSync(path.join(root,'../thing-connect-client/src/legal',name+'.en.html'),'utf8');
   assert.deepEqual([...english.matchAll(/<h2 id="([^"]+)"/g)].map(x=>x[1]),[...chinese.matchAll(/<h2 id="([^"]+)"/g)].map(x=>x[1]));
   assert(!han.test(english));
   for(const doc of [chinese,english]){assert(doc.includes('/v1/config/language.js'));assert(doc.includes('src="language.js"'));}
