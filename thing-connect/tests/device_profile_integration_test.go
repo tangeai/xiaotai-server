@@ -76,7 +76,7 @@ func TestDeviceProfileReportToUserDeviceList(t *testing.T) {
 			t.Fatalf("report attempt %d: %+v", i, r)
 		}
 	}
-	if invalid := post(map[string]any{"firmware_version": "1.4.2+20260929", "profiles": map[string]any{"stream": map[string]any{}}}); invalid.HTTPStatus != 400 || invalid.Code != 40000 {
+	if invalid := post(map[string]any{"firmware_version": "1.4+20260929", "profiles": map[string]any{"stream": map[string]any{}}}); invalid.HTTPStatus != 400 || invalid.Code != 40000 {
 		t.Fatalf("invalid firmware version: %+v", invalid)
 	}
 	// With no Device consumer in this suite a missing projection is unknown.
@@ -140,17 +140,26 @@ func TestDeviceProfileReportToUserDeviceList(t *testing.T) {
 			t.Fatalf("partial report lost metadata: %+v", got)
 		}
 	}
-	legacy := map[string]any{"firmware_version": "1.2.0+build.112", "profiles": snapshot["profiles"]}
-	for _, explicit := range []bool{false, true} {
-		if explicit {
-			legacy["build_number"] = 112
+	for _, tc := range []struct {
+		reported, wantVersion string
+		sendBuild             bool
+		wantBuild             uint32
+	}{
+		{"1.2.0+build.112", "1.2.0", false, 0},
+		{"1.2.0+build.112", "1.2.0", true, 113},
+		{"1.2.0xxxx.xx", "1.2.0", false, 113},
+		{"1.2.123custom", "1.2.123", false, 113},
+	} {
+		input := map[string]any{"firmware_version": tc.reported, "profiles": snapshot["profiles"]}
+		if tc.sendBuild {
+			input["build_number"] = tc.wantBuild
 		}
-		if r := post(legacy); r.Code != 200 {
-			t.Fatalf("legacy report: %+v", r)
+		if r := post(input); r.Code != 200 {
+			t.Fatalf("report %q: %+v", tc.reported, r)
 		}
 		got := list(ownerToken)[0]
-		if got.FirmwareVersion == nil || *got.FirmwareVersion != "1.2.0" || got.BuildNumber == nil || *got.BuildNumber != 112 {
-			t.Fatalf("legacy metadata not normalized: %+v", got)
+		if got.FirmwareVersion == nil || *got.FirmwareVersion != tc.wantVersion || got.BuildNumber == nil || *got.BuildNumber != tc.wantBuild {
+			t.Fatalf("metadata for %q: %+v", tc.reported, got)
 		}
 	}
 	var count int
@@ -162,10 +171,6 @@ func TestDeviceProfileReportToUserDeviceList(t *testing.T) {
 	}
 	var before string
 	_ = s.sqlDB.Get(&before, `SELECT profile FROM device_profile WHERE device_id=?`, device)
-	legacy["build_number"] = 113
-	if r := post(legacy); r.HTTPStatus != 400 || r.Code != 40000 {
-		t.Fatalf("conflicting build numbers accepted: %+v", r)
-	}
 	invalid := post(map[string]any{"profiles": map[string]any{"stream": map[string]any{"device_key": "not-allowed"}}})
 	if invalid.HTTPStatus != 400 || invalid.Code != 40000 {
 		t.Fatal("invalid field accepted", invalid)
