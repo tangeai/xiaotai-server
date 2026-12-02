@@ -367,7 +367,7 @@ sudo env \
 `install.sh` 依次执行：
 
 1. 取得部署锁，检查工具链版本、安装状态和安装端口；未完成的安装进入[恢复流程](#33-安装中断与恢复)。
-2. 克隆仓库，或更新已有的干净工作树：默认快进 `main`，设置 `RELEASE_TAG` 时切换到该 tag。
+2. 克隆仓库，或更新已有的干净工作树：默认检出跟踪 `origin/main` 的本地 `main` 并快进到远端提交；即使镜像默认分支不同，或上次安装停在 tag，也按此规则选取。若本地 `main` 有未推送提交或上游错误，安装停止。设置 `RELEASE_TAG` 时检出该 tag。
 3. 按服务清单完整构建所有服务和 Web 静态资源。
 4. 发布首次运行所需的二进制、静态资源、服务清单和本地服务脚本。
 5. 生成只显示一次的安装令牌，通过本地启动脚本启动 Admin 安装模式。
@@ -684,14 +684,36 @@ Device、User、VoIP、AI、Call 和 Recognition 可以各自运行多个实例�
 ```bash
 # 发布 origin/main
 sudo /opt/thing-connect/deploy-prod.sh update
+```
 
-# 发布稳定版 tag
+**固定 tag 发布**。先执行 `sudo /opt/thing-connect/deploy-prod.sh help`。帮助中有 `RELEASE_TAG` 时，可以直接运行：
+
+```bash
 sudo env RELEASE_TAG=v1.5.1 /opt/thing-connect/deploy-prod.sh update
+```
+
+旧控制脚本会忽略 `RELEASE_TAG`。若帮助中没有该参数，先从部署仓库的受信任 `origin/main` 取出支持它的控制脚本。以下命令适用于已有安装；自定义或旧版安装请按实际路径填写部署目录和源码目录。
+
+```bash
+sudo bash -eu -o pipefail <<'DEPLOY'
+export DEPLOY_ROOT=/opt/thing-connect
+repo="$DEPLOY_ROOT/xiaotai-server"
+export REPO_PATH="$repo" RELEASE_TAG=v1.5.1
+controller=$(mktemp)
+trap 'rm -f -- "$controller"' EXIT
+git -C "$repo" fetch origin refs/heads/main:refs/remotes/origin/main
+git -C "$repo" show refs/remotes/origin/main:thing-connect/scripts/deploy-prod.sh >"$controller"
+bash -n "$controller"
+bash "$controller" help | grep -F RELEASE_TAG >/dev/null || { echo '该控制脚本不支持按 tag 发布' >&2; exit 1; }
+bash "$controller" pull
+test "$(git -C "$repo" rev-parse HEAD)" = "$(git -C "$repo" rev-parse --verify "refs/tags/$RELEASE_TAG^{commit}")"
+bash "$controller" update
+DEPLOY
 ```
 
 - 独立执行 `build`、`deploy` 或 `migrate` 时，须使用与 `update` 相同的 `RELEASE_TAG`，源码须与发布目标一致；发布文件和执行迁移前还会校验构建标记。
 - 选择比当前数据库 schema 更旧的 tag 时，只读迁移检查发现数据库版本高于程序并停止发布；不能用 tag 回滚已执行的迁移。
-- 所选 tag 须包含 `RELEASE_TAG` 支持。发布更早的 tag 后，部署根目录的 `deploy-prod.sh` 会被替换为该版本，只能发布 `main`；此时先执行 `sudo git -C /opt/thing-connect/xiaotai-server switch main`，再用源码中的 `thing-connect/scripts/deploy-prod.sh update` 恢复。
+- 发布完成后，部署目录里的控制脚本来自目标版本。若目标版本使用旧控制脚本，下次固定 tag 发布仍按上面的旧环境步骤操作。要回到 `main`，可在同一示例中将 `RELEASE_TAG` 设为空，并将核对目标从 `refs/tags/$RELEASE_TAG^{commit}` 改为 `refs/remotes/origin/main`。
 
 ```mermaid
 flowchart TD

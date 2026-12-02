@@ -141,9 +141,24 @@ test_source_is_cloned_by_installer() (
     git -C "$origin" -c user.name=installer-test -c user.email=installer@example.invalid \
         commit -q -m fixture
     REPO_URL="$origin"
-
+    RELEASE_TAG=
+    git -C "$origin" switch -qc staging
+    git -C "$origin" -c user.name=test -c user.email=test@example.invalid commit -q --allow-empty -m staging
     pull_source >/dev/null
+    assert_eq "$(git -C "$origin" rev-parse main)" "$(git -C "$REPO_PATH" rev-parse HEAD)" "ignore mirror default branch"
 
+    git -C "$REPO_PATH" switch -q staging
+    pull_source >/dev/null
+    assert_eq main "$(git -C "$REPO_PATH" branch --show-current)" "resume on main"
+    assert_eq "$(git -C "$origin" rev-parse staging)" "$(git -C "$REPO_PATH" rev-parse staging)" "preserve feature branch"
+    git -C "$REPO_PATH" branch --set-upstream-to=origin/staging main
+    if pull_source >/dev/null 2>&1; then echo "FAIL: accepted main tracking staging"; exit 1; fi
+    git -C "$REPO_PATH" branch --set-upstream-to=origin/main main
+    git -C "$REPO_PATH" -c user.name=test -c user.email=test@example.invalid commit -q --allow-empty -m local
+    local ahead
+    ahead="$(git -C "$REPO_PATH" rev-parse HEAD)"
+    if pull_source >/dev/null 2>&1; then echo "FAIL: accepted unpublished main"; exit 1; fi
+    assert_eq "$ahead" "$(git -C "$REPO_PATH" rev-parse HEAD)" "preserve local main commit"
     [ -d "$REPO_PATH/.git" ]
     [ -x "$BUILD_DIR/build.sh" ]
     [ -z "$(git -C "$REPO_PATH" status --porcelain)" ]
@@ -175,6 +190,11 @@ test_release_tag_installs_exact_tag() (
     # Re-running with the same tag reuses the clean checkout.
     pull_source >/dev/null
     assert_eq "$tagged" "$(git -C "$REPO_PATH" rev-parse HEAD)" "installer resume must keep RELEASE_TAG"
+
+    RELEASE_TAG=
+    pull_source >/dev/null
+    assert_eq main "$(git -C "$REPO_PATH" branch --show-current)" "resume default install after tag checkout"
+    assert_eq "$(git -C "$origin" rev-parse main)" "$(git -C "$REPO_PATH" rev-parse HEAD)" "resume at origin/main"
 
     RELEASE_TAG=missing-tag
     if pull_source >/dev/null 2>&1; then

@@ -188,16 +188,13 @@ resume_install() {
 
 pull_source() {
     local worktree_status
+    local -a clone_options=()
     if [ -d "$REPO_PATH/.git" ]; then
         worktree_status="$(git -C "$REPO_PATH" status --porcelain --untracked-files=normal)" || return 1
         [ -z "$worktree_status" ] || {
             err "源码目录存在未提交修改，拒绝覆盖: $REPO_PATH"
             return 1
         }
-        if [ -z "$RELEASE_TAG" ]; then
-            log "更新首次安装源码..."
-            git -C "$REPO_PATH" pull --ff-only || return 1
-        fi
     else
         if [ -e "$REPO_PATH" ] || [ -L "$REPO_PATH" ]; then
             err "源码路径已存在但不是 Git 工作树，拒绝覆盖: $REPO_PATH"
@@ -205,10 +202,15 @@ pull_source() {
         fi
         mkdir -p -- "$(dirname "$REPO_PATH")" || return 1
         log "拉取 ThingConnect 源码..."
-        git clone -- "$REPO_URL" "$REPO_PATH" || return 1
+        if [ -z "$RELEASE_TAG" ]; then
+            clone_options=(--branch main)
+        fi
+        git clone "${clone_options[@]}" -- "$REPO_URL" "$REPO_PATH" || return 1
     fi
     if [ -n "$RELEASE_TAG" ]; then
         checkout_release_tag || return 1
+    else
+        checkout_install_main || return 1
     fi
     [ -f "$BUILD_DIR/go.mod" ] && [ -x "$BUILD_DIR/build.sh" ] || {
         err "仓库结构无效，缺少 thing-connect/go.mod 或可执行 build.sh: $REPO_PATH"
@@ -220,6 +222,28 @@ pull_source() {
         return 1
     }
     log "待安装版本: $(git -C "$REPO_PATH" rev-parse --short HEAD)${RELEASE_TAG:+ (tag $RELEASE_TAG)}"
+}
+
+checkout_install_main() {
+    local target
+    git -C "$REPO_PATH" fetch origin refs/heads/main:refs/remotes/origin/main || return 1
+    target="$(git -C "$REPO_PATH" rev-parse --verify refs/remotes/origin/main)" || return 1
+    if ! git -C "$REPO_PATH" symbolic-ref -q HEAD >/dev/null &&
+       ! git -C "$REPO_PATH" describe --exact-match --tags HEAD >/dev/null 2>&1; then
+        err "当前游离提交没有 tag，请先保存该提交，再切换到 main"
+        return 1
+    fi
+    if ! git -C "$REPO_PATH" show-ref --verify --quiet refs/heads/main; then
+        git -C "$REPO_PATH" branch --track main refs/remotes/origin/main || return 1
+    fi
+    if [ "$(git -C "$REPO_PATH" rev-parse --symbolic-full-name 'main@{upstream}' 2>/dev/null)" != refs/remotes/origin/main ] ||
+       ! git -C "$REPO_PATH" merge-base --is-ancestor refs/heads/main "$target"; then
+        err "本地 main 必须跟踪 origin/main 且可快进，请核对本地提交与上游"
+        return 1
+    fi
+    git -C "$REPO_PATH" switch -q main || return 1
+    git -C "$REPO_PATH" merge --ff-only "$target" || return 1
+    [ "$(git -C "$REPO_PATH" rev-parse HEAD)" = "$target" ] || { err "安装源码与 origin/main 不一致"; return 1; }
 }
 
 # A tag that differs from the local copy is rejected instead of being moved.
