@@ -954,6 +954,8 @@ H5 与小程序共用 `thing-connect-client` 的业务页面。运行 `./build.s
 | `USER_PLAYER_ENTRY` | `static/app/index.html` | `/player` 使用 `static/player/index.html` |
 | `USER_CONSOLE_ENTRY` | `static/app/index.html` | `static/console/index.html`，须已部署 |
 
+发布脚本在控制台、播放器和回退前端的静态资源目录中保留上一版带哈希的 JS 和 CSS，供已打开的页面继续加载。同一构建重复部署会保留这些文件。反向代理和 CDN 应遵循页面入口的 `Cache-Control: no-cache`；验收时保持旧标签页打开，进入此前未访问的功能，再普通刷新并确认新版入口和登录状态。
+
 需要回退时，先确认各实例均已部署 `static/app/index.html` 及其带哈希资源，再把对应开关设为 `legacy` 并滚动重启 user-server。控制台和播放器可以独立切换。完整源码构建会打包回退前端；省略 `user-server/user-web/` 的源码包使用默认入口。
 
 本地联调安装的切换命令见[切换新版控制台](deployment-local.md#切换新版控制台)。

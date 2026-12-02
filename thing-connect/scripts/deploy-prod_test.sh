@@ -825,6 +825,39 @@ test_deploy_uses_catalog_static_directory() (
     grep -qx 'metrics-ui' "$DEPLOY_ROOT/metrics-server/static/index.html"
 )
 
+test_h5_release_keeps_one_previous_bundle() (
+    DEPLOY_ROOT="$TEST_ROOT/h5-release"
+    BUILD_DIR="$DEPLOY_ROOT/source"
+    local source="$BUILD_DIR/user-server/static" live="$DEPLOY_ROOT/user-server/static"
+    local group generation
+    mkdir -p "$BUILD_DIR/bin"
+    touch "$BUILD_DIR/bin/user-server"
+    for group in console/js console/css app/assets player/assets; do
+        mkdir -p "$live/$group" "$source/$group"
+        echo old >"$live/$group/index-Ab123456.js"
+        touch "$live/$group/fixed.js"
+    done
+    for generation in 22222222 22222222 33333333; do
+        for group in console/js console/css app/assets player/assets; do
+            rm -f "$source/$group/"*.css
+            echo new >"$source/$group/index.$generation.css"
+        done
+        echo "$generation" >"$source/index.html"
+        deploy_one user-server
+        grep -qx "$generation" "$live/index.html"
+        for group in console/js console/css app/assets player/assets; do
+            grep -qx new "$live/$group/index.22222222.css"
+            [[ ! -e "$live/$group/fixed.js" ]]
+            if [[ $generation = 22222222 ]]; then
+                grep -qx old "$live/$group/index-Ab123456.js"
+            else
+                [[ ! -e "$live/$group/index-Ab123456.js" ]]
+                grep -qx new "$live/$group/index.33333333.css"
+            fi
+        done
+    done
+)
+
 test_deploy_requires_complete_current_build() (
     BUILD_DIR="$TEST_ROOT/build-guard"
     mkdir -p "$BUILD_DIR/bin"
@@ -1617,6 +1650,7 @@ test_stop_wait_covers_background_delivery
 test_activated_bundle_is_resolved_and_not_overwritten
 test_file_publish_never_creates_configuration
 test_deploy_uses_catalog_static_directory
+test_h5_release_keeps_one_previous_bundle
 test_deploy_requires_complete_current_build
 test_build_marks_artifacts_from_modified_worktree
 test_deploy_lock_is_scoped_to_one_mutating_command
