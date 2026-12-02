@@ -100,7 +100,7 @@ HTTPS 接入使用 HTTPS 入口，返回 HTTPS 业务服务地址和 MQTT TLS �
 | `mqtt-srv` | ✅ | MQTT 地址，格式 `mqtt://host:port` 或 `mqtts://host:port` |
 | `tirtc-srv` | ✅ | TiRTC SDK 服务入口；用于 `TIRTC_OPT_SERVICE_ENDPOINT` |
 
-设备应使用服务发现返回的地址，不要将各业务服务地址或 `tirtc-srv` 固化在固件中。Linux C 参考实现见 [`fetch_services()`](device-sim/device-sim-c/src/device_flow.c)。
+设备应使用服务发现返回的地址，不要将各业务服务地址或 `tirtc-srv` 固化在固件中。Linux C 参考实现见 [`fetch_services()`](https://github.com/tangeai/xiaotai-sim/blob/main/device-sim-c/src/device_flow.c)。
 
 ---
 
@@ -579,7 +579,7 @@ int device_sign(const char *device_id, const char *device_key,
 }
 ```
 
-`profiles` 必须包含至少一个场景：`stream`（实时查看）、`call`（设备通话）、`voip`（微信 VoIP）。正文最大 16 KiB。每个场景的字段均可省略，未知字段和 `null` 被拒绝。`hardware.hw_rev`、`hardware.chip_model`、`hardware.board_model` 都是可选的硬件标识字符串。可选的 `firmware_version` 只接受三段十进制数字 `x.y.z`，每段除 0 本身外不能以 0 开头。构建号单独放在 `build_number`；版本格式错误返回 HTTP 400、业务码 40000。
+`profiles` 必须包含至少一个场景：`stream`（实时查看）、`call`（设备通话）、`voip`（微信 VoIP）。正文最大 16 KiB。每个场景的字段均可省略，未知字段和 `null` 被拒绝。`hardware.hw_rev`、`hardware.chip_model`、`hardware.board_model` 都是可选的硬件标识字符串。固件版本使用三段十进制数字 `x.y.z`，每段除 0 本身外不能以 0 开头。构建号单独放在 `build_number`。
 
 | 字段 | 类型 | 适用场景 | 必填 | 说明 |
 |---|---|---|:---:|---|
@@ -630,7 +630,7 @@ int device_sign(const char *device_id, const char *device_key,
 | `hardware.board_model` | string | 否 | 开发板或硬件平台型号，任意字符串，服务端不解释 |
 | `firmware_family` | string | 否 | 当前固件来源，去除首尾空白后最多 128 个字符，区分大小写，不含控制字符。省略保留已存值，显式空串表示默认来源 |
 | `build_number` | integer | 否 | 当前固件构建号，范围 0–4294967295，省略保留已存值 |
-| `firmware_version` | string | 否 | 当前固件版本，例如 `1.4.2`，只接受 `x.y.z`；省略时保留已存值 |
+| `firmware_version` | string | 否 | 当前固件版本，例如 `1.4.2`。省略或传入无效值时保留已存版本，其他合法能力正常保存 |
 | `profiles` | object | 是 | 场景快照集合，至少包含一个允许的场景 |
 | `profiles.stream` | object | 三选一或多选 | 实时查看能力快照 |
 | `profiles.call` | object | 三选一或多选 | 设备通话能力快照 |

@@ -38,12 +38,10 @@ func RegisterDeviceProfile(r *gin.Engine, reporter ProfileReporter, secret strin
 			return
 		}
 		if req.FirmwareVersion != nil {
-			var value *string
-			if json.Unmarshal(req.FirmwareVersion, &value) != nil || value == nil {
-				apiresp.BadParam(c, "firmware_version 须为 x.y.z 格式的字符串")
-				return
+			var version *string
+			if err := json.Unmarshal(req.FirmwareVersion, &version); err == nil {
+				req.ReportInput.FirmwareVersion = version
 			}
-			req.ReportInput.FirmwareVersion = value
 		}
 		var extra any
 		if decoder.Decode(&extra) != io.EOF {

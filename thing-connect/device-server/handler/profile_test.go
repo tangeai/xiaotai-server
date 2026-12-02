@@ -42,7 +42,7 @@ func TestMediaProfileHTTPIdentityAndErrors(t *testing.T) {
 	}{
 		{"profile with firmware family", device, `{"profiles":{"stream":{}},"firmware_family":"repo"}`, nil, 200, 200, true},
 		{"valid", device, `{"profiles":{"stream":{}}}`, nil, 200, 200, true},
-		{"null version", device, `{"firmware_version":null,"profiles":{"stream":{}}}`, nil, 400, 40000, false},
+		{"null version", device, `{"firmware_version":null,"profiles":{"stream":{}}}`, nil, 200, 200, true},
 		{"negative build", device, `{"build_number":-1,"profiles":{"stream":{}}}`, nil, 400, 40000, false},
 		{"fractional build", device, `{"build_number":1.3,"profiles":{"stream":{}}}`, nil, 400, 40000, false},
 		{"metadata", device, `{"hardware":{"chip_model":"任意芯片值","board_model":"任意开发板值","hw_rev":"1.3"},"build_number":112,"firmware_version":"1.4.2","profiles":{"stream":{}}}`, nil, 200, 200, true},

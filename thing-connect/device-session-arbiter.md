@@ -4,7 +4,7 @@
 
 > 业务接入顺序和协议字段分别见 [设备接入总览](device-integration.md)、[H5 实时](device-h5-live.md)、[微信 VoIP](device-voip.md)、[AI 对讲](device-ai.md) 和 [设备互呼](device-call.md)。这里讨论的只是设备端并发控制，不改变任何 HTTP、MQTT 或 TiRTC 对外接口。
 
-**文档导航：** [返回总览](README.md) | [统一状态机](device-session-model.md) | [二次开发](device-porting.md) | [Linux C 参考实现](device-sim/device-sim-c/README.md) | [Python 模拟器](device-sim/device-sim-py/README.md)
+**文档导航：** [返回总览](README.md) | [统一状态机](device-session-model.md) | [二次开发](device-porting.md) | [Linux C 参考实现](https://github.com/tangeai/xiaotai-sim/blob/main/device-sim-c/README.md) | [Python 模拟器](https://github.com/tangeai/xiaotai-sim/blob/main/device-sim-py/README.md)
 
 ## 1. 适用范围与结论
 
@@ -379,18 +379,18 @@ event, kind, session_id, generation, old_owner, new_owner, reason, deadline
 
 C：
 
-- 仲裁策略：[session_arbiter.c](device-sim/device-sim-c/src/session_arbiter.c)
-- TiRTC 切换：[session_coordinator.c](device-sim/device-sim-c/src/session_coordinator.c)
-- 组合与 timeout poll：[main.c](device-sim/device-sim-c/src/main.c)
-- 故障测试：[test_core.c](device-sim/device-sim-c/tests/test_core.c)
+- 仲裁策略：[session_arbiter.c](https://github.com/tangeai/xiaotai-sim/blob/main/device-sim-c/src/session_arbiter.c)
+- TiRTC 切换：[session_coordinator.c](https://github.com/tangeai/xiaotai-sim/blob/main/device-sim-c/src/session_coordinator.c)
+- 组合与 timeout poll：[main.c](https://github.com/tangeai/xiaotai-sim/blob/main/device-sim-c/src/main.c)
+- 故障测试：[test_core.c](https://github.com/tangeai/xiaotai-sim/blob/main/device-sim-c/tests/test_core.c)
 
 Python：
 
-- 仲裁策略：[session_arbiter.py](device-sim/device-sim-py/session_arbiter.py)
-- TiRTC 切换：[session_coordinator.py](device-sim/device-sim-py/session_coordinator.py)
-- lease 发布：[device_rtc_runtime.py](device-sim/device-sim-py/device_rtc_runtime.py)
-- AI 代次与 timeout：[rtc_ai.py](device-sim/device-sim-py/rtc_ai.py)
-- 故障测试：[test_session_arbiter.py](device-sim/device-sim-py/test_session_arbiter.py)、[test_rtc_ai.py](device-sim/device-sim-py/test_rtc_ai.py)、[test_rtc_voip.py](device-sim/device-sim-py/test_rtc_voip.py)
+- 仲裁策略：[session_arbiter.py](https://github.com/tangeai/xiaotai-sim/blob/main/device-sim-py/session_arbiter.py)
+- TiRTC 切换：[session_coordinator.py](https://github.com/tangeai/xiaotai-sim/blob/main/device-sim-py/session_coordinator.py)
+- lease 发布：[device_rtc_runtime.py](https://github.com/tangeai/xiaotai-sim/blob/main/device-sim-py/device_rtc_runtime.py)
+- AI 代次与 timeout：[rtc_ai.py](https://github.com/tangeai/xiaotai-sim/blob/main/device-sim-py/rtc_ai.py)
+- 故障测试：[test_session_arbiter.py](https://github.com/tangeai/xiaotai-sim/blob/main/device-sim-py/test_session_arbiter.py)、[test_rtc_ai.py](https://github.com/tangeai/xiaotai-sim/blob/main/device-sim-py/test_rtc_ai.py)、[test_rtc_voip.py](https://github.com/tangeai/xiaotai-sim/blob/main/device-sim-py/test_rtc_voip.py)
 
 ## 16. 新增业务的接入清单
 

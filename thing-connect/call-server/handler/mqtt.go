@@ -11,7 +11,7 @@ import (
 )
 
 // snClientID returns the MQTT ClientID a bound device connects with
-// (see device-sim device_flow.py: ClientID = sn_{device_id}).
+// (see xiaotai-sim device-sim-py/device_flow.py: ClientID = sn_{device_id}).
 func snClientID(deviceID string) string { return "sn_" + deviceID }
 
 func (s *Server) isOnline(ctx context.Context, deviceID string) bool {

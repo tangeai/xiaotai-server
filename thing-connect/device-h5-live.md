@@ -350,9 +350,9 @@ Web、App 等多个客户端可以同时连接同一设备。设备只采集和�
 
 Linux C 参考实现见：
 
-- C 进程级生命周期与统一回调：[device-sim/device-sim-c/src/tirtc_runtime.c](device-sim/device-sim-c/src/tirtc_runtime.c)
-- C 实时流会话与媒体发送：[device-sim/device-sim-c/src/tirtc_stream.c](device-sim/device-sim-c/src/tirtc_stream.c)
-- 完整可编译调用链：[device-sim/device-sim-c/README.md#各业务模块调用](device-sim/device-sim-c/README.md#各业务模块调用)
+- C 进程级生命周期与统一回调：[xiaotai-sim/device-sim-c/src/tirtc_runtime.c](https://github.com/tangeai/xiaotai-sim/blob/main/device-sim-c/src/tirtc_runtime.c)
+- C 实时流会话与媒体发送：[xiaotai-sim/device-sim-c/src/tirtc_stream.c](https://github.com/tangeai/xiaotai-sim/blob/main/device-sim-c/src/tirtc_stream.c)
+- 完整可编译调用链：[xiaotai-sim/device-sim-c/README.md#各业务模块调用](https://github.com/tangeai/xiaotai-sim/blob/main/device-sim-c/README.md#各业务模块调用)
 
 ### 2. H5 连上后开始推流
 
@@ -599,4 +599,4 @@ H5 实时查看采用设备常驻监听、H5 主动连入的方式。它和 VoIP
 - `rtc-token` 返回 `40300`：说明这台设备不属于当前 H5 登录用户
 - H5 提示 `in_call=true`：是状态提示，不是服务端拒绝；是否允许继续预览要看前端和设备自己的策略
 
-> 二次开发验收与 Linux C 参考实现命令见 [device-porting.md](device-porting.md) 和 [device-sim/device-sim-c/README.md](device-sim/device-sim-c/README.md)。
+> 二次开发验收与 Linux C 参考实现命令见 [device-porting.md](device-porting.md) 和 [xiaotai-sim/device-sim-c/README.md](https://github.com/tangeai/xiaotai-sim/blob/main/device-sim-c/README.md)。

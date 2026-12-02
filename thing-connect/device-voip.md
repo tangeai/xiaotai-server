@@ -73,8 +73,8 @@ VoIP 场景下，设备作为 WHIP 客户端，通过
 
 相关代码：
 
-- C VoIP 完整实现：[device-sim/device-sim-c/src/tirtc_voip.c](device-sim/device-sim-c/src/tirtc_voip.c)
-- C 方法声明：[device-sim/device-sim-c/src/tirtc_voip.h](device-sim/device-sim-c/src/tirtc_voip.h)
+- C VoIP 完整实现：[xiaotai-sim/device-sim-c/src/tirtc_voip.c](https://github.com/tangeai/xiaotai-sim/blob/main/device-sim-c/src/tirtc_voip.c)
+- C 方法声明：[xiaotai-sim/device-sim-c/src/tirtc_voip.h](https://github.com/tangeai/xiaotai-sim/blob/main/device-sim-c/src/tirtc_voip.h)
 
 **HTTP 请求：**
 
@@ -486,27 +486,27 @@ voip_destroy(voip);
 
 | 函数 | 参数说明 | 声明 |
 |------|----------|------|
-| `voip_create(voip_server, device_id, mqtt_token, voip_audio)` | VoIP 服务地址、设备 ID、设备 MQTT token、默认上行音频文件 | [`tirtc_voip.h`](device-sim/device-sim-c/src/tirtc_voip.h#L19) |
-| `voip_configure_video(voip, video_path)` | VoIP 状态和可选的 H264/MJPEG 上行视频文件；纯音频设备不调用 | [`tirtc_voip.h`](device-sim/device-sim-c/src/tirtc_voip.h#L28) |
-| `voip_configure_down_audio_format(format)` | 设备下行播放格式；示例 `alaw_8khz` 表示 G.711 A-law 8 kHz | [`tirtc_voip.h`](device-sim/device-sim-c/src/tirtc_voip.h#L32) |
-| `tirtc_runtime_start(device_id, device_key, client_id, endpoint)` | 设备 ID、设备密钥、全局唯一且稳定的 client ID、服务发现返回的 TiRTC endpoint | [`tirtc_runtime.h`](device-sim/device-sim-c/src/tirtc_runtime.h#L30) |
-| `voip_service_register()` | 将 VoIP 模块注册到 TiRTC runtime；必须在启动 runtime 前完成 | [`tirtc_voip.h`](device-sim/device-sim-c/src/tirtc_voip.h#L50) |
-| `voip_refresh_contacts(voip_server, mqtt_token, &callers)` | 刷新授权联系人，并通过输出参数返回联系人 JSON；所有权随后交给 `VoipState` | [`tirtc_voip.h`](device-sim/device-sim-c/src/tirtc_voip.h#L56) |
-| `voip_set_auth_list(voip, callers)` | 把资料接口返回的联系人 JSON 交给 VoIP 状态；函数接管该对象的所有权 | [`tirtc_voip.h`](device-sim/device-sim-c/src/tirtc_voip.h#L22) |
-| `voip_service_start/stop(voip)` | 启动或停止 VoIP 后台服务；销毁状态前必须先停止 | [`tirtc_voip.h`](device-sim/device-sim-c/src/tirtc_voip.h#L51) |
-| `tirtc_runtime_activate/deactivate(service, generation)` | 激活指定业务并取得代次；结束时必须用同一业务和代次释放 | [`tirtc_runtime.h`](device-sim/device-sim-c/src/tirtc_runtime.h#L35) |
-| `voip_on_call_incoming(voip, payload)` | 保存 MQTT `call_incoming` 的内层 `payload`，不在回调线程中建连 | [`tirtc_voip.h`](device-sim/device-sim-c/src/tirtc_voip.h#L38) |
-| `voip_accept_pending(voip)` | 接听已保存的来电，内部读取 `peer_id` 和 `token` 并提交 WHIP 建连 | [`tirtc_voip.h`](device-sim/device-sim-c/src/tirtc_voip.h#L69) |
-| `tirtc_runtime_stop()` | 停止 TiRTC runtime 并释放 SDK 资源 | [`tirtc_runtime.h`](device-sim/device-sim-c/src/tirtc_runtime.h#L32) |
-| `voip_destroy(voip)` | 销毁 VoIP 状态及其持有的联系人、媒体路径和同步资源 | [`tirtc_voip.h`](device-sim/device-sim-c/src/tirtc_voip.h#L21) |
+| `voip_create(voip_server, device_id, mqtt_token, voip_audio)` | VoIP 服务地址、设备 ID、设备 MQTT token、默认上行音频文件 | [`tirtc_voip.h`](https://github.com/tangeai/xiaotai-sim/blob/main/device-sim-c/src/tirtc_voip.h#L19) |
+| `voip_configure_video(voip, video_path)` | VoIP 状态和可选的 H264/MJPEG 上行视频文件；纯音频设备不调用 | [`tirtc_voip.h`](https://github.com/tangeai/xiaotai-sim/blob/main/device-sim-c/src/tirtc_voip.h#L28) |
+| `voip_configure_down_audio_format(format)` | 设备下行播放格式；示例 `alaw_8khz` 表示 G.711 A-law 8 kHz | [`tirtc_voip.h`](https://github.com/tangeai/xiaotai-sim/blob/main/device-sim-c/src/tirtc_voip.h#L32) |
+| `tirtc_runtime_start(device_id, device_key, client_id, endpoint)` | 设备 ID、设备密钥、全局唯一且稳定的 client ID、服务发现返回的 TiRTC endpoint | [`tirtc_runtime.h`](https://github.com/tangeai/xiaotai-sim/blob/main/device-sim-c/src/tirtc_runtime.h#L30) |
+| `voip_service_register()` | 将 VoIP 模块注册到 TiRTC runtime；必须在启动 runtime 前完成 | [`tirtc_voip.h`](https://github.com/tangeai/xiaotai-sim/blob/main/device-sim-c/src/tirtc_voip.h#L50) |
+| `voip_refresh_contacts(voip_server, mqtt_token, &callers)` | 刷新授权联系人，并通过输出参数返回联系人 JSON；所有权随后交给 `VoipState` | [`tirtc_voip.h`](https://github.com/tangeai/xiaotai-sim/blob/main/device-sim-c/src/tirtc_voip.h#L56) |
+| `voip_set_auth_list(voip, callers)` | 把资料接口返回的联系人 JSON 交给 VoIP 状态；函数接管该对象的所有权 | [`tirtc_voip.h`](https://github.com/tangeai/xiaotai-sim/blob/main/device-sim-c/src/tirtc_voip.h#L22) |
+| `voip_service_start/stop(voip)` | 启动或停止 VoIP 后台服务；销毁状态前必须先停止 | [`tirtc_voip.h`](https://github.com/tangeai/xiaotai-sim/blob/main/device-sim-c/src/tirtc_voip.h#L51) |
+| `tirtc_runtime_activate/deactivate(service, generation)` | 激活指定业务并取得代次；结束时必须用同一业务和代次释放 | [`tirtc_runtime.h`](https://github.com/tangeai/xiaotai-sim/blob/main/device-sim-c/src/tirtc_runtime.h#L35) |
+| `voip_on_call_incoming(voip, payload)` | 保存 MQTT `call_incoming` 的内层 `payload`，不在回调线程中建连 | [`tirtc_voip.h`](https://github.com/tangeai/xiaotai-sim/blob/main/device-sim-c/src/tirtc_voip.h#L38) |
+| `voip_accept_pending(voip)` | 接听已保存的来电，内部读取 `peer_id` 和 `token` 并提交 WHIP 建连 | [`tirtc_voip.h`](https://github.com/tangeai/xiaotai-sim/blob/main/device-sim-c/src/tirtc_voip.h#L69) |
+| `tirtc_runtime_stop()` | 停止 TiRTC runtime 并释放 SDK 资源 | [`tirtc_runtime.h`](https://github.com/tangeai/xiaotai-sim/blob/main/device-sim-c/src/tirtc_runtime.h#L32) |
+| `voip_destroy(voip)` | 销毁 VoIP 状态及其持有的联系人、媒体路径和同步资源 | [`tirtc_voip.h`](https://github.com/tangeai/xiaotai-sim/blob/main/device-sim-c/src/tirtc_voip.h#L21) |
 
 **Linux 参考实现的媒体接入点**
 
 | 环节 | 接入要求 |
 |------|----------|
 | 接听 | 通常调用 `voip_accept_pending()`；它使用已保存的 `peer_id`、`token` 和上行媒体配置，避免应用层重复解析来电 |
-| 下行播放 | `_von_audio()` 将帧交给 [`DeviceMediaSinkOps.submit`](device-sim/device-sim-c/src/device_adapter.h#L148)；默认没有 sink，只记录元数据后丢弃 |
-| 产品适配 | sink 需要把帧复制到有界播放队列；通过 [`DeviceMediaSourceOps`](device-sim/device-sim-c/src/device_adapter.h#L132) 接入麦克风采集和编码，替换默认文件源 |
+| 下行播放 | `_von_audio()` 将帧交给 [`DeviceMediaSinkOps.submit`](https://github.com/tangeai/xiaotai-sim/blob/main/device-sim-c/src/device_adapter.h#L148)；默认没有 sink，只记录元数据后丢弃 |
+| 产品适配 | sink 需要把帧复制到有界播放队列；通过 [`DeviceMediaSourceOps`](https://github.com/tangeai/xiaotai-sim/blob/main/device-sim-c/src/device_adapter.h#L132) 接入麦克风采集和编码，替换默认文件源 |
 
 `voip_start_session()` 是上述接听流程使用的底层方法。
 
@@ -763,7 +763,7 @@ TiRtcServiceRequest(
 ```
 
 完整 C 签名、返回值和回调生命周期见
-[`tiRTC.h` 中的 `TiRtcServiceRequest`](device-sim/sdk/linux-x86_64/2.5.0/include/tirtc/tiRTC.h)。
+[`tiRTC.h` 中的 `TiRtcServiceRequest`](https://github.com/tangeai/xiaotai-sim/blob/main/sdk/linux-x86_64/2.5.0/include/tirtc/tiRTC.h)。
 
 拒接请求体里的关键字段都来自 `call_incoming` payload：
 
@@ -901,7 +901,7 @@ payload:
 | 设备取消外呼等待后，小程序仍在振铃 | 未进入房间时无法通过本地 `cancel` 停止小程序振铃；进入房间后发送 `0x2001` |
 | 通话已经结束，设备状态没有清理 | 确认同时处理 MQTT `call_cancel` 和 TiRTC `0x2001` |
 
-使用 C 参考实现验证时，按 [C 参考实现说明](device-sim/device-sim-c/README.md) 启动程序。收到来电后输入 `yes/no`，主动呼叫时输入 `wxcall [N]`。拒接字段和原因码见[拒接与取消](#拒接与取消)。
+使用 C 参考实现验证时，按 [C 参考实现说明](https://github.com/tangeai/xiaotai-sim/blob/main/device-sim-c/README.md) 启动程序。收到来电后输入 `yes/no`，主动呼叫时输入 `wxcall [N]`。拒接字段和原因码见[拒接与取消](#拒接与取消)。
 
 <a id="voip-peer-id-truncation"></a>
 

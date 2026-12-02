@@ -25,7 +25,6 @@ linters:
   exclusions:
     generated: lax
     paths:
-      - device-sim
       - node_modules
       - vendor
     rules:

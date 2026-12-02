@@ -1,6 +1,6 @@
 # 从 Linux C 参考实现进行二次开发
 
-这份指南说明如何使用 [Linux C 设备端参考实现](device-sim/device-sim-c/README.md) 验证真实 Linux 设备，并在此基础上进行产品开发。
+这份指南说明如何使用 [Linux C 设备端参考实现](https://github.com/tangeai/xiaotai-sim/blob/main/device-sim-c/README.md) 验证真实 Linux 设备，并在此基础上进行产品开发。
 
 C 参考实现用于展示协议、TiRTC 调用顺序和会话处理，不是硬件固件。摄像头、麦克风、扬声器、显示屏和产品交互均由开发者实现。非 Linux 目标属于独立移植工程，应在自己的代码和文档中定义平台 API、构建和验收，不要混入 `device-sim-c` 的 Linux 运行说明。
 
@@ -44,9 +44,9 @@ C 参考实现提供版本化的 `DeviceAdapterV1`、Linux 默认适配、产品
 
 这里所说的**Linux C 产品化参考架构和二次开发框架**，指这些边界可以替换和验证。默认文件适配不具备真实硬件能力，代码也没有通过任何具体产品的量产认证。
 
-实际接口见 [`device_adapter.h`](device-sim/device-sim-c/src/device_adapter.h)，渐进替换入口见 [`product_adapter_template.c`](device-sim/device-sim-c/examples/product_adapter_template.c)。
+实际接口见 [`device_adapter.h`](https://github.com/tangeai/xiaotai-sim/blob/main/device-sim-c/src/device_adapter.h)，渐进替换入口见 [`product_adapter_template.c`](https://github.com/tangeai/xiaotai-sim/blob/main/device-sim-c/examples/product_adapter_template.c)。
 
-产品可先调用 `linux_device_adapter_build()` 取得可运行的默认表，再完整替换一个接口组，最后调用一次 `device_adapter_install()`。使用自有进程入口时，可调用 [`device_reference_run()`](device-sim/device-sim-c/src/device_reference.h) 复用完整的上线与会话编排。运行期间不允许重装适配器。
+产品可先调用 `linux_device_adapter_build()` 取得可运行的默认表，再完整替换一个接口组，最后调用一次 `device_adapter_install()`。使用自有进程入口时，可调用 [`device_reference_run()`](https://github.com/tangeai/xiaotai-sim/blob/main/device-sim-c/src/device_reference.h) 复用完整的上线与会话编排。运行期间不允许重装适配器。
 
 ### 接口返回值、线程与所有权
 
@@ -86,10 +86,17 @@ C 参考实现提供版本化的 `DeviceAdapterV1`、Linux 默认适配、产品
 
 必须获取与目标 Linux 的 CPU、ABI、libc 和工具链匹配的 TiRTC C SDK。SDK 不匹配时，修改业务代码无法解决链接或运行问题。
 
-建议 SDK 布局：
+先克隆设备示例仓库：
+
+```bash
+git clone https://github.com/tangeai/xiaotai-sim.git
+cd xiaotai-sim
+```
+
+将目标平台的 SDK 放在仓库的 `sdk/` 目录下：
 
 ```text
-thing-connect/device-sim/sdk/
+xiaotai-sim/sdk/
 └── <target-platform>/
     └── 2.5.0/
         ├── include/tirtc/
@@ -99,7 +106,7 @@ thing-connect/device-sim/sdk/
 交叉编译示例：
 
 ```bash
-cd thing-connect/device-sim/device-sim-c
+cd device-sim-c
 make clean
 make WERROR=1 \
   CC=aarch64-linux-gnu-gcc \
@@ -303,7 +310,7 @@ C 参考实现演示了业务级超时和会话恢复，并通过 `DeviceRecover
 
 ## 相关文档
 
-- [Linux C 参考实现 README](device-sim/device-sim-c/README.md)
+- [Linux C 参考实现 README](https://github.com/tangeai/xiaotai-sim/blob/main/device-sim-c/README.md)
 - [设备上线与 MQTT](device-integration.md)
 - [H5 实时查看与对讲](device-h5-live.md)
 - [AI 对讲](device-ai.md)
