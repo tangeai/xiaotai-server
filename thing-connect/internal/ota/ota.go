@@ -2,6 +2,7 @@
 package ota
 
 import (
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/hex"
@@ -38,31 +39,33 @@ type CheckInput struct {
 }
 
 type Release struct {
+	BuildNumber uint32 `json:"build_number" db:"build_number"`
 	Hardware
-	ID             string   `json:"id" db:"id"`
-	BoardID        *string  `json:"board_id" db:"board_id"`
-	Version        string   `json:"version" db:"version"`
-	MinFromVersion string   `json:"min_from_version" db:"min_from_version"`
-	DownloadURL    string   `json:"download_url" db:"download_url"`
-	Size           int64    `json:"file_size" db:"file_size"`
-	SHA256         string   `json:"sha256" db:"sha256"`
-	Signature      string   `json:"signature" db:"signature"`
-	Force          bool     `json:"force_upgrade" db:"force_upgrade"`
-	Changelog      string   `json:"changelog" db:"changelog"`
-	PublishStatus  string   `json:"publish_status" db:"publish_status"`
-	Allowlist      []string `json:"allowlist_device_ids" db:"-"`
-	Revision       int64    `json:"revision" db:"revision"`
+	ID              string   `json:"id" db:"id"`
+	BoardID         *string  `json:"board_id" db:"board_id"`
+	FirmwareVersion string   `json:"firmware_version" db:"version"`
+	MinFromVersion  string   `json:"min_from_version" db:"min_from_version"`
+	DownloadURL     string   `json:"download_url" db:"download_url"`
+	Size            int64    `json:"file_size" db:"file_size"`
+	SHA256          string   `json:"sha256" db:"sha256"`
+	Signature       string   `json:"signature" db:"signature"`
+	Force           bool     `json:"force_upgrade" db:"force_upgrade"`
+	Changelog       string   `json:"changelog" db:"changelog"`
+	PublishStatus   string   `json:"publish_status" db:"publish_status"`
+	Allowlist       []string `json:"allowlist_device_ids" db:"-"`
+	Revision        int64    `json:"revision" db:"revision"`
 }
 
 type Update struct {
-	ReleaseID string `json:"release_id"`
-	Version   string `json:"version"`
-	URL       string `json:"url"`
-	Size      int64  `json:"size"`
-	SHA256    string `json:"sha256"`
-	Signature string `json:"signature"`
-	Force     bool   `json:"force"`
-	Changelog string `json:"changelog"`
+	FirmwareVersion string `json:"firmware_version"`
+	BuildNumber     uint32 `json:"build_number"`
+	ReleaseID       string `json:"release_id"`
+	URL             string `json:"url"`
+	Size            int64  `json:"size"`
+	SHA256          string `json:"sha256"`
+	Signature       string `json:"signature"`
+	Force           bool   `json:"force"`
+	Changelog       string `json:"changelog"`
 }
 
 type CheckResult struct {
@@ -71,6 +74,8 @@ type CheckResult struct {
 }
 
 type StatusReport struct {
+	BuildNumber       *uint32 `json:"build_number,omitempty" db:"current_build_number"`
+	TargetBuildNumber *uint32 `json:"target_build_number,omitempty" db:"target_build_number"`
 	Hardware
 	ReleaseID      string `json:"release_id" db:"release_id"`
 	CurrentVersion string `json:"current_version" db:"current_version"`
@@ -114,12 +119,19 @@ func fits(s string, max int) bool {
 	return utf8.ValidString(s) && utf8.RuneCountInString(s) <= max && strings.IndexFunc(s, unicode.IsControl) < 0
 }
 
+// NormalizeFirmwareFamily returns the case-sensitive identity shared by OTA and device reports.
+func NormalizeFirmwareFamily(raw string) (string, bool) {
+	family := strings.TrimSpace(raw)
+	return family, fits(family, 128)
+}
+
 func (h *Hardware) normalize() bool {
 	h.BoardModel = strings.ToLower(strings.TrimSpace(h.BoardModel))
 	h.ChipModel = strings.ToLower(strings.TrimSpace(h.ChipModel))
-	h.FirmwareFamily = strings.TrimSpace(h.FirmwareFamily)
+	family, validFamily := NormalizeFirmwareFamily(h.FirmwareFamily)
+	h.FirmwareFamily = family
 	h.HWRev = strings.ToLower(strings.TrimSpace(h.HWRev))
-	return h.BoardModel != "" && h.ChipModel != "" && fits(h.BoardModel, 120) && fits(h.ChipModel, 80) && fits(h.HWRev, 32) && fits(h.FirmwareFamily, 128)
+	return h.BoardModel != "" && h.ChipModel != "" && fits(h.BoardModel, 120) && fits(h.ChipModel, 80) && fits(h.HWRev, 32) && validFamily
 }
 
 // x/mod accepts abbreviated versions for Go modules. Firmware versions always
@@ -139,9 +151,9 @@ func version(s string) string {
 	return v
 }
 
-func HTTPS(s string) bool {
+func ValidDownloadURL(s string) bool {
 	u, e := url.ParseRequestURI(s)
-	return e == nil && len(s) <= 2048 && u.Scheme == "https" && u.Hostname() != "" && u.User == nil && strings.IndexFunc(s, unicode.IsSpace) < 0 && strings.IndexFunc(s, unicode.IsControl) < 0
+	return e == nil && len(s) <= 2048 && (u.Scheme == "http" || u.Scheme == "https") && u.Hostname() != "" && u.User == nil && strings.IndexFunc(s, unicode.IsSpace) < 0 && strings.IndexFunc(s, unicode.IsControl) < 0
 }
 
 func ValidDeviceID(id string) bool {
@@ -150,7 +162,7 @@ func ValidDeviceID(id string) bool {
 
 func (r *Release) Validate() error {
 	digest, err := hex.DecodeString(r.SHA256)
-	if !r.normalize() || version(r.Version) == "" || (r.MinFromVersion != "" && version(r.MinFromVersion) == "") || !HTTPS(r.DownloadURL) || r.Size <= 0 || err != nil || len(digest) != 32 || len(r.Changelog) > 65535 {
+	if r.BuildNumber == 0 || !r.normalize() || version(r.FirmwareVersion) == "" || (r.MinFromVersion != "" && version(r.MinFromVersion) == "") || !ValidDownloadURL(r.DownloadURL) || r.Size <= 0 || err != nil || len(digest) != 32 || len(r.Changelog) > 65535 {
 		return ErrInvalid
 	}
 	r.SHA256 = strings.ToLower(r.SHA256)
@@ -182,12 +194,16 @@ func (r *Release) Validate() error {
 func selectRelease(id string, q CheckInput, rs []Release) *Release {
 	current := version(q.FirmwareVersion)
 	var best *Release
-	var highest string
+
 	bestRank := -1
 	for i := range rs {
 		r := &rs[i]
-		v := version(r.Version)
-		if r.FirmwareFamily != q.FirmwareFamily || r.BoardModel != q.BoardModel || r.ChipModel != q.ChipModel || (r.HWRev != "" && r.HWRev != q.HWRev) || v == "" || semver.Compare(v, current) <= 0 {
+		v := version(r.FirmwareVersion)
+		if r.BuildNumber == 0 || r.FirmwareFamily != q.FirmwareFamily || r.BoardModel != q.BoardModel || r.ChipModel != q.ChipModel || (r.HWRev != "" && r.HWRev != q.HWRev) || v == "" {
+			continue
+		}
+		distance := semver.Compare(v, current)
+		if distance < 0 || (distance == 0 && (q.BuildNumber == nil || r.BuildNumber <= *q.BuildNumber)) {
 			continue
 		}
 		if r.MinFromVersion != "" {
@@ -210,12 +226,19 @@ func selectRelease(id string, q CheckInput, rs []Release) *Release {
 		default:
 			continue
 		}
-		order := semver.Compare(v, highest)
-		if rank > bestRank || (rank == bestRank && (order > 0 || (order == 0 && r.ID < best.ID))) {
-			best, bestRank, highest = r, rank, v
+		if best == nil || rank > bestRank || (rank == bestRank && newerCandidate(r, best)) {
+			best, bestRank = r, rank
 		}
 	}
 	return best
+}
+
+func newerCandidate(candidate, best *Release) bool {
+	order := semver.Compare(version(candidate.FirmwareVersion), version(best.FirmwareVersion))
+	if order == 0 {
+		order = cmp.Compare(candidate.BuildNumber, best.BuildNumber)
+	}
+	return order > 0 || (order == 0 && candidate.ID < best.ID)
 }
 
 func (s *Service) Check(ctx context.Context, id string, q CheckInput) (CheckResult, error) {
@@ -230,7 +253,7 @@ func (s *Service) Check(ctx context.Context, id string, q CheckInput) (CheckResu
 	if r == nil {
 		return CheckResult{}, nil
 	}
-	return CheckResult{true, &Update{r.ID, r.Version, r.DownloadURL, r.Size, r.SHA256, r.Signature, r.Force, r.Changelog}}, nil
+	return CheckResult{HasUpdate: true, Update: &Update{ReleaseID: r.ID, FirmwareVersion: r.FirmwareVersion, BuildNumber: r.BuildNumber, URL: r.DownloadURL, Size: r.Size, SHA256: r.SHA256, Signature: r.Signature, Force: r.Force, Changelog: r.Changelog}}, nil
 }
 
 func (s *Service) Report(ctx context.Context, id string, r StatusReport) error {
@@ -275,6 +298,9 @@ func (r StatusReport) Advances(previous StatusReport) bool {
 			return true
 		}
 		next, old := version(r.TargetVersion), version(previous.TargetVersion)
+		if semver.Compare(next, old) == 0 && previous.TargetBuildNumber != nil && r.TargetBuildNumber != nil && *r.TargetBuildNumber < *previous.TargetBuildNumber {
+			return false
+		}
 		return next != "" && (old == "" || semver.Compare(next, old) >= 0)
 	}
 	if r.Status == previous.Status {

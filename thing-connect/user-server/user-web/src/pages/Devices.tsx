@@ -32,7 +32,7 @@ export default function Devices() {
       const result = await request<Device[]>('/v1/user/device/list');
       if (rev !== sequence.current) return;
       // Keep only presentation fields; API credentials never enter tab storage.
-      const devices = result.map(({ device_id, device_name, online, status, mac, hardware, firmware_version, bind_time, profiles }) => ({ device_id, device_name, online, status, mac, hardware, firmware_version, bind_time, profiles }));
+      const devices = result.map(({ device_id, device_name, online, status, mac, hardware, firmware_family, firmware_version, build_number, bind_time, profiles }) => ({ device_id, device_name, online, status, mac, hardware, firmware_family, firmware_version, build_number, bind_time, profiles }));
       update(() => ({ devices, summaries: {} }));
       await readSummaries(devices, () => rev === sequence.current, (id, summary) => update(state => ({ ...state, summaries: { ...state.summaries, [id]: summary }, devices: state.devices.map(d => d.device_id === id && typeof summary.room?.online === 'boolean' ? { ...d, online: summary.room.online } : d) })));
     } catch (e) { if (rev === sequence.current) setError(errorText(e)); }

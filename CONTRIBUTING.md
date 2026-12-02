@@ -66,6 +66,8 @@ THING_CONNECT_TEST_CONFIG=tests/testdata/config.yaml go test ./... -p 1 -count=1
 
 本地依赖不可用可能导致集成测试跳过，必须单独报告，不能将跳过视为完整通过。SDK、真实设备、微信开发者工具和外部服务验收应按影响面补充。CI 的具体命令以 [ci.yaml](.github/workflows/ci.yaml) 为准。
 
+排查 PR 的 `test` 检查时，先打开失败的 `backend`、`web-build` 或 `browser` 任务。三组浏览器验收共用同一次 Web 构建，日志和截图分别在 Actions 运行页的 `browser-acceptance-layout`、`browser-acceptance-interactions` 和 `browser-acceptance-admin` 产物中。用户端分组的本地复现命令见[用户控制台说明](thing-connect/user-server/user-web/README.md)。
+
 ## 提交约束
 
 - 不提交真实密钥、用户数据、设备凭证、证书或生产配置。

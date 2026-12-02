@@ -138,7 +138,9 @@ MFA 用于登录及首次绑定确认。登录后的管理写操作和恢复码�
 
 `online` 依据 Redis 中 150 秒有效期的 MQTT 在线记录判定；设备心跳或 Broker 连接事件会刷新记录。无法确认连接代次的断开事件不直接删除记录，设备离线可能需要等待最后一次有效观测后的 150 秒 TTL 到期。`presence_known=false` 表示 Admin Server 当时无法读取 Redis，不能按离线处理。在线设备的 `last_seen_at` 可能为空；设备产生下一次心跳后会写入最近观测时间。
 
-`GET /devices/:device_id` 还会在设备已经上报时返回可选的 `build_number`、`hardware.hw_rev`、`hardware.chip_model`、`hardware.board_model` 和 `firmware_version`。未上报这些字段的旧设备不返回对应字段。设备详情同时返回可选的 `profiles` 对象，包含已上报且通过校验的 `stream`（实时音视频）、`call`（设备通话）、`voip`（微信通话）能力字段；无可展示场景时省略。此字段沿用 `device.read` 权限，不依赖微信授权记录。敏感字段和未知场景不返回；VoIP 中的 `has_camera`、`has_screen`、`voip_room_type` 为根据上报值推导的能力。
+`GET /devices` 列表与设备详情可返回 `firmware_family`、`firmware_version` 和 `build_number`，来自最近的设备上报。
+
+`GET /devices/:device_id` 还可返回设备上报的 `hardware.hw_rev`、`hardware.chip_model` 和 `hardware.board_model`。未上报这些字段的旧设备不返回对应字段。设备详情同时返回可选的 `profiles` 对象，包含已上报且通过校验的 `stream`（实时音视频）、`call`（设备通话）、`voip`（微信通话）能力字段；无可展示场景时省略。此字段沿用 `device.read` 权限，不依赖微信授权记录。敏感字段和未知场景不返回；VoIP 中的 `has_camera`、`has_screen`、`voip_room_type` 为根据上报值推导的能力。
 
 用户和设备列表的排序规则如下：
 
@@ -161,7 +163,7 @@ MFA 用于登录及首次绑定确认。登录后的管理写操作和恢复码�
 
 列表默认按授权记录 ID 倒序排列。筛选条件同时作用于 `items` 和 `total`，Admin Web 使用 `page_size=20` 分页查询，不会一次加载全部授权记录。
 
-`GET /voip/devices/:device_id/profile` 保留原有 `profile` 和 `attributes` VoIP 属性，并在设备已经上报时增加可选的 `hardware` 与 `firmware_version`。
+`GET /voip/devices/:device_id/profile` 保留原有 `profile` 和 `attributes` VoIP 属性，并在设备已经上报时增加可选的 `hardware`、`firmware_family`、`firmware_version` 与 `build_number`。
 
 登录日志和操作日志保留稳定的英文动作码用于筛选与二次开发。`GET /login-logs` 的每条记录包含登录时提交的 `email`；`GET /audit-logs` 的每条记录包含 `admin_user_id` 和当前可查询到的 `email`，账号不存在或已离线清理时 `email` 为空。
 
@@ -401,9 +403,9 @@ X-Internal-Key: <shared-internal-key>
 | GET `/upload-capability` | ota.read | 返回 enabled、max_file_bytes、当前存储配置 revision 和用户的 can_write、can_publish |
 | POST `/files/authorize` | ota.write | 提交 `{name,size,sha256,reason}`，返回 `{action,fields,download_url}`。10 分钟内向 action 提交 multipart POST，先附上全部 fields，最后附上 file。上传返回 2xx 后用 download_url、原始字节数及 SHA-256 保存版本。 |
 | POST `/files` | ota.write | multipart 字段 file、reason，返回 url、size 和 sha256。支持 .bin、.rbl、.ota、.img |
-| GET `/devices` | ota.read | 可按 board_model、chip_model、status 筛选，返回设备 ID、固件来源 `firmware_family`、硬件修订 `hw_rev`、固件版本、目标、进度、错误详情与检查/上报时间 |
+| GET `/devices` | ota.read | 可按 board_model、chip_model、status 筛选，返回设备 ID、固件来源 `firmware_family`、硬件修订 `hw_rev`、当前版本 `current_version`、目标版本 `target_version`、进度、错误详情与检查/上报时间。当前和目标构建号已知时分别返回 `build_number` 和 `target_build_number` |
 | POST `/devices/:device_id/notify-check` | ota.publish | 提交 `{reason}`，等待设备确认。未绑定、离线和确认超时的业务码分别为 6006、6002 和 5001 |
 
-列表分页默认每页 20 条，可用 page、page_size 指定页码和数量（每页最多 100）。release 必填 board_model、chip_model、version、download_url、file_size、sha256。可选 firmware_family、board_id、hw_rev、min_from_version、signature、force_upgrade、changelog、allowlist_device_ids。firmware_family 最多 128 个字符，去除首尾空白后区分大小写。设备与发布的来源标识须一致，留空只匹配默认来源。同型号、同硬件修订的不同来源可使用相同版本号。下载地址使用完整 HTTPS URL，SHA-256 使用 64 位十六进制。未配置存储时可手动录入外部文件元数据。
+列表分页默认每页 20 条，可用 page、page_size 指定页码和数量（每页最多 100）。release 必填 board_model、chip_model、firmware_version、download_url、file_size、sha256。构建号 build_number 范围为 1–4294967295，省略时使用 1，显式传 0 返回 HTTP 400。同一来源、板型、芯片和硬件修订可发布同版本的不同构建。可选 firmware_family、board_id、hw_rev、min_from_version、signature、force_upgrade、changelog、allowlist_device_ids。firmware_family 最多 128 个字符，去除首尾空白后区分大小写。设备与发布的来源标识须一致，留空只匹配默认来源。同型号、同硬件修订的不同来源可使用相同版本号。下载地址使用完整 HTTP 或 HTTPS URL，SHA-256 使用 64 位十六进制。未配置存储时可手动录入外部文件元数据。
 
 `signature` 为空表示未配置签名。配置时提供以十六进制或标准 Base64 编码的 64 字节 Ed25519 签名，由设备按产品约定验签。`force_upgrade` 作为升级提示返回给设备，是否打断用户操作以及何时安装由设备决定。

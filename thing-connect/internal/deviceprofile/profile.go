@@ -11,6 +11,8 @@ import (
 	"math"
 	"regexp"
 	"strings"
+
+	"thing-connect/internal/ota"
 )
 
 var (
@@ -34,6 +36,7 @@ type Hardware struct {
 // ReportInput is one device information snapshot. Profiles remain required;
 // optional metadata only replaces fields present in the request.
 type ReportInput struct {
+	FirmwareFamily  *string                    `json:"firmware_family,omitempty"`
 	BuildNumber     *uint32                    `json:"build_number,omitempty"`
 	Profiles        map[string]json.RawMessage `json:"profiles"`
 	Hardware        *Hardware                  `json:"hardware,omitempty"`
@@ -41,6 +44,7 @@ type ReportInput struct {
 }
 
 type Metadata struct {
+	FirmwareFamily  *string
 	BuildNumber     *uint32
 	Hardware        *Hardware
 	FirmwareVersion *string
@@ -59,9 +63,21 @@ func (s *Service) Report(ctx context.Context, deviceID string, profiles map[stri
 	return s.ReportDevice(ctx, deviceID, ReportInput{Profiles: profiles})
 }
 
+var firmwareVersionPattern = regexp.MustCompile(`^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`)
+
 func (s *Service) ReportDevice(ctx context.Context, deviceID string, report ReportInput) error {
 	if err := Validate(report.Profiles); err != nil {
 		return err
+	}
+	if report.FirmwareVersion != nil && !firmwareVersionPattern.MatchString(*report.FirmwareVersion) {
+		return fmt.Errorf("%w：firmware_version 须为 x.y.z，例如 1.4.2，构建号请填写 build_number", ErrInvalid)
+	}
+	if report.FirmwareFamily != nil {
+		family, ok := ota.NormalizeFirmwareFamily(*report.FirmwareFamily)
+		if !ok {
+			return fmt.Errorf("%w：固件来源最多 128 个字符且不能包含控制字符", ErrInvalid)
+		}
+		report.FirmwareFamily = &family
 	}
 	return s.replace(ctx, deviceID, report)
 }
@@ -275,6 +291,7 @@ func PublicMetadata(profile *string) Metadata {
 		return Metadata{}
 	}
 	var stored struct {
+		FirmwareFamily  *string   `json:"firmware_family"`
 		BuildNumber     *uint32   `json:"build_number"`
 		Hardware        *Hardware `json:"hardware"`
 		FirmwareVersion *string   `json:"firmware_version"`
@@ -282,7 +299,7 @@ func PublicMetadata(profile *string) Metadata {
 	if json.Unmarshal([]byte(*profile), &stored) != nil {
 		return Metadata{}
 	}
-	return Metadata{BuildNumber: stored.BuildNumber, Hardware: stored.Hardware, FirmwareVersion: stored.FirmwareVersion}
+	return Metadata{FirmwareFamily: stored.FirmwareFamily, BuildNumber: stored.BuildNumber, Hardware: stored.Hardware, FirmwareVersion: stored.FirmwareVersion}
 }
 
 func publicLegacyVoIP(input map[string]json.RawMessage) map[string]json.RawMessage {

@@ -537,7 +537,7 @@ function saveDeviceSnapshot() {
   const entries = devices.map(device => {
     // Only presentation data is kept in this tab; no tokens or credentials.
     const data = {};
-    for (const key of ['device_id','device_name','online','mac','hardware','firmware_version','bind_time','profiles']) data[key]=device[key];
+    for (const key of ['device_id','device_name','online','mac','hardware','firmware_family','build_number','firmware_version','bind_time','profiles']) data[key]=device[key];
     const card = cardFor(device.device_id);
     const summaries = {};
     for (const key of ['role','room','recognition']) summaries[key]=summaryBusy ? '' : card?.querySelector('[data-'+key+']')?.textContent || '';

@@ -32,7 +32,12 @@ const coverage={
  'room-flow':'6位数字房间号、4位数字密码、创建/加入/退出确认、失败恢复、状态更新失败、各设备状态'
 };
 const results=[],started=new Date().toISOString();
-for(const file of fs.readdirSync(__dirname).filter(n=>n.endsWith('.browser.cjs')).sort()){
+const group = process.argv[2] ?? 'all';
+if (!['all', 'layout', 'interactions'].includes(group)) throw new Error('Unknown browser suite group: ' + group);
+const files = fs.readdirSync(__dirname).filter(name => name.endsWith('.browser.cjs')).sort();
+const selected = files.filter(name => group === 'all' || (name === 'layout.browser.cjs' ? group === 'layout' : group === 'interactions'));
+if (!selected.length) throw new Error('No browser suites selected for ' + group);
+for(const file of selected){
  const start=Date.now();const run=spawnSync(process.execPath,[path.join(__dirname,file)],{env:{...process.env,STAGE:'final'},encoding:'utf8',timeout:240000,maxBuffer:5*1024*1024});
  const log=(run.stdout||'')+(run.stderr||'')+(run.error?'\n'+run.error.message:'');fs.writeFileSync(path.join(out,file+'.log'),log);
  const result={suite:file,coverage:coverage[file.replace('.browser.cjs','')]||'见测试文件',status:run.status===0?'pass':'fail',durationMs:Date.now()-start,log:file+'.log'};

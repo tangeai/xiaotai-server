@@ -2,7 +2,13 @@
 
 这份指南适用于 Ubuntu 22.04/24.04，涵盖首次安装、服务验收、业务配置、进程托管、HTTPS、安全收尾和版本更新。默认安装目录为 `/opt/thing-connect`。
 
-从本地工作区部署到 Linux / WSL 做开发联调，见 [本地开发联调部署](deployment-local.md)。
+| 要做什么 | 从哪里开始 |
+|---|---|
+| 在新服务器安装 | [首次部署顺序](#部署顺序)，从准备数据库到检查服务就绪 |
+| 更新已有生产环境 | [版本更新与数据库升级](#production-update)，先核对发布目录、数据库迁移和备份要求 |
+| 继续一次中断的安装或更新 | [按停止位置恢复](#deployment-recovery)，根据提示或退出码选择下一步 |
+| 发布设备固件 | [固件升级服务](#固件升级服务)，配置下载方式、核对设备兼容性并灰度验收 |
+| 在 Linux 或 WSL 联调 | [本地开发联调部署](deployment-local.md) |
 
 阅读下面的命令时，请先区分几类占位值：
 
@@ -21,10 +27,10 @@
 | 1 | 按第 2 节准备工具链、MySQL 8、Redis 和数据库账号 | 工具版本正确，数据库与 Redis 连接检查通过 |
 | 2 | 按第 3.1 节运行 `install.sh`；Ubuntu 可加 `--install-deps` 准备工具链 | 终端输出安装地址和一次性令牌 |
 | 3 | 打开 `http://服务器IP:9000/admin/`，按第 3.2 节检查连接并确认安装 | 安装成功，可以进入 Admin 登录页 |
-| 4 | 登录 Admin、绑定 TOTP，发布 `common/tirtc` 和 `user-server/mqtt.connection` | 基础用户服务的必填配置已发布 |
+| 4 | 登录 Admin、绑定 TOTP，发布 `common/tirtc` 及 Device、User 各自的 MQTT 配置 | 基础用户服务的必填配置已发布 |
 | 5 | 按第 4.2 节启用需要的可选服务，再执行 `service-local.sh start-all` | Admin、Device、User 及选中的可选服务启动成功 |
 | 6 | 检查各已启用服务的 `/health/ready`，再完成进程托管、HTTPS 和公网代理 | 健康接口成功，对外入口可访问 |
-| 7 | 后续按第 4.6 节执行 `deploy-prod.sh update` | 更新成功；不需要重新运行安装向导 |
+| 7 | 符合生产目录与进程托管约定时，按[更新流程](#production-update)执行 `deploy-prod.sh update` | 更新成功；不需要重新运行安装向导 |
 
 如果只需要基础用户服务，第 5 步无需启用任何可选服务。使用 AI、VoIP、Call 或 Recognition 时，先发布该业务的必需配置，再启用。
 
@@ -368,7 +374,7 @@ sudo env \
 
 | 服务 | 启动前需发布的配置 |
 |---|---|
-| Device（必需） | 发布独立 MQTT 连接，用于维护设备在线状态 |
+| Device（必需） | `device-server/mqtt.connection`，用于维护设备在线状态 |
 | User（必需） | `common/tirtc`、`user-server/mqtt.connection` |
 | AI（按需启用） | `common/tirtc`；角色和资源按业务需要配置 |
 | VoIP（按需启用） | `common/tirtc`、`voip-server/mqtt.connection`；使用微信通话还需配置微信应用 |
@@ -393,7 +399,7 @@ TiRTC 配置只检查字段完整性和格式，业务服务启动预检会再�
 
 动态配置没有数据库记录时，使用后端注册表默认值；MQTT 和 TiRTC 没有可运行默认值，必须显式发布。
 
-普通配置和密钥以明文 JSON 存储在 MySQL。Admin Web 默认用 `*` 遮盖密钥，具备权限的管理员可以查看原值，因此必须限制数据库和备份的访问范围，并启用审计。
+普通动态配置及其密钥按明文 JSON 存储在 MySQL；固件对象存储的 `access_key_secret` 单独加密保存。Admin Web 默认用 `*` 遮盖密钥，具备权限的管理员可以查看原值，因此必须限制数据库和备份的访问范围，并启用审计。
 
 ### 用户页面语言
 
@@ -614,19 +620,11 @@ HTTP 会明文传输管理员登录信息和会话 Cookie。公网生产环境�
 
 完成以上检查后，首次安装流程结束。
 
+<a id="production-update"></a>
+
 ### 4.6 版本更新与数据库升级
 
-`build.sh` 为同一批服务注入统一的程序版本。通过 `BUILD_VERSION=v1.2.3 ./build.sh` 可指定发布版本号；未指定时使用 `git describe --tags --dirty`：干净工作区且当前提交恰好对应标签时为标签本身（如 `v1.0.0`），标签之后的开发构建为“最近标签-提交数-g提交号”（如 `v1.1.0-beta.1-3-g946320b`），有未提交修改时追加 `-dirty`；仓库没有任何标签时使用精确到秒的 UTC 构建时间，后台将其转换为浏览器本地时间展示。`deploy-local.sh` 按本地源码仓库计算版本号和提交号。从有未提交修改的工作区完成的构建，其完整构建标记带有 `-dirty` 后缀，`deploy-prod.sh` 和安装入口拒绝发布；还原修改后需重新构建。后台同时显示 Git 提交号用于排查。构建时间不是服务启动时间；旧程序只有提交号时显示“历史构建（未记录时间）”，重新构建并部署后才会带上时间。配置修订号 `rN` 独立表示动态配置的发布次数，不作为程序版本。
-
-
-两个脚本用途不同：
-
-| 脚本 | 使用场景 |
-|---|---|
-| `install.sh` | 开发者首次安装 ThingConnect |
-| `deploy-prod.sh` | ThingConnect 维护者在约定的生产目录、服务清单和进程管理方式下持续发布 |
-
-其他部署环境可以参考 `deploy-prod.sh` 的构建、迁移和发布流程，但要按自身目录、权限和服务管理方式调整，不要把它当作通用安装器。
+首次安装使用 `install.sh`。已有环境使用 `deploy-prod.sh update` 前，先核对生产目录、已启用的服务和进程托管方式是否符合脚本约定。自建目录或使用其他编排系统时，按下文的备份、迁移、启动及就绪检查顺序适配。
 
 生产发布只允许干净的本地 `main` 分支跟踪 `origin/main`。`update` 仅拉取远端 `main` 并快进到其提交；功能分支、游离 HEAD、错误上游、领先或分叉的提交会阻止发布。独立执行 `build`、`deploy` 或 `migrate` 时，源码也须与远端 `main` 一致；发布文件和执行迁移前还会校验构建标记。版本标签用于标识提交，发布目标仍为 `origin/main`。
 
@@ -635,6 +633,15 @@ HTTP 会明文传输管理员登录信息和会话 Cookie。公网生产环境�
 ```bash
 sudo /opt/thing-connect/deploy-prod.sh update
 ```
+
+**如何核对发布版本**：在 Admin 查看程序版本、Git 提交号和构建时间。配置修订号 `rN` 表示动态配置的发布次数。排查版本时，使用与发布来源对应的标记：
+
+| 构建来源 | 版本标记 |
+|---|---|
+| 指定版本 | `BUILD_VERSION=v1.2.3 ./build.sh` 为同一批服务设置统一版本 |
+| Git 工作区 | 默认取 `git describe --tags --dirty`。标签提交显示标签名，后续提交显示标签、提交数和短提交号。工作区带有未提交修改时标记为 `-dirty`，安装和生产发布要求清理改动后重新构建 |
+| 仓库无标签 | 使用 UTC 构建时间，Admin 按浏览器时区展示。历史程序未记录构建时间时，可按提交号核对 |
+| 本地联调 | `deploy-local.sh` 从本地源码仓库获取版本和提交号 |
 
 完整发布成功后，脚本会在部署根目录原子记录 Git commit 和已安装服务集合。再次更新时先快进拉取源码，再按下面的条件决定是否继续：
 
@@ -723,6 +730,8 @@ Supervisor 部署在发布前执行 `supervisorctl reread` 和 `supervisorctl up
 
 配置阶段不绕过业务服务的必填配置和依赖检查，也不会直接复制其他服务的 MQTT 身份。`deploy-local.sh update` 使用相同流程；若部署入口来自旧版本，应确保它打包的本地源码包含此发布流程。
 
+<a id="deployment-recovery"></a>
+
 ### 4.7 失败后从哪里继续
 
 | 停止位置 | 处理后继续执行 |
@@ -735,9 +744,7 @@ Supervisor 部署在发布前执行 `supervisorctl reread` 和 `supervisorctl up
 | 数据库结构已变化后发布失败 | 保持服务停止，先恢复数据库备份或确认版本兼容性，再处理文件回滚；不能直接启动旧二进制 |
 | 服务启动或 readiness 失败 | 查看 `/opt/thing-connect/logs/<服务名>.err.log` 和 `.out.log`，按错误修复；不要只凭 `RUNNING` 判断就绪 |
 
-## 5. 相关文档
-
-Admin 功能、RBAC、配置中心和任务说明见 [Admin Server README](admin/admin-server/README.md)。业务接口见 [API Reference](api-reference.md)，设备接入流程见 [设备接入指南](device-integration.md)。
+## 按需配置与验收
 
 ### 用户 Web 顶部链接与账号菜单
 
@@ -747,7 +754,7 @@ Admin 功能、RBAC、配置中心和任务说明见 [Admin Server README](admin
 
 设备页右上角头像显示账号菜单，可查看当前登录邮箱、进入邮箱验证码修改密码流程或退出登录。登录失效后进入登录页并显示“登录状态已失效，请重新登录”。
 
-## 独立 AI识别服务
+### 独立 AI识别服务
 
 `recognition-server` 是独立业务服务，默认端口9006，与 ai-server、voip-server、call-server 并列。生产发布脚本构建后会创建其部署目录，并在缺少配置时复制模板；请填写生产配置再继续发布。安装服务清单及构建脚本包含该服务；启用时需要相同 MySQL/Redis、共享 jwt_secret/internal.key 和独立 MQTT 连接身份。Admin 不与业务服务共用管理员 JWT。
 
@@ -887,11 +894,11 @@ Broker 侧检查：
 
 绑定与解绑通知不直接修改在线状态，也不保证强制断开 Broker 连接。设备处理 `auth_grant` 或 `unbind` 后自行转换连接；在线观测只由 Device 消费链路维护，离线按 TTL 收敛。
 
-## Admin 离线 IP 库
+### Admin 离线 IP 库
 
 中文 IP 归属地使用三个离线库。发布前将库放到源码的 `thing-connect/resources/ipdb/`，安装与更新脚本只复制指定库文件到私有的 `admin-server/ipdb/`。库文件独立于 Git 传输，具体目录、打包与重启步骤见 [Admin IP 中文归属地](admin/admin-server/README.md#ip-中文归属地)。
 
-## 小程序设备提醒服务
+### 小程序设备提醒服务
 
 push-server 为可选服务，默认端口 9007。安装器先执行 core 数据迁移，再发布 push-server 和 recognition-server。八个服务各配置 10 个 MySQL 连接时，总预算为 80 个连接，另留迁移、管理和监控余量。公网 Nginx 转发 /v1/push/，拒绝 /v1/push/internal/。recognition-server 的 push.server_url 指向推送服务内网地址，两者共享 internal.key。小程序沿用 API_ORIGIN。
 
@@ -909,14 +916,40 @@ Admin → 服务配置 → 推送服务中的 `event.delivery_policy` 控制来�
 
 ### 固件升级服务
 
-1. 执行至 core 24 迁移，为运行账号配置 OTA 两张表的 DML 权限。未指定来源的固件发布和设备属于默认来源。
-2. 升级所有提供固件管理接口的 admin-server 实例，确认旧 Admin 已退出管理流量，再创建具名来源的固件草稿。旧 Admin 能按记录 ID 发布草稿，无法执行来源能力检查。
-3. 升级所有 device-server 实例，并从负载均衡或服务入口确认旧实例已退出流量，再对具名来源执行灰度或全量发布。在此之前向旧实例发送含 `firmware_family` 或 `build_number` 的 OTA 检查请求会收到 HTTP 400。
+#### 升级已有环境
 
-具名来源发布返回 HTTP 409、业务码 `40902` 时，检查 Admin 到 Redis 的连接及每个在线 device-server 的心跳。至少要有一个在线实例，每个实例都须上报 `ota.firmware_family` 能力。逐个核对 `SERVICE_INSTANCE_ID` 是否唯一，并在「服务状态」页确认对应实例显示健康。处理异常实例，等有效心跳恢复后重试。已过期的心跳不参与检查，须另从流量入口核对旧实例是否下线。
+| 顺序 | 操作 | 继续条件 |
+|---|---|---|
+| 1 | 迁移前核对仍在分发的镜像。core 25 为已有发布记录填入构建号 `1`；实际构建号不同的包先下架，再按镜像的真实构建号建档 | 设备能从检查响应读取 `firmware_version` 和 `build_number`。只读取 `version` 的客户端需先适配 |
+| 2 | 按[生产更新流程](#production-update)完成数据库迁移。OTA 需要 core 25 的表结构，运行账号需要对 `ota_firmware_releases` 和 `device_ota_state` 的 DML 权限 | 迁移完成，运行账号可读写两张表 |
+| 3 | 配套部署 Admin Web 和所有 admin-server 实例；从管理入口确认旧实例已退出，再创建具名来源草稿 | 固件管理接口使用 `firmware_version`。旧 Admin 可按记录 ID 发布，无法执行来源能力检查 |
+| 4 | 更新所有 device-server，从负载均衡或服务入口核对旧实例已退出流量 | 全部实例就绪后，再灰度发布具名来源的包或同版本的新构建 |
 
-固件下载使用设备可访问的 HTTPS 对象存储或 CDN 地址。管理员可在「业务管理 → 固件升级」录入外链；使用浏览器直传时，在「系统管理 → 系统配置」设置 `system / ota.storage`，配置桶、区域、Endpoint、下载地址和凭证后测试连接并发布。凭证须允许写入固件前缀；测试连接会写入或更新该前缀下的 `.upload-check`。如使用内网对象存储，须在 Admin 的 YAML `ota_storage` 中配置相同的 Endpoint、Bucket 和寻址方式，供服务端核对测试目标。浏览器直传需通过 HTTPS 访问 Admin，并在桶的 CORS 规则中允许管理后台的来源（协议、域名和端口）执行 POST。修改 Endpoint 或桶后刷新管理页面以载入新的浏览器安全策略。设备须能匿名读取对应的 HTTPS 文件。上传默认上限 16 MiB，可设为 1–64 MiB，如通过 Admin 的 `POST /v1/admin/ota/files` 接口中转上传，Admin 反向代理的请求体上限还须为 multipart 表单预留空间。
+混合版本部署遇到 HTTP 400 时，先确认具体接口和处理请求的实例。v1.5.0 的 OTA 检查会拒绝 `firmware_family` 和 `build_number`。v1.5.1 的检查接口接受这两个字段，但状态上报接口会拒绝 `build_number`。
 
-Admin 使用 `ota_storage` YAML 作为首次动态发布前的回退。动态发布后运行实例在 30 秒内加载配置，上传能力接口返回生效的 revision。启动时若无法确认已发布配置，直传暂时关闭，revision 为 -1；读取成功后恢复。动态配置中的访问密钥使用 Admin 的配置加密密钥加密保存，请在备份与恢复时保留该密钥。关闭 enabled 可恢复仅填写外链的工作方式。
+#### 选择固件下载方式
 
-将 Admin 的 `device_internal_url` 指向可达的 device-server 内网地址（默认 `http://127.0.0.1:9001`）。仅通过内网使用共享的 `X-Internal-Key` 调用 `POST /v1/internal/ota/notify-check`，正文为携带 device_id 的 JSON 对象。为设备服务 MQTT 账号开放发布 `device/+/cmd` 和订阅 `device/+/ack` 的权限。验收时使用绑定且在线的测试设备加入灰度名单，通知检查后核对返回版本、文件摘要和状态上报，再全量发布。下架会停止后续检查选中该固件。
+两种方式都需要设备能匿名读取的 HTTP 或 HTTPS 下载地址。发布记录未指定固件来源时，只匹配默认来源的设备。
+
+| 方式 | 部署与操作 |
+|---|---|
+| 填写链接 | 在「业务管理 → 固件升级」填写已有文件的 HTTP 或 HTTPS 地址、字节数和 SHA-256。保存草稿只登记文件信息 |
+| 上传文件到 OSS 或兼容存储 | 在「系统管理 → 系统配置」启用 `system / ota.storage`，填写桶、区域、Endpoint、对象前缀、下载根地址和访问凭证。测试连接并发布后，通过 HTTPS 打开 Admin 上传文件。字段说明见[上传固件版本](admin/admin-server/README.md#上传固件版本) |
+
+直传前，确认凭证可写入固件前缀。测试连接会在此前缀写入或更新 `.upload-check`。内网对象存储还需在 Admin 的 YAML `ota_storage` 中配置相同的 Endpoint、Bucket 和寻址方式，供服务端核对测试目标。在桶上按[OSS 浏览器直传的跨域设置](admin/admin-server/README.md#oss-浏览器直传的跨域设置)填写管理后台来源、允许的方法和请求头，然后从浏览器上传一份测试固件，确认 Admin 已保存草稿。修改 Endpoint 或桶后刷新管理页面。
+
+上传上限默认 16 MiB，可设为 1–64 MiB。若使用 Admin 的 `POST /v1/admin/ota/files` 中转，反向代理的请求体上限还须为 multipart 表单预留空间。
+
+首次发布动态配置前，Admin 使用 YAML 中的 `ota_storage`。发布后，运行实例在 30 秒内加载配置，可通过上传能力接口核对生效的 revision。启动时若无法确认已发布配置，直传暂时关闭且 revision 为 -1，读取成功后恢复。备份和恢复 Admin 时需保留配置加密密钥，以读取加密保存的存储密钥。关闭 `enabled` 后仍可填写外链。
+
+#### 灰度验收与故障排查
+
+1. 将 Admin 的 `device_internal_url` 指向 device-server 内网地址，默认 `http://127.0.0.1:9001`。通知检查使用内网接口 `POST /v1/internal/ota/notify-check`、共享的 `X-Internal-Key` 和含 `device_id` 的 JSON 正文。设备服务的 MQTT 账号需要发布 `device/+/cmd` 和订阅 `device/+/ack` 的权限。
+2. 选一台已绑定且在线的测试设备，核对板型、芯片、硬件修订和来源，将其加入灰度名单。通知设备检查后，按[OTA 检查接口](api-reference.md#post-v1deviceotacheck)核对目标版本、构建号、文件大小和 SHA-256。
+3. 在 Admin 核对设备的下载、重启和成功状态，再全量发布。需停止分发时下架该包；后续检查将不再选中它。
+
+**具名来源发布返回 HTTP 409、业务码 `40902`**：检查 Admin 与 Redis 的连接。至少需要一个在线 device-server，每个在线实例的心跳都须声明 `ota.firmware_family`。逐个核对 `SERVICE_INSTANCE_ID` 是否唯一，并在「服务状态」页确认实例健康。心跳过期的实例不参与判断，还需从流量入口确认旧实例已下线，再重试发布。
+
+## 5. 相关文档
+
+Admin 功能、RBAC、配置中心和任务说明见 [Admin Server README](admin/admin-server/README.md)。业务接口见 [API Reference](api-reference.md)，设备接入流程见 [设备接入指南](device-integration.md)。

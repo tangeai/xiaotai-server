@@ -1,7 +1,7 @@
 import { t } from './messages';
 export interface Device {
   device_id: string; device_name?: string; online?: boolean; status?: number;
-  mac?: string; hardware?: { chip_model?: string; board_model?: string; hw_rev?: string }; build_number?: number; firmware_version?: string; bind_time?: string;
+  mac?: string; hardware?: { chip_model?: string; board_model?: string; hw_rev?: string }; build_number?: number; firmware_version?: string; firmware_family?: string; bind_time?: string;
   profiles?: Record<string, Record<string, unknown>>;
 }
 export interface RoomState { desired_state: string; state: string; room_code?: string; online_count?: number; online?: boolean }
@@ -22,7 +22,18 @@ export function roomSummary(room?: RoomState) {
   return `${room.room_code || ''} · ${t(states[room.state] || '正在同步')}`;
 }
 export function deviceRows(device: Device): [string, string][] {
-  return [['设备名称', device.device_name || t('未命名设备')], ['设备 ID', device.device_id], ['MAC', device.mac], ['芯片型号', device.hardware?.chip_model], ['开发板型号', device.hardware?.board_model], ['固件版本', device.firmware_version], ['绑定时间', device.bind_time]].map(([key, value]) => [t(key || ''), value || t('未上报')]);
+  const missing = t('未上报');
+  return [
+    [t('设备名称'), device.device_name || t('未命名设备')],
+    [t('设备 ID'), device.device_id || missing],
+    ['MAC', device.mac || missing],
+    [t('芯片型号'), device.hardware?.chip_model || missing],
+    [t('开发板型号'), device.hardware?.board_model || missing],
+    [t('固件来源'), device.firmware_family ?? ''],
+    [t('固件版本'), device.firmware_version ?? ''],
+    [t('固件构建号'), String(device.build_number ?? '')],
+    [t('绑定时间'), device.bind_time || missing],
+  ];
 }
 function withRaw(value: unknown, label: string): string {
   if (value === undefined) return label;

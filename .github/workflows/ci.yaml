@@ -15,7 +15,7 @@ permissions:
   contents: read
 
 jobs:
-  test:
+  backend:
     timeout-minutes: 45
     runs-on: ubuntu-latest
     services:
@@ -50,12 +50,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
-          cache-dependency-path: |
-            thing-connect-client/package-lock.json
-            thing-connect/package-lock.json
-            thing-connect/admin/admin-web/package-lock.json
-            thing-connect/user-server/user-web/package-lock.json
       - name: Go lint
         uses: golangci/golangci-lint-action@v8
         with:
@@ -90,6 +84,21 @@ jobs:
           bash scripts/deploy-prod_test.sh
           bash scripts/deploy-local_test.sh
           bash scripts/deployment-workflow_test.sh
+
+  web-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            thing-connect-client/package-lock.json
+            thing-connect/package-lock.json
+            thing-connect/admin/admin-web/package-lock.json
+            thing-connect/user-server/user-web/package-lock.json
       - name: Build web applications
         working-directory: thing-connect
         run: |
@@ -104,25 +113,81 @@ jobs:
           npm --prefix ../thing-connect-client run build:h5
           npm --prefix admin/admin-web ci
           npm --prefix admin/admin-web run check
-      - name: Install user browser test engine
-        working-directory: thing-connect-client
-        run: npx playwright install --with-deps chromium
-      - name: Client H5 browser acceptance
-        working-directory: thing-connect-client
-        run: npm run test:browser
-      - name: User browser acceptance
+      - name: Share built web applications
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-build
+          path: |
+            thing-connect/user-server/static/app/
+            thing-connect/user-server/static/player/
+            thing-connect-client/dist/h5/
+            thing-connect/admin/admin-web/dist/
+          if-no-files-found: error
+          retention-days: 1
+
+  browser:
+    needs: web-build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [layout, interactions, admin, client]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: web-build
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: thing-connect/user-server/user-web/package-lock.json
+      # The site-language suite renders the public pages with a Go fixture.
+      - uses: actions/setup-go@v5
+        if: matrix.suite == 'interactions'
+        with:
+          go-version-file: thing-connect/go.mod
+          cache-dependency-path: thing-connect/go.sum
+      - name: Install browser test dependencies
         working-directory: thing-connect/user-server/user-web
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+      - name: User browser acceptance
+        if: matrix.suite == 'layout' || matrix.suite == 'interactions'
+        working-directory: thing-connect/user-server/user-web
+        run: npm run test:browser -- ${{ matrix.suite }}
+      - name: Client H5 browser acceptance
+        if: matrix.suite == 'client'
+        working-directory: thing-connect-client
+        env:
+          PLAYWRIGHT_MODULE: ${{ github.workspace }}/thing-connect/user-server/user-web/node_modules/playwright
         run: npm run test:browser
       - name: Admin browser acceptance
+        if: matrix.suite == 'admin'
         working-directory: thing-connect/admin/admin-web
         run: npm run test:browser
       - name: Preserve browser acceptance results
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: browser-acceptance
+          name: browser-acceptance-${{ matrix.suite }}
           path: output/playwright/
           if-no-files-found: ignore
+
+  # Keep the existing required check green only when every split job succeeds.
+  test:
+    if: always()
+    needs: [backend, web-build, browser]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check required job results
+        env:
+          BACKEND: ${{ needs.backend.result }}
+          WEB_BUILD: ${{ needs.web-build.result }}
+          BROWSER: ${{ needs.browser.result }}
+        run: test "$BACKEND" = success && test "$WEB_BUILD" = success && test "$BROWSER" = success
 
   mini-program:
     runs-on: ubuntu-latest

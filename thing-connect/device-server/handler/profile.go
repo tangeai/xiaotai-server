@@ -26,13 +26,24 @@ func RegisterDeviceProfile(r *gin.Engine, reporter ProfileReporter, secret strin
 			return
 		}
 		var err error
-		var req deviceprofile.ReportInput
+		var req struct {
+			deviceprofile.ReportInput
+			FirmwareVersion json.RawMessage `json:"firmware_version"`
+		}
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 16*1024)
 		decoder := json.NewDecoder(c.Request.Body)
 		decoder.DisallowUnknownFields()
 		if err = decoder.Decode(&req); err != nil {
 			apiresp.BadParam(c, "媒体能力请求格式错误，正文不得超过 16 KiB")
 			return
+		}
+		if req.FirmwareVersion != nil {
+			var value *string
+			if json.Unmarshal(req.FirmwareVersion, &value) != nil || value == nil {
+				apiresp.BadParam(c, "firmware_version 须为 x.y.z 格式的字符串")
+				return
+			}
+			req.ReportInput.FirmwareVersion = value
 		}
 		var extra any
 		if decoder.Decode(&extra) != io.EOF {
@@ -41,7 +52,7 @@ func RegisterDeviceProfile(r *gin.Engine, reporter ProfileReporter, secret strin
 		}
 		ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Second)
 		defer cancel()
-		if err = reporter.ReportDevice(ctx, deviceID, req); err != nil {
+		if err = reporter.ReportDevice(ctx, deviceID, req.ReportInput); err != nil {
 			if errors.Is(err, deviceprofile.ErrInvalid) {
 				apiresp.BadParam(c, err.Error())
 				return

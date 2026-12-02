@@ -26,7 +26,7 @@ const server = http.createServer((req, res) => {
       await page.getByText('OTA-S3', {exact:true}).first().waitFor();
       await page.getByRole('button',{name:'新建固件'}).click();
       const dialog = page.getByRole('dialog');
-      await dialog.getByText('HTTPS 下载地址',{exact:true}).waitFor();
+      await dialog.getByText('固件下载地址',{exact:true}).waitFor();
       assert.equal(await dialog.getByLabel('硬件修订',{exact:true}).isVisible(),false);
       const source=await dialog.getByText('填写链接',{exact:true}).boundingBox();
       const board=await dialog.getByLabel('开发板型号',{exact:true}).boundingBox();
@@ -49,6 +49,27 @@ const server = http.createServer((req, res) => {
       await dialog.waitFor({state:'hidden'});
       assert(await page.evaluate(()=>window.__adminRequests.some(r=>r.path.endsWith('/OTA-DEVICE/notify-check')&&JSON.parse(r.body).reason==='灰度验收')));
     }
+    const reader = await browser.newPage();
+    await fixture(reader, ['/ota']);
+    await reader.route('**/v1/admin/ota/upload-capability', route => route.fulfill({json:{code:200,data:{can_write:false,can_publish:false}}}));
+    await reader.route('**/v1/admin/ota/releases?**', route => route.fulfill({json:{code:200,data:{items:[{id:'released',publish_status:'published',board_model:'OTA-S3',chip_model:'esp32s3',firmware_family:'team/repo',firmware_version:'2.0.0',build_number:110,download_url:'https://cdn.example.test/fw.bin',file_size:1234,sha256:'a'.repeat(64),changelog:'修复重连'}],total:1}}}));
+    const writes=[];
+    reader.on('request',req=>{if(req.url().includes('/ota/') && req.method()!=='GET')writes.push(req.url());});
+    for (const width of [1440,390]) {
+      await reader.setViewportSize({width,height:900});
+      await reader.goto('http://127.0.0.1:'+server.address().port+'/admin/ota');
+      await reader.getByRole('button',{name:'查看详情'}).click();
+      const details=reader.getByRole('dialog',{name:'固件详情'});
+      for (const value of ['全量发布','2.0.0','110','team/repo','1234','https://cdn.example.test/fw.bin','a'.repeat(64),'修复重连'])
+        await details.getByText(value,{exact:true}).waitFor();
+      assert.equal(await details.locator('input,textarea,select').count(),0);
+      assert.equal(await details.getByRole('button').count(),1);
+      await details.getByRole('button').click();
+      await details.waitFor({state:'hidden'});
+      assert(await reader.getByRole('button',{name:/编\s*辑/}).isDisabled());
+    }
+    assert.deepEqual(writes,[]);
+    await reader.close();
     await page.setViewportSize({width:1440,height:900});
     await page.getByRole('tab',{name:'固件管理'}).click();
     let fails=true;
@@ -93,14 +114,15 @@ const server = http.createServer((req, res) => {
     });
     async function openDraft() {
       await page.getByRole('button',{name:'新建固件'}).click();
-      for(const [label,value] of [['操作理由','直传验收'],['开发板型号','demo'],['芯片型号','demo'],['固件版本','1.2.3']])
+      assert.equal(await dialog.getByLabel('构建号',{exact:true}).inputValue(),'1');
+      for(const [label,value] of [['操作理由','直传验收'],['开发板型号','demo'],['芯片型号','demo'],['固件版本','1.2.3'],['构建号','112']])
         await dialog.getByLabel(label,{exact:true}).fill(value);
     }
     await openDraft();
     await dialog.locator('input[type=file]').setInputFiles({name:'upgrade.bin',mimeType:'application/octet-stream',buffer:Buffer.from('abc')});
     await dialog.getByLabel('固件来源标识（可选）').fill('team/repo');
     await dialog.getByText('填写链接',{exact:true}).click();
-    await dialog.getByLabel('HTTPS 下载地址').fill('https://existing.example.test/upgrade.bin');
+    await dialog.getByLabel('固件下载地址').fill('http://existing.example.test/upgrade.bin');
     await dialog.getByLabel('固件字节数').fill('3');
     const digest='ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad';
     await dialog.getByLabel('SHA-256').fill(digest);
@@ -108,8 +130,11 @@ const server = http.createServer((req, res) => {
     await dialog.waitFor({state:'hidden'});
     assert.equal(grants.length,0);
     assert.equal(posts.length,0);
+    assert.equal(releases[0].firmware_version,'1.2.3');
+    assert.equal(releases[0].build_number,112);
+    assert.equal(Object.hasOwn(releases[0],'version'),false);
     assert.equal(releases[0].firmware_family,'team/repo');
-    assert.equal(releases[0].download_url,'https://existing.example.test/upgrade.bin');
+    assert.equal(releases[0].download_url,'http://existing.example.test/upgrade.bin');
     await openDraft();
     await dialog.locator('input[type=file]').setInputFiles({name:'upgrade.bin',mimeType:'application/octet-stream',buffer:Buffer.from('abc')});
     await dialog.getByRole('button',{name:'保存草稿'}).click();

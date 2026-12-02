@@ -73,6 +73,13 @@ func TestResourceReadStoreQueriesIPMetadata(t *testing.T) {
 	if _, err := db.Exec(`INSERT INTO device_connection(device_id,last_online_ip,last_online_at) VALUES (?,'192.0.2.2',NOW(3))`, device); err != nil {
 		t.Fatal(err)
 	}
+	if oldDevice.FirmwareFamily != nil || oldDevice.BuildNumber != nil || oldDevice.FirmwareVersion != nil {
+		t.Fatal("legacy device has firmware metadata")
+	}
+	if _, err = db.Exec(`INSERT INTO device_profile(device_id,profile) VALUES(?, '{"firmware_family":"Team/Test","build_number":0,"firmware_version":"2.0.0"}')`, device); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = db.Exec("DELETE FROM device_profile WHERE device_id=?", device) })
 	devices, err := service.Devices(context.Background(), admin.ResourceFilter{Keyword: device})
 	if err != nil {
 		t.Fatal(err)
@@ -83,6 +90,11 @@ func TestResourceReadStoreQueriesIPMetadata(t *testing.T) {
 	}
 	if devices.Total != 1 || len(devices.Items) != 1 || devices.Items[0].LastOnlineIP != "192.0.2.2" || devices.Items[0].LastOnlineAt == nil || row.LastOnlineAt == nil || row.LastOnlineIP != "192.0.2.2" {
 		t.Fatal("missing device IP")
+	}
+	for _, got := range []admin.ManagedDevice{devices.Items[0], row} {
+		if got.FirmwareFamily == nil || *got.FirmwareFamily != "Team/Test" || got.BuildNumber == nil || *got.BuildNumber != 0 || got.FirmwareVersion == nil || *got.FirmwareVersion != "2.0.0" {
+			t.Fatalf("missing firmware metadata: %+v", got)
+		}
 	}
 	if _, err := service.Device(context.Background(), "missing-resource-device"); !errors.Is(err, admin.ErrNotFound) {
 		t.Fatal(err)

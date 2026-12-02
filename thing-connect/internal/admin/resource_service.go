@@ -238,6 +238,7 @@ type ManagedUser struct {
 }
 
 type ManagedDevice struct {
+	FirmwareFamily     *string                               `db:"-" json:"firmware_family,omitempty"`
 	LastOnlineLocation *IPLocation                           `db:"-" json:"last_online_ip_location,omitempty"`
 	LastOnlineIP       string                                `db:"last_online_ip" json:"last_online_ip"`
 	LastOnlineAt       *time.Time                            `db:"last_online_at" json:"last_online_at,omitempty"`
@@ -269,5 +270,6 @@ func (d *ManagedDevice) projectProfileMetadata() {
 	d.Hardware = metadata.Hardware
 	d.BuildNumber = metadata.BuildNumber
 	d.FirmwareVersion = metadata.FirmwareVersion
+	d.FirmwareFamily = metadata.FirmwareFamily
 	d.Profiles = deviceprofile.Public(d.Profile)
 }

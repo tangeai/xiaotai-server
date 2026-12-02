@@ -19,6 +19,8 @@ export interface Device {
   mac?: string;
   hardware?: { chip_model?: string; board_model?: string };
   firmware_version?: string;
+  firmware_family?: string;
+  build_number?: number;
   bind_time?: string;
   profiles?: { stream?: MediaProfile; voip?: MediaProfile; call?: MediaProfile };
 }

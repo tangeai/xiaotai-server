@@ -203,9 +203,9 @@ func TestOTAFamilyUpgradeFromCore23(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	exec("ALTER TABLE ota_firmware_releases DROP INDEX uq_ota_release_target_ver, DROP COLUMN firmware_family, ADD UNIQUE KEY uq_ota_release_target_ver (board_model,chip_model,hw_rev,version)")
-	exec("ALTER TABLE device_ota_state DROP COLUMN firmware_family")
-	const forget = "DELETE FROM schema_migrations WHERE component='core' AND version=24"
+	exec("ALTER TABLE ota_firmware_releases DROP INDEX uq_ota_release_target_ver, DROP COLUMN build_number, DROP COLUMN firmware_family, ADD UNIQUE KEY uq_ota_release_target_ver (board_model,chip_model,hw_rev,version)")
+	exec("ALTER TABLE device_ota_state DROP COLUMN current_build_number, DROP COLUMN target_build_number, DROP COLUMN firmware_family")
+	const forget = "DELETE FROM schema_migrations WHERE component='core' AND version IN (24,25)"
 	exec(forget)
 	const columns = "id,board_model,chip_model,version,download_url,file_size,sha256,changelog,allowlist_device_ids"
 	const values = "?, 'board','chip','1.2.0','https://example.test/a',3,REPEAT('a',64),'',JSON_ARRAY()"
@@ -219,7 +219,7 @@ func TestOTAFamilyUpgradeFromCore23(t *testing.T) {
 			exec(forget)
 		} // Simulate a restart after DDL, before the ledger write.
 	}
-	for _, q := range []string{"SELECT COUNT(*) FROM ota_firmware_releases WHERE id='legacy' AND version='1.2.0' AND firmware_family=''", "SELECT COUNT(*) FROM device_ota_state WHERE device_id='device' AND current_version='1.0.0' AND progress=42 AND firmware_family=''"} {
+	for _, q := range []string{"SELECT COUNT(*) FROM ota_firmware_releases WHERE id='legacy' AND version='1.2.0' AND build_number=1 AND firmware_family=''", "SELECT COUNT(*) FROM device_ota_state WHERE device_id='device' AND current_version='1.0.0' AND progress=42 AND firmware_family=''"} {
 		var n int
 		if err := db.Get(&n, q); err != nil || n != 1 {
 			t.Fatal(q, n, err)
@@ -227,6 +227,15 @@ func TestOTAFamilyUpgradeFromCore23(t *testing.T) {
 	}
 	const named = "INSERT INTO ota_firmware_releases (" + columns + ",firmware_family) VALUES (" + values + ",'team/repo')"
 	exec(named, "named")
+	exec("INSERT INTO ota_firmware_releases ("+columns+",firmware_family,build_number) VALUES ("+values+",'team/repo',112)", "second-build")
+	exec("DELETE FROM schema_migrations WHERE component='core' AND version=25")
+	if err := migrate.Migrate(db); err != nil {
+		t.Fatal(err)
+	}
+	var build uint32
+	if err := db.Get(&build, "SELECT build_number FROM ota_firmware_releases WHERE id='second-build'"); err != nil || build != 112 {
+		t.Fatal(build, err)
+	}
 	_, err := db.Exec(named, "duplicate")
 	var duplicate *mysql.MySQLError
 	if !errors.As(err, &duplicate) || duplicate.Number != 1062 {

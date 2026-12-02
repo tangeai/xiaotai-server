@@ -23,16 +23,22 @@ npm --prefix user-server/user-web run dev
 npm --prefix user-server/user-web run check
 ```
 
-浏览器回归使用 Playwright，模拟业务响应，不操作真实用户、邮件或设备。在本目录安装依赖和 Chromium，构建前端后运行完整回归：
+浏览器验收使用 Chromium 和模拟业务响应，覆盖用户控制台、公开页面、H5 和独立播放器。全新检出时，在 `thing-connect/` 构建测试要读取的产物，然后执行验收。公开页面语言测试使用项目 Go 工具链渲染页面。
 
 ```sh
 npm ci
+npm run build:css
+npm --prefix user-server/user-web ci
+npm --prefix user-server/user-web run build
+npm --prefix ../thing-connect-client ci
+npm --prefix ../thing-connect-client run build:player
+npm --prefix ../thing-connect-client run build:h5
+cd user-server/user-web
 npx playwright install chromium
-npm run build
 npm run test:browser
 ```
 
-Linux 缺少浏览器系统库时，使用 `npx playwright install --with-deps chromium` 安装；安装系统依赖可能需要管理员权限。统一入口执行 `tests/` 中全部 `*.browser.cjs`，单独运行某个脚本仅用于局部排查。
+在 `user-server/user-web/` 可用 `npm run test:browser -- layout` 单独复现布局验收，用 `npm run test:browser -- interactions` 执行其余用户端套件。不带参数会执行全部套件。Linux 缺少浏览器系统库时，使用 `npx playwright install --with-deps chromium`。
 
 需要可解析的 `playwright` 包及 Chromium；已有独立安装时可通过 `PLAYWRIGHT_MODULE` 指定模块路径、`PLAYWRIGHT_CHROMIUM` 指定浏览器可执行文件。截图与各测试组日志存入仓库的 `output/playwright/`；汇总报告为 `acceptance-report.html`，结构化结果为 `acceptance-browser-results.json`。
 

@@ -59,6 +59,8 @@
   "同账号": "Same account",
   "同账号下的设备会自动互相关联，不需要手动申请": "Devices in the same account are linked automatically. No request is needed.",
   "否": "No",
+  "固件来源": "Firmware family",
+  "固件构建号": "Build number",
   "固件版本": "Firmware version",
   "在下方输入12位的设备ID，进行绑定": "Enter the 12-character device ID below to bind it",
   "在下方输入验证码，点击“绑定设备”。": "Enter the code below and select \"Bind device\".",

@@ -72,8 +72,10 @@ func TestOTARoutes(t *testing.T) {
 	post(check, `{"board_model":"board","chip_model":"chip","firmware_family":"xiaotai","firmware_version":"2.3.2","build_number":112}`, token, 200, 200)
 	post(check, `{"board_model":"board","chip_model":"chip","firmware_version":"2.3.2","build_number":-1}`, token, 400, 40000)
 	for _, status := range []string{"published", "canary"} {
-		store.releases = []ota.Release{{Hardware: ota.Hardware{BoardModel: "board", ChipModel: "chip"}, Version: "2.0.0", PublishStatus: status, Allowlist: []string{"allowed"}}}
-		if post(check, body, token, 200, 200)["version"] != "2.0.0" {
+		store.releases = []ota.Release{{Hardware: ota.Hardware{BoardModel: "board", ChipModel: "chip"}, FirmwareVersion: "2.0.0", BuildNumber: 110, DownloadURL: "http://cdn.example.test/fw.bin", PublishStatus: status, Allowlist: []string{"allowed"}}}
+		got := post(check, body, token, 200, 200)
+		_, legacy := got["version"]
+		if legacy || got["url"] != "http://cdn.example.test/fw.bin" || got["firmware_version"] != "2.0.0" || got["build_number"] != float64(110) {
 			t.Fatal(status)
 		}
 	}
