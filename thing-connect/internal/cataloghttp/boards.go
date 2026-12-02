@@ -1,3 +1,4 @@
+// Package cataloghttp provides HTTP handlers for the board catalog and site configuration.
 package cataloghttp
 
 import (

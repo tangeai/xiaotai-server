@@ -25,11 +25,11 @@ import (
 // The website is optional, including on an Admin installation without business services.
 func registerWebsite(r *gin.Engine, webDir, root string, db *sqlx.DB, configs *admin.ConfigService) (func(context.Context), error) {
 	if webDir == "" {
-		return nil, nil
+		return nil, nil //nolint:nilnil // An installation without the optional website has no refresh callback.
 	}
 	dir := filepath.Join(webDir, "website")
 	if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) {
-		return nil, nil
+		return nil, nil //nolint:nilnil // An installation without the optional website has no refresh callback.
 	} else if err != nil {
 		return nil, err
 	}

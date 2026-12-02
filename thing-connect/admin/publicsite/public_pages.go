@@ -1,3 +1,4 @@
+// Package publicsite serves the optional XiaoTai website and its public guides.
 package publicsite
 
 import (
