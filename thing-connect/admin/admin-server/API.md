@@ -406,6 +406,6 @@ X-Internal-Key: <shared-internal-key>
 | GET `/devices` | ota.read | 可按 board_model、chip_model、status 筛选，返回设备 ID、固件来源 `firmware_family`、硬件修订 `hw_rev`、当前版本 `current_version`、目标版本 `target_version`、进度、错误详情与检查/上报时间。当前和目标构建号已知时分别返回 `build_number` 和 `target_build_number` |
 | POST `/devices/:device_id/notify-check` | ota.publish | 提交 `{reason}`，等待设备确认。未绑定、离线和确认超时的业务码分别为 6006、6002 和 5001 |
 
-列表分页默认每页 20 条，可用 page、page_size 指定页码和数量（每页最多 100）。release 必填 board_model、chip_model、firmware_version、download_url、file_size、sha256。构建号 build_number 范围为 1–4294967295，省略时使用 1，显式传 0 返回 HTTP 400。同一来源、板型、芯片和硬件修订可发布同版本的不同构建。可选 firmware_family、board_id、hw_rev、min_from_version、signature、force_upgrade、changelog、allowlist_device_ids。firmware_family 最多 128 个字符，去除首尾空白后区分大小写。设备与发布的来源标识须一致，留空只匹配默认来源。同型号、同硬件修订的不同来源可使用相同版本号。下载地址使用完整 HTTPS URL，SHA-256 使用 64 位十六进制。未配置存储时可手动录入外部文件元数据。
+列表分页默认每页 20 条，可用 page、page_size 指定页码和数量（每页最多 100）。release 必填 board_model、chip_model、firmware_version、download_url、file_size、sha256。构建号 build_number 范围为 1–4294967295，省略时使用 1，显式传 0 返回 HTTP 400。同一来源、板型、芯片和硬件修订可发布同版本的不同构建。可选 firmware_family、board_id、hw_rev、min_from_version、signature、force_upgrade、changelog、allowlist_device_ids。firmware_family 最多 128 个字符，去除首尾空白后区分大小写。设备与发布的来源标识须一致，留空只匹配默认来源。同型号、同硬件修订的不同来源可使用相同版本号。下载地址使用完整 HTTP 或 HTTPS URL，SHA-256 使用 64 位十六进制。未配置存储时可手动录入外部文件元数据。
 
 `signature` 为空表示未配置签名。配置时提供以十六进制或标准 Base64 编码的 64 字节 Ed25519 签名，由设备按产品约定验签。`force_upgrade` 作为升级提示返回给设备，是否打断用户操作以及何时安装由设备决定。

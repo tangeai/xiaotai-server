@@ -19,7 +19,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/minio/minio-go/v7"
 
 	"thing-connect/internal/ota"
@@ -36,17 +35,19 @@ func (b *otaBucket) prepare(ctx context.Context, name string, size int64, sha st
 		return firmwareForm{}, ErrOTAStorageDisabled
 	}
 	digest, err := hex.DecodeString(sha)
-	ext := strings.ToLower(path.Ext(name))
-	if err != nil || len(digest) != sha256.Size || !validFirmwareExtension(ext) || size < 1 || size > b.cfg.Max {
+	if err != nil || len(digest) != sha256.Size || size < 1 || size > b.cfg.Max {
 		return firmwareForm{}, ota.ErrInvalid
 	}
-	key := path.Join(strings.Trim(b.cfg.Prefix, "/"), uuid.NewString()+ext)
+	key, download, err := b.uploadTarget(name, time.Now())
+	if err != nil {
+		return firmwareForm{}, err
+	}
 	form, err := b.postPolicy(ctx, key, size, digest, false)
 	if err != nil {
 		return firmwareForm{}, err
 	}
-	form.DownloadURL, err = url.JoinPath(b.cfg.PublicURL, (&url.URL{Path: key}).EscapedPath())
-	return form, err
+	form.DownloadURL = download
+	return form, nil
 }
 
 func isAliyunOSS(endpoint *url.URL) bool {

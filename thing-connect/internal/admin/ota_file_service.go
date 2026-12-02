@@ -13,6 +13,10 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/google/uuid"
 
 	"github.com/minio/minio-go/v7"
 	"github.com/minio/minio-go/v7/pkg/credentials"
@@ -23,7 +27,7 @@ import (
 
 const otaDefaults = `{"enabled":false,"endpoint":"","region":"auto","bucket":"","access_key_id":"","key_prefix":"ota","public_base_url":"","force_path_style":false,"max_file_bytes":16777216}`
 
-var ErrOTAStorageDisabled = errors.New("未配置固件对象存储，请先配置 OSS 或直接填写外部 HTTPS 下载地址")
+var ErrOTAStorageDisabled = errors.New("未配置固件对象存储，请先配置 OSS 或直接填写外部 HTTP 或 HTTPS 下载地址")
 
 type OTAStorageConfig struct {
 	Enabled   bool   `json:"enabled" yaml:"enabled"`
@@ -61,8 +65,8 @@ func (c OTAStorageConfig) validate() error {
 	}
 	u, e := url.Parse(c.Endpoint)
 	public, pe := url.Parse(c.PublicURL)
-	if e != nil || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https") || strings.ContainsAny(u.Host, ";*'") || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Path != "" && u.Path != "/") || !ota.HTTPS(c.PublicURL) || pe != nil || public.RawQuery != "" || public.Fragment != "" || s3utils.CheckValidBucketNameStrict(c.Bucket) != nil || strings.TrimSpace(c.AccessID) == "" || c.Region == "" {
-		return errors.New("请检查 OSS Endpoint、区域、Bucket、访问密钥 ID 和 HTTPS 下载前缀")
+	if e != nil || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https") || strings.ContainsAny(u.Host, ";*'") || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Path != "" && u.Path != "/") || !ota.ValidDownloadURL(c.PublicURL) || pe != nil || public.RawQuery != "" || public.Fragment != "" || s3utils.CheckValidBucketNameStrict(c.Bucket) != nil || strings.TrimSpace(c.AccessID) == "" || c.Region == "" {
+		return errors.New("请检查 OSS Endpoint、区域、Bucket、访问密钥 ID 和 HTTP 或 HTTPS 下载前缀")
 	}
 	for _, part := range strings.Split(c.Prefix, "/") {
 		if part == "." || part == ".." {
@@ -109,21 +113,38 @@ func newOTABucket(c OTAStorageConfig) (*otaBucket, error) {
 	return b, err
 }
 
-func validFirmwareExtension(ext string) bool {
-	switch ext {
+// Keep the visible filename stable even when two instances upload it in the same second.
+func (b *otaBucket) uploadTarget(name string, now time.Time) (key, download string, err error) {
+	name = path.Base(strings.ReplaceAll(name, `\`, "/"))
+	ext := path.Ext(name)
+	stem := strings.TrimSuffix(name, ext)
+	switch strings.ToLower(ext) {
 	case ".bin", ".rbl", ".ota", ".img":
-		return true
+	default:
+		return "", "", ota.ErrInvalid
 	}
-	return false
+	if strings.TrimSpace(stem) == "" || strings.IndexFunc(name, unicode.IsControl) >= 0 || !utf8.ValidString(name) || strings.Contains(name, "${") {
+		return "", "", ota.ErrInvalid
+	}
+	filename := stem + "_" + now.UTC().Format("20060102150405") + ext
+	key = path.Join(strings.Trim(b.cfg.Prefix, "/"), uuid.NewString(), filename)
+	if len(key) > 1024 {
+		return "", "", ota.ErrInvalid
+	}
+	download, err = url.JoinPath(b.cfg.PublicURL, (&url.URL{Path: key}).EscapedPath())
+	if err != nil || !ota.ValidDownloadURL(download) {
+		return "", "", ota.ErrInvalid
+	}
+	return key, download, nil
 }
 
 func (b *otaBucket) Save(ctx context.Context, name string, reader io.Reader) (UploadedFirmware, error) {
 	if b.client == nil {
 		return UploadedFirmware{}, ErrOTAStorageDisabled
 	}
-	ext := strings.ToLower(path.Ext(name))
-	if !validFirmwareExtension(ext) {
-		return UploadedFirmware{}, ota.ErrInvalid
+	key, download, err := b.uploadTarget(name, time.Now())
+	if err != nil {
+		return UploadedFirmware{}, err
 	}
 	data, err := io.ReadAll(io.LimitReader(reader, b.cfg.Max+1))
 	if err != nil {
@@ -134,12 +155,6 @@ func (b *otaBucket) Save(ctx context.Context, name string, reader io.Reader) (Up
 	}
 	sum := sha256.Sum256(data)
 	digest := hex.EncodeToString(sum[:])
-	key := path.Join(strings.Trim(b.cfg.Prefix, "/"), digest+ext)
-	// JoinPath accepts escaped elements, while the S3 SDK accepts raw object keys.
-	download, err := url.JoinPath(b.cfg.PublicURL, (&url.URL{Path: key}).EscapedPath())
-	if err != nil || !ota.HTTPS(download) {
-		return UploadedFirmware{}, ota.ErrInvalid
-	}
 	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
 	_, err = b.client.PutObject(ctx, b.cfg.Bucket, key, bytes.NewReader(data), int64(len(data)), minio.PutObjectOptions{ContentType: "application/octet-stream", DisableMultipart: true})

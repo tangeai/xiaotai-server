@@ -7840,7 +7840,7 @@ speech.url 为识别服务相对路径，相对 recognition-srv 解析，并携�
 
 1. 收到 `device/sn_{device_id}/cmd` 上的 `ota_check` 命令时，先向对应的 `ack` topic 确认收到通知。
 2. 设备空闲时调用检查接口。若 `has_update` 为 `false`，本次检查结束。
-3. 有更新时，从返回的 HTTPS 地址下载固件。写入前核对文件字节数和 SHA-256；配置了签名的版本还须按产品约定验签。
+3. 有更新时，从返回的 HTTP 或 HTTPS 地址下载固件。写入前核对文件字节数和 SHA-256；配置了签名的版本还须按产品约定验签。
 4. 在下载、校验和重启各阶段分别上报 `downloading`、`verifying` 和 `rebooting`。重启并确认新版本运行后，以新版本号作为 `current_version` 上报 `succeeded`。失败或回滚时分别上报 `failed` 或 `rolled_back`。
 
 设备切换固件来源时，先取消旧来源的检查重试，再以新来源检查更新并上报状态。每次检查以请求中的来源为准；切换来源会重置升级进度。旧来源的迟到状态会被忽略，但重放旧检查会将来源切回并重置进度。
@@ -7926,7 +7926,7 @@ speech.url 为识别服务相对路径，相对 recognition-srv 解析，并携�
 | `data.release_id` | string | 发布记录的 UUID。从下载到重启确认，各阶段均使用此 ID [上报升级状态](#post-v1deviceotastatus) |
 | `data.firmware_version` | string | 目标固件版本 |
 | `data.build_number` | integer | 目标构建号，范围 1–4294967295 |
-| `data.url` | string | 固件文件的 HTTPS 下载地址 |
+| `data.url` | string | 固件文件的 HTTP 或 HTTPS 下载地址 |
 | `data.size` | integer | 文件字节数。写入固件前核对实际下载大小 |
 | `data.sha256` | string | 文件的 SHA-256 摘要，64 位十六进制字符串。写入前与下载文件的摘要核对 |
 | `data.signature` | string | 空字符串表示未配置签名；非空时为 64 字节 Ed25519 签名的十六进制或标准 Base64 编码。服务端校验编码与长度，设备按产品约定的签名内容及公钥验签 |
