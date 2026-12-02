@@ -2,7 +2,7 @@
 
 [简体中文](README.md) · **English**
 
-xiaotai-server is the Go backend for XiaoTai devices. It authenticates users, binds devices to accounts, tracks which devices are online, delivers incoming call signals over MQTT, and issues TiRTC connection tokens. Use it to add live audio and video, AI voice chat, WeChat calls, device-to-device calls, or group intercom to your hardware. The repository includes a web console, a WeChat Mini Program, a Python device simulator, and a Linux C reference implementation.
+xiaotai-server is the Go backend for XiaoTai devices. It authenticates users, binds devices to accounts, tracks which devices are online, delivers incoming call signals over MQTT, and issues TiRTC connection tokens. Use it to add live audio and video, AI voice chat, WeChat calls, device-to-device calls, or group intercom to your hardware. This repository includes the web console and WeChat Mini Program. The Python device simulator and Linux C reference implementation are in [xiaotai-sim](https://github.com/tangeai/xiaotai-sim).
 
 [Try the web console](https://xiaotai.chat) · [HTTP API](thing-connect/api-reference.md) · [Self-hosting guide](thing-connect/deployment.md) · [Latest stable release](https://github.com/tangeai/xiaotai-server/releases/latest)
 
@@ -12,7 +12,7 @@ xiaotai-server is the Go backend for XiaoTai devices. It authenticates users, bi
 
 Run a simulated device on your computer, bind it to the hosted console, and open its audio and video stream in your browser. You can try this without a development board or a server of your own. The commands below assume **CPython 3.10–3.14 on Ubuntu or Debian x86_64**. You also need an email address for the console. For Apple Silicon Macs and Windows x86_64, follow the [platform setup instructions (Chinese)](https://github.com/tangeai/xiaotai-sim/blob/main/device-sim-py/README.md#详细说明环境搭建).
 
-**1. Download the code and start the simulator.** The repository includes a sample audio track and video clip.
+**1. Download the code and start the simulator.** The simulator includes a sample audio track and video clip.
 
 ```bash
 sudo apt update
@@ -25,6 +25,8 @@ python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
 python device_sim_main.py --mac AA:BB:CC:DD:EE:FF
 ```
+
+If the simulator is already bound to your account, append `--creds-file /absolute/path/to/device_creds.json` to the launch command. Use that device’s credentials from your previous checkout, then go directly to the stream check.
 
 **2. Bind the device to your account.** Leave the simulator running. In the terminal, look for the six-digit code after `验证码=`. Sign up or sign in to the [XiaoTai console](https://xiaotai.chat) with your email address, then enter the code on the Devices page. The simulator saves its credentials and connects. If the code expires, restart the simulator to request another one.
 

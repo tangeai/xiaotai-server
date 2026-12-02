@@ -86,7 +86,14 @@ C 参考实现提供版本化的 `DeviceAdapterV1`、Linux 默认适配、产品
 
 必须获取与目标 Linux 的 CPU、ABI、libc 和工具链匹配的 TiRTC C SDK。SDK 不匹配时，修改业务代码无法解决链接或运行问题。
 
-建议 SDK 布局：
+先克隆设备示例仓库：
+
+```bash
+git clone https://github.com/tangeai/xiaotai-sim.git
+cd xiaotai-sim
+```
+
+将目标平台的 SDK 放在仓库的 `sdk/` 目录下：
 
 ```text
 xiaotai-sim/sdk/
@@ -99,7 +106,7 @@ xiaotai-sim/sdk/
 交叉编译示例：
 
 ```bash
-cd xiaotai-sim/device-sim-c
+cd device-sim-c
 make clean
 make WERROR=1 \
   CC=aarch64-linux-gnu-gcc \

@@ -1,6 +1,6 @@
 # ThingConnect 开发者文档
 
-ThingConnect 提供设备接入示例，覆盖 **H5 实时预览与对讲、AI 对讲、微信 IoT VoIP、设备互呼** 四类能力。仓库中包含 Linux C 参考实现、Python 模拟器、H5 和小程序前端，以及七个业务服务和一个 Admin Server。C 和 Python 示例用于说明协议和接入流程，不能直接当作量产设备实现。
+ThingConnect 提供设备接入示例，覆盖 **H5 实时预览与对讲、AI 对讲、微信 IoT VoIP、设备互呼** 四类能力。本仓库包含 H5 和小程序前端、七个业务服务和一个 Admin Server。Linux C 参考实现和 Python 模拟器用于验证协议和设备接入流程，源码与运行说明见 [xiaotai-sim](https://github.com/tangeai/xiaotai-sim)。
 
 第一次使用时，建议先按[项目快速体验](../README.md)跑通设备上线、绑定和 H5 出图，再根据产品需要接入其他对讲能力。下面给出最短接入路径和 TiRTC SDK 调用骨架；完整字段、错误码和排查方法可从各节进入对应专题文档查看。
 

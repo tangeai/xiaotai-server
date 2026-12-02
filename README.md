@@ -2,7 +2,7 @@
 
 **简体中文** · [English](README.en.md)
 
-xiaotai-server 是探鸽小钛的 Go 服务端。它负责用户鉴权、设备绑定和在线状态管理，通过 MQTT 向设备下发来电信令，并为设备和客户端签发 TiRTC 连接凭证。开发者可以用它为硬件接入实时音视频、AI 语音对话、微信通话、设备互呼和多人对讲。仓库配套提供 Web 控制台、微信小程序、Python 设备模拟器和 Linux C 参考实现。
+xiaotai-server 是探鸽小钛的 Go 服务端。它负责用户鉴权、设备绑定和在线状态管理，通过 MQTT 向设备下发来电信令，并为设备和客户端签发 TiRTC 连接凭证。开发者可以用它为硬件接入实时音视频、AI 语音对话、微信通话、设备互呼和多人对讲。本仓库包含 Web 控制台和微信小程序。Python 设备模拟器和 Linux C 参考实现见 [xiaotai-sim](https://github.com/tangeai/xiaotai-sim)。
 
 [体验 Web 控制台](https://xiaotai.chat) · [HTTP API](thing-connect/api-reference.md) · [自建部署](thing-connect/deployment.md) · [最新稳定版](https://github.com/tangeai/xiaotai-server/releases/latest)
 
@@ -12,7 +12,7 @@ xiaotai-server 是探鸽小钛的 Go 服务端。它负责用户鉴权、设备�
 
 用电脑模拟一台设备，绑定到官方 Web 控制台，就能在浏览器里看到测试画面并听到声音。这个流程无需开发板或自建服务。准备一个可接收邮件的邮箱，以及一台安装 **CPython 3.10–3.14** 的 Ubuntu/Debian x86_64 电脑。Apple Silicon Mac 和 Windows x86_64 用户请按[各平台启动说明](https://github.com/tangeai/xiaotai-sim/blob/main/device-sim-py/README.md#详细说明环境搭建)准备环境。
 
-**1. 下载代码，启动模拟器。** 仓库自带测试音频和视频，首次运行可以直接使用。
+**1. 下载代码，启动模拟器。** 模拟器自带测试音频和视频，首次运行可以直接使用。
 
 ```bash
 sudo apt update
@@ -25,6 +25,8 @@ python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
 python device_sim_main.py --mac AA:BB:CC:DD:EE:FF
 ```
+
+已有绑定设备时，可在上面的启动命令末尾加上 `--creds-file /绝对路径/device_creds.json`，沿用原工作目录里该设备的凭证，然后直接验证音视频。
 
 **2. 绑定设备。** 保持模拟器运行，找到终端输出的六位绑定码（`验证码=xxxxxx`）。用邮箱注册或登录[小钛控制台](https://xiaotai.chat)，在设备页输入绑定码。绑定成功后，模拟器会保存设备凭证并连接服务。绑定码过期时，重启模拟器获取新码。
 
