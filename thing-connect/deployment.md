@@ -934,7 +934,7 @@ Admin → 服务配置 → 推送服务中的 `event.delivery_policy` 控制来�
 | 填写链接 | 在「业务管理 → 固件升级」填写已有文件的 HTTPS 地址、字节数和 SHA-256。保存草稿只登记文件信息 |
 | 上传文件到 OSS 或兼容存储 | 在「系统管理 → 系统配置」启用 `system / ota.storage`，填写桶、区域、Endpoint、对象前缀、下载根地址和访问凭证。测试连接并发布后，通过 HTTPS 打开 Admin 上传文件。字段说明见[上传固件版本](admin/admin-server/README.md#上传固件版本) |
 
-直传前，确认凭证可写入固件前缀。测试连接会在此前缀写入或更新 `.upload-check`。内网对象存储还需在 Admin 的 YAML `ota_storage` 中配置相同的 Endpoint、Bucket 和寻址方式，供服务端核对测试目标。桶的 CORS 须允许管理后台的来源（协议、域名、端口）执行 POST。修改 Endpoint 或桶后刷新管理页面。
+直传前，确认凭证可写入固件前缀。测试连接会在此前缀写入或更新 `.upload-check`。内网对象存储还需在 Admin 的 YAML `ota_storage` 中配置相同的 Endpoint、Bucket 和寻址方式，供服务端核对测试目标。在桶上按[OSS 浏览器直传的跨域设置](admin/admin-server/README.md#oss-浏览器直传的跨域设置)填写管理后台来源、允许的方法和请求头，然后从浏览器上传一份测试固件，确认 Admin 已保存草稿。修改 Endpoint 或桶后刷新管理页面。
 
 上传上限默认 16 MiB，可设为 1–64 MiB。若使用 Admin 的 `POST /v1/admin/ota/files` 中转，反向代理的请求体上限还须为 multipart 表单预留空间。
 
