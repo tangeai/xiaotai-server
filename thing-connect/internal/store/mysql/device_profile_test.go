@@ -28,7 +28,7 @@ func TestDeviceProfileReportsPersistAndIsolateScenes(t *testing.T) {
 	if err := report("stream", `{"camera_rotation":90,"hor_mirror":true}`); err != nil {
 		t.Fatal(err)
 	}
-	chipModel, boardModel, firmwareVersion := "芯片/任意值", "开发板 任意值", "版本 任意值"
+	chipModel, boardModel, firmwareVersion := "芯片/任意值", "开发板 任意值", "1.4.2"
 	if err := svc.ReportDevice(ctx, id, deviceprofile.ReportInput{
 		Profiles:        map[string]json.RawMessage{"stream": json.RawMessage(`{"camera_rotation":90,"hor_mirror":true}`)},
 		Hardware:        &deviceprofile.Hardware{ChipModel: &chipModel, BoardModel: &boardModel},
