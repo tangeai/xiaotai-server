@@ -213,18 +213,19 @@ func TestReportDeviceAcceptsLegacyProfilesOnly(t *testing.T) {
 }
 
 func TestReportedFirmwareVersion(t *testing.T) {
-	for _, tc := range []struct {
-		value string
-		valid bool
-	}{
-		{"0.0.0", true}, {"10.20.301", true}, {"1.4.2+20260929", true}, {"1.4.2-beta.1", true},
-		{"1.2.0+build.112", true}, {"1.2.0xxxx.xx", true}, {"1.2.03test", false},
-		{"01.2.0+build.1", false}, {"v1.4.2", false}, {"1.4", false}, {"1.4.2.3", true}, {"01.4.2", false}, {" 1.4.2", false}, {"", false},
+	for _, tc := range []struct{ input, want string }{
+		{"0.0.0", "0.0.0"}, {"10.20.301", "10.20.301"}, {"1.4.2+20260929", "1.4.2"}, {"1.4.2-beta.1", "1.4.2"},
+		{"1.2.0+build.112", "1.2.0"}, {"1.2.0xxxx.xx", "1.2.0"}, {"1.4.2.3", "1.4.2"},
+		{"1.2.03test", ""}, {"01.2.0+build.1", ""}, {"v1.4.2", ""}, {"1.4", ""}, {" 1.4.2", ""}, {"", ""},
 	} {
-		store := &storeStub{bound: true}
-		err := NewService(store).ReportDevice(context.Background(), "device", ReportInput{FirmwareVersion: &tc.value, Profiles: map[string]json.RawMessage{"stream": json.RawMessage(`{}`)}})
-		if tc.valid && err != nil || !tc.valid && !errors.Is(err, ErrInvalid) || (store.written != nil) != tc.valid {
-			t.Errorf("%q: err=%v written=%v", tc.value, err, store.written != nil)
+		report := ReportInput{FirmwareVersion: &tc.input}
+		report.normalizeFirmwareVersion()
+		if tc.want == "" {
+			if report.FirmwareVersion != nil {
+				t.Errorf("invalid version %q retained", tc.input)
+			}
+		} else if report.FirmwareVersion == nil || *report.FirmwareVersion != tc.want {
+			t.Errorf("expected normalized version %q for %q", tc.want, tc.input)
 		}
 	}
 }

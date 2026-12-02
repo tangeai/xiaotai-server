@@ -64,18 +64,19 @@ type firmwareDraftStore struct{ OTACommandStore }
 
 func (firmwareDraftStore) Create(context.Context, ota.Release, AuditEvent) error { return nil }
 
-func TestFirmwareDraftBuildNumber(t *testing.T) {
+func TestFirmwareDraftVersionAndBuildNumber(t *testing.T) {
 	server := HTTPServer{ota: &OTAService{store: firmwareDraftStore{}}}
 	router := gin.New()
 	router.POST("/ota/releases", func(c *gin.Context) { c.Set(identityKey, AccessIdentity{UserID: 1}) }, server.saveFirmware)
 	for _, tc := range []struct {
-		field  string
-		status int
-		build  uint32
+		version, field string
+		status         int
+		build          uint32
 	}{
-		{"", 200, 1}, {`,"build_number":0`, 400, 0}, {`,"build_number":112`, 200, 112},
+		{"2.0.0", "", 200, 1}, {"2.0.0", `,"build_number":0`, 400, 0}, {"2.0.0", `,"build_number":112`, 200, 112},
+		{"", "", 400, 0}, {"1.2.0xxxx.xx", "", 400, 0},
 	} {
-		body := `{"reason":"测试","release":{"board_model":"board","chip_model":"chip","firmware_version":"2.0.0","download_url":"http://cdn.test/fw","file_size":1,"sha256":"` + strings.Repeat("a", 64) + `"` + tc.field + `}}`
+		body := `{"reason":"测试","release":{"board_model":"board","chip_model":"chip","firmware_version":"` + tc.version + `","download_url":"http://cdn.test/fw","file_size":1,"sha256":"` + strings.Repeat("a", 64) + `"` + tc.field + `}}`
 		w := httptest.NewRecorder()
 		router.ServeHTTP(w, httptest.NewRequest("POST", "/ota/releases", strings.NewReader(body)))
 		var result struct{ Data ota.Release }

@@ -70,14 +70,18 @@ func TestDeviceProfileReportToUserDeviceList(t *testing.T) {
 			"call": map[string]any{"down_audio_mt": []string{"opus", "amr"}, "audio_rate": 16000},
 			"voip": map[string]any{"down_audio_mt": "amr", "up_video_mt": "none", "down_video_mt": "none", "audio_rate": 8000, "audio_channels": 1, "camera_rotation": 90, "no_video": true},
 		}}
+	if r := post(map[string]any{"firmware_version": "unknown", "profiles": map[string]any{"stream": map[string]any{}}}); r.Code != 200 {
+		t.Fatalf("initial report with unknown version: %+v", r)
+	}
+	var storedVersion bool
+	if err := s.sqlDB.Get(&storedVersion, `SELECT JSON_CONTAINS_PATH(profile,'one','$.firmware_version') FROM device_profile WHERE device_id=?`, device); err != nil || storedVersion {
+		t.Fatalf("initial invalid version persisted: present=%v err=%v", storedVersion, err)
+	}
 	for i := 0; i < 2; i++ {
 		r := post(snapshot)
 		if r.HTTPStatus != 200 || r.Code != 200 {
 			t.Fatalf("report attempt %d: %+v", i, r)
 		}
-	}
-	if invalid := post(map[string]any{"firmware_version": "1.4+20260929", "profiles": map[string]any{"stream": map[string]any{}}}); invalid.HTTPStatus != 400 || invalid.Code != 40000 {
-		t.Fatalf("invalid firmware version: %+v", invalid)
 	}
 	// With no Device consumer in this suite a missing projection is unknown.
 	unknown := s.usrGET(t, "/v1/user/device/list", ownerToken)
@@ -160,6 +164,17 @@ func TestDeviceProfileReportToUserDeviceList(t *testing.T) {
 		got := list(ownerToken)[0]
 		if got.FirmwareVersion == nil || *got.FirmwareVersion != tc.wantVersion || got.BuildNumber == nil || *got.BuildNumber != tc.wantBuild {
 			t.Fatalf("metadata for %q: %+v", tc.reported, got)
+		}
+	}
+	for _, version := range []any{"1.4+20260929", "", nil, 42, true, []string{}, map[string]any{}} {
+		input := map[string]any{"firmware_version": version, "profiles": map[string]any{"stream": map[string]any{"camera_rotation": 90}}}
+		if r := post(input); r.HTTPStatus != 200 || r.Code != 200 {
+			t.Fatalf("invalid version %v blocked report: %+v", version, r)
+		}
+		got := list(ownerToken)[0]
+		if got.FirmwareVersion == nil || *got.FirmwareVersion != "1.2.123" || got.BuildNumber == nil || *got.BuildNumber != 113 ||
+			string(got.Profiles["stream"]["camera_rotation"]) != "90" {
+			t.Fatalf("invalid version %v: %+v", version, got)
 		}
 	}
 	var count int
