@@ -39,7 +39,7 @@ func TestReleaseRequiresValidArtifact(t *testing.T) {
 	if zero.Validate() == nil {
 		t.Fatal("accepted build zero")
 	}
-	for _, url := range []string{"http://cdn.test/a", "https://user@cdn.test/a", "/a", "https://cdn.test/a b", "https://"} {
+	for _, url := range []string{"ftp://cdn.test/a", "http://user@cdn.test/a", "https://user@cdn.test/a", "/a", "https://cdn.test/a b", "https://"} {
 		bad := r
 		bad.DownloadURL = url
 		if bad.Validate() == nil {
@@ -85,7 +85,7 @@ func TestLargeNumericVersions(t *testing.T) {
 }
 
 func TestFirmwareURLRejectsUnicodeControl(t *testing.T) {
-	if HTTPS("https://cdn.example.test/firm\u0080ware") {
+	if ValidDownloadURL("https://cdn.example.test/firm\u0080ware") {
 		t.Fatal("accepted a control character in the download URL")
 	}
 }

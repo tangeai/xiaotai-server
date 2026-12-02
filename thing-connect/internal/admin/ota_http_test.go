@@ -75,7 +75,7 @@ func TestFirmwareDraftBuildNumber(t *testing.T) {
 	}{
 		{"", 200, 1}, {`,"build_number":0`, 400, 0}, {`,"build_number":112`, 200, 112},
 	} {
-		body := `{"reason":"测试","release":{"board_model":"board","chip_model":"chip","firmware_version":"2.0.0","download_url":"https://cdn.test/fw","file_size":1,"sha256":"` + strings.Repeat("a", 64) + `"` + tc.field + `}}`
+		body := `{"reason":"测试","release":{"board_model":"board","chip_model":"chip","firmware_version":"2.0.0","download_url":"http://cdn.test/fw","file_size":1,"sha256":"` + strings.Repeat("a", 64) + `"` + tc.field + `}}`
 		w := httptest.NewRecorder()
 		router.ServeHTTP(w, httptest.NewRequest("POST", "/ota/releases", strings.NewReader(body)))
 		var result struct{ Data ota.Release }

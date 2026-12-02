@@ -151,9 +151,9 @@ func version(s string) string {
 	return v
 }
 
-func HTTPS(s string) bool {
+func ValidDownloadURL(s string) bool {
 	u, e := url.ParseRequestURI(s)
-	return e == nil && len(s) <= 2048 && u.Scheme == "https" && u.Hostname() != "" && u.User == nil && strings.IndexFunc(s, unicode.IsSpace) < 0 && strings.IndexFunc(s, unicode.IsControl) < 0
+	return e == nil && len(s) <= 2048 && (u.Scheme == "http" || u.Scheme == "https") && u.Hostname() != "" && u.User == nil && strings.IndexFunc(s, unicode.IsSpace) < 0 && strings.IndexFunc(s, unicode.IsControl) < 0
 }
 
 func ValidDeviceID(id string) bool {
@@ -162,7 +162,7 @@ func ValidDeviceID(id string) bool {
 
 func (r *Release) Validate() error {
 	digest, err := hex.DecodeString(r.SHA256)
-	if r.BuildNumber == 0 || !r.normalize() || version(r.FirmwareVersion) == "" || (r.MinFromVersion != "" && version(r.MinFromVersion) == "") || !HTTPS(r.DownloadURL) || r.Size <= 0 || err != nil || len(digest) != 32 || len(r.Changelog) > 65535 {
+	if r.BuildNumber == 0 || !r.normalize() || version(r.FirmwareVersion) == "" || (r.MinFromVersion != "" && version(r.MinFromVersion) == "") || !ValidDownloadURL(r.DownloadURL) || r.Size <= 0 || err != nil || len(digest) != 32 || len(r.Changelog) > 65535 {
 		return ErrInvalid
 	}
 	r.SHA256 = strings.ToLower(r.SHA256)

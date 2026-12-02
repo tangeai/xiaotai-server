@@ -102,7 +102,7 @@ func TestOSSBrowserUploadPolicy(t *testing.T) {
 	cfg.Region = "cn-shenzhen"
 	cfg.Bucket = "firmwares"
 	cfg.Prefix = "xiaotai/firmware/"
-	cfg.PublicURL = "https://download.example.test"
+	cfg.PublicURL = "http://download.example.test"
 	cfg.AccessID = "test-access"
 	cfg.Secret = "test-secret"
 	files, err := NewOTAFiles(cfg)

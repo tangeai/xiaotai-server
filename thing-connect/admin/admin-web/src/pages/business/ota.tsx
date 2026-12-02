@@ -23,6 +23,7 @@ import {
   CloseOutlined,
   DeleteOutlined,
   EditOutlined,
+  EyeOutlined,
   PlusOutlined,
   SendOutlined,
   UploadOutlined,
@@ -65,7 +66,29 @@ type Row = {
   firmware_version: string;
   build_number: number;
   allowlist_device_ids: string[];
+  board_id: string | null;
+  min_from_version: string;
+  download_url: string;
+  file_size: number;
+  sha256: string;
+  signature: string;
+  force_upgrade: boolean;
+  changelog: string;
 };
+function firmwareTargetItems(row: Row) {
+  return [
+    { key: 'board', label: '开发板型号', children: row.board_model },
+    { key: 'chip', label: '芯片型号', children: row.chip_model },
+    {
+      key: 'family',
+      label: '固件来源标识',
+      children: row.firmware_family || '默认',
+    },
+    { key: 'hw', label: '硬件修订', children: row.hw_rev || '全部' },
+    { key: 'firmware_version', label: '固件版本', children: row.firmware_version },
+    { key: 'build', label: '构建号', children: row.build_number },
+  ];
+}
 type Action = 'create' | 'edit' | 'status' | 'delete' | 'notify';
 async function uploadFirmware(file: File, reason: string) {
   if (!crypto.subtle) throw new Error('请通过 HTTPS 打开管理后台，再上传固件');
@@ -125,6 +148,7 @@ function Panel({ devices }: { devices: boolean }) {
     [],
   );
   const [action, setAction] = useState<Action>();
+  const [detail, setDetail] = useState<Row>();
   const [selected, setSelected] = useState<Row>();
   const [busy, setBusy] = useState(false);
   const [source, setSource] = useState<'link' | 'file'>('link');
@@ -280,6 +304,9 @@ function Panel({ devices }: { devices: boolean }) {
                 </Button>
               ) : (
                 <Space wrap>
+                  <Button type="link" icon={<EyeOutlined />} onClick={() => setDetail(r)}>
+                    查看详情
+                  </Button>
                   <Button
                     type="link"
                     disabled={!cap?.can_write || r.publish_status !== 'draft'}
@@ -310,6 +337,58 @@ function Panel({ devices }: { devices: boolean }) {
           },
         ]}
       />
+      {detail && (
+        <Modal
+          open
+          title="固件详情"
+          width={720}
+          centered
+          footer={null}
+          onCancel={() => setDetail(undefined)}
+          styles={{ body: { maxHeight: '70vh', overflowY: 'auto', overflowWrap: 'anywhere' } }}
+        >
+          <Descriptions
+            size="small"
+            column={{ xs: 1, sm: 2 }}
+            items={[
+              ...firmwareTargetItems(detail),
+              { key: 'status', label: '发布状态', children: releases[detail.publish_status] },
+              { key: 'min', label: '最低当前版本', children: detail.min_from_version || '不限' },
+              { key: 'force', label: '强制升级', children: detail.force_upgrade ? '是' : '否' },
+              { key: 'size', label: '固件字节数', children: detail.file_size },
+              { key: 'id', label: '发布 ID', children: detail.id, span: 2 },
+              {
+                key: 'board_id',
+                label: '开发板目录 ID',
+                children: detail.board_id || '未关联',
+                span: 2,
+              },
+              { key: 'url', label: '固件下载地址', children: detail.download_url, span: 2 },
+              { key: 'digest', label: 'SHA-256', children: detail.sha256, span: 2 },
+              {
+                key: 'signature',
+                label: 'Ed25519 签名',
+                children: detail.signature || '未配置',
+                span: 2,
+              },
+              {
+                key: 'allowlist',
+                label: '灰度设备 ID',
+                children: detail.allowlist_device_ids?.join('、') || '无',
+                span: 2,
+              },
+              {
+                key: 'notes',
+                label: '更新说明',
+                children: (
+                  <span style={{ whiteSpace: 'pre-wrap' }}>{detail.changelog || '未填写'}</span>
+                ),
+                span: 2,
+              },
+            ]}
+          />
+        </Modal>
+      )}
       <Modal
         title={
           action
@@ -400,8 +479,8 @@ function Panel({ devices }: { devices: boolean }) {
                   <Form.Item
                     preserve
                     name="download_url"
-                    label="HTTPS 下载地址"
-                    rules={[{ required: true, pattern: /^https:\/\// }]}
+                    label="固件下载地址"
+                    rules={[{ required: true, pattern: /^https?:\/\// }]}
                   >
                     <Input />
                   </Form.Item>
@@ -477,18 +556,7 @@ function Panel({ devices }: { devices: boolean }) {
               title="目标固件"
               size="small"
               column={{ xs: 1, sm: 2 }}
-              items={[
-                { key: 'board', label: '开发板型号', children: selected.board_model },
-                { key: 'chip', label: '芯片型号', children: selected.chip_model },
-                {
-                  key: 'family',
-                  label: '固件来源标识',
-                  children: selected.firmware_family || '默认',
-                },
-                { key: 'hw', label: '硬件修订', children: selected.hw_rev || '全部' },
-                { key: 'firmware_version', label: '固件版本', children: selected.firmware_version },
-                { key: 'build', label: '构建号', children: selected.build_number },
-              ]}
+              items={firmwareTargetItems(selected)}
             />
           )}
           <Form.Item name="reason" label="操作理由" rules={[{ required: true, whitespace: true }]}>

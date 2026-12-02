@@ -23,7 +23,7 @@ import (
 
 const otaDefaults = `{"enabled":false,"endpoint":"","region":"auto","bucket":"","access_key_id":"","key_prefix":"ota","public_base_url":"","force_path_style":false,"max_file_bytes":16777216}`
 
-var ErrOTAStorageDisabled = errors.New("未配置固件对象存储，请先配置 OSS 或直接填写外部 HTTPS 下载地址")
+var ErrOTAStorageDisabled = errors.New("未配置固件对象存储，请先配置 OSS 或直接填写外部 HTTP 或 HTTPS 下载地址")
 
 type OTAStorageConfig struct {
 	Enabled   bool   `json:"enabled" yaml:"enabled"`
@@ -61,8 +61,8 @@ func (c OTAStorageConfig) validate() error {
 	}
 	u, e := url.Parse(c.Endpoint)
 	public, pe := url.Parse(c.PublicURL)
-	if e != nil || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https") || strings.ContainsAny(u.Host, ";*'") || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Path != "" && u.Path != "/") || !ota.HTTPS(c.PublicURL) || pe != nil || public.RawQuery != "" || public.Fragment != "" || s3utils.CheckValidBucketNameStrict(c.Bucket) != nil || strings.TrimSpace(c.AccessID) == "" || c.Region == "" {
-		return errors.New("请检查 OSS Endpoint、区域、Bucket、访问密钥 ID 和 HTTPS 下载前缀")
+	if e != nil || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https") || strings.ContainsAny(u.Host, ";*'") || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Path != "" && u.Path != "/") || !ota.ValidDownloadURL(c.PublicURL) || pe != nil || public.RawQuery != "" || public.Fragment != "" || s3utils.CheckValidBucketNameStrict(c.Bucket) != nil || strings.TrimSpace(c.AccessID) == "" || c.Region == "" {
+		return errors.New("请检查 OSS Endpoint、区域、Bucket、访问密钥 ID 和 HTTP 或 HTTPS 下载前缀")
 	}
 	for _, part := range strings.Split(c.Prefix, "/") {
 		if part == "." || part == ".." {
@@ -137,7 +137,7 @@ func (b *otaBucket) Save(ctx context.Context, name string, reader io.Reader) (Up
 	key := path.Join(strings.Trim(b.cfg.Prefix, "/"), digest+ext)
 	// JoinPath accepts escaped elements, while the S3 SDK accepts raw object keys.
 	download, err := url.JoinPath(b.cfg.PublicURL, (&url.URL{Path: key}).EscapedPath())
-	if err != nil || !ota.HTTPS(download) {
+	if err != nil || !ota.ValidDownloadURL(download) {
 		return UploadedFirmware{}, ota.ErrInvalid
 	}
 	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
