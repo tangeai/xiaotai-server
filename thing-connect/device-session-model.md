@@ -95,7 +95,7 @@ AI 通常会占用麦克风、扬声器和主会话上下文，与人工通话�
 - VoIP 进行中收到设备呼设备来电：`busy` 拒接
 - 设备呼设备进行中收到 VoIP 来电：VoIP 直接拒接
 
-Linux C 参考实现在 [main.c](device-sim/device-sim-c/src/main.c) 注册 MQTT 回调。所有来电、终端动作和 SDK 异步结束事件先进入 `SessionArbiter`，由 Arbiter 原子判断 pending、owner、room_id 和 generation。
+Linux C 参考实现在 [main.c](https://github.com/tangeai/xiaotai-sim/blob/main/device-sim-c/src/main.c) 注册 MQTT 回调。所有来电、终端动作和 SDK 异步结束事件先进入 `SessionArbiter`，由 Arbiter 原子判断 pending、owner、room_id 和 generation。
 
 准入成功后，`SessionCoordinator` 才会串行停止当前 STREAM 或 ROOM 并启动目标业务。各业务模块无需互相读取状态来拼接冲突判断。
 
@@ -133,10 +133,10 @@ Linux C 参考实现使用一个带 `room_id`、代次和 45 秒有效期的全�
 
 对应代码如下：
 
-- MQTT 回调注册与总入口：[device-sim/device-sim-c/src/main.c](device-sim/device-sim-c/src/main.c)
-- 会话准入与竞态仲裁：[device-sim/device-sim-c/src/session_arbiter.c](device-sim/device-sim-c/src/session_arbiter.c)
-- 会话资源协调器：[device-sim/device-sim-c/src/session_coordinator.c](device-sim/device-sim-c/src/session_coordinator.c)
-- MQTT 连接与按 `type + channel` 分发：[device-sim/device-sim-c/src/device_flow.c](device-sim/device-sim-c/src/device_flow.c)
+- MQTT 回调注册与总入口：[xiaotai-sim/device-sim-c/src/main.c](https://github.com/tangeai/xiaotai-sim/blob/main/device-sim-c/src/main.c)
+- 会话准入与竞态仲裁：[xiaotai-sim/device-sim-c/src/session_arbiter.c](https://github.com/tangeai/xiaotai-sim/blob/main/device-sim-c/src/session_arbiter.c)
+- 会话资源协调器：[xiaotai-sim/device-sim-c/src/session_coordinator.c](https://github.com/tangeai/xiaotai-sim/blob/main/device-sim-c/src/session_coordinator.c)
+- MQTT 连接与按 `type + channel` 分发：[xiaotai-sim/device-sim-c/src/device_flow.c](https://github.com/tangeai/xiaotai-sim/blob/main/device-sim-c/src/device_flow.c)
 
 ---
 
@@ -200,12 +200,12 @@ H5 实时是否与通话并存，主要由设备端决定。
 
 这套结构将 MQTT 协议、TiRTC 生命周期、业务规则和媒体线程分开。增加业务时，只需接入仲裁器和生命周期适配器，不必重写原有协议。
 
-device-sim-c 是仓库中的 Linux C 参考实现，代码组织如下：
+[xiaotai-sim 的 Linux C 参考实现](https://github.com/tangeai/xiaotai-sim/tree/main/device-sim-c) 包含以下模块：
 
-- 组合入口：[device-sim/device-sim-c/src/main.c](device-sim/device-sim-c/src/main.c)
-- 会话仲裁器：[device-sim/device-sim-c/src/session_arbiter.c](device-sim/device-sim-c/src/session_arbiter.c)
-- 会话协调器：[device-sim/device-sim-c/src/session_coordinator.c](device-sim/device-sim-c/src/session_coordinator.c)
-- MQTT 路由：[device-sim/device-sim-c/src/device_flow.c](device-sim/device-sim-c/src/device_flow.c)
+- 组合入口：[xiaotai-sim/device-sim-c/src/main.c](https://github.com/tangeai/xiaotai-sim/blob/main/device-sim-c/src/main.c)
+- 会话仲裁器：[xiaotai-sim/device-sim-c/src/session_arbiter.c](https://github.com/tangeai/xiaotai-sim/blob/main/device-sim-c/src/session_arbiter.c)
+- 会话协调器：[xiaotai-sim/device-sim-c/src/session_coordinator.c](https://github.com/tangeai/xiaotai-sim/blob/main/device-sim-c/src/session_coordinator.c)
+- MQTT 路由：[xiaotai-sim/device-sim-c/src/device_flow.c](https://github.com/tangeai/xiaotai-sim/blob/main/device-sim-c/src/device_flow.c)
 - 完整并发控制与产品实现参考：[device-session-arbiter.md](device-session-arbiter.md)
 
 产品二次开发时建议保留 Router → Arbiter → Coordinator/业务适配器的职责边界。非 Linux 目标应作为独立移植实现自己的任务、同步、队列和硬件适配，并重新完成竞态测试。

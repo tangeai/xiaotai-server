@@ -70,7 +70,7 @@ func (s *Service) ReportDevice(ctx context.Context, deviceID string, report Repo
 		return err
 	}
 	if report.FirmwareVersion != nil && !firmwareVersionPattern.MatchString(*report.FirmwareVersion) {
-		return fmt.Errorf("%w：firmware_version 须为 x.y.z，例如 1.4.2，构建号请填写 build_number", ErrInvalid)
+		report.FirmwareVersion = nil
 	}
 	if report.FirmwareFamily != nil {
 		family, ok := ota.NormalizeFirmwareFamily(*report.FirmwareFamily)

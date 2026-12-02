@@ -8,6 +8,8 @@ DEFAULT_REPO_URL="https://github.com/tangeai/xiaotai-server.git"
 
 DEPLOY_ROOT="${DEPLOY_ROOT:-$PRODUCTION_DEPLOY_ROOT}"
 REPO_URL="${REPO_URL:-$DEFAULT_REPO_URL}"
+# Empty installs the default branch main; a value installs that exact tag.
+RELEASE_TAG="${RELEASE_TAG:-}"
 # Reuse an existing checkout when upgrading installations made under the old name.
 if [[ -z "${REPO_PATH:-}" && ! -e "$DEPLOY_ROOT/xiaotai-server" && -e "$DEPLOY_ROOT/tirtc-server-example/.git" ]]; then
     REPO_PATH="$DEPLOY_ROOT/tirtc-server-example"
@@ -39,6 +41,7 @@ usage() {
 用于首次安装及未完成安装的恢复：拉取源码、构建并发布服务，通过本地启动
 脚本在 9000 端口启动一次性 Web 安装页。重复执行恢复安装，不覆盖现有配置。
 --install-deps 在 Ubuntu 上准备构建工具；MySQL/Redis 账号及第三方配置仍需提供。
+默认安装 main 分支；设置 RELEASE_TAG=<tag> 时安装该 tag 对应的提交。
 
 安装完成后可用 /opt/thing-connect/service-local.sh 管理本地进程；配置
 Supervisor 或本地进程管理均可使用 /opt/thing-connect/deploy-prod.sh。
@@ -81,6 +84,12 @@ validate_options() {
         err "REPO_URL 不能为空"
         return 1
     }
+    if [ -n "$RELEASE_TAG" ] &&
+       { ! [[ "$RELEASE_TAG" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] ||
+         [[ "$RELEASE_TAG" == *..* || "$RELEASE_TAG" == *.lock ]]; }; then
+        err "RELEASE_TAG 不是有效的 tag 名: $RELEASE_TAG"
+        return 1
+    fi
     [[ "$HEALTH_WAIT_SECONDS" =~ ^[1-9][0-9]*$ ]] || {
         err "HEALTH_WAIT_SECONDS 必须是正整数"
         return 1
@@ -179,14 +188,13 @@ resume_install() {
 
 pull_source() {
     local worktree_status
+    local -a clone_options=()
     if [ -d "$REPO_PATH/.git" ]; then
         worktree_status="$(git -C "$REPO_PATH" status --porcelain --untracked-files=normal)" || return 1
         [ -z "$worktree_status" ] || {
             err "源码目录存在未提交修改，拒绝覆盖: $REPO_PATH"
             return 1
         }
-        log "更新首次安装源码..."
-        git -C "$REPO_PATH" pull --ff-only || return 1
     else
         if [ -e "$REPO_PATH" ] || [ -L "$REPO_PATH" ]; then
             err "源码路径已存在但不是 Git 工作树，拒绝覆盖: $REPO_PATH"
@@ -194,7 +202,15 @@ pull_source() {
         fi
         mkdir -p -- "$(dirname "$REPO_PATH")" || return 1
         log "拉取 ThingConnect 源码..."
-        git clone -- "$REPO_URL" "$REPO_PATH" || return 1
+        if [ -z "$RELEASE_TAG" ]; then
+            clone_options=(--branch main)
+        fi
+        git clone "${clone_options[@]}" -- "$REPO_URL" "$REPO_PATH" || return 1
+    fi
+    if [ -n "$RELEASE_TAG" ]; then
+        checkout_release_tag || return 1
+    else
+        checkout_install_main || return 1
     fi
     [ -f "$BUILD_DIR/go.mod" ] && [ -x "$BUILD_DIR/build.sh" ] || {
         err "仓库结构无效，缺少 thing-connect/go.mod 或可执行 build.sh: $REPO_PATH"
@@ -205,7 +221,44 @@ pull_source() {
         err "拉取后的源码目录存在未提交修改: $REPO_PATH"
         return 1
     }
-    log "待安装版本: $(git -C "$REPO_PATH" rev-parse --short HEAD)"
+    log "待安装版本: $(git -C "$REPO_PATH" rev-parse --short HEAD)${RELEASE_TAG:+ (tag $RELEASE_TAG)}"
+}
+
+checkout_install_main() {
+    local target
+    git -C "$REPO_PATH" fetch origin refs/heads/main:refs/remotes/origin/main || return 1
+    target="$(git -C "$REPO_PATH" rev-parse --verify refs/remotes/origin/main)" || return 1
+    if ! git -C "$REPO_PATH" symbolic-ref -q HEAD >/dev/null &&
+       ! git -C "$REPO_PATH" describe --exact-match --tags HEAD >/dev/null 2>&1; then
+        err "当前游离提交没有 tag，请先保存该提交，再切换到 main"
+        return 1
+    fi
+    if ! git -C "$REPO_PATH" show-ref --verify --quiet refs/heads/main; then
+        git -C "$REPO_PATH" branch --track main refs/remotes/origin/main || return 1
+    fi
+    if [ "$(git -C "$REPO_PATH" rev-parse --symbolic-full-name 'main@{upstream}' 2>/dev/null)" != refs/remotes/origin/main ] ||
+       ! git -C "$REPO_PATH" merge-base --is-ancestor refs/heads/main "$target"; then
+        err "本地 main 必须跟踪 origin/main 且可快进，请核对本地提交与上游"
+        return 1
+    fi
+    git -C "$REPO_PATH" switch -q main || return 1
+    git -C "$REPO_PATH" merge --ff-only "$target" || return 1
+    [ "$(git -C "$REPO_PATH" rev-parse HEAD)" = "$target" ] || { err "安装源码与 origin/main 不一致"; return 1; }
+}
+
+# A tag that differs from the local copy is rejected instead of being moved.
+checkout_release_tag() {
+    local target
+    log "切换到发布 tag: $RELEASE_TAG"
+    git -C "$REPO_PATH" fetch --no-tags origin "refs/tags/$RELEASE_TAG:refs/tags/$RELEASE_TAG" || {
+        err "无法从 origin 获取 tag $RELEASE_TAG，或本地同名 tag 与远端不一致"
+        return 1
+    }
+    target="$(git -C "$REPO_PATH" rev-parse --verify -q "refs/tags/$RELEASE_TAG^{commit}")" || {
+        err "tag $RELEASE_TAG 没有指向提交"
+        return 1
+    }
+    git -C "$REPO_PATH" switch -q --detach "$target" || return 1
 }
 
 validate_empty_deployment() {

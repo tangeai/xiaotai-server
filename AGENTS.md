@@ -27,8 +27,7 @@ Go 服务向以下目标依赖方向收敛：
 - 数据类型优先由所属业务模块拥有；`internal/model` 只保留确实跨模块共享且语义一致的模型。Admin 领域逻辑留在 `internal/admin`，Admin HTTP 层通过其业务模块 interface 和权限检查访问。
 - 业务服务之间不导入彼此的可执行目录，也不直接改写其他服务拥有的数据；通过已有内部 HTTP、MQTT 或持久化 outbox 协作。Admin Server 的管理职责按其权限模型处理。
 - 修改数据所有权时，搜索完整业务链路的所有写入、删除、失效和恢复入口，在同一切片移除旧路径。设备在线投影由 Device 的 presence 链路维护；下行通知或删除缓存不等于 Broker 已断开连接，MQTT 命令客户端只读取在线投影。
-- H5、Admin Web、微信小程序及 Python/Linux C 设备示例都是服务端协议的消费者。服务端契约变化必须搜索并同步检查所有消费者。
-- 设备示例用于展示协议和接入流程，不等于量产实现。修改 Linux C 产品适配层时保留 `DeviceAdapterV1` seam；平台、SDK ABI、资源和会话生命周期不得泄漏到业务协议模块。
+- H5、Admin Web、微信小程序及 [xiaotai-sim](https://github.com/tangeai/xiaotai-sim) 仓库中的 Python 模拟器和 Linux C 参考实现都是服务端协议的消费者。服务端契约变化必须搜索并同步检查所有消费者；设备示例的改动在 xiaotai-sim 仓库完成，并在本仓库 PR 中说明对应提交。
 
 ### 渐进收敛标准
 
@@ -42,8 +41,8 @@ Go 服务向以下目标依赖方向收敛：
 - 配置、动态配置、服务发现、部署或数据库：阅读 `thing-connect/deployment.md`、`thing-connect/admin/admin-server/README.md`、相关 `config.yaml.example`、`thing-connect/internal/config`、`thing-connect/internal/store/mysql/migrate/migrate.go`、`thing-connect/internal/admin/config_registry.go` 和 `thing-connect/scripts/schema.sql`。
 - 设备上线、MQTT 或 TiRTC 信令：阅读相应 `thing-connect/device-*.md`；涉及业务互斥、资源抢占、迟到回调或会话代次时，阅读 `thing-connect/device-session-model.md` 和 `thing-connect/device-session-arbiter.md`。
 - Admin 产品行为、RBAC 或运维任务：阅读 `thing-connect/admin/admin-server/README.md`、`thing-connect/admin/admin-server/API.md` 和 `thing-connect/internal/admin` 中相邻测试。
-- Python 或 Linux C：先读 `thing-connect/device-sim/` 下对应示例目录的 `README.md`。SDK 头文件是 SDK 接口事实源，服务端文档与集成测试是业务协议事实源。
-- 构建、依赖或检查命令：以 `.github/workflows/ci.yaml`、`thing-connect/.golangci.yml`、各 `package.json`、`thing-connect/build.sh` 和 `thing-connect/device-sim/device-sim-c/Makefile` 为准。
+- 设备示例：按 xiaotai-sim 仓库的 `AGENTS.md` 和对应目录 `README.md` 修改。TiRTC SDK 头文件（位于 xiaotai-sim 的 `sdk/`）是 SDK 接口事实源，服务端文档与集成测试是业务协议事实源。
+- 构建、依赖或检查命令：以 `.github/workflows/ci.yaml`、`thing-connect/.golangci.yml`、各 `package.json` 和 `thing-connect/build.sh` 为准。
 
 ## 项目契约与稳定性
 
@@ -76,8 +75,6 @@ Go 服务向以下目标依赖方向收敛：
 | Admin Web | `npm --prefix admin/admin-web run check` |
 | 用户 H5 / Tailwind | `npm run build:css`，并检查生成 CSS 只有预期差异 |
 | 微信小程序 | 在仓库根目录运行 `npm --prefix thing-connect-client run check`；页面生命周期变化再用微信开发者工具验收，授权、通话和媒体变化需真机验收 |
-| Python 模拟器 | 在 `device-sim/device-sim-py/` 运行 `python -m unittest discover -p 'test_*.py'`；SDK、硬件和媒体场景单独说明 |
-| Linux C 参考实现 | 在 `device-sim/device-sim-c/` 运行 `make WERROR=1 test`；适配接口变化再运行 `make WERROR=1 framework adapter-template-check`，生命周期风险按该目录 README 运行 sanitizer |
 
 涉及所有权、异步队列或“最新”字段时，回归必须覆盖跨边界写入、迟到/重复事件、并发新旧快照确认、重启补写，以及“写入成功但仍有超时积压”的反例；优先用窄依赖限制错误调用，并为剩余约束增加可执行检查。测试通过不替代架构边界审查。
 
@@ -87,6 +84,7 @@ Go 集成测试会在本地依赖不可用时跳过，但 CI 中缺少测试配�
 
 - `README.md`、接入指南、API Reference 和各示例目录的说明文档面向使用者与二次开发者，只描述稳定的当前行为、使用步骤、接入约束、验收标准和故障排查。
 - 保留仍适用的踩坑经验，以触发条件、症状、排查方法、处理办法和未解决限制组织在对应指南中。问题修复后删除失效现象和临时绕行步骤；仍有接入价值的经验改写为当前约束，历史修复过程遵循发布文档规则。
+- 文案精简但不省略操作所需的细节。避免大段落，一段只讲一件事；并列条件、参数、取值、状态和排查项用表格或列表，有顺序的操作用编号步骤，流程、数据流和架构关系需要时用 Mermaid 图。同一事实只在一处完整描述，其他位置用链接引用。
 - 使用当前时态表达，不写某次提交“新增了什么、修复了什么、改成了什么”，不使用“本次修改、已经修复、现已支持、不再”等变更记录口吻。
 - 版本差异、修复清单、性能对比和提交历史只进入 CHANGELOG、release notes 或用户明确指定的发布文档；未被要求时不创建变更日志。
 - 只有公开接口、配置、命令、操作流程、兼容性、接入约束或用户可见行为变化时才同步对应使用文档。内部重构、测试补充和不改变使用方式的缺陷修复通常不改对外文档。

@@ -2,7 +2,7 @@
 
 这份指南说明设备从上电到建立 MQTT 长连接的完整流程，包括两条上线路径、临时和正式连接、Topic、消息规范及 token 生命周期。
 
-> 设备上线协议以这份文档为准。Linux 上可运行的控制流见 [device-sim-c](device-sim/device-sim-c/README.md)。它不是硬件固件，也不包含安全存储、硬件身份或量产机制。HTTP 字段定义见 [api-reference.md#device-server](api-reference.md#device-server)。
+> 设备上线协议以这份文档为准。Linux 上可运行的控制流见 [device-sim-c](https://github.com/tangeai/xiaotai-sim/blob/main/device-sim-c/README.md)。它不是硬件固件，也不包含安全存储、硬件身份或量产机制。HTTP 字段定义见 [api-reference.md#device-server](api-reference.md#device-server)。
 
 **文档导航：** [返回总览](README.md) | [H5 实时](device-h5-live.md) | [微信 VoIP](device-voip.md) | [AI 对讲](device-ai.md) | [设备呼设备](device-call.md) | [统一状态机](device-session-model.md) | [API Reference](api-reference.md)
 
@@ -85,7 +85,7 @@ flowchart TD
 
 Linux C 参考实现将 HTTP、HMAC、临时 MQTT 和正式 MQTT 封装在 `device_flow.c`。下面的代码说明产品需要保留的协议分支。`flash_load_credentials()`、`flash_save_credentials()`、`mac`、`runtime` 和业务回调都是产品提供的占位符，不属于参考实现 API。
 
-产品还需要完成[十项二次开发 TODO](device-porting.md#二次开发-todo)，不能只替换存储函数。函数声明见 [device_flow.h](device-sim/device-sim-c/src/device_flow.h)，Linux 完整实现见 [device_flow.c](device-sim/device-sim-c/src/device_flow.c)。
+产品还需要完成[十项二次开发 TODO](device-porting.md#二次开发-todo)，不能只替换存储函数。函数声明见 [device_flow.h](https://github.com/tangeai/xiaotai-sim/blob/main/device-sim-c/src/device_flow.h)，Linux 完整实现见 [device_flow.c](https://github.com/tangeai/xiaotai-sim/blob/main/device-sim-c/src/device_flow.c)。
 
 ~~~c
 #include <string.h>
@@ -322,7 +322,7 @@ Report 成功后，设备从 HTTP 响应中取得 `temp_client_id`（格式为 `
 | `0x98` | JWT 认证过期（EMQX `auth_expired`） | 重新调 [`POST /v1/device/token`](api-reference.md#post-v1devicetoken) 换取新 token 后重连 |
 | `0x99` | ACL 拒绝（EMQX `acl_denied`） | 检查 token 中的 `device_id` claim 是否匹配 ClientID |
 
-> Linux C 参考实现的心跳、消息分发和使用当前 token 的短暂断线重连位于 [device_flow.c](device-sim/device-sim-c/src/device_flow.c)。它不会在进程内自动刷新 token，也不会在长期故障后重启整个运行时；这两项属于产品的异常恢复 TODO。
+> Linux C 参考实现的心跳、消息分发和使用当前 token 的短暂断线重连位于 [device_flow.c](https://github.com/tangeai/xiaotai-sim/blob/main/device-sim-c/src/device_flow.c)。它不会在进程内自动刷新 token，也不会在长期故障后重启整个运行时；这两项属于产品的异常恢复 TODO。
 
 ### TiRTC SDK 返回值约定
 
@@ -337,7 +337,7 @@ Report 成功后，设备从 HTTP 响应中取得 `temp_client_id`（格式为 `
 | <a href="https://docs.tange.ai/products/wxvoip/api-reference/api-for-service-request.html#wxvoip-reject" target="_blank" rel="noopener">`TiRtcServiceRequest`</a> | 返回负数 = 服务请求失败（含拒接 <a href="https://docs.tange.ai/products/wxvoip/api-reference/api-for-service-request.html#wxvoip-reject" target="_blank" rel="noopener">`/v1/wxvoip/reject`</a>） |
 | <a href="https://docs.tange.ai/products/tirtc/api-reference/c.html#tirtcdisconnect" target="_blank" rel="noopener">`TiRtcDisconnect`</a> | 返回 0 = 成功 |
 
-> Linux C 参考实现的 SDK 初始化、回调和停止顺序见 [device-sim-c/README.md#TiRTC SDK 核心 API](device-sim/device-sim-c/README.md#tirtc-sdk-核心-api)。
+> Linux C 参考实现的 SDK 初始化、回调和停止顺序见 [device-sim-c/README.md#TiRTC SDK 核心 API](https://github.com/tangeai/xiaotai-sim/blob/main/device-sim-c/README.md#tirtc-sdk-核心-api)。
 
 
 ## 上报设备媒体能力

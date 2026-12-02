@@ -1,10 +1,10 @@
 # ThingConnect 开发者文档
 
-ThingConnect 提供设备接入示例，覆盖 **H5 实时预览与对讲、AI 对讲、微信 IoT VoIP、设备互呼** 四类能力。仓库中包含 Linux C 参考实现、Python 模拟器、H5 和小程序前端，以及七个业务服务和一个 Admin Server。C 和 Python 示例用于说明协议和接入流程，不能直接当作量产设备实现。
+ThingConnect 提供设备接入示例，覆盖 **H5 实时预览与对讲、AI 对讲、微信 IoT VoIP、设备互呼** 四类能力。本仓库包含 H5 和小程序前端、七个业务服务和一个 Admin Server。Linux C 参考实现和 Python 模拟器用于验证协议和设备接入流程，源码与运行说明见 [xiaotai-sim](https://github.com/tangeai/xiaotai-sim)。
 
 第一次使用时，建议先按[项目快速体验](../README.md)跑通设备上线、绑定和 H5 出图，再根据产品需要接入其他对讲能力。下面给出最短接入路径和 TiRTC SDK 调用骨架；完整字段、错误码和排查方法可从各节进入对应专题文档查看。
 
-设备端使用 **TiRTC C SDK**（[SDK 头文件](device-sim/sdk/linux-x86_64/2.5.0/include/tirtc/tiRTC.h)），H5 使用 [TiRTC Web SDK](device-h5-live.md#h5-端接入)，微信小程序使用[微信 IoT VoIP](../thing-connect-client/voip.md)。设备协议顺序和会话控制可参考 [Linux C 参考实现](device-sim/device-sim-c/README.md)。
+设备端使用 **TiRTC C SDK**（[SDK 头文件](https://github.com/tangeai/xiaotai-sim/blob/main/sdk/linux-x86_64/2.5.0/include/tirtc/tiRTC.h)），H5 使用 [TiRTC Web SDK](device-h5-live.md#h5-端接入)，微信小程序使用[微信 IoT VoIP](../thing-connect-client/voip.md)。设备协议顺序和会话控制可参考 [Linux C 参考实现](https://github.com/tangeai/xiaotai-sim/blob/main/device-sim-c/README.md)。
 
 接入真实产品时，还需要完成[十项二次开发 TODO](device-porting.md#二次开发-todo)，不能只替换几个系统库。
 
@@ -110,7 +110,7 @@ if (olen != 44 || (size_t)olen >= sizeof(sig))
 sig[olen] = '\0';
 ```
 
-Linux C 参考实现将签名过程封装在 `hmac_sha256_b64()` 中，代码见 [device_flow.h](device-sim/device-sim-c/src/device_flow.h)。拿到 `mqtt_token` 后，使用 `ClientID=sn_{device_id}`、`User=device_id`、`Pass=mqtt_token` 建立正式连接。
+Linux C 参考实现将签名过程封装在 `hmac_sha256_b64()` 中，代码见 [device_flow.h](https://github.com/tangeai/xiaotai-sim/blob/main/device-sim-c/src/device_flow.h)。拿到 `mqtt_token` 后，使用 `ClientID=sn_{device_id}`、`User=device_id`、`Pass=mqtt_token` 建立正式连接。
 
 **② H5 实时出图**（第一个设备端功能）
 
@@ -327,7 +327,7 @@ TiRtcSendVideoStream(hconn, &video, video_frame);
 
 **⑤ 错误处理**：所有 SDK 返回码统一用 <a href="https://docs.tange.ai/products/tirtc/api-reference/c.html#tirtcgeterrorstr" target="_blank" rel="noopener">`TiRtcGetErrorStr(rc)`</a> 转可读串；版本号 <a href="https://docs.tange.ai/products/tirtc/api-reference/c.html#tirtcgetversion" target="_blank" rel="noopener">`TiRtcGetVersion()`</a>。
 
-Linux C 参考实现通过 [session_arbiter.c](device-sim/device-sim-c/src/session_arbiter.c) 原子处理准入、pending 和 generation，再由 [session_coordinator.c](device-sim/device-sim-c/src/session_coordinator.c) 串行切换四类业务。
+Linux C 参考实现通过 [session_arbiter.c](https://github.com/tangeai/xiaotai-sim/blob/main/device-sim-c/src/session_arbiter.c) 原子处理准入、pending 和 generation，再由 [session_coordinator.c](https://github.com/tangeai/xiaotai-sim/blob/main/device-sim-c/src/session_coordinator.c) 串行切换四类业务。
 
 设备空闲时运行 `stream`；进入 `voip`、`ai` 或 `call` 后暂停 `stream`，由当前业务独占 TiRTC，结束后再恢复。这套方式适合媒体资源有限、业务互斥的设备，但不是 SDK 的限制。
 
@@ -339,7 +339,7 @@ Linux C 参考实现通过 [session_arbiter.c](device-sim/device-sim-c/src/sessi
 
 #### 步骤 1：设备上线
 
-所有能力都以设备上线为前提。上线完成后，设备应持有 `device_id + device_key`、`mqtt_token` 和正式 MQTT 长连接。Linux C 参考实现用 `device_flow.c` 封装这段流程；[main.c](device-sim/device-sim-c/src/main.c) 是可在 Linux 上运行的控制流示例，不是硬件产品的启动代码：
+所有能力都以设备上线为前提。上线完成后，设备应持有 `device_id + device_key`、`mqtt_token` 和正式 MQTT 长连接。Linux C 参考实现用 `device_flow.c` 封装这段流程；[main.c](https://github.com/tangeai/xiaotai-sim/blob/main/device-sim-c/src/main.c) 是可在 Linux 上运行的控制流示例，不是硬件产品的启动代码：
 
 ```c
 #include "device_flow.h"
@@ -386,7 +386,7 @@ H5 使用固定的 stream，不进行协商：
 
 下面的产品侧伪代码只用于说明调用顺序。`app_rtc_event_push`、`h264_source_next_*`、`src` 和 `VIDEO_FRAME_MS` 都不是 TiRTC API，也不是可直接编译的 Linux C 参考实现符号。
 
-实际代码见 [tirtc_stream.c](device-sim/device-sim-c/src/tirtc_stream.c) 和 [file_media_source.c](device-sim/device-sim-c/src/file_media_source.c)。
+实际代码见 [tirtc_stream.c](https://github.com/tangeai/xiaotai-sim/blob/main/device-sim-c/src/tirtc_stream.c) 和 [file_media_source.c](https://github.com/tangeai/xiaotai-sim/blob/main/device-sim-c/src/file_media_source.c)。
 
 ```c
 /* SDK 回调：只投递事件。 */
@@ -436,11 +436,11 @@ static void *push_thread(void *arg) {
    on_audio(hconn, pFi, data)       → sid=14；产品复制并投递给播放队列 */
 ```
 
-> 上述变量和函数只服务于伪代码。Linux C 默认适配使用 `FileMediaSource` 读取已编码文件；产品通过 `DeviceMediaSourceOps` 接入真实的采集和编码模块。连接断开及 `TIRTC_E_BUSY` 的处理见 [tirtc_stream.c](device-sim/device-sim-c/src/tirtc_stream.c) 中的 `_push_thread()`。
+> 上述变量和函数只服务于伪代码。Linux C 默认适配使用 `FileMediaSource` 读取已编码文件；产品通过 `DeviceMediaSourceOps` 接入真实的采集和编码模块。连接断开及 `TIRTC_E_BUSY` 的处理见 [tirtc_stream.c](https://github.com/tangeai/xiaotai-sim/blob/main/device-sim-c/src/tirtc_stream.c) 中的 `_push_thread()`。
 
 跑通后，H5 可以播放参考实现从文件发送的音视频；按住说话时，参考实现能够记录收到的 H5 音频帧。这里记录到音频帧只说明接收成功，不代表扬声器已经播放。
 
-相关代码分在两个文件中：[tirtc_runtime.c](device-sim/device-sim-c/src/tirtc_runtime.c) 统一管理进程级 SDK 生命周期和回调分发，[tirtc_stream.c](device-sim/device-sim-c/src/tirtc_stream.c) 管理实时流会话和媒体发送。完整契约与排查方法见 [device-h5-live.md](device-h5-live.md#设备侧接入)。
+相关代码分在两个文件中：[tirtc_runtime.c](https://github.com/tangeai/xiaotai-sim/blob/main/device-sim-c/src/tirtc_runtime.c) 统一管理进程级 SDK 生命周期和回调分发，[tirtc_stream.c](https://github.com/tangeai/xiaotai-sim/blob/main/device-sim-c/src/tirtc_stream.c) 管理实时流会话和媒体发送。完整契约与排查方法见 [device-h5-live.md](device-h5-live.md#设备侧接入)。
 
 ---
 
@@ -479,7 +479,7 @@ if (g_ai_conn && !g_ai_started && now_ms() - g_ai_connect_at >= 300) {
 
 验收时，设备发起对话后应能听到 AI 应答，并能正常进行多轮对话。
 
-参考代码在 [tirtc_ai.c](device-sim/device-sim-c/src/tirtc_ai.c)：`ai_get_token()` 获取会话凭证，`ai_start_session()` 建立会话，`ai_poll()` 处理 300ms 延迟信令。完整字段见 [device-ai.md](device-ai.md#建立会话)。
+参考代码在 [tirtc_ai.c](https://github.com/tangeai/xiaotai-sim/blob/main/device-sim-c/src/tirtc_ai.c)：`ai_get_token()` 获取会话凭证，`ai_start_session()` 建立会话，`ai_poll()` 处理 300ms 延迟信令。完整字段见 [device-ai.md](device-ai.md#建立会话)。
 
 ---
 
@@ -538,7 +538,7 @@ void on_voip_connected(int err, tirtc_conn_t hconn, void *user) {
 
 验收时需要确认两个方向：小程序呼叫设备能够接通并正常传输双向音视频；设备主动呼叫时，小程序能够收到来电提醒。
 
-参考代码在 [tirtc_voip.c](device-sim/device-sim-c/src/tirtc_voip.c)。其中，`voip_refresh_contacts()`、`voip_accept_pending()`、`voip_reject_pending()` 和 `voip_dial_authorized()` 分别处理联系人刷新、接听、拒接和外呼。
+参考代码在 [tirtc_voip.c](https://github.com/tangeai/xiaotai-sim/blob/main/device-sim-c/src/tirtc_voip.c)。其中，`voip_refresh_contacts()`、`voip_accept_pending()`、`voip_reject_pending()` 和 `voip_dial_authorized()` 分别处理联系人刷新、接听、拒接和外呼。
 
 设备侧完整流程见 [device-voip.md](device-voip.md#小程序呼设备)，小程序侧见[微信小程序开发](#微信小程序开发)。
 
@@ -571,7 +571,7 @@ void on_call_connected(int err, tirtc_conn_t hconn, void *user) {
 
 验收时，同账号下的两台设备应能直接接通；跨账号设备应在完成好友绑定后接通。
 
-参考代码分别在 [call_session.c](device-sim/device-sim-c/src/call_session.c) 和 [tirtc_call.c](device-sim/device-sim-c/src/tirtc_call.c)。`call_session_do_call()` 负责主叫建房，`call_on_device_call_incoming()` 负责被叫获取 token、建立连接并发送 `0x2000` 接通确认。
+参考代码分别在 [call_session.c](https://github.com/tangeai/xiaotai-sim/blob/main/device-sim-c/src/call_session.c) 和 [tirtc_call.c](https://github.com/tangeai/xiaotai-sim/blob/main/device-sim-c/src/tirtc_call.c)。`call_session_do_call()` 负责主叫建房，`call_on_device_call_incoming()` 负责被叫获取 token、建立连接并发送 `0x2000` 接通确认。
 
 完整流程见 [device-call.md](device-call.md#被叫流程)。
 
@@ -700,9 +700,6 @@ HTTP 接口的请求和返回字段、成功码、业务错误码及微信回调
 
 ```text
 thing-connect/
-├── device-sim/device-sim-c/  # Linux C 参考实现（文件媒体，不接硬件）
-├── device-sim/device-sim-py/  # Python 设备模拟器（首次体验用）
-├── device-sim/sdk/linux-x86_64/2.5.0/include/tirtc/tiRTC.h  # TiRTC C SDK 权威头文件
 ├── device-server/            # 设备身份与 MQTT token
 ├── user-server/              # 用户、绑定、H5 静态页面与 RTC token
 ├── voip-server/              # 微信 IoT VoIP

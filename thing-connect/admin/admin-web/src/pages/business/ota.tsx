@@ -356,26 +356,29 @@ function Panel({ devices }: { devices: boolean }) {
               { key: 'min', label: '最低当前版本', children: detail.min_from_version || '不限' },
               { key: 'force', label: '强制升级', children: detail.force_upgrade ? '是' : '否' },
               { key: 'size', label: '固件字节数', children: detail.file_size },
-              { key: 'id', label: '发布 ID', children: detail.id, span: 2 },
+            ]}
+          />
+          <Descriptions
+            size="small"
+            column={1}
+            items={[
+              { key: 'id', label: '发布 ID', children: detail.id },
               {
                 key: 'board_id',
                 label: '开发板目录 ID',
                 children: detail.board_id || '未关联',
-                span: 2,
               },
-              { key: 'url', label: '固件下载地址', children: detail.download_url, span: 2 },
-              { key: 'digest', label: 'SHA-256', children: detail.sha256, span: 2 },
+              { key: 'url', label: '固件下载地址', children: detail.download_url },
+              { key: 'digest', label: 'SHA-256', children: detail.sha256 },
               {
                 key: 'signature',
                 label: 'Ed25519 签名',
                 children: detail.signature || '未配置',
-                span: 2,
               },
               {
                 key: 'allowlist',
                 label: '灰度设备 ID',
                 children: detail.allowlist_device_ids?.join('、') || '无',
-                span: 2,
               },
               {
                 key: 'notes',
@@ -383,7 +386,6 @@ function Panel({ devices }: { devices: boolean }) {
                 children: (
                   <span style={{ whiteSpace: 'pre-wrap' }}>{detail.changelog || '未填写'}</span>
                 ),
-                span: 2,
               },
             ]}
           />
@@ -480,7 +482,15 @@ function Panel({ devices }: { devices: boolean }) {
                     preserve
                     name="download_url"
                     label="固件下载地址"
-                    rules={[{ required: true, pattern: /^https?:\/\// }]}
+                    rules={[
+                      { required: true, pattern: /^https?:\/\// },
+                      {
+                        validator: (_, value) =>
+                          new TextEncoder().encode(value || '').length <= 255
+                            ? Promise.resolve()
+                            : Promise.reject(new Error('完整下载地址最多 255 字节')),
+                      },
+                    ]}
                   >
                     <Input />
                   </Form.Item>

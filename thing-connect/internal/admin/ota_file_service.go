@@ -16,8 +16,6 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/google/uuid"
-
 	"github.com/minio/minio-go/v7"
 	"github.com/minio/minio-go/v7/pkg/credentials"
 	"github.com/minio/minio-go/v7/pkg/s3utils"
@@ -28,6 +26,16 @@ import (
 const otaDefaults = `{"enabled":false,"endpoint":"","region":"auto","bucket":"","access_key_id":"","key_prefix":"ota","public_base_url":"","force_path_style":false,"max_file_bytes":16777216}`
 
 var ErrOTAStorageDisabled = errors.New("未配置固件对象存储，请先配置 OSS 或直接填写外部 HTTP 或 HTTPS 下载地址")
+
+var errFirmwareKeyInUse = errors.New("同一秒内已有同名固件，请重新上传")
+
+func firmwareWriteError(err error) error {
+	resp := minio.ToErrorResponse(err)
+	if resp.StatusCode == 412 || resp.Code == "ConditionalRequestConflict" || resp.Code == "FileAlreadyExists" {
+		return errFirmwareKeyInUse
+	}
+	return err
+}
 
 type OTAStorageConfig struct {
 	Enabled   bool   `json:"enabled" yaml:"enabled"`
@@ -113,7 +121,12 @@ func newOTABucket(c OTAStorageConfig) (*otaBucket, error) {
 	return b, err
 }
 
-// Keep the visible filename stable even when two instances upload it in the same second.
+// Escape one object-key segment. Spaces in URL paths must be %20.
+func escapeOTAPathSegment(segment string) string {
+	return strings.ReplaceAll(url.QueryEscape(segment), "+", "%20")
+}
+
+// Bound the escaped filename as well as the complete URL consumed by the device.
 func (b *otaBucket) uploadTarget(name string, now time.Time) (key, download string, err error) {
 	name = path.Base(strings.ReplaceAll(name, `\`, "/"))
 	ext := path.Ext(name)
@@ -126,13 +139,25 @@ func (b *otaBucket) uploadTarget(name string, now time.Time) (key, download stri
 	if strings.TrimSpace(stem) == "" || strings.IndexFunc(name, unicode.IsControl) >= 0 || !utf8.ValidString(name) || strings.Contains(name, "${") {
 		return "", "", ota.ErrInvalid
 	}
-	filename := stem + "_" + now.UTC().Format("20060102150405") + ext
-	key = path.Join(strings.Trim(b.cfg.Prefix, "/"), uuid.NewString(), filename)
-	if len(key) > 1024 {
-		return "", "", ota.ErrInvalid
+	now = now.UTC()
+	suffix := "_" + now.Format("150405") + ext
+	// Leave room for a terminator in a 64-byte filename buffer.
+	remaining := 63 - len(suffix)
+	end := 0
+	for i, r := range stem {
+		remaining -= len(escapeOTAPathSegment(string(r)))
+		if remaining < 0 {
+			break
+		}
+		end = i + utf8.RuneLen(r)
 	}
-	download, err = url.JoinPath(b.cfg.PublicURL, (&url.URL{Path: key}).EscapedPath())
-	if err != nil || !ota.ValidDownloadURL(download) {
+	key = path.Join(strings.Trim(b.cfg.Prefix, "/"), now.Format("20060102"), stem[:end]+suffix)
+	segments := strings.Split(key, "/")
+	for i, segment := range segments {
+		segments[i] = escapeOTAPathSegment(segment)
+	}
+	download, err = url.JoinPath(b.cfg.PublicURL, strings.Join(segments, "/"))
+	if err != nil || len(download) > ota.MaxDownloadURLBytes || !ota.ValidDownloadURL(download) {
 		return "", "", ota.ErrInvalid
 	}
 	return key, download, nil
@@ -157,9 +182,11 @@ func (b *otaBucket) Save(ctx context.Context, name string, reader io.Reader) (Up
 	digest := hex.EncodeToString(sum[:])
 	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
-	_, err = b.client.PutObject(ctx, b.cfg.Bucket, key, bytes.NewReader(data), int64(len(data)), minio.PutObjectOptions{ContentType: "application/octet-stream", DisableMultipart: true})
+	opts := minio.PutObjectOptions{ContentType: "application/octet-stream", DisableMultipart: true}
+	opts.SetMatchETagExcept("*")
+	_, err = b.client.PutObject(ctx, b.cfg.Bucket, key, bytes.NewReader(data), int64(len(data)), opts)
 	if err != nil {
-		return UploadedFirmware{}, err
+		return UploadedFirmware{}, firmwareWriteError(err)
 	}
 	return UploadedFirmware{download, int64(len(data)), digest}, nil
 }

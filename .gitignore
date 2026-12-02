@@ -55,8 +55,10 @@ node_modules/
 __pycache__/
 *.py[cod]
 
-# Generated media and simulator artifacts
+# Generated media
 *.mp4
+
+# Local simulator artifacts left in checkouts upgraded from before the migration
 /thing-connect/device-sim/.venv-macos-build/
 /thing-connect/device-sim/assets/number.*
 /thing-connect/device-sim/assets/numbers_chinese_*
