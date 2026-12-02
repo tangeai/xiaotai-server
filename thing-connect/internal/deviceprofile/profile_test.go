@@ -39,11 +39,13 @@ func TestStreamIDsValidationAndProjection(t *testing.T) {
 
 type storeStub struct {
 	bound   bool
+	version *string
 	written map[string]json.RawMessage
 	profile json.RawMessage
 }
 
 func (s *storeStub) Replace(_ context.Context, _ string, report ReportInput) (bool, error) {
+	s.version = report.FirmwareVersion
 	s.written = report.Profiles
 	return s.bound, nil
 }
@@ -214,17 +216,21 @@ func TestReportDeviceAcceptsLegacyProfilesOnly(t *testing.T) {
 
 func TestReportedFirmwareVersion(t *testing.T) {
 	for _, tc := range []struct{ input, want string }{
-		{"0.0.0", "0.0.0"}, {"10.20.301", "10.20.301"}, {"1.4.2+20260929", "1.4.2"}, {"1.4.2-beta.1", "1.4.2"},
-		{"1.2.0+build.112", "1.2.0"}, {"1.2.0xxxx.xx", "1.2.0"}, {"1.4.2.3", "1.4.2"},
+		{"0.0.0", "0.0.0"}, {"10.20.301", "10.20.301"}, {"1.4.2+20260929", ""}, {"1.4.2-beta.1", ""},
+		{"1.2.0+build.112", ""}, {"1.2.0xxxx.xx", ""}, {"1.4.2.3", ""},
+		{"1.2.0+build.", ""}, {"1.2.0+build.112x", ""},
 		{"1.2.03test", ""}, {"01.2.0+build.1", ""}, {"v1.4.2", ""}, {"1.4", ""}, {" 1.4.2", ""}, {"", ""},
 	} {
-		report := ReportInput{FirmwareVersion: &tc.input}
-		report.normalizeFirmwareVersion()
+		store := &storeStub{bound: true}
+		report := ReportInput{FirmwareVersion: &tc.input, Profiles: map[string]json.RawMessage{"stream": json.RawMessage("{}")}}
+		if err := NewService(store).ReportDevice(context.Background(), "device", report); err != nil || store.written == nil {
+			t.Fatalf("report with version %q: %v", tc.input, err)
+		}
 		if tc.want == "" {
-			if report.FirmwareVersion != nil {
+			if store.version != nil {
 				t.Errorf("invalid version %q retained", tc.input)
 			}
-		} else if report.FirmwareVersion == nil || *report.FirmwareVersion != tc.want {
+		} else if store.version == nil || *store.version != tc.want {
 			t.Errorf("expected normalized version %q for %q", tc.want, tc.input)
 		}
 	}

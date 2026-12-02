@@ -63,26 +63,15 @@ func (s *Service) Report(ctx context.Context, deviceID string, profiles map[stri
 	return s.ReportDevice(ctx, deviceID, ReportInput{Profiles: profiles})
 }
 
-// Capture all three numeric components; a leading zero cannot start a longer component.
-var firmwareVersionPrefix = regexp.MustCompile(`^((0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*))([^0-9]|$)`)
-
-func (r *ReportInput) normalizeFirmwareVersion() {
-	if r.FirmwareVersion == nil {
-		return
-	}
-	match := firmwareVersionPrefix.FindStringSubmatch(*r.FirmwareVersion)
-	if match == nil {
-		r.FirmwareVersion = nil
-		return
-	}
-	r.FirmwareVersion = &match[1]
-}
+var firmwareVersionPattern = regexp.MustCompile(`^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`)
 
 func (s *Service) ReportDevice(ctx context.Context, deviceID string, report ReportInput) error {
 	if err := Validate(report.Profiles); err != nil {
 		return err
 	}
-	report.normalizeFirmwareVersion()
+	if report.FirmwareVersion != nil && !firmwareVersionPattern.MatchString(*report.FirmwareVersion) {
+		report.FirmwareVersion = nil
+	}
 	if report.FirmwareFamily != nil {
 		family, ok := ota.NormalizeFirmwareFamily(*report.FirmwareFamily)
 		if !ok {

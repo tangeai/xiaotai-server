@@ -149,10 +149,9 @@ func TestDeviceProfileReportToUserDeviceList(t *testing.T) {
 		sendBuild             bool
 		wantBuild             uint32
 	}{
-		{"1.2.0+build.112", "1.2.0", false, 0},
-		{"1.2.0+build.112", "1.2.0", true, 113},
-		{"1.2.0xxxx.xx", "1.2.0", false, 113},
-		{"1.2.123custom", "1.2.123", false, 113},
+		{"1.2.0+build.112", "1.4.2", false, 0},
+		{"1.2.0+build.112", "1.4.2", true, 113},
+		{"1.2.123", "1.2.123", false, 113},
 	} {
 		input := map[string]any{"firmware_version": tc.reported, "profiles": snapshot["profiles"]}
 		if tc.sendBuild {
@@ -166,7 +165,7 @@ func TestDeviceProfileReportToUserDeviceList(t *testing.T) {
 			t.Fatalf("metadata for %q: %+v", tc.reported, got)
 		}
 	}
-	for _, version := range []any{"1.4+20260929", "", nil, 42, true, []string{}, map[string]any{}} {
+	for _, version := range []any{"1.2.0xxxx.xx", "1.4+20260929", "", nil, 42, true, []string{}, map[string]any{}} {
 		input := map[string]any{"firmware_version": version, "profiles": map[string]any{"stream": map[string]any{"camera_rotation": 90}}}
 		if r := post(input); r.HTTPStatus != 200 || r.Code != 200 {
 			t.Fatalf("invalid version %v blocked report: %+v", version, r)
