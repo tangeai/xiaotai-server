@@ -523,7 +523,7 @@ int device_sign(const char *device_id, const char *device_key,
   },
   "firmware_family": "xiaotai", // 可选，当前固件来源
   "build_number": 112, // 可选，当前固件构建号
-  "firmware_version": "1.4.2+20260929", // 可选，当前运行的固件版本
+  "firmware_version": "1.4.2", // 可选，当前运行的固件版本
   "profiles": { // 按场景保存的设备媒体能力
     "stream": { // 实时查看场景；仅声明本机实际支持的能力
       "up_audio_streamid": 10, // 可选，设备发送音频的流 ID
@@ -579,7 +579,7 @@ int device_sign(const char *device_id, const char *device_key,
 }
 ```
 
-`profiles` 必须包含至少一个场景：`stream`（实时查看）、`call`（设备通话）、`voip`（微信 VoIP）。正文最大 16 KiB。每个场景的字段均可省略，未知字段和 `null` 被拒绝。`hardware.hw_rev`、`hardware.chip_model`、`hardware.board_model` 和 `firmware_version` 都是可选字符串；服务端不判断其命名、版本格式或取值含义。
+`profiles` 必须包含至少一个场景：`stream`（实时查看）、`call`（设备通话）、`voip`（微信 VoIP）。正文最大 16 KiB。每个场景的字段均可省略，未知字段和 `null` 被拒绝。`hardware.hw_rev`、`hardware.chip_model`、`hardware.board_model` 都是可选的硬件标识字符串。可选的 `firmware_version` 只接受三段十进制数字 `x.y.z`，每段除 0 本身外不能以 0 开头。构建号单独放在 `build_number`；版本格式错误返回 HTTP 400、业务码 40000。
 
 | 字段 | 类型 | 适用场景 | 必填 | 说明 |
 |---|---|---|:---:|---|
@@ -630,7 +630,7 @@ int device_sign(const char *device_id, const char *device_key,
 | `hardware.board_model` | string | 否 | 开发板或硬件平台型号，任意字符串，服务端不解释 |
 | `firmware_family` | string | 否 | 当前固件来源，去除首尾空白后最多 128 个字符，区分大小写，不含控制字符。省略保留已存值，显式空串表示默认来源 |
 | `build_number` | integer | 否 | 当前固件构建号，范围 0–4294967295，省略保留已存值 |
-| `firmware_version` | string | 否 | 当前固件版本，任意字符串，服务端不解释；省略时保留已存值 |
+| `firmware_version` | string | 否 | 当前固件版本，例如 `1.4.2`，只接受 `x.y.z`；省略时保留已存值 |
 | `profiles` | object | 是 | 场景快照集合，至少包含一个允许的场景 |
 | `profiles.stream` | object | 三选一或多选 | 实时查看能力快照 |
 | `profiles.call` | object | 三选一或多选 | 设备通话能力快照 |
@@ -1179,7 +1179,7 @@ Authorization: Bearer <user_jwt>
         "chip_model": "ESP32-S3", // 可选，芯片或 SoC 型号
         "board_model": "ESP32-S3-KORVO-2" // 可选，开发板或硬件平台型号
       },
-      "firmware_version": "1.4.2+20260929", // 可选，设备自报的固件版本
+      "firmware_version": "1.4.2", // 可选，设备自报的固件版本
       "profiles": { // 按场景保存的设备媒体能力
         "stream": { // 实时查看场景；仅声明本机实际支持的能力
           "up_audio_mt": ["alaw"], // 设备发送音频的编码列表，按首选顺序排列

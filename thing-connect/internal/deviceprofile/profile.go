@@ -63,9 +63,14 @@ func (s *Service) Report(ctx context.Context, deviceID string, profiles map[stri
 	return s.ReportDevice(ctx, deviceID, ReportInput{Profiles: profiles})
 }
 
+var firmwareVersionPattern = regexp.MustCompile(`^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`)
+
 func (s *Service) ReportDevice(ctx context.Context, deviceID string, report ReportInput) error {
 	if err := Validate(report.Profiles); err != nil {
 		return err
+	}
+	if report.FirmwareVersion != nil && !firmwareVersionPattern.MatchString(*report.FirmwareVersion) {
+		return fmt.Errorf("%w：firmware_version 须为 x.y.z，例如 1.4.2，构建号请填写 build_number", ErrInvalid)
 	}
 	if report.FirmwareFamily != nil {
 		family, ok := ota.NormalizeFirmwareFamily(*report.FirmwareFamily)
