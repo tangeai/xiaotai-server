@@ -832,20 +832,23 @@ test_h5_release_keeps_one_previous_bundle() (
     local group generation
     mkdir -p "$BUILD_DIR/bin"
     touch "$BUILD_DIR/bin/user-server"
-    for group in console/js console/css app/assets player/assets; do
+    mkdir -p "$live/app/assets"
+    touch "$live/app/index.html" "$live/app/assets/index-Ab123456.js"
+    for group in console/js console/css player/assets; do
         mkdir -p "$live/$group" "$source/$group"
         echo old >"$live/$group/index-Ab123456.js"
         touch "$live/$group/fixed.js"
     done
     for generation in 22222222 22222222 33333333; do
-        for group in console/js console/css app/assets player/assets; do
+        for group in console/js console/css player/assets; do
             rm -f "$source/$group/"*.css
             echo new >"$source/$group/index.$generation.css"
         done
         echo "$generation" >"$source/index.html"
         deploy_one user-server
+        [[ ! -e "$live/app" ]]
         grep -qx "$generation" "$live/index.html"
-        for group in console/js console/css app/assets player/assets; do
+        for group in console/js console/css player/assets; do
             grep -qx new "$live/$group/index.22222222.css"
             [[ ! -e "$live/$group/fixed.js" ]]
             if [[ $generation = 22222222 ]]; then
@@ -886,7 +889,9 @@ test_build_marks_artifacts_from_modified_worktree() (
     cp "$scripts_dir/../build.sh" "$root/thing-connect/"
     cp "$scripts_dir/service-catalog.sh" "$root/thing-connect/scripts/"
     cp "$scripts_dir/../internal/installer/service_catalog.tsv" "$root/thing-connect/internal/installer/"
-    printf 'bin/\nnode_modules/\nthing-connect-client/dist/\nthing-connect/user-server/static/console/\n' >"$root/.gitignore"
+    printf 'bin/\nnode_modules/\nthing-connect-client/dist/\nthing-connect/user-server/static/console/\nthing-connect/user-server/static/legal/\n' >"$root/.gitignore"
+    mkdir -p "$root/thing-connect-client/src/legal"
+    printf 'fixture' >"$root/thing-connect-client/src/legal/privacy.html"
     # Stubs replace the toolchain: only the marker behavior is under test.
     cat >"$root/stub-bin/npm" <<'BASH'
 #!/usr/bin/env bash

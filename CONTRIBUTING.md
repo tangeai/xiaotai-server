@@ -31,7 +31,7 @@ git push -u origin feat/your-feature
 cd thing-connect
 go mod download
 npm ci
-npm --prefix user-server/user-web ci
+npm --prefix ../thing-connect-client ci
 npm --prefix admin/admin-web ci
 ```
 
@@ -59,14 +59,14 @@ THING_CONNECT_TEST_CONFIG=tests/testdata/config.yaml go test ./... -p 1 -count=1
 |---|---|
 | Go 文件 | 对修改文件运行 `gofmt`，运行相关测试和 `go vet ./...` |
 | 组合根、构建或跨服务改动 | `./build.sh <服务>`；跨服务改动执行完整 `./build.sh` |
-| 用户 H5 | 在仓库根目录的 `thing-connect-client/` 执行 `npm run build:h5`、`npm run build:player` 和 `npm run test:browser`；回退页面单独在 `user-server/user-web/` 验证 |
+| 用户 H5 | 在仓库根目录的 `thing-connect-client/` 执行 `npm run build:h5`、`npm run build:player` 和 `npm run test:browser` |
 | 微信小程序 | 从仓库根目录执行 `npm --prefix thing-connect-client run check` |
 
 设备模拟器和 Linux C 参考实现在 [xiaotai-sim](https://github.com/tangeai/xiaotai-sim) 仓库维护，验证命令见该仓库 README。
 
 本地依赖不可用可能导致集成测试跳过，必须单独报告，不能将跳过视为完整通过。SDK、真实设备、微信开发者工具和外部服务验收应按影响面补充。CI 的具体命令以 [ci.yaml](.github/workflows/ci.yaml) 为准。
 
-排查 PR 的 `test` 检查时，先打开失败的 `backend`、`web-build` 或 `browser` 任务。三组浏览器验收共用同一次 Web 构建，日志和截图分别在 Actions 运行页的 `browser-acceptance-layout`、`browser-acceptance-interactions` 和 `browser-acceptance-admin` 产物中。用户端分组的本地复现命令见[用户控制台说明](thing-connect/user-server/user-web/README.md)。
+排查 PR 的 `test` 检查时，先打开失败的 `backend`、`web-build` 或 `browser` 任务。官网、客户端和管理后台的验收日志与截图在对应的 `browser-acceptance-*` 产物中。
 
 ## 提交约束
 

@@ -1,5 +1,5 @@
 // Run against the production bundle with synthetic Admin responses.
-const { chromium } = require('../../../user-server/user-web/node_modules/playwright');
+const { chromium } = require('../../../../thing-connect-client/node_modules/playwright');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const http = require('node:http');

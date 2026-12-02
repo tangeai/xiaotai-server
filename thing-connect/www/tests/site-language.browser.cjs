@@ -1,8 +1,8 @@
-const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
+const { chromium } = require(process.env.PLAYWRIGHT_MODULE || '../../../thing-connect-client/node_modules/playwright');
 const fs = require('fs'), path = require('path'), http = require('http'), assert = require('assert/strict');
-const root = path.resolve(__dirname, '../../..');
+const root = path.resolve(__dirname, '../..');
 const {execFileSync} = require('child_process');
-const pages=JSON.parse(execFileSync(process.env.GO || 'go',['run','./user-server/user-web/tests/fixtures/public-pages'],{cwd:root,env:process.env,encoding:'utf8'}));
+const pages=JSON.parse(execFileSync(process.env.GO || 'go',['run','./www/tests/fixtures/public-pages'],{cwd:root,env:process.env,encoding:'utf8'}));
 const han = /[\u3400-\u9fff]/;
 const server = http.createServer((req, res) => {
  const url = new URL(req.url, 'http://localhost');
@@ -11,8 +11,8 @@ const server = http.createServer((req, res) => {
   return res.end('window.WebLanguageConfig={default:"en",allow_switch:true};'+fs.readFileSync(root+'/internal/webui/runtime.js','utf8')+';WebI18n.addMessages('+fs.readFileSync(root+'/internal/webui/common.json','utf8')+');');
  }
  if(pages[url.pathname]) {res.setHeader('Content-Type','text/html');return res.end(pages[url.pathname]);}
- const file = url.pathname.startsWith('/static/legal/') ? path.join(root, '../thing-connect-client/src/legal', path.basename(url.pathname)) : url.pathname.startsWith('/site-assets/') ? root+'/admin/admin-web/dist/website/assets/'+url.pathname.slice('/site-assets/'.length) : url.pathname.startsWith('/static/') ? root+'/user-server'+url.pathname : url.pathname==='/' ? root+'/www/templates/index.html' : url.pathname==='/boards' ? root+'/www/templates/boards.html' : root+'/user-server/static/app/index.html';
- if (!fs.existsSync(file)) { res.writeHead(404); return res.end(); }
+ const file = url.pathname.startsWith('/static/legal/') ? path.join(root, '../thing-connect-client/src/legal', path.basename(url.pathname)) : url.pathname.startsWith('/site-assets/') ? root+'/admin/admin-web/dist/website/assets/'+url.pathname.slice('/site-assets/'.length) : url.pathname.startsWith('/static/') ? root+'/user-server'+url.pathname : url.pathname==='/' ? root+'/www/templates/index.html' : url.pathname==='/boards' ? root+'/www/templates/boards.html' : null;
+ if (!file || !fs.existsSync(file)) { res.writeHead(404); return res.end(); }
  res.setHeader('Content-Type',file.endsWith('.js')?'text/javascript':file.endsWith('.css')?'text/css':file.endsWith('.json')?'application/json':'text/html');res.end(fs.readFileSync(file));
 });
 (async () => {
@@ -21,23 +21,6 @@ const server = http.createServer((req, res) => {
  try {
   const context=await browser.newContext({locale:'zh-CN'}), page=await context.newPage(), errors=[];
   page.on('pageerror',error=>errors.push(error.message));
-  await page.route('**/v1/**',async route=>{
-   const u=new URL(route.request().url());if(u.pathname.endsWith('/language.js'))return route.continue();
-   let data={};
-   if(u.pathname==='/v1/user/device/list')data=[{device_id:'one',device_name:'Test device',status:1,online:true}];
-   else if(u.pathname==='/v1/config/site')data={name:'测试站',name_en:'Test site'};
-   else if(u.pathname==='/v1/user/me')data={email:'test@example.test'};
-   else if(u.pathname==='/v1/boards')data={boards:[]};
-   else if(u.pathname==='/v1/ai/roles/default')data={id:'preset',name:'Default role',agent_config:{prompt:'Example prompt'}};
-   else if(u.pathname==='/v1/ai/roles')data={items:[{id:'custom',name:'Custom role',agent_config:{prompt:'Custom prompt'}}]};
-   else if(u.pathname==='/v1/ai/roles/custom')data={id:'custom',name:'Custom role',agent_config:{prompt:'Custom prompt'}};
-   else if(u.pathname.includes('/v1/ai/device/'))data={role_id:'custom',default_role_id:'preset'};
-   else if(u.pathname.includes('/v1/ai/'))data={items:[]};
-   else if(u.pathname.includes('/v1/call/group/web/device/'))data={desired_state:'left',state:'left',online:true};
-   else if(u.pathname==='/v1/call/user/contacts')data={contacts:[]};
-   else if(u.pathname==='/v1/call/user/contacts/pending')data={pending:[]};
-   await route.fulfill({json:{code:200,data}});
-  });
   async function english(label) {
    const leftovers=await page.evaluate(()=>{
     const han=/[\u3400-\u9fff]/, found=[];
@@ -49,10 +32,8 @@ const server = http.createServer((req, res) => {
    assert.deepEqual(leftovers,[],label+' untranslated UI');
    assert.equal(await page.locator('html').getAttribute('lang'),'en',label);
   }
-  await page.goto('http://127.0.0.1:'+server.address().port+'/login');
   const base='http://127.0.0.1:'+server.address().port;
-  for(const url of ['/login','/register','/forgot-password','/devices','/bind','/contacts?device_id=one','/room?device_id=one','/agent?device_id=one','/player?device_id=one','/','/boards','/getting-started','/faq','/guides/simulator','/guides/wechat-voip','/guides/linux-device','/boards/demo','/static/legal/terms.html#service','/static/legal/privacy.html']) {
-   await page.evaluate(()=>{localStorage.setItem('token','fixture-token');sessionStorage.clear();});
+  for(const url of ['/','/boards','/getting-started','/faq','/guides/simulator','/guides/wechat-voip','/guides/linux-device','/boards/demo','/static/legal/terms.html#service','/static/legal/privacy.html']) {
    await page.goto(base+url);await page.waitForTimeout(250);await english(url);
    if(url.includes('/legal/'))assert(page.url().includes('.en.html'),'legal page follows English preference');
    if(pages[url.split('#')[0]] && url!=='/' && url!=='/boards') {
@@ -75,14 +56,6 @@ const server = http.createServer((req, res) => {
   assert(han.test(await page.locator('h1').innerText()));
   await page.evaluate(()=>WebI18n.setLanguage('en'));
   await page.waitForURL('**/privacy.en.html');
-  await page.goto(base+'/agent?device_id=one');
-  await page.getByRole('radio',{name:'Extensions',exact:true}).locator('..').click();
-  await page.getByText('Tools and plugins',{exact:true}).click();
-  await page.getByRole('button',{name:'+ New device plugin',exact:true}).click();
-  await page.getByRole('button',{name:'Add parameter',exact:true}).first().click();
-  await english('plugin parameters dialog');
-  await page.getByRole('button',{name:'Remove parameter',exact:true}).first().click();
-  await english('plugin parameter removed');
   assert.deepEqual(errors,[]);
  } finally {await browser.close();await new Promise(resolve=>server.close(resolve));}
 })().catch(error=>{console.error(error);process.exitCode=1;server.close();});

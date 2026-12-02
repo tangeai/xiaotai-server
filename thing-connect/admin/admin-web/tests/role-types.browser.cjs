@@ -1,5 +1,5 @@
-// Build admin-web first. Reuse the repository's user-web Playwright installation.
-const { chromium } = require('../../../user-server/user-web/node_modules/playwright');
+// Build admin-web first. Reuse the repository's client Playwright installation.
+const { chromium } = require('../../../../thing-connect-client/node_modules/playwright');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');

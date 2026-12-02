@@ -1362,7 +1362,7 @@ retain_h5_bundles() (
     local previous="$1" staging="$2" group file name old new manifest=.h5-bundle-files
     local LC_ALL=C
     shopt -s nullglob
-    for group in console/js console/css app/assets player/assets; do
+    for group in console/js console/css player/assets; do
         old="$previous/$group"
         new="$staging/$group"
         [[ -d "$new" || -d "$old" ]] || continue

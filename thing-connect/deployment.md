@@ -947,18 +947,9 @@ H5 与小程序共用 `thing-connect-client` 的业务页面。运行 `./build.s
 - 角色页入口为 `/agent?device_id=...`，多人对讲入口为 `/room?device_id=...`。旧入口 `/v1/ai/agent` 与 `/v1/call/group/page` 同源跳转，并传递查询参数及浏览器片段。
 - 小程序内嵌页与浏览器页面使用相同入口；设备端 API 和 MQTT 协议不依赖页面构建产物。
 
-**入口切换**：user-server 读取两个启动环境变量，入口文件缺失或取值无效时拒绝启动。
+user-server 启动时检查 `static/console/index.html` 和 `static/player/index.html`。升级前已打开旧 React 控制台的用户若遇到资源加载失败，刷新原页面即可进入当前客户端。
 
-| 变量 | `legacy` | `new`（默认） |
-|---|---|---|
-| `USER_PLAYER_ENTRY` | `static/app/index.html` | `/player` 使用 `static/player/index.html` |
-| `USER_CONSOLE_ENTRY` | `static/app/index.html` | `static/console/index.html`，须已部署 |
-
-发布脚本在控制台、播放器和回退前端的静态资源目录中保留上一版带哈希的 JS 和 CSS，供已打开的页面继续加载。同一构建重复部署会保留这些文件。反向代理和 CDN 应遵循页面入口的 `Cache-Control: no-cache`；验收时保持旧标签页打开，进入此前未访问的功能，再普通刷新并确认新版入口和登录状态。
-
-需要回退时，先确认各实例均已部署 `static/app/index.html` 及其带哈希资源，再把对应开关设为 `legacy` 并滚动重启 user-server。控制台和播放器可以独立切换。完整源码构建会打包回退前端；省略 `user-server/user-web/` 的源码包使用默认入口。
-
-本地联调安装的切换命令见[切换新版控制台](deployment-local.md#切换新版控制台)。
+发布脚本在控制台和播放器的静态资源目录中保留上一版带哈希的 JS 和 CSS，供已打开的页面继续加载。同一构建重复部署会保留这些文件。反向代理和 CDN 应遵循页面入口的 `Cache-Control: no-cache`；验收时保持旧标签页打开，进入此前未访问的功能，再普通刷新并确认新版入口和登录状态。
 
 **播放器验收**：
 

@@ -1,5 +1,5 @@
 // All registered management pages: desktop/mobile, failure recovery and menu access.
-const {chromium}=require('../../../user-server/user-web/node_modules/playwright');
+const {chromium}=require('../../../../thing-connect-client/node_modules/playwright');
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),http=require('node:http');
 const installFixture=require('./page-fixture.cjs');
 const dist=path.resolve(__dirname,'../dist');
