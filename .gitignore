@@ -58,6 +58,18 @@ __pycache__/
 # Generated media
 *.mp4
 
+# Local simulator artifacts left in checkouts upgraded from before the migration
+/thing-connect/device-sim/.venv-macos-build/
+/thing-connect/device-sim/assets/number.*
+/thing-connect/device-sim/assets/numbers_chinese_*
+/thing-connect/device-sim/assets/*.mjpeg
+/thing-connect/device-sim/assets/video_h264_annexb_*.h264
+/thing-connect/device-sim/scripts/numbers_chinese_*
+/thing-connect/device-sim/sdk/macos-arm64/lib/libTiRTC.dylib
+/thing-connect/device-sim/device-sim-c/device-sim
+/thing-connect/device-sim/device-sim-c/device-sim-product
+/thing-connect/device-sim/device-sim-c/libdevice-reference.a
+
 /thing-connect/user-server/static/app/
 /thing-connect/user-server/static/player/
 /thing-connect/user-server/static/console/
