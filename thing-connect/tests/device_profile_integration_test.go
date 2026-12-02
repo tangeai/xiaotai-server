@@ -62,7 +62,7 @@ func TestDeviceProfileReportToUserDeviceList(t *testing.T) {
 	}
 	snapshot := map[string]any{
 		"hardware":         map[string]any{"chip_model": "任意芯片值", "board_model": "任意开发板值"},
-		"firmware_version": "任意版本值",
+		"firmware_version": "1.4.2",
 		"firmware_family":  "  Team/Repo  ", "build_number": 0,
 		"profiles": map[string]any{
 			"stream": map[string]any{"up_audio_mt": []string{"pcm"}, "up_video_mt": []string{}, "camera_rotation": 0, "hor_mirror": false,
@@ -75,6 +75,9 @@ func TestDeviceProfileReportToUserDeviceList(t *testing.T) {
 		if r.HTTPStatus != 200 || r.Code != 200 {
 			t.Fatalf("report attempt %d: %+v", i, r)
 		}
+	}
+	if invalid := post(map[string]any{"firmware_version": "1.4.2+20260929", "profiles": map[string]any{"stream": map[string]any{}}}); invalid.HTTPStatus != 400 || invalid.Code != 40000 {
+		t.Fatalf("invalid firmware version: %+v", invalid)
 	}
 	// With no Device consumer in this suite a missing projection is unknown.
 	unknown := s.usrGET(t, "/v1/user/device/list", ownerToken)
@@ -96,7 +99,7 @@ func TestDeviceProfileReportToUserDeviceList(t *testing.T) {
 	profiles := rows[0].Profiles
 	if rows[0].Hardware == nil || rows[0].Hardware.ChipModel == nil || rows[0].Hardware.BoardModel == nil ||
 		*rows[0].Hardware.ChipModel != "任意芯片值" || *rows[0].Hardware.BoardModel != "任意开发板值" ||
-		rows[0].FirmwareVersion == nil || *rows[0].FirmwareVersion != "任意版本值" {
+		rows[0].FirmwareVersion == nil || *rows[0].FirmwareVersion != "1.4.2" {
 		t.Fatalf("metadata not projected: %+v", rows[0])
 	}
 	for key, want := range map[string]string{"up_audio_streamid": "0", "up_video_streamid": "2", "down_audio_streamid": "3", "down_video_streamid": "15"} {

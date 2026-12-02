@@ -211,3 +211,19 @@ func TestReportDeviceAcceptsLegacyProfilesOnly(t *testing.T) {
 		}
 	}
 }
+
+func TestReportedFirmwareVersion(t *testing.T) {
+	for _, tc := range []struct {
+		value string
+		valid bool
+	}{
+		{"0.0.0", true}, {"10.20.301", true}, {"1.4.2+20260929", false}, {"1.4.2-beta.1", false},
+		{"v1.4.2", false}, {"1.4", false}, {"1.4.2.3", false}, {"01.4.2", false}, {" 1.4.2", false}, {"", false},
+	} {
+		store := &storeStub{bound: true}
+		err := NewService(store).ReportDevice(context.Background(), "device", ReportInput{FirmwareVersion: &tc.value, Profiles: map[string]json.RawMessage{"stream": json.RawMessage(`{}`)}})
+		if tc.valid && err != nil || !tc.valid && !errors.Is(err, ErrInvalid) || (store.written != nil) != tc.valid {
+			t.Errorf("%q: err=%v written=%v", tc.value, err, store.written != nil)
+		}
+	}
+}

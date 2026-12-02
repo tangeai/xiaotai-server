@@ -188,4 +188,19 @@ tar -czf /tmp/thing-connect-ipdb.tar.gz -C resources/ipdb qqwry.dat GeoLite2-Cit
 | `access_key_id` | 空 | 具有目标前缀写权限的访问密钥 ID，启用时必填。 |
 | `access_key_secret` | 空 | 与 ID 配对的密钥，启用时在密钥配置中填写。 |
 
-测试连接并发布配置后，通过 HTTPS 打开管理后台。浏览器上传失败时，核对桶的 CORS 是否允许管理后台来源发起 POST。保存草稿后，在「发布状态」选择白名单灰度或全量发布。具名来源发布返回 `40902` 时，按[部署指南的 OTA 升级顺序](../../deployment.md#固件升级服务)检查设备服务。
+#### OSS 浏览器直传的跨域设置
+
+在阿里云 OSS 控制台打开目标 Bucket，进入「数据安全 → 跨域设置 → 创建规则」。以管理后台部署在 `https://xiaotai.chat/admin/` 为例：
+
+| OSS 配置项 | 填写值 |
+|---|---|
+| 来源 | `https://xiaotai.chat`。自建部署填写自己的 Admin 来源，保留协议和非默认端口，省略路径 |
+| 允许 Methods | 勾选 `POST` |
+| 允许 Headers | 填写 `Content-Type` |
+| 暴露 Headers | 留空。上传页面通过 HTTP 状态码判断成功，无需读取响应头 |
+
+`x-oss-signature`、`x-oss-date` 等签名参数随文件放在表单正文里，无需加入允许的请求头。保存规则后，通过 HTTPS 打开 Admin，上传测试固件并确认草稿出现在列表中。[阿里云 OSS 跨域配置说明](https://help.aliyun.com/zh/oss/user-guide/configure-cross-origin-resource-sharing)
+
+**文件已在桶中，页面仍提示上传失败**：Admin 的「测试连接」从服务端访问存储桶，即使通过，浏览器仍需要匹配的跨域规则。若浏览器控制台提示 CORS 错误，核对请求的 `Origin` 与规则中的来源，并确认允许 `POST`。文件写入成功但浏览器未能读取响应时，页面会停在保存草稿之前。核对桶中对象的字节数和 SHA-256 与本地固件一致后，可选择「填写链接」，使用该对象的 HTTPS 下载地址保存草稿。
+
+保存草稿后，在「发布状态」选择白名单灰度或全量发布。具名来源发布返回 `40902` 时，按[部署指南的 OTA 升级顺序](../../deployment.md#固件升级服务)检查设备服务。
