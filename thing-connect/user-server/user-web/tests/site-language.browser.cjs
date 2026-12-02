@@ -11,7 +11,7 @@ const server = http.createServer((req, res) => {
   return res.end('window.WebLanguageConfig={default:"en",allow_switch:true};'+fs.readFileSync(root+'/internal/webui/runtime.js','utf8')+';WebI18n.addMessages('+fs.readFileSync(root+'/internal/webui/common.json','utf8')+');');
  }
  if(pages[url.pathname]) {res.setHeader('Content-Type','text/html');return res.end(pages[url.pathname]);}
- const file = url.pathname.startsWith('/static/legal/') ? path.join(root, '../thing-connect-client/src/legal', path.basename(url.pathname)) : url.pathname.startsWith('/site-assets/') ? root+'/admin/admin-web/dist/website/assets/'+url.pathname.slice('/site-assets/'.length) : url.pathname.startsWith('/static/') ? root+'/user-server'+url.pathname : url.pathname==='/' ? root+'/admin/admin-web/public/website/templates/index.html' : url.pathname==='/boards' ? root+'/admin/admin-web/public/website/templates/boards.html' : root+'/user-server/static/app/index.html';
+ const file = url.pathname.startsWith('/static/legal/') ? path.join(root, '../thing-connect-client/src/legal', path.basename(url.pathname)) : url.pathname.startsWith('/site-assets/') ? root+'/admin/admin-web/dist/website/assets/'+url.pathname.slice('/site-assets/'.length) : url.pathname.startsWith('/static/') ? root+'/user-server'+url.pathname : url.pathname==='/' ? root+'/www/templates/index.html' : url.pathname==='/boards' ? root+'/www/templates/boards.html' : root+'/user-server/static/app/index.html';
  if (!fs.existsSync(file)) { res.writeHead(404); return res.end(); }
  res.setHeader('Content-Type',file.endsWith('.js')?'text/javascript':file.endsWith('.css')?'text/css':file.endsWith('.json')?'application/json':'text/html');res.end(fs.readFileSync(file));
 });

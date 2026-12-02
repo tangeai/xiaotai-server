@@ -27,7 +27,7 @@ func TestPublicPagesRenderCatalogAndMetadata(t *testing.T) {
 	router := gin.New()
 	flashURL := "https://flash.example/first"
 	boards := []boardcatalog.Board{{WebFlasherURL: &flashURL, RepositoryURL: "https://github.com/example/first", Name: "第一块开发板", DetailSlug: "first-board", Summary: "真实开发板介绍", Chip: "ESP32", Capabilities: []string{"实时音视频"}, FirmwareURL: "https://files.example/firmware", FlashingGuideURL: "https://docs.example/flash"}, {Name: "第二块"}, {Name: "第三块"}, {Name: "第四块"}}
-	if err := RegisterPublicPages(router, "../admin-web/public/website/templates", state, boardcatalog.New(&publicCatalogStub{boards: boards})); err != nil {
+	if err := RegisterPublicPages(router, "../../www/templates", state, boardcatalog.New(&publicCatalogStub{boards: boards})); err != nil {
 		t.Fatal(err)
 	}
 	cataloghttp.RegisterSite(router, state)
@@ -104,7 +104,7 @@ func TestPublicPageEmptyCatalogIsReadyForHydration(t *testing.T) {
 		t.Fatal(err)
 	}
 	router := gin.New()
-	if err := RegisterPublicPages(router, "../admin-web/public/website/templates", state, boardcatalog.New(&publicCatalogStub{})); err != nil {
+	if err := RegisterPublicPages(router, "../../www/templates", state, boardcatalog.New(&publicCatalogStub{})); err != nil {
 		t.Fatal(err)
 	}
 	response := httptest.NewRecorder()
@@ -123,7 +123,7 @@ func TestPublicContentDiscoveryAndStructuredAnswers(t *testing.T) {
 	flashURL := "https://flash.example/test-board"
 	reader := &publicCatalogStub{boards: []boardcatalog.Board{{WebFlasherURL: &flashURL, Name: "测试开发板", DetailSlug: "test-board", Model: "Test-1", Chip: "ESP32-S3", Vendor: "测试厂商", Summary: "开发板的真实说明", ImageURL: "/v1/board-images/" + strings.Repeat("a", 64) + ".png", UpdatedAt: time.Date(2026, 10, 1, 12, 0, 0, 0, time.UTC), AdaptationStatus: "adapting", Capabilities: []string{"音视频"}, FirmwareURL: "https://files.example/test.bin"}}}
 	router := gin.New()
-	if err := RegisterPublicPages(router, "../admin-web/public/website/templates", state, boardcatalog.New(reader)); err != nil {
+	if err := RegisterPublicPages(router, "../../www/templates", state, boardcatalog.New(reader)); err != nil {
 		t.Fatal(err)
 	}
 	get := func(path string) *httptest.ResponseRecorder {
@@ -225,9 +225,9 @@ func TestPublicContentDiscoveryAndStructuredAnswers(t *testing.T) {
 	if !strings.Contains(get("/sitemap.xml").Body.String(), "<lastmod>2026-10-01T12:00:00Z</lastmod>") {
 		t.Fatal("board update missing from sitemap")
 	}
-	reader.boards = nil // Unpublishing removes both the detail page and sitemap entry.
+	reader.boards = nil // Deleting a board removes both the detail page and sitemap entry.
 	if get("/boards/test-board").Code != 404 || strings.Contains(get("/sitemap.xml").Body.String(), "test-board") {
-		t.Fatal("unpublished board remains discoverable")
+		t.Fatal("deleted board remains discoverable")
 	}
 	reader.err = errors.New("private database failure")
 	for _, path := range []string{"/boards/test-board", "/sitemap.xml"} {
@@ -268,4 +268,12 @@ func (s *publicCatalogStub) PublishedBySlug(_ context.Context, slug string) (boa
 		}
 	}
 	return boardcatalog.Board{}, boardcatalog.ErrNotFound
+}
+
+func (s *publicCatalogStub) DetailLinks(context.Context) ([]boardcatalog.DetailLink, error) {
+	var links []boardcatalog.DetailLink
+	for _, b := range s.boards {
+		links = append(links, boardcatalog.DetailLink{DetailSlug: b.DetailSlug, UpdatedAt: b.UpdatedAt})
+	}
+	return links, s.err
 }

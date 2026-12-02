@@ -269,7 +269,11 @@ func main() {
 		apiresp.OK(c, gin.H{"status": "ready"})
 	})
 	deviceService := adminapp.NewDeviceService(adminmysql.NewDeviceCommandStore(sqlDB))
-	boardService := adminapp.NewBoardService(adminmysql.NewBoardCommandStore(sqlDB))
+	refreshSite, err := registerWebsite(r, adminWebDirectory(cfg.Server.StaticDir), root, sqlDB, configService)
+	if err != nil {
+		log.Fatalf("official website: %v", err)
+	}
+	boardService := adminapp.NewBoardService(adminmysql.NewBoardCommandStore(sqlDB), refreshSite)
 	boardImageService, err := adminapp.NewBoardImageService(filepath.Join(root, "var", "board-images"))
 	if err != nil {
 		log.Fatalf("board image service: %v", err)
@@ -319,10 +323,6 @@ func main() {
 				adminHTTP.SetAuthRatePolicy(loginWindow, policy.LoginMax, mfaWindow, policy.MFAMax)
 			}
 		}
-	}
-	refreshSite, err := registerWebsite(r, adminWebDirectory(cfg.Server.StaticDir), root, sqlDB, configService)
-	if err != nil {
-		log.Fatalf("official website: %v", err)
 	}
 	go reconcileAdminRuntimeConfig(workerCtx, configService, authService, adminHTTP, files, refreshSite)
 	adminHTTP.Register(r)
@@ -590,11 +590,13 @@ func requestBodyLimit(maxBytes int64) gin.HandlerFunc {
 	}
 }
 
-func reconcileAdminRuntimeConfig(ctx context.Context, configs *adminapp.ConfigService, auth *adminapp.AuthService, server *adminapp.HTTPServer, files *adminapp.OTAFiles, refreshSite func(context.Context)) {
+func reconcileAdminRuntimeConfig(ctx context.Context, configs *adminapp.ConfigService, auth *adminapp.AuthService, server *adminapp.HTTPServer, files *adminapp.OTAFiles, refreshSite func(context.Context) error) {
 	revisions := map[string]int64{}
 	apply := func() {
 		if refreshSite != nil {
-			refreshSite(ctx)
+			if err := refreshSite(ctx); err != nil {
+				log.Printf("官网生成失败，将自动重试: %v", err)
+			}
 		}
 		applyOTAStorage(ctx, configs, files)
 		if value, _, revision, err := configs.Resolved(ctx, "system", "mfa.policy", "global", ""); err == nil && revision > revisions["mfa.policy"] {

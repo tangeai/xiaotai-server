@@ -61,6 +61,7 @@ type Board = {
   sort_order: number;
   publish_status: 'draft' | 'published' | 'offline';
   revision: number;
+  published_at?: string;
   created_at?: string;
   updated_at?: string;
 };
@@ -479,7 +480,9 @@ export function BoardsPage() {
               <Form.Item
                 name="detail_slug"
                 label="详情地址标识"
-                extra="留空时根据完整型号生成"
+                extra={
+                  editing?.published_at ? '首次上架后，详情地址固定' : '留空时根据完整型号生成'
+                }
                 rules={[
                   {
                     pattern: /^[a-z0-9]+(?:-[a-z0-9]+)*$/,
@@ -487,7 +490,11 @@ export function BoardsPage() {
                   },
                 ]}
               >
-                <Input maxLength={80} placeholder="esp32-s3-board" />
+                <Input
+                  disabled={Boolean(editing?.published_at)}
+                  maxLength={80}
+                  placeholder="esp32-s3-board"
+                />
               </Form.Item>
             </Col>
           </Row>

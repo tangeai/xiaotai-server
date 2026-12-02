@@ -9,7 +9,7 @@ const out=path.resolve(__dirname,'../../output/playwright/deployed-pages');fs.mk
 (async()=>{
  const browser=await chromium.launch({headless:true,args:['--no-sandbox',...(process.env.ACCEPTANCE_HOST?['--host-resolver-rules=MAP '+process.env.ACCEPTANCE_HOST+' 127.0.0.1']:[])]});const results=[];let successful=false;
  const context=await browser.newContext();
- const website=process.env.ACCEPTANCE_PUBLIC_SITE==='1';
+ const website=process.env.ACCEPTANCE_PUBLIC_SITE!=='0';
  const websitePaths=['/boards','/getting-started','/faq','/guides/simulator','/guides/wechat-voip','/guides/linux-device'];
  const publicPaths=['/',...(website?websitePaths:[]),'/login','/register','/forgot-password','/static/legal/terms.html','/static/legal/privacy.html','/admin/'];
  try{

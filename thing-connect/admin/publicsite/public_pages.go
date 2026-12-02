@@ -281,7 +281,7 @@ func RegisterPublicPages(r *gin.Engine, staticDir string, site *sitebrand.State,
 		}
 		ctx, cancel := context.WithTimeout(c.Request.Context(), 2*time.Second)
 		defer cancel()
-		boards, err := catalog.List(ctx)
+		boards, err := catalog.DetailLinks(ctx)
 		if err != nil {
 			slog.WarnContext(c.Request.Context(), "sitemap catalog unavailable")
 			c.Header("Retry-After", "60")

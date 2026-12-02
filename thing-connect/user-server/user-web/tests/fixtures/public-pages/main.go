@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -14,14 +15,6 @@ import (
 	"thing-connect/internal/sitebrand"
 )
 
-type catalog struct{}
-
-func (catalog) ListPublished(context.Context, int) ([]boardcatalog.Board, error) {
-	return []boardcatalog.Board{board()}, nil
-}
-func (catalog) PublishedBySlug(context.Context, string) (boardcatalog.Board, error) {
-	return board(), nil
-}
 func board() boardcatalog.Board {
 	flash := "https://example.test/demo/flash"
 	return boardcatalog.Board{
@@ -37,7 +30,17 @@ func main() {
 		panic(err)
 	}
 	router := gin.New()
-	if err := publicsite.RegisterPublicPages(router, "admin/admin-web/public/website/templates", site, boardcatalog.New(catalog{})); err != nil {
+	dir, err := os.MkdirTemp("", "public-pages-fixture-")
+	if err != nil {
+		panic(err)
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+	b := board()
+	p := publicsite.Publisher{Root: dir, Source: "www", Site: site, Snapshot: func(context.Context) (boardcatalog.Snapshot, error) {
+		return boardcatalog.Snapshot{Listed: []boardcatalog.Board{b}, Details: map[string]boardcatalog.Board{b.DetailSlug: b}}, nil
+	}}
+	publicsite.ServePublished(router, filepath.Join(dir, "www"))
+	if err := p.Publish(context.Background()); err != nil {
 		panic(err)
 	}
 	pages := map[string]string{}

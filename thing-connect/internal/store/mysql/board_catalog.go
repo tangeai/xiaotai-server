@@ -35,14 +35,31 @@ func (s *BoardCatalogStore) ListPublished(ctx context.Context, limit int) ([]boa
 }
 
 func (s *BoardCatalogStore) PublishedBySlug(ctx context.Context, slug string) (boardcatalog.Board, error) {
-	var row boardRow
-	if err := s.db.GetContext(ctx, &row, `SELECT `+boardColumns+` FROM board_resources WHERE detail_slug=? AND publish_status='published'`, slug); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return boardcatalog.Board{}, boardcatalog.ErrNotFound
-		}
-		return boardcatalog.Board{}, fmt.Errorf("get published board: %w", err)
+	// A republish moves the row between tables in one commit. Read both from one snapshot.
+	tx, err := s.db.BeginTxx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+	if err != nil {
+		return boardcatalog.Board{}, err
 	}
-	return decodeBoardRow(row)
+	defer tx.Rollback()
+	var row boardRow
+	err = tx.GetContext(ctx, &row, `SELECT `+boardColumns+` FROM board_resources WHERE detail_slug=? AND publish_status='published'`, slug)
+	if err == nil {
+		return decodeBoardRow(row)
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return boardcatalog.Board{}, fmt.Errorf("get public board: %w", err)
+	}
+	var raw []byte
+	err = tx.GetContext(ctx, &raw, `SELECT document FROM board_detail_snapshots WHERE detail_slug=?`, slug)
+	if errors.Is(err, sql.ErrNoRows) {
+		return boardcatalog.Board{}, boardcatalog.ErrNotFound
+	}
+	if err != nil {
+		return boardcatalog.Board{}, err
+	}
+	var board boardcatalog.Board
+	err = json.Unmarshal(raw, &board)
+	return board, err
 }
 
 func decodeBoardRows(rows []boardRow) ([]boardcatalog.Board, error) {
@@ -66,4 +83,46 @@ func decodeBoardRow(row boardRow) (boardcatalog.Board, error) {
 		board.Capabilities = []string{}
 	}
 	return board, nil
+}
+
+func (s *BoardCatalogStore) DetailLinks(ctx context.Context) ([]boardcatalog.DetailLink, error) {
+	var links []boardcatalog.DetailLink
+	err := s.db.SelectContext(ctx, &links, `SELECT detail_slug,updated_at FROM board_resources WHERE publish_status='published' UNION ALL SELECT detail_slug,updated_at FROM board_detail_snapshots ORDER BY detail_slug`)
+	return links, err
+}
+
+func (s *BoardCatalogStore) Snapshot(ctx context.Context) (boardcatalog.Snapshot, error) {
+	var view boardcatalog.Snapshot
+	tx, err := s.db.BeginTxx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+	if err != nil {
+		return view, err
+	}
+	defer tx.Rollback()
+	var rows []boardRow
+	if err = tx.SelectContext(ctx, &rows, `SELECT `+boardColumns+` FROM board_resources WHERE publish_status='published' ORDER BY sort_order,name,id`); err != nil {
+		return view, err
+	}
+	view.Listed, err = decodeBoardRows(rows)
+	if err != nil {
+		return view, err
+	}
+	view.Details = make(map[string]boardcatalog.Board, len(rows))
+	for _, b := range view.Listed {
+		view.Details[b.DetailSlug] = b
+	}
+	var archived [][]byte
+	if err = tx.SelectContext(ctx, &archived, `SELECT document FROM board_detail_snapshots`); err != nil {
+		return view, err
+	}
+	for _, raw := range archived {
+		var b boardcatalog.Board
+		if err = json.Unmarshal(raw, &b); err != nil {
+			return view, err
+		}
+		if _, exists := view.Details[b.DetailSlug]; exists {
+			return view, fmt.Errorf("duplicate public board slug %q", b.DetailSlug)
+		}
+		view.Details[b.DetailSlug] = b
+	}
+	return view, tx.Commit()
 }

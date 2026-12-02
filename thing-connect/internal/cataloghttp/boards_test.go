@@ -67,3 +67,11 @@ func TestBoardImageRouteOnlyServesManagedNames(t *testing.T) {
 		t.Fatalf("invalid image response = %d", response.Code)
 	}
 }
+
+func (stub boardReaderStub) DetailLinks(context.Context) ([]boardcatalog.DetailLink, error) {
+	var links []boardcatalog.DetailLink
+	for _, b := range stub.boards {
+		links = append(links, boardcatalog.DetailLink{DetailSlug: b.DetailSlug, UpdatedAt: b.UpdatedAt})
+	}
+	return links, nil
+}

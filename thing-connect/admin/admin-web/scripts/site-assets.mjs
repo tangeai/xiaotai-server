@@ -1,10 +1,13 @@
 // Include the shared brand images in the independently served public site.
-import { existsSync, mkdirSync, copyFileSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, cpSync, mkdirSync, copyFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
 const output = fileURLToPath(new URL('../dist/website/assets/', import.meta.url));
-if (existsSync(output)) {
+const source = fileURLToPath(new URL('../../../www/', import.meta.url));
+if (existsSync(source)) {
+  cpSync(path.join(source, 'templates'), path.join(output, '../templates'), { recursive: true });
+  cpSync(path.join(source, 'assets'), output, { recursive: true });
   const shared = fileURLToPath(new URL('../../../user-server/static/', import.meta.url));
   for (const name of [
     'favicon.png',

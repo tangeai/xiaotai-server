@@ -384,6 +384,10 @@ local_gateway_config() {
             fi
             line="${line/listen 80;/listen 127.0.0.1:$port;}"
             line="${line/server_name thing.example.com;/server_name localhost;}"
+            if [[ "$line" == '    root /opt/thing-connect/www;' ]]; then
+                printf '    root "%s/www";\n' "$LOCAL_DEPLOY_ROOT"
+                continue
+            fi
             printf '%s\n' "$line"
         fi
     done <"$LOCAL_SOURCE_ROOT/thing-connect/deploy/nginx/thing-connect.nginx.conf"
@@ -438,7 +442,7 @@ local_gateway() {
     nginx -t -p "$prefix/" -c nginx.conf.new
     mv -f "$prefix/nginx.conf.new" "$prefix/nginx.conf"
     nginx -p "$prefix/" -c nginx.conf 9>&-
-    local_log "用户 H5: http://127.0.0.1:$port/；Admin: http://127.0.0.1:$port/admin/"
+    local_log "官网: http://127.0.0.1:$port/；用户 H5: http://127.0.0.1:$port/login；Admin: http://127.0.0.1:$port/admin/"
 }
 
 local_switch_console() {

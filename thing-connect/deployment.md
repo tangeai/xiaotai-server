@@ -572,7 +572,7 @@ Device、User、VoIP、AI、Call 和 Recognition 可以各自运行多个实例�
 | 连接预算 | 按全部实例重新核算 [MySQL 连接预算](#mysql-连接预算)：总量为各服务“实例数 × `max_open_conns`”之和。Redis 同样按实例数估算客户端连接 |
 | 公网分发 | 经 Nginx 分发，每个服务的 upstream 列出全部实例 |
 | 内部调用 | 运行多个 AI、VoIP 或 Call 实例时，User 调用其内部接口也要负载均衡，见下文“内网入口” |
-| 跨主机部署 | 所有机器启用 NTP 时钟同步。Admin 上传的开发板图片保存在 Admin 部署根目录的 `var/board-images`，由 User 从本机读取：把该目录挂载为共享存储，或只在与 Admin 同机的 User 实例上提供 `/v1/board-images/` |
+| 跨主机部署 | 所有机器启用 NTP 时钟同步。Admin 上传的开发板图片保存在 Admin 部署根目录的 `var/board-images`，网关将 `/v1/board-images/` 转至 Admin；多个 Admin 实例之间共享此目录 |
 
 > [!NOTE]
 > 同机多实例只分担进程故障，不等于高可用。
@@ -899,18 +899,18 @@ flowchart TD
 
 ### 官网公开页面
 
-默认部署的根路径 `/` 打开用户控制台。需要官网时，部署带有 `static/website` 的 admin-server，并启用 Nginx 示例中的官网路由和旧版静态资源路由。
+Nginx 从部署根目录的 `www` 提供官网。安装包中的 `admin-server/static/website` 包含生成页面所需的模板和资源。未安装官网时，根路径进入用户登录页。
 
 1. 在 Admin 的用户服务配置中把 `web.site.public_url` 设为正式 HTTPS 根地址，并填写站点名称。
-2. 反向代理把以下路径交给 admin-server，不要用静态 `index.html` 替代服务端页面：`/`、`/boards`、`/boards/<detail_slug>`、`/getting-started`、`/faq`、`/guides/simulator`、`/guides/wechat-voip`、`/guides/linux-device`、`/robots.txt`、`/sitemap.xml` 和 `/site-assets/`。
+2. 使用仓库的 Nginx 模板。自定义部署目录时同步修改 `root /opt/thing-connect/www`。Admin 运行账号需要能在部署根目录创建目录和切换 `www` 符号链接，Nginx 账号需要能遍历该目录。分机部署时让网关只读挂载生成目录及其链接目标。
 
 | 页面 | 内容与行为 |
 |---|---|
 | `/` | 核心能力、体验步骤和前三块已上架开发板 |
 | `/boards` | 无脚本开发板目录；原有 `/boards#<detail_slug>` 弹窗链接保持可用 |
-| `/boards/<detail_slug>` | 以后台配置的详情标识为地址，展示已上架型号的适配状态和接入资源；下架后返回 404 |
+| `/boards/<detail_slug>` | 以后台配置的详情标识为地址，展示已上架型号的适配状态和接入资源；下架后保留原地址及最后公开的内容 |
 | `/getting-started`、`/faq`、`/guides/*` | 无 JavaScript 可读；常见问题的结构化数据与页面答案一致；教程为服务端 HTML，提供简体中文 |
-| `/sitemap.xml` | 包含公开内容页和已上架开发板；目录依赖暂时不可用时返回 503；未配置 `public_url` 时返回 404 |
+| `/sitemap.xml` | 包含公开内容页及保留的开发板详情；未配置 `public_url` 时返回 404 |
 | `/robots.txt` | 启用官网时提供 |
 | 登录、设备等用户页面 | 发送 `X-Robots-Tag: noindex, nofollow` |
 
@@ -929,15 +929,15 @@ python3 scripts/check-public-site.py --base-url https://你的正式域名 --jso
 人工验收：
 
 - 直接获取页面 HTML，确认正文、canonical 正式域名与 JSON-LD 无需运行 JavaScript 即可读取。
-- 站点地图中的每个地址返回 200，已下架型号返回 404。
+- 站点地图中的每个地址返回 200，已下架型号详情返回 200，首次上架前的型号返回 404。
 - 用手机和桌面浏览器验证接入指南、常见问题及开发板详情入口，以及 `/boards#<detail_slug>` 弹窗链接。
 
 | 现象 | 排查 |
 |---|---|
 | `/robots.txt` 返回 404 | 检查 admin-server 的官网资源、反向代理和 CDN 规则 |
 | `/sitemap.xml` 返回 404、页面缺少 canonical | 检查公开接口 `/v1/config/site` 的 `public_url`，再到 Admin 配置 `web.site.public_url`；不要用请求 Host 或猜测的域名生成正式地址 |
-| 站点地图返回 503 | 先恢复目录依赖再重新验收；不要把临时失败的空目录当作已下架内容 |
-| `/guides/*` 返回 404 | 检查官网资源和教程路径到 admin-server 的转发 |
+| 官网仍显示旧资料 | 查看 Admin 日志中的官网生成错误，检查数据库、磁盘空间和生成目录写权限。恢复后系统自动重试 |
+| `/guides/*` 返回 404 | 检查 www 中对应的教程目录和 Nginx 静态路由 |
 
 ### 用户前端入口
 

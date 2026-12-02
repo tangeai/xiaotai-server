@@ -23,7 +23,11 @@ import (
 )
 
 // The website is optional, including on an Admin installation without business services.
-func registerWebsite(r *gin.Engine, webDir, root string, db *sqlx.DB, configs *admin.ConfigService) (func(context.Context), error) {
+func registerWebsite(r *gin.Engine, webDir, root string, db *sqlx.DB, configs *admin.ConfigService) (func(context.Context) error, error) {
+	store := mysql.NewBoardCatalogStore(db)
+	catalog := boardcatalog.New(store)
+	cataloghttp.RegisterBoards(r, catalog)
+	cataloghttp.RegisterBoardImages(r, filepath.Join(root, "var", "board-images"))
 	if webDir == "" {
 		return nil, nil //nolint:nilnil // An installation without the optional website has no refresh callback.
 	}
@@ -48,7 +52,7 @@ func registerWebsite(r *gin.Engine, webDir, root string, db *sqlx.DB, configs *a
 	if err != nil {
 		return nil, err
 	}
-	refresh := func(ctx context.Context) {
+	refreshConfig := func(ctx context.Context) {
 		ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 		defer cancel()
 		for _, entry := range []struct {
@@ -66,15 +70,15 @@ func registerWebsite(r *gin.Engine, webDir, root string, db *sqlx.DB, configs *a
 			}
 		}
 	}
-	refresh(context.Background())
-	catalog := boardcatalog.New(mysql.NewBoardCatalogStore(db))
-	if err := publicsite.RegisterPublicPages(r, filepath.Join(dir, "templates"), site, catalog); err != nil {
-		return nil, err
-	}
-	r.Static("/site-assets", filepath.Join(dir, "assets"))
-	cataloghttp.RegisterBoards(r, catalog)
-	cataloghttp.RegisterBoardImages(r, filepath.Join(root, "var", "board-images"))
+	refreshConfig(context.Background())
+	publicsite.ServePublished(r, filepath.Join(root, "www"))
 	cataloghttp.RegisterSite(r, site)
 	webui.Register(r, "/v1", language, "{}")
-	return refresh, nil
+	publisher := &publicsite.Publisher{Root: root, Source: dir, Site: site, Snapshot: store.Snapshot}
+	return func(ctx context.Context) error {
+		refreshConfig(ctx)
+		ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
+		defer cancel()
+		return publisher.Publish(ctx)
+	}, nil
 }

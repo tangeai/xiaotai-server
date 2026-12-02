@@ -118,6 +118,8 @@ func boardMeta(c *gin.Context, reason string) BoardRequestMeta {
 
 func writeBoardResult(c *gin.Context, board boardcatalog.Board, err error) {
 	switch {
+	case errors.Is(err, ErrWebsitePublication):
+		apiresp.Internal(c, "资料已保存，官网生成失败。系统将自动重试，请刷新查看。")
 	case errors.Is(err, ErrInvalidBoardCommand):
 		apiresp.BadParam(c, "开发板操作参数不正确")
 	case errors.Is(err, ErrNotFound):

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/url"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -44,6 +45,8 @@ type Board struct {
 	CreatedAt        time.Time  `db:"created_at" json:"created_at"`
 	UpdatedAt        time.Time  `db:"updated_at" json:"updated_at"`
 }
+
+func ValidSlug(slug string) bool { return slugPattern.MatchString(slug) }
 
 func Normalize(board Board) Board {
 	board.ID = strings.TrimSpace(board.ID)
@@ -85,7 +88,7 @@ func Validate(board Board) error {
 	if utf8.RuneCountInString(board.Summary) > 160 {
 		return errors.New("开发板介绍不能超过 160 个字符")
 	}
-	if !slugPattern.MatchString(board.DetailSlug) {
+	if !ValidSlug(board.DetailSlug) {
 		return errors.New("详情地址标识只允许小写字母、数字和连字符，长度为 1–80 个字符")
 	}
 	if board.SortOrder < 0 {
@@ -131,7 +134,13 @@ func validHTTPS(raw string) bool {
 		len(raw) <= 2048 && !strings.ContainsAny(raw, "\\\r\n\t ")
 }
 
+type DetailLink struct {
+	DetailSlug string    `db:"detail_slug"`
+	UpdatedAt  time.Time `db:"updated_at"`
+}
+
 type Reader interface {
+	DetailLinks(context.Context) ([]DetailLink, error)
 	ListPublished(ctx context.Context, limit int) ([]Board, error)
 	PublishedBySlug(ctx context.Context, slug string) (Board, error)
 }
@@ -162,4 +171,37 @@ func (s *Service) BySlug(ctx context.Context, slug string) (Board, error) {
 func publicBoard(board Board) Board {
 	board.Revision, board.CreatedBy, board.UpdatedBy = 0, 0, 0
 	return board
+}
+
+func (s *Service) DetailLinks(ctx context.Context) ([]DetailLink, error) {
+	return s.reader.DetailLinks(ctx)
+}
+
+// Snapshot contains the public view from a single database read transaction.
+type Snapshot struct {
+	Listed  []Board
+	Details map[string]Board
+}
+
+func (s Snapshot) ListPublished(_ context.Context, limit int) ([]Board, error) {
+	n := len(s.Listed)
+	if n > limit {
+		n = limit
+	}
+	return append([]Board(nil), s.Listed[:n]...), nil
+}
+func (s Snapshot) PublishedBySlug(_ context.Context, slug string) (Board, error) {
+	b, ok := s.Details[slug]
+	if !ok {
+		return Board{}, ErrNotFound
+	}
+	return b, nil
+}
+func (s Snapshot) DetailLinks(context.Context) ([]DetailLink, error) {
+	links := make([]DetailLink, 0, len(s.Details))
+	for slug, b := range s.Details {
+		links = append(links, DetailLink{DetailSlug: slug, UpdatedAt: b.UpdatedAt})
+	}
+	sort.Slice(links, func(i, j int) bool { return links[i].DetailSlug < links[j].DetailSlug })
+	return links, nil
 }

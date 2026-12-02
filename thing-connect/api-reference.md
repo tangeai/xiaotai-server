@@ -9,7 +9,7 @@
 | 获取服务地址 | [服务发现](#服务发现) | [设备上线](device-integration.md) |
 | 设备上线、获取凭证、上报能力 | [device-server](#device-server) | [设备上线](device-integration.md) |
 | 注册登录、绑定设备、用户配置 | [user-server](#user-server) | [开发者文档](README.md) |
-| 查询官网开发板及固件资源 | [user-server](#user-server) | 官网 `/boards` 页面 |
+| 查询官网开发板及固件资源 | Admin 匿名接口 | 官网 `/boards` 页面 |
 | 微信 VoIP 呼叫与授权 | [voip-server](#voip-server) | [微信 VoIP](device-voip.md) |
 | 音频分析与识别结果 | [recognition-server](#recognition-server音频分析) | [音频识别接入](device-recognition.md) |
 | 订阅 AI 异常提醒、设置提醒间隔 | [小程序设备提醒](#小程序设备提醒) | [推送服务部署](deployment.md#小程序设备提醒服务) |
@@ -1773,7 +1773,7 @@ Authorization: Bearer <user_jwt>
 
 **调用方**：Web。
 
-根据详情地址标识查询一款已上架开发板。草稿、已下架和不存在的条目均不返回内容。
+按详情标识查询公开资料。开发板下架后，原地址仍返回下架前的公开内容；在后台编辑的内容在重新上架后可见。
 
 **鉴权**：无。
 
@@ -1821,7 +1821,7 @@ Authorization: Bearer <user_jwt>
 
 | code | HTTP | 含义 |
 |---|---|---|
-| 40400 | 404 | 开发板不存在、尚未上架或已下架 |
+| 40400 | 404 | 开发板不存在或从未上架 |
 
 ---
 
