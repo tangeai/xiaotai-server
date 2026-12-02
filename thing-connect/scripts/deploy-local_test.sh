@@ -2,6 +2,8 @@
 set -Eeuo pipefail
 TEST_ROOT="$(mktemp -d)"
 trap 'rm -rf -- "$TEST_ROOT"' EXIT
+# Sourced deployment scripts create their default root on load; keep it out of /opt.
+export DEPLOY_ROOT="$TEST_ROOT/default-deploy"
 SCRIPTS="$(cd -- "$(dirname -- "$0")" && pwd)"
 FIXTURE="$TEST_ROOT/source with spaces"
 mkdir -p "$FIXTURE/thing-connect/scripts"
