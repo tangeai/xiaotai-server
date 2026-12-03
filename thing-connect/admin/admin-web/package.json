@@ -10,6 +10,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
+    "postbuild": "node scripts/site-assets.mjs",
     "test": "node --experimental-strip-types --test src/api-client.test.ts src/error-feedback.test.ts src/password-policy.test.ts src/setup.test.ts src/pages/configuration/config-status.test.ts src/pages/access/hierarchy.test.ts",
     "check": "npm run format:check && npm run check:ui && npm test && npm run build",
     "format": "prettier --write src scripts vite.config.ts",

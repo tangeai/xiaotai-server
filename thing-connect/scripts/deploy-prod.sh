@@ -22,7 +22,8 @@ if [ "$DEPLOY_ROOT_INPUT" = "/" ]; then
     echo "[ERROR] DEPLOY_ROOT 不能是文件系统根目录"
     exit 1
 fi
-if ! mkdir -p -- "$DEPLOY_ROOT_INPUT"; then
+# Nginx needs search permission on the path to www. Preserve existing directory modes.
+if ! (umask 066 && mkdir -p -- "$DEPLOY_ROOT_INPUT"); then
     echo "[ERROR] 无法创建部署目录: ${DEPLOY_ROOT_INPUT}"
     exit 1
 fi
@@ -1356,6 +1357,40 @@ stop_program() {
 }
 
 # ================== 发布 ==================
+# Keep one previous generation of lazy-loaded bundles per asset directory.
+# The manifest travels with static/ so a restored backup retains its generation.
+retain_h5_bundles() (
+    local previous="$1" staging="$2" group file name old new manifest=.h5-bundle-files
+    local LC_ALL=C
+    shopt -s nullglob
+    for group in console/js console/css player/assets; do
+        old="$previous/$group"
+        new="$staging/$group"
+        [[ -d "$new" || -d "$old" ]] || continue
+        mkdir -p "$new" || return 1
+        : >"$new/$manifest" || return 1
+        for file in "$new"/*.{css,js}; do
+            name=${file##*/}
+            [[ $name =~ [.-][A-Za-z0-9_-]{8}\.(js|css)$ ]] || continue
+            printf '%s\n' "$name" >>"$new/$manifest" || return 1
+        done
+        local same_build=0
+        if [[ -f "$old/$manifest" ]] && cmp -s "$old/$manifest" "$new/$manifest"; then
+            same_build=1
+        fi
+        for file in "$old"/*.{css,js}; do
+            name=${file##*/}
+            [[ -f "$file" && ! -L "$file" && ! -e "$new/$name" ]] || continue
+            [[ $name =~ [.-][A-Za-z0-9_-]{8}\.(js|css)$ ]] || continue
+            if [[ $same_build = 0 && -f "$old/$manifest" ]]; then
+                grep -Fxq -- "$name" "$old/$manifest" || continue
+            fi
+            cp -p -- "$file" "$new/$name" || return 1
+        done
+    done
+    return 0
+)
+
 deploy_one() {
     local svc="$1"
 
@@ -1389,6 +1424,9 @@ deploy_one() {
         }
         rm -rf "$target_dir/static.new" || return 1
         cp -a "$static_source" "$target_dir/static.new" || return 1
+        if [[ "$svc" = user-server ]]; then
+            retain_h5_bundles "$target_dir/static" "$target_dir/static.new" || return 1
+        fi
         rm -rf "$target_dir/static.old" || return 1
         [ ! -d "$target_dir/static" ] || mv "$target_dir/static" "$target_dir/static.old" || return 1
         mv "$target_dir/static.new" "$target_dir/static" || return 1

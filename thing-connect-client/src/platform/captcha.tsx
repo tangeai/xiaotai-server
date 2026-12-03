@@ -1,4 +1,4 @@
-import { CaptchaGate } from '../../../thing-connect/user-server/user-web/src/lib/captcha';
+import { CaptchaGate } from './browser/captcha';
 import { forwardRef, useEffect, useRef, useImperativeHandle } from 'react';
 import { ApiError } from '../domain/http';
 export interface CaptchaConfig { enabled: boolean; provider: string; public_config?: { mini_program_captcha_id?: string; captcha_id?: string }; captcha_id?: string }

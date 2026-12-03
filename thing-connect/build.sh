@@ -43,16 +43,30 @@ done
 mkdir -p bin
 rm -f bin/.release-commit
 
+BUILD_STAGE="$(mktemp -d "$ROOT_DIR/.build-stage.XXXXXX")"
+cleanup_build_stage() {
+    case "$BUILD_STAGE" in
+        "$ROOT_DIR"/.build-stage.*) rm -rf -- "$BUILD_STAGE" ;;
+        *) echo "[ERROR] refusing to clean unexpected build stage: $BUILD_STAGE" >&2 ;;
+    esac
+}
+trap cleanup_build_stage EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 if contains_service user-server; then
-    npm ci
-    npm run build:css
-    npm --prefix user-server/user-web ci
-    npm --prefix user-server/user-web run build
+    # Keep the previous console stylesheet at its public URL for cached pages.
     npm --prefix ../thing-connect-client ci
     npm --prefix ../thing-connect-client run build:player
     npm --prefix ../thing-connect-client run build:h5
-    mkdir -p user-server/static/console
-    cp -a ../thing-connect-client/dist/h5/. user-server/static/console/
+    client_dir=../thing-connect-client
+    static_stage="$BUILD_STAGE/static"
+    mkdir -p "$static_stage/js"
+    cp -a "$client_dir/src/assets/web/." "$static_stage/"
+    cp -a "$client_dir/player/sdk/." "$static_stage/js/"
+    cp user-server/user-i18n.json "$static_stage/"
+    cp -a "$client_dir/src/legal" "$static_stage/legal"
+    cp -a "$client_dir/dist/player" "$static_stage/player"
+    cp -a "$client_dir/dist/h5" "$static_stage/console"
 fi
 
 if contains_service admin-server; then
@@ -71,16 +85,6 @@ fi
 commit="${BUILD_COMMIT:-$(git rev-parse --short HEAD 2>/dev/null || printf 'unknown')}"
 ldflags="-s -w -X thing-connect/internal/servicestatus.BuildVersion=$version -X thing-connect/internal/servicestatus.BuildCommit=$commit"
 
-BUILD_STAGE="$(mktemp -d "$ROOT_DIR/.build-stage.XXXXXX")"
-cleanup_build_stage() {
-    case "$BUILD_STAGE" in
-        "$ROOT_DIR"/.build-stage.*) rm -rf -- "$BUILD_STAGE" ;;
-        *) echo "[ERROR] refusing to clean unexpected build stage: $BUILD_STAGE" >&2 ;;
-    esac
-}
-trap cleanup_build_stage EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
 for service in "${SERVICES[@]}"; do
     package="./$service"
     [ "$service" != "admin-server" ] || package="./admin/admin-server"
@@ -93,6 +97,13 @@ for service in "${SERVICES[@]}"; do
     mv "$BUILD_STAGE/$service" "bin/$service.tmp"
     mv -f "bin/$service.tmp" "bin/$service"
 done
+
+if contains_service user-server; then
+    if [[ -d bin/static ]]; then mv bin/static "$BUILD_STAGE/previous-static"; fi
+    mv "$BUILD_STAGE/static" bin/static
+fi
+
+cleanup_build_stage
 
 full_build=1
 for service in "${ALL_SERVICES[@]}"; do

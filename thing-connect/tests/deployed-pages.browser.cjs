@@ -1,6 +1,6 @@
 // Read-only smoke acceptance against an already deployed Nginx entry.
 // No API interception, synthetic JWT, account mutation, mail or cloud calls.
-const {chromium}=require('../user-server/user-web/node_modules/playwright');
+const {chromium}=require('../../thing-connect-client/node_modules/playwright');
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
 const base=process.env.ACCEPTANCE_BASE_URL||'http://127.0.0.1:8080';
 const browserURL=new URL(base);if(process.env.ACCEPTANCE_HOST)browserURL.hostname=process.env.ACCEPTANCE_HOST;
@@ -9,7 +9,9 @@ const out=path.resolve(__dirname,'../../output/playwright/deployed-pages');fs.mk
 (async()=>{
  const browser=await chromium.launch({headless:true,args:['--no-sandbox',...(process.env.ACCEPTANCE_HOST?['--host-resolver-rules=MAP '+process.env.ACCEPTANCE_HOST+' 127.0.0.1']:[])]});const results=[];let successful=false;
  const context=await browser.newContext();
- const publicPaths=['/','/boards','/getting-started','/faq','/guides/simulator','/guides/wechat-voip','/guides/linux-device','/login','/register','/forgot-password','/static/legal/terms.html','/static/legal/privacy.html','/admin/'];
+ const website=process.env.ACCEPTANCE_PUBLIC_SITE!=='0';
+ const websitePaths=['/boards','/getting-started','/faq','/guides/simulator','/guides/wechat-voip','/guides/linux-device'];
+ const publicPaths=['/',...(website?websitePaths:[]),'/login','/register','/forgot-password','/static/legal/terms.html','/static/legal/privacy.html','/admin/'];
  try{
   const page=await context.newPage();let errors=[],failedAssets=[];
   page.on('pageerror',e=>errors.push(e.message));
@@ -19,12 +21,25 @@ const out=path.resolve(__dirname,'../../output/playwright/deployed-pages');fs.mk
    const r=await page.goto(browserBase+route,{waitUntil:'domcontentloaded'});
    assert(r&&r.ok(),route+' HTTP status');
    await page.waitForFunction(()=>document.body.innerText.trim().length>20);
+   if(route==='/'&&!website) await page.waitForURL('**/login');
    if(route==='/admin/') await page.getByLabel('管理员邮箱',{exact:true}).waitFor({timeout:20000});
    const text=await page.locator('body').innerText();assert(text.trim().length>20,route+' empty page');
    assert.deepEqual(errors,[],route+' runtime errors');assert.deepEqual(failedAssets,[],route+' static assets');
    const overflow=await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+2);assert(!overflow,route+' horizontal page overflow');
    await page.screenshot({path:path.join(out,(route.replaceAll('/','_')||'home')+'-'+width+'.png'),fullPage:true});
    results.push({route,width,status:'pass'});console.log('PASS',route,width);
+  }
+  if(website){
+   const assets=['board-resources.js','boards.js','home.js','home-animation.js','home-connection.js','public-guide.js','public-guide-i18n.js','site-brand.js','site-i18n.js','css/board-resources.css','css/boards.css','css/home.css','css/home-board.css','css/public-guide.css','css/site-header.css'];
+   for(const asset of assets){
+    const old=await context.request.get(base+'/static/'+asset+'?v=1',{headers});
+    const current=await context.request.get(base+'/site-assets/'+asset,{headers});
+    assert.equal(current.status(),200,asset);
+    assert.equal(old.status(),200,'legacy '+asset);
+    assert.match(old.headers()['content-type'],asset.endsWith('.css')?/text\/css/:/javascript/);
+    assert.deepEqual(await old.body(),await current.body(),asset);
+    results.push({route:'/static/'+asset,scenario:'previous-website-asset',status:'pass'});
+   }
   }
   for(const route of ['/devices','/bind','/contacts','/agent','/room','/player']){
    await page.goto(browserBase+route);await page.waitForURL('**/login');

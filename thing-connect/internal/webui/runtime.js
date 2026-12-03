@@ -8,8 +8,12 @@
   let saved;
   try { saved = root.localStorage.getItem(storageKey); } catch (_) { /* Storage is optional. */ }
   const valid = value => value === 'en' || value === 'zh-CN';
-  let language = config.allow_switch && valid(saved) ? saved : config.default;
-  if (!valid(language)) language = /^zh\b/i.test(root.navigator?.language || '') ? 'zh-CN' : 'en';
+  function effectiveLanguage() {
+    if (config.allow_switch && valid(saved)) return saved;
+    if (valid(config.default)) return config.default;
+    return /^zh(?:[-_]|$)/i.test(root.navigator?.language || root.navigator?.languages?.[0] || '') ? 'zh-CN' : 'en';
+  }
+  let language = effectiveLanguage();
   function t(key, params = {}) {
     const text = language === 'en' ? messages[key] ?? key : key;
     return text.replace(/\{(\w+)\}/g, (match, name) => Object.hasOwn(params, name) ? String(params[name]) : match);
@@ -71,12 +75,18 @@
     });
     doc.querySelectorAll('[data-language-toggle], [data-site-language-toggle]').forEach(toggleLabel);
   }
-  function setLanguage(next) {
-    if (!config.allow_switch || !valid(next) || language === next) return;
+  function updateLanguage() {
+    const next = effectiveLanguage();
+    if (language === next) return;
     language = next;
-    try { root.localStorage.setItem(storageKey, language); } catch (_) { /* Storage may be disabled. */ }
     apply();
     listeners.forEach(listener => listener(language));
+  }
+  function setLanguage(next) {
+    if (!config.allow_switch || !valid(next)) return;
+    saved = next;
+    try { root.localStorage.setItem(storageKey, saved); } catch (_) { /* Storage may be disabled. */ }
+    updateLanguage();
   }
   function errorMessage(body, fallback = '操作失败，请重试') {
     if (language !== 'en') return body?.msg || t(fallback);
@@ -101,9 +111,13 @@
   };
   root.WebI18n = {t, mark, bindText, translate, errorMessage,
     clearLocalSession: () => {
-      const preference = root.localStorage.getItem(storageKey);
-      root.localStorage.clear();
-      if (valid(preference)) root.localStorage.setItem(storageKey, preference);
+      try {
+        const storage = root.localStorage;
+        for (let i = storage.length - 1; i >= 0; i--) {
+          const key = storage.key(i);
+          if (key !== null && key !== storageKey) storage.removeItem(key);
+        }
+      } catch { /* Some embedded browsers disable local storage. */ }
     },
     getLanguage: () => language,
     locale: () => language === 'en' ? 'en-US' : 'zh-CN',
@@ -124,8 +138,10 @@
     });
     observer.observe(doc.body, {childList:true, subtree:true});
   });
+  root.addEventListener('languagechange', updateLanguage);
   root.addEventListener('storage', event => {
-    if (event.key !== storageKey || !config.allow_switch || !valid(event.newValue)) return;
-    language = event.newValue; apply(); listeners.forEach(listener => listener(language));
+    if (event.key !== storageKey && event.key !== null) return;
+    saved = event.newValue;
+    updateLanguage();
   });
 })(window);

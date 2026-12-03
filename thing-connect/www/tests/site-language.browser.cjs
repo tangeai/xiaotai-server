@@ -1,0 +1,92 @@
+const { chromium } = require(process.env.PLAYWRIGHT_MODULE || '../../../thing-connect-client/node_modules/playwright');
+const fs = require('fs'), path = require('path'), http = require('http'), assert = require('assert/strict');
+const root = path.resolve(__dirname, '../..');
+const {execFileSync} = require('child_process');
+const pages=JSON.parse(execFileSync(process.env.GO || 'go',['run','./www/tests/fixtures/public-pages'],{cwd:root,env:process.env,encoding:'utf8'}));
+const han = /[\u3400-\u9fff]/;
+const server = http.createServer((req, res) => {
+ const url = new URL(req.url, 'http://localhost');
+ if (url.pathname === '/v1/config/language.js') {
+  res.setHeader('Content-Type', 'text/javascript');
+  return res.end('window.WebLanguageConfig={default:"auto",allow_switch:true};'+fs.readFileSync(root+'/internal/webui/runtime.js','utf8')+';WebI18n.addMessages('+fs.readFileSync(root+'/internal/webui/common.json','utf8')+');');
+ }
+ if(pages[url.pathname]) {res.setHeader('Content-Type','text/html');return res.end(pages[url.pathname]);}
+ const file = url.pathname.startsWith('/static/legal/') ? path.join(root, '../thing-connect-client/src/legal', path.basename(url.pathname)) : url.pathname.startsWith('/site-assets/') ? root+'/admin/admin-web/dist/website/assets/'+url.pathname.slice('/site-assets/'.length) : url.pathname.startsWith('/static/') ? root+'/../thing-connect-client/src/assets/web/'+url.pathname.slice('/static/'.length) : url.pathname==='/' ? root+'/www/templates/index.html' : url.pathname==='/boards' ? root+'/www/templates/boards.html' : null;
+ if (!file || !fs.existsSync(file)) { res.writeHead(404); return res.end(); }
+ res.setHeader('Content-Type',file.endsWith('.js')?'text/javascript':file.endsWith('.css')?'text/css':file.endsWith('.json')?'application/json':'text/html');res.end(fs.readFileSync(file));
+});
+(async () => {
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ const browser = await chromium.launch({headless:true,executablePath:process.env.PLAYWRIGHT_CHROMIUM || undefined,args:['--no-sandbox']});
+ try {
+  const context=await browser.newContext({locale:'fr-FR'}), page=await context.newPage(), errors=[];
+  page.on('pageerror',error=>errors.push(error.message));
+  async function english(label) {
+   const leftovers=await page.evaluate(()=>{
+    const han=/[\u3400-\u9fff]/, found=[];
+    const walker=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT);
+    while(walker.nextNode()) {const n=walker.currentNode,p=n.parentElement;if(p.closest('script,style,[data-language-toggle],[data-site-language-toggle],.ant-dropdown-hidden')||!p.getClientRects().length)continue; if(han.test(n.textContent))found.push(n.textContent.trim());}
+    for(const e of document.querySelectorAll('input[placeholder],textarea[placeholder]'))if(e.getClientRects().length&&han.test(e.placeholder))found.push(e.placeholder);
+    return [...new Set(found)];
+   });
+   assert.deepEqual(leftovers,[],label+' untranslated UI');
+   assert.equal(await page.locator('html').getAttribute('lang'),'en',label);
+  }
+  const base='http://127.0.0.1:'+server.address().port;
+  const noScriptPage = await browser.newPage({ javaScriptEnabled: false });
+  try {
+   for (const name of ['terms', 'privacy']) {
+    const response = await noScriptPage.goto(base + '/static/legal/' + name + '.html');
+    assert.equal(response.status(), 200);
+    assert.match(await noScriptPage.locator('main h1').innerText(), /小钛/);
+    assert.match(await noScriptPage.locator('main .meta').innerText(), /文本更新日期/);
+    assert.ok(await noScriptPage.locator('main h2#s1').isVisible());
+   }
+  } finally {
+   await noScriptPage.close();
+  }
+  await page.goto(base+'/boards');
+  await english('French browser uses English');
+  async function changeSystemLanguage(locale) {
+    await page.evaluate(value => {
+      Object.defineProperty(navigator, 'language', {configurable:true, value});
+      window.dispatchEvent(new Event('languagechange'));
+    }, locale);
+  }
+  await changeSystemLanguage('zh-Hant-TW');
+  assert.equal(await page.locator('html').getAttribute('lang'), 'zh-CN');
+  assert.equal(await page.locator('[data-site-language-toggle]').first().innerText(), 'English');
+  await changeSystemLanguage('ja-JP');
+  await english('Japanese browser uses English');
+  await page.locator('[data-site-language-toggle]').first().click();
+  await changeSystemLanguage('de-DE');
+  assert.equal(await page.locator('html').getAttribute('lang'), 'zh-CN');
+  await page.reload();
+  assert.equal(await page.locator('html').getAttribute('lang'), 'zh-CN');
+  await page.locator('[data-site-language-toggle]').first().click();
+  for(const url of ['/','/boards','/getting-started','/faq','/guides/simulator','/guides/wechat-voip','/guides/linux-device','/boards/demo','/static/legal/terms.html#service','/static/legal/privacy.html']) {
+   await page.goto(base+url);await page.waitForTimeout(250);await english(url);
+   if(url.includes('/legal/'))assert(page.url().includes('.en.html'),'legal page follows English preference');
+   if(pages[url.split('#')[0]] && url!=='/' && url!=='/boards') {
+    await page.evaluate(()=>WebI18n.setLanguage('zh-CN'));
+    assert.equal(await page.locator('html').getAttribute('lang'),'zh-CN');
+    if(url==='/boards/demo')assert.equal(await page.locator('.board-video-play').getAttribute('aria-label'),'播放演示视频 · Fixture board');
+    await page.evaluate(()=>WebI18n.setLanguage('en'));await english(url+' after switching back');
+    if(url==='/boards/demo')assert.equal(await page.locator('.board-video-play').getAttribute('aria-label'),'Play demo video · Fixture board');
+    for(const width of [320,390,1440]) {
+     await page.setViewportSize({width,height:900});
+     assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),url+' English overflow at '+width);
+     assert(await page.locator('[data-language-toggle]').isVisible(),url+' language switch at '+width);
+    }
+   }
+   console.log('PASS English '+url);
+  }
+  await page.evaluate(()=>WebI18n.setLanguage('zh-CN'));
+  await page.waitForURL('**/privacy.html');
+  assert.equal(await page.locator('html').getAttribute('lang'),'zh-CN');
+  assert(han.test(await page.locator('h1').innerText()));
+  await page.evaluate(()=>WebI18n.setLanguage('en'));
+  await page.waitForURL('**/privacy.en.html');
+  assert.deepEqual(errors,[]);
+ } finally {await browser.close();await new Promise(resolve=>server.close(resolve));}
+})().catch(error=>{console.error(error);process.exitCode=1;server.close();});

@@ -1,12 +1,11 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const root = path.resolve(__dirname, '..');
-const source = path.resolve(root, '../thing-connect');
 const out = path.join(root, 'src/generated');
 fs.mkdirSync(out, { recursive: true });
 
 for (const name of ['terms', 'privacy']) {
-  const html = fs.readFileSync(path.join(source, 'user-server/static/legal', name + '.html'), 'utf8');
+  const html = fs.readFileSync(path.join(root, 'src/legal', name + '.html'), 'utf8');
   const body = html.match(/<main\b[^>]*>([\s\S]*?)<\/main>/i)?.[1];
   if (!body) throw new Error('Legal document has no main content: ' + name);
   // RichText has its own native rendering tree: apply typography on nodes so

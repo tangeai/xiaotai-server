@@ -23,6 +23,7 @@ import (
 	"thing-connect/internal/boardcatalog"
 	"thing-connect/internal/cache"
 	captchapkg "thing-connect/internal/captcha"
+	"thing-connect/internal/cataloghttp"
 	cleanupoutbox "thing-connect/internal/cleanup"
 	"thing-connect/internal/config"
 	"thing-connect/internal/db"
@@ -45,7 +46,7 @@ import (
 	usrhandler "thing-connect/user-server/handler"
 )
 
-//go:embed static/user-i18n.json
+//go:embed user-i18n.json
 var languageMessages string
 
 func main() {
@@ -166,13 +167,10 @@ func main() {
 	servicestatus.RegisterHealth(r, probes)
 	webui.Register(r, "/v1", language, languageMessages)
 	usrhandler.RegisterNavigation(r, navigation)
-	usrhandler.RegisterSite(r, site)
+	cataloghttp.RegisterSite(r, site)
 	catalog := boardcatalog.New(mysqlstore.NewBoardCatalogStore(sqlDB))
-	usrhandler.RegisterBoards(r, catalog)
-	if err := usrhandler.RegisterPublicPages(r, staticDir, site, catalog); err != nil {
-		log.Fatalf("public pages: %v", err)
-	}
-	usrhandler.RegisterBoardImages(r, filepath.Join(filepath.Dir(filepath.Dir(staticDir)), "var", "board-images"))
+	cataloghttp.RegisterBoards(r, catalog)
+	cataloghttp.RegisterBoardImages(r, filepath.Join(filepath.Dir(filepath.Dir(staticDir)), "var", "board-images"))
 	usrhandler.RegisterAccount(r, usrhandler.JWTAuth(cfg.JWTSecret, rdb, sqlDB), service.NewAccountService(mysqlstore.NewAccountReader(sqlDB)))
 	if err := registerServiceDiscovery(r, cfg.Discovery); err != nil {
 		log.Fatalf("service discovery: %v", err)
@@ -266,11 +264,7 @@ func main() {
 	log.Printf("user-server stopped")
 }
 
-// findStaticDir locates the static/ directory relative to the executable so
-// the server works regardless of the process's working directory (e.g. when
-// started by systemd with an unrelated WorkingDirectory). It supports both
-// the dist/ package layout (static/ next to the binary) and running the
-// binary from the repo root (static/ under user-server/).
+// Both the repository build and the installed service keep static next to the binary.
 func findStaticDir() string {
 	exe, err := os.Executable()
 	if err != nil {
@@ -278,16 +272,9 @@ func findStaticDir() string {
 	}
 	exeDir := filepath.Dir(exe)
 
-	candidates := []string{
-		filepath.Join(exeDir, "static"),
-		filepath.Join(exeDir, "user-server", "static"),
-		filepath.Join(exeDir, "..", "user-server", "static"),
+	dir := filepath.Join(exeDir, "static")
+	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+		log.Fatalf("static directory not found: %s", dir)
 	}
-	for _, dir := range candidates {
-		if info, err := os.Stat(dir); err == nil && info.IsDir() {
-			return dir
-		}
-	}
-	log.Fatalf("static directory not found (tried %v)", candidates)
-	return ""
+	return dir
 }

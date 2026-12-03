@@ -4,7 +4,7 @@ import { token } from '../services/api';
 import { deviceRevision } from '../services/device-events';
 import { readCardStates, type CardState } from '../services/device-card-states';
 import { sha256 } from 'js-sha256';
-import { restoreSnapshot, markAway, saveSnapshot } from '../../../thing-connect/user-server/user-web/src/lib/snapshot';
+import { restoreSnapshot, markAway, saveSnapshot } from './browser/snapshot';
 
 type Snapshot = { devices: Device[]; summaries: Record<string, CardState> };
 export function useDeviceDashboard() {

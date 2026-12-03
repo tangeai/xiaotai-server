@@ -205,7 +205,7 @@ func TestOTAFamilyUpgradeFromCore23(t *testing.T) {
 	}
 	exec("ALTER TABLE ota_firmware_releases DROP INDEX uq_ota_release_target_ver, DROP COLUMN build_number, DROP COLUMN firmware_family, ADD UNIQUE KEY uq_ota_release_target_ver (board_model,chip_model,hw_rev,version)")
 	exec("ALTER TABLE device_ota_state DROP COLUMN current_build_number, DROP COLUMN target_build_number, DROP COLUMN firmware_family")
-	const forget = "DELETE FROM schema_migrations WHERE component='core' AND version IN (24,25)"
+	const forget = "DELETE FROM schema_migrations WHERE component='core' AND version >= 24"
 	exec(forget)
 	const columns = "id,board_model,chip_model,version,download_url,file_size,sha256,changelog,allowlist_device_ids"
 	const values = "?, 'board','chip','1.2.0','https://example.test/a',3,REPEAT('a',64),'',JSON_ARRAY()"
@@ -228,7 +228,7 @@ func TestOTAFamilyUpgradeFromCore23(t *testing.T) {
 	const named = "INSERT INTO ota_firmware_releases (" + columns + ",firmware_family) VALUES (" + values + ",'team/repo')"
 	exec(named, "named")
 	exec("INSERT INTO ota_firmware_releases ("+columns+",firmware_family,build_number) VALUES ("+values+",'team/repo',112)", "second-build")
-	exec("DELETE FROM schema_migrations WHERE component='core' AND version=25")
+	exec("DELETE FROM schema_migrations WHERE component='core' AND version>=25")
 	if err := migrate.Migrate(db); err != nil {
 		t.Fatal(err)
 	}

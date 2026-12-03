@@ -1,9 +1,9 @@
 import './console.css';
-import '../../../thing-connect/user-server/user-web/src/captcha-overlay.css';
+import './browser/captcha-overlay.css';
 import brandRobot from '../assets/auth/xiaotai-green-small.png';
 import { useEffect, useState } from 'react';
 import { request, token } from '../services/api';
-import { t } from '../../../thing-connect/user-server/user-web/src/lib/messages';
+import { t } from './browser/messages';
 type Link = { name: string; url: string; enabled: boolean };
 export function ConsoleHeader() {
   const [language, setLanguage] = useState(window.WebI18n?.getLanguage());

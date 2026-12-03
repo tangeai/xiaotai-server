@@ -77,6 +77,9 @@ func (s *BoardCommandStore) Update(ctx context.Context, mutation adminapp.BoardM
 	if before.Revision != mutation.ExpectedRevision {
 		return boardcatalog.Board{}, adminapp.ErrConflict
 	}
+	if before.PublishedAt != nil && before.DetailSlug != mutation.Board.DetailSlug {
+		return boardcatalog.Board{}, fmt.Errorf("%w: 已发布的详情地址不能修改", adminapp.ErrInvalidBoardCommand)
+	}
 	capabilities, _ := json.Marshal(mutation.Board.Capabilities)
 	result, err := tx.ExecContext(ctx, `UPDATE board_resources SET vendor=?,name=?,model=?,chip=?,summary=?,capabilities=CAST(? AS JSON),adaptation_status=?,image_url=?,purchase_url=?,repository_url=?,firmware_url=?,web_flasher_url=NULLIF(COALESCE(?,web_flasher_url),''),flashing_guide_url=?,effect_video_url=?,detail_slug=?,sort_order=?,updated_by=?,revision=revision+1 WHERE id=? AND revision=?`,
 		mutation.Board.Vendor, mutation.Board.Name, mutation.Board.Model, mutation.Board.Chip, mutation.Board.Summary,
@@ -127,6 +130,16 @@ func (s *BoardCommandStore) SetStatus(ctx context.Context, mutation adminapp.Boa
 			return boardcatalog.Board{}, adminapp.ErrConflict
 		}
 	}
+	if before.PublishStatus == "published" && mutation.Status == "offline" {
+		if _, err = tx.ExecContext(ctx, `INSERT INTO board_detail_snapshots(board_id,detail_slug,document,updated_at) VALUES(?,?,?,?)`, before.ID, before.DetailSlug, boardJSON(before), before.UpdatedAt); err != nil {
+			return boardcatalog.Board{}, boardWriteError(err)
+		}
+	}
+	if mutation.Status == "published" {
+		if _, err = tx.ExecContext(ctx, `DELETE FROM board_detail_snapshots WHERE board_id=?`, before.ID); err != nil {
+			return boardcatalog.Board{}, err
+		}
+	}
 	result, err := tx.ExecContext(ctx, `UPDATE board_resources SET publish_status=?,published_at=CASE WHEN ?='published' THEN NOW(6) ELSE published_at END,updated_by=?,revision=revision+1 WHERE id=? AND revision=?`, mutation.Status, mutation.Status, mutation.UpdatedBy, mutation.ID, mutation.ExpectedRevision)
 	if err != nil {
 		return boardcatalog.Board{}, boardWriteError(err)
@@ -161,6 +174,9 @@ func (s *BoardCommandStore) Delete(ctx context.Context, mutation adminapp.BoardD
 	}
 	if before.Revision != mutation.ExpectedRevision {
 		return adminapp.ErrConflict
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM board_detail_snapshots WHERE board_id=?`, before.ID); err != nil {
+		return err
 	}
 	result, err := tx.ExecContext(ctx, `DELETE FROM board_resources WHERE id=? AND revision=?`, mutation.ID, mutation.ExpectedRevision)
 	if err != nil {

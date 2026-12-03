@@ -1,5 +1,5 @@
 // Run after admin-web build; uses synthetic data and no production accounts.
-const {chromium}=require('../../../user-server/user-web/node_modules/playwright');
+const {chromium}=require('../../../../thing-connect-client/node_modules/playwright');
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),http=require('node:http');
 const dist=path.resolve(__dirname,'../dist');
 const server=http.createServer((req,res)=>{const url=new URL(req.url,'http://localhost');const file=url.pathname.startsWith('/admin/assets/')?path.join(dist,url.pathname.slice('/admin/'.length)):path.join(dist,'index.html');if(!fs.existsSync(file)){res.writeHead(404).end();return;}res.setHeader('Content-Type',file.endsWith('.js')?'text/javascript':file.endsWith('.css')?'text/css':'text/html');res.end(fs.readFileSync(file));});

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 
 	"github.com/google/uuid"
@@ -51,9 +52,14 @@ type BoardRequestMeta struct {
 	Reason    string
 }
 
-type BoardService struct{ store BoardCommandStore }
+type BoardService struct {
+	store   BoardCommandStore
+	publish func(context.Context) error
+}
 
-func NewBoardService(store BoardCommandStore) *BoardService { return &BoardService{store: store} }
+func NewBoardService(store BoardCommandStore, publish func(context.Context) error) *BoardService {
+	return &BoardService{store: store, publish: publish}
+}
 
 func (s *BoardService) List(ctx context.Context) ([]boardcatalog.Board, error) {
 	return s.store.List(ctx)
@@ -82,7 +88,14 @@ func (s *BoardService) Update(ctx context.Context, board boardcatalog.Board, exp
 		return boardcatalog.Board{}, err
 	}
 	audit := boardAudit(meta, "board.update", board.ID, fmt.Sprintf(`{"revision":%d}`, expectedRevision), marshalSafe(board))
-	return s.store.Update(ctx, BoardMutation{Board: board, ExpectedRevision: expectedRevision, Audit: audit})
+	saved, err := s.store.Update(ctx, BoardMutation{Board: board, ExpectedRevision: expectedRevision, Audit: audit})
+	if err != nil {
+		return saved, err
+	}
+	if saved.PublishStatus != "published" {
+		return saved, nil
+	}
+	return saved, s.publishWebsite(ctx)
 }
 
 func (s *BoardService) SetStatus(ctx context.Context, id, status string, expectedRevision int64, meta BoardRequestMeta) (boardcatalog.Board, error) {
@@ -91,7 +104,11 @@ func (s *BoardService) SetStatus(ctx context.Context, id, status string, expecte
 		return boardcatalog.Board{}, ErrInvalidBoardCommand
 	}
 	audit := boardAudit(meta, "board.status", id, fmt.Sprintf(`{"revision":%d}`, expectedRevision), fmt.Sprintf(`{"publish_status":%q}`, status))
-	return s.store.SetStatus(ctx, BoardStatusMutation{ID: id, Status: status, ExpectedRevision: expectedRevision, UpdatedBy: meta.Actor.UserID, Audit: audit})
+	saved, err := s.store.SetStatus(ctx, BoardStatusMutation{ID: id, Status: status, ExpectedRevision: expectedRevision, UpdatedBy: meta.Actor.UserID, Audit: audit})
+	if err != nil {
+		return saved, err
+	}
+	return saved, s.publishWebsite(ctx)
 }
 
 func (s *BoardService) Delete(ctx context.Context, id string, expectedRevision int64, meta BoardRequestMeta) error {
@@ -99,7 +116,10 @@ func (s *BoardService) Delete(ctx context.Context, id string, expectedRevision i
 	if id == "" || expectedRevision <= 0 || !validBoardMeta(meta) {
 		return ErrInvalidBoardCommand
 	}
-	return s.store.Delete(ctx, BoardDeleteMutation{ID: id, ExpectedRevision: expectedRevision, Audit: boardAudit(meta, "board.delete", id, fmt.Sprintf(`{"revision":%d}`, expectedRevision), `{"deleted":true}`)})
+	if err := s.store.Delete(ctx, BoardDeleteMutation{ID: id, ExpectedRevision: expectedRevision, Audit: boardAudit(meta, "board.delete", id, fmt.Sprintf(`{"revision":%d}`, expectedRevision), `{"deleted":true}`)}); err != nil {
+		return err
+	}
+	return s.publishWebsite(ctx)
 }
 
 func validateBoardCommand(board boardcatalog.Board, meta BoardRequestMeta) error {
@@ -118,4 +138,16 @@ func validBoardMeta(meta BoardRequestMeta) bool {
 
 func boardAudit(meta BoardRequestMeta, action, id, before, after string) AuditEvent {
 	return AuditEvent{AdminUserID: meta.Actor.UserID, RoleCodes: strings.Join(meta.Actor.Roles, ","), RequestID: meta.RequestID, Method: meta.Method, Path: meta.Path, HTTPStatus: 200, Action: action, Resource: "board_resource", ResourceID: id, Reason: strings.TrimSpace(meta.Reason), Before: before, After: after, ClientIP: meta.ClientIP, UserAgent: meta.UserAgent, Success: true}
+}
+
+var ErrWebsitePublication = errors.New("admin: website publication pending")
+
+func (s *BoardService) publishWebsite(ctx context.Context) error {
+	if s.publish != nil {
+		if err := s.publish(ctx); err != nil {
+			slog.ErrorContext(ctx, "官网发布失败", "err", err)
+			return ErrWebsitePublication
+		}
+	}
+	return nil
 }

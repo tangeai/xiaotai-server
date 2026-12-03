@@ -95,18 +95,12 @@ jobs:
           cache: npm
           cache-dependency-path: |
             thing-connect-client/package-lock.json
-            thing-connect/package-lock.json
             thing-connect/admin/admin-web/package-lock.json
-            thing-connect/user-server/user-web/package-lock.json
       - name: Build web applications
         working-directory: thing-connect
         run: |
-          npm ci
-          node --test ai-server/tests/*.test.js call-server/tests/*.test.js user-server/tests/*.test.js tests/recognition-ui.test.cjs
-          npm run build:css
-          git diff --exit-code -- user-server/static/css/tailwind.css
-          npm --prefix user-server/user-web ci
-          npm --prefix user-server/user-web run check
+          node --test internal/webui/*.test.js
+          node --test www/tests/*.test.cjs
           npm --prefix ../thing-connect-client ci
           npm --prefix ../thing-connect-client run build:player
           npm --prefix ../thing-connect-client run build:h5
@@ -117,8 +111,7 @@ jobs:
         with:
           name: web-build
           path: |
-            thing-connect/user-server/static/app/
-            thing-connect/user-server/static/player/
+            thing-connect-client/dist/player/
             thing-connect-client/dist/h5/
             thing-connect/admin/admin-web/dist/
           if-no-files-found: error
@@ -131,7 +124,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [layout, interactions, admin]
+        suite: [website, admin, client]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -141,22 +134,26 @@ jobs:
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: thing-connect/user-server/user-web/package-lock.json
+          cache-dependency-path: thing-connect-client/package-lock.json
       # The site-language suite renders the public pages with a Go fixture.
       - uses: actions/setup-go@v5
-        if: matrix.suite == 'interactions'
+        if: matrix.suite == 'website'
         with:
           go-version-file: thing-connect/go.mod
           cache-dependency-path: thing-connect/go.sum
       - name: Install browser test dependencies
-        working-directory: thing-connect/user-server/user-web
+        working-directory: thing-connect-client
         run: |
           npm ci
           npx playwright install --with-deps chromium
-      - name: User browser acceptance
-        if: matrix.suite != 'admin'
-        working-directory: thing-connect/user-server/user-web
-        run: npm run test:browser -- ${{ matrix.suite }}
+      - name: Website browser acceptance
+        if: matrix.suite == 'website'
+        working-directory: thing-connect/www/tests
+        run: node public-pages.browser.cjs && node site-language.browser.cjs
+      - name: Client H5 browser acceptance
+        if: matrix.suite == 'client'
+        working-directory: thing-connect-client
+        run: npm run test:browser
       - name: Admin browser acceptance
         if: matrix.suite == 'admin'
         working-directory: thing-connect/admin/admin-web

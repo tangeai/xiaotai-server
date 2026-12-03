@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -124,5 +126,28 @@ func TestAdminMQTTProbeUsesTemporaryClientID(t *testing.T) {
 	})
 	if fixed.AuthMode() != "username" || fixed.Username != "voipsrv" || fixed.ClientID != "" {
 		t.Fatalf("fixed ClientID probe could disconnect the live client: %+v", fixed)
+	}
+}
+
+func TestManagementRoutesWithoutWebsite(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "index.html"), []byte("management"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	router := gin.New()
+	refresh, err := registerWebsite(router, dir, dir, nil, nil)
+	if err != nil || refresh != nil {
+		t.Fatal("unexpected website registration", err)
+	}
+	serveStatic(router, dir)
+	for route, want := range map[string]int{"/": 302, "/admin/": 200, "/admin/login": 200, "/boards": 404, "/v1/unknown": 404} {
+		res := httptest.NewRecorder()
+		router.ServeHTTP(res, httptest.NewRequest("GET", route, nil))
+		if res.Code != want {
+			t.Errorf("%s = %d, want %d", route, res.Code, want)
+		}
+		if route == "/" && res.Header().Get("Location") != "/admin/" {
+			t.Errorf("management redirect = %q", res.Header().Get("Location"))
+		}
 	}
 }

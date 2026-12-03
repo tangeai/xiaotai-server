@@ -9,37 +9,30 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// Page groups select independently so a player rollback preserves console sessions.
-func userPageEntry(staticDir, setting, directory string) (string, error) {
-	switch os.Getenv(setting) {
-	case "", "legacy":
-		directory = "app"
-	case "new":
-	default:
-		return "", fmt.Errorf("%s must be legacy or new", setting)
-	}
+func userPageEntry(staticDir, directory string) (string, error) {
 	entry := filepath.Join(staticDir, directory, "index.html")
 	info, err := os.Stat(entry)
 	if err != nil {
-		return "", fmt.Errorf("%s: %w", setting, err)
+		return "", fmt.Errorf("%s: %w", entry, err)
 	}
 	if !info.Mode().IsRegular() {
-		return "", fmt.Errorf("%s: expected regular file at %s", setting, entry)
+		return "", fmt.Errorf("%s: expected regular file", entry)
 	}
 	return entry, nil
 }
 
 func registerUserPages(r *gin.Engine, staticDir string) error {
-	console, err := userPageEntry(staticDir, "USER_CONSOLE_ENTRY", "console")
+	console, err := userPageEntry(staticDir, "console")
 	if err != nil {
 		return err
 	}
-	player, err := userPageEntry(staticDir, "USER_PLAYER_ENTRY", "player")
+	player, err := userPageEntry(staticDir, "player")
 	if err != nil {
 		return err
 	}
 	legacy := map[string]string{
 		"/static/public-guide.html": "/getting-started",
+		"/static/app/index.html":    "/devices",
 		"/static/index.html":        "/", "/static/boards.html": "/boards",
 		"/static/auth.html": "/login", "/static/devices.html": "/devices",
 		"/static/bind.html": "/bind", "/static/player.html": "/player",
@@ -58,6 +51,10 @@ func registerUserPages(r *gin.Engine, staticDir string) error {
 		}
 		c.Next()
 	})
+	r.Match([]string{http.MethodGet, http.MethodHead}, "/", func(c *gin.Context) {
+		c.Header("Cache-Control", "no-store")
+		c.Redirect(http.StatusFound, "/login")
+	})
 	r.Static("/static", staticDir)
 	serve := func(entry string) gin.HandlerFunc {
 		return func(c *gin.Context) {
@@ -67,13 +64,8 @@ func registerUserPages(r *gin.Engine, staticDir string) error {
 		}
 	}
 	r.GET("/player", serve(player))
-	for _, path := range []string{"/login", "/register", "/forgot-password", "/devices", "/bind", "/contacts", "/agent", "/room"} {
+	for _, path := range []string{"/login", "/register", "/forgot-password", "/devices", "/bind", "/contacts", "/agent", "/room", "/account", "/legal", "/history", "/recognition", "/notifications"} {
 		r.GET(path, serve(console))
-	}
-	if os.Getenv("USER_CONSOLE_ENTRY") == "new" {
-		for _, path := range []string{"/account", "/legal", "/history", "/recognition", "/notifications"} {
-			r.GET(path, serve(console))
-		}
 	}
 	// TiRTC loads these assets from fixed root paths.
 	r.StaticFile("/librender.wasm", filepath.Join(staticDir, "js", "librender.wasm"))

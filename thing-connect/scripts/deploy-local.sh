@@ -19,8 +19,6 @@ local_usage() {
   start     启动已安装服务并检查 readiness
   stop      停止本地脚本管理的服务
   status    显示本地服务状态
-  console-new     启用新版 H5 控制台并重启 user-server
-  console-legacy  回退到旧版 Web 控制台并重启 user-server
   gateway   启动独立 Nginx 本机入口（默认 127.0.0.1:18080）
   gateway-stop  停止这个脚本启动的独立 Nginx
 
@@ -128,7 +126,7 @@ local_prepare() {
     }
     (
         cd "$LOCAL_SNAPSHOT/repository/thing-connect"
-        find bin user-server/static ai-server/static admin/admin-web/dist -type f -print0 |
+        find bin admin/admin-web/dist -type f -print0 |
             sort -z | xargs -0 sha256sum
     ) >"$LOCAL_SNAPSHOT/artifacts.sha256"
     [ -z "$(git -C "$LOCAL_SNAPSHOT/repository" status --porcelain --untracked-files=normal)" ] || {
@@ -197,7 +195,7 @@ local_install() (
         previous="${LOCAL_DEPLOY_ROOT}.backup-$(date +%Y%m%d-%H%M%S)-$$"
         [ ! -e "$previous" ] || { local_error '备份目标已存在'; return 1; }
         mv -- "$LOCAL_DEPLOY_ROOT" "$previous"
-        mkdir -m 0755 -- "$LOCAL_DEPLOY_ROOT"
+        mkdir -m 0711 -- "$LOCAL_DEPLOY_ROOT"
         # Preserve the same deploy lock inode across the directory rename.
         ln -- "$previous/deploy.lock" "$LOCAL_DEPLOY_ROOT/deploy.lock"
         local_log "旧安装已归档到 $previous；旧数据库未修改。请在安装页使用新的空库。"
@@ -384,6 +382,10 @@ local_gateway_config() {
             fi
             line="${line/listen 80;/listen 127.0.0.1:$port;}"
             line="${line/server_name thing.example.com;/server_name localhost;}"
+            if [[ "$line" == '    root /opt/thing-connect/www;' ]]; then
+                printf '    root "%s/www";\n' "$LOCAL_DEPLOY_ROOT"
+                continue
+            fi
             printf '%s\n' "$line"
         fi
     done <"$LOCAL_SOURCE_ROOT/thing-connect/deploy/nginx/thing-connect.nginx.conf"
@@ -438,27 +440,7 @@ local_gateway() {
     nginx -t -p "$prefix/" -c nginx.conf.new
     mv -f "$prefix/nginx.conf.new" "$prefix/nginx.conf"
     nginx -p "$prefix/" -c nginx.conf 9>&-
-    local_log "用户 H5: http://127.0.0.1:$port/；Admin: http://127.0.0.1:$port/admin/"
-}
-
-local_switch_console() {
-    local target="$1" entry=app previous=legacy
-    local setting="$LOCAL_DEPLOY_ROOT/local-console-entry"
-    local controller="$LOCAL_DEPLOY_ROOT/service-local.sh"
-    [ "$target" != new ] || entry=console
-    [ -s "$LOCAL_DEPLOY_ROOT/user-server/static/$entry/index.html" ] && [ -x "$controller" ] || {
-        local_error '控制台产物或本地服务脚本缺失，请先执行 update'; return 1;
-    }
-    if [ -f "$setting" ]; then IFS= read -r previous <"$setting" || return 1; fi
-    case "$previous" in new|legacy) ;; *) local_error 'local-console-entry 配置无效'; return 1 ;; esac
-    printf '%s\n' "$target" >"$setting.new" && mv -f "$setting.new" "$setting" || return 1
-    if USER_CONSOLE_ENTRY="$target" DEPLOY_ROOT="$LOCAL_DEPLOY_ROOT" "$controller" restart user-server 9>&-; then
-        local_log "Web 控制台入口: $target"; return 0
-    fi
-    printf '%s\n' "$previous" >"$setting.new" && mv -f "$setting.new" "$setting" || return 1
-    local_error "切换失败，恢复入口 $previous"
-    USER_CONSOLE_ENTRY="$previous" DEPLOY_ROOT="$LOCAL_DEPLOY_ROOT" "$controller" restart user-server 9>&- || local_error '服务恢复失败，请检查 user-server 日志'
-    return 1
+    local_log "官网: http://127.0.0.1:$port/；用户 H5: http://127.0.0.1:$port/login；Admin: http://127.0.0.1:$port/admin/"
 }
 
 local_main() {
@@ -470,9 +452,10 @@ local_main() {
     elif [ "$#" != 0 ]; then
         local_usage; return 2
     fi
-    case "$action" in prepare|install|update|start|stop|status|gateway|gateway-stop|console-new|console-legacy) ;; *) local_usage; return 2 ;; esac
+    case "$action" in prepare|install|update|start|stop|status|gateway|gateway-stop) ;; *) local_usage; return 2 ;; esac
     local_validate
-    mkdir -p -- "$LOCAL_DEPLOY_ROOT"
+    # Nginx needs search permission on the path to www. Preserve existing directory modes.
+    (umask 066 && mkdir -p -- "$LOCAL_DEPLOY_ROOT")
     # Serialize all operations with the same lock used by install.sh/deploy-prod.sh.
     exec 9>"$LOCAL_DEPLOY_ROOT/deploy.lock"
     flock -n 9 || { local_error '另一个安装或发布任务正在运行'; return 1; }
@@ -480,7 +463,6 @@ local_main() {
         prepare) local_prepare ;;
         install) local_install ;;
         update) local_update ;;
-        console-new|console-legacy) local_switch_console "${action#console-}" ;;
         gateway|gateway-stop) local_gateway "$action" ;;
         start|stop|status)
             [ -x "$LOCAL_DEPLOY_ROOT/service-local.sh" ] || { local_error '尚未安装服务控制脚本'; return 1; }

@@ -572,7 +572,7 @@ Device、User、VoIP、AI、Call 和 Recognition 可以各自运行多个实例�
 | 连接预算 | 按全部实例重新核算 [MySQL 连接预算](#mysql-连接预算)：总量为各服务“实例数 × `max_open_conns`”之和。Redis 同样按实例数估算客户端连接 |
 | 公网分发 | 经 Nginx 分发，每个服务的 upstream 列出全部实例 |
 | 内部调用 | 运行多个 AI、VoIP 或 Call 实例时，User 调用其内部接口也要负载均衡，见下文“内网入口” |
-| 跨主机部署 | 所有机器启用 NTP 时钟同步。Admin 上传的开发板图片保存在 Admin 部署根目录的 `var/board-images`，由 User 从本机读取：把该目录挂载为共享存储，或只在与 Admin 同机的 User 实例上提供 `/v1/board-images/` |
+| 跨主机部署 | 所有机器启用 NTP 时钟同步。Admin 上传的开发板图片保存在 Admin 部署根目录的 `var/board-images`，网关将 `/v1/board-images/` 转至 Admin；多个 Admin 实例之间共享此目录 |
 
 > [!NOTE]
 > 同机多实例只分担进程故障，不等于高可用。
@@ -641,12 +641,14 @@ Device、User、VoIP、AI、Call 和 Recognition 可以各自运行多个实例�
 
 | 路径 | 去向 |
 |---|---|
-| `/admin/`、`/v1/admin/` | Admin |
+| `/`、`/boards`、开发板详情、指南及 `/site-assets/` 等[官网路径](#官网公开页面) | 从部署根目录的 `www` 读取；首页文件不可读时，`/` 回退到用户入口 |
+| `/v1/boards`、`/v1/boards/*`、`/v1/board-images/*` | Admin 公开开发板接口 |
+| `/admin/`、`/v1/admin/` | Admin；转发时保留完整路径（`proxy_pass http://admin_server;`） |
 | 各业务 API | 对应业务服务 |
 | 其他路径 | User H5 |
 | 所有内部接口 | 明确拒绝，不向公网代理 |
 
-- 模板属于运维配置，`install.sh` 不会把它写入系统。
+- 生产站点的 Nginx 配置由运维维护。升级现有站点时，将模板路由合入实际生效的域名配置，保留域名、TLS 和实例地址，再校验并重载 Nginx。
 - Nginx 与服务同机时，安装页面的 `trusted_proxies` 使用默认值 `127.0.0.1`，不要填写 `0.0.0.0/0`。
 - 模板只监听 80，不申请或管理证书。已有证书时自行增加 443、证书路径和 HTTP 跳转，再执行 `sudo nginx -t && sudo systemctl reload nginx`。
 - 安装页面填写的统一对外访问地址和 HTTPS Cookie 必须与最终入口一致，不能只改 Nginx。
@@ -899,19 +901,19 @@ flowchart TD
 
 ### 官网公开页面
 
-上线步骤：
+Nginx 从部署根目录的 `www` 提供官网。安装包中的 `admin-server/static/website` 包含生成页面所需的模板和资源。未安装官网时，根路径进入用户登录页。
 
 1. 在 Admin 的用户服务配置中把 `web.site.public_url` 设为正式 HTTPS 根地址，并填写站点名称。
-2. 反向代理把以下路径交给 user-server，不要用静态 `index.html` 替代服务端页面：`/`、`/boards`、`/boards/<detail_slug>`、`/getting-started`、`/faq`、`/guides/simulator`、`/guides/wechat-voip`、`/guides/linux-device`、`/robots.txt`、`/sitemap.xml`。
+2. 使用仓库的 Nginx 模板。自定义部署目录时同步修改 `root /opt/thing-connect/www`。Admin 运行账号需要能在部署根目录创建目录和切换 `www` 符号链接，Nginx 账号需要能遍历该目录。分机部署时让网关只读挂载生成目录及其链接目标。
 
 | 页面 | 内容与行为 |
 |---|---|
 | `/` | 核心能力、体验步骤和前三块已上架开发板 |
 | `/boards` | 无脚本开发板目录；原有 `/boards#<detail_slug>` 弹窗链接保持可用 |
-| `/boards/<detail_slug>` | 以后台配置的详情标识为地址，展示已上架型号的适配状态和接入资源；下架后返回 404 |
+| `/boards/<detail_slug>` | 以后台配置的详情标识为地址，展示已上架型号的适配状态和接入资源；下架后保留原地址及最后公开的内容 |
 | `/getting-started`、`/faq`、`/guides/*` | 无 JavaScript 可读；常见问题的结构化数据与页面答案一致；教程为服务端 HTML，提供简体中文 |
-| `/sitemap.xml` | 包含公开内容页和已上架开发板；目录依赖暂时不可用时返回 503；未配置 `public_url` 时返回 404 |
-| `/robots.txt` | 始终提供 |
+| `/sitemap.xml` | 包含公开内容页及保留的开发板详情；未配置 `public_url` 时返回 404 |
+| `/robots.txt` | 启用官网时提供 |
 | 登录、设备等用户页面 | 发送 `X-Robots-Tag: noindex, nofollow` |
 
 - 标题、描述、Open Graph 和 JSON-LD 随站名配置生成；canonical 和站点地图使用正式网址，不用请求 Host 推断。
@@ -929,38 +931,27 @@ python3 scripts/check-public-site.py --base-url https://你的正式域名 --jso
 人工验收：
 
 - 直接获取页面 HTML，确认正文、canonical 正式域名与 JSON-LD 无需运行 JavaScript 即可读取。
-- 站点地图中的每个地址返回 200，已下架型号返回 404。
+- 站点地图中的每个地址返回 200，已下架型号详情返回 200，首次上架前的型号返回 404。
 - 用手机和桌面浏览器验证接入指南、常见问题及开发板详情入口，以及 `/boards#<detail_slug>` 弹窗链接。
 
 | 现象 | 排查 |
 |---|---|
-| `/robots.txt` 返回 404 | 该路由始终存在，检查正在运行的 user-server 版本、反向代理和 CDN 规则 |
+| `/robots.txt` 返回 404 | 检查 admin-server 的官网资源、反向代理和 CDN 规则 |
 | `/sitemap.xml` 返回 404、页面缺少 canonical | 检查公开接口 `/v1/config/site` 的 `public_url`，再到 Admin 配置 `web.site.public_url`；不要用请求 Host 或猜测的域名生成正式地址 |
-| 站点地图返回 503 | 先恢复目录依赖再重新验收；不要把临时失败的空目录当作已下架内容 |
-| `/guides/*` 返回 404 | 检查已部署版本和根路径到 user-server 的转发 |
+| 官网仍显示旧资料 | 查看 Admin 日志中的官网生成错误，检查数据库、磁盘空间和生成目录写权限。恢复后系统自动重试 |
+| `/guides/*` 返回 404 | 检查 www 中对应的教程目录和 Nginx 静态路由 |
 
 ### 用户前端入口
 
-用户控制台由 user-server 提供，构建和开发方法见[用户控制台 README](user-server/user-web/README.md)。部署时注意：
+H5 与小程序共用 `thing-connect-client` 的业务页面。运行 `./build.sh user-server` 构建用户前端。构建目录 `bin/static/` 随二进制安装到 `user-server/static/`，由 user-server 提供控制台和独立播放器。单独构建见[多端客户端说明](../thing-connect-client/README.md)。部署时注意：
 
 - 用户页面使用同源 `/v1/*` 地址调用 AI、通话等业务服务，必须经 [Nginx 单一入口](#44-可选配置-nginx-单一入口)分发；只启动 user-server 无法访问其他服务的业务 API。
 - 角色页入口为 `/agent?device_id=...`，多人对讲入口为 `/room?device_id=...`。旧入口 `/v1/ai/agent` 与 `/v1/call/group/page` 同源跳转，并传递查询参数及浏览器片段。
 - 小程序内嵌页与浏览器页面使用相同入口；设备端 API 和 MQTT 协议不依赖页面构建产物。
 
-**入口切换**：user-server 读取两个启动环境变量，入口文件缺失或取值无效时拒绝启动。
+user-server 启动时检查 `static/console/index.html` 和 `static/player/index.html`。升级前已打开旧 React 控制台的用户若遇到资源加载失败，刷新原页面即可进入当前客户端。
 
-| 变量 | `legacy`（默认） | `new` |
-|---|---|---|
-| `USER_PLAYER_ENTRY` | `static/app/index.html` | `/player` 使用 `static/player/index.html` |
-| `USER_CONSOLE_ENTRY` | `static/app/index.html` | `static/console/index.html`，须已部署 |
-
-独立播放器灰度：
-
-1. 在各实例发布完整静态目录。切换窗口内保留新旧入口及其带哈希资源。
-2. 把 `USER_PLAYER_ENTRY=new`、`USER_CONSOLE_ENTRY=legacy` 写入对应进程的启动环境，滚动重启 user-server；控制台继续使用原入口。
-3. 回退时只把播放器开关改回 `legacy` 并重启。
-
-本地联调安装的切换命令见[切换新版控制台](deployment-local.md#切换新版控制台)。
+发布脚本在控制台和播放器的静态资源目录中保留上一版带哈希的 JS 和 CSS，供已打开的页面继续加载。同一构建重复部署会保留这些文件。反向代理和 CDN 应遵循页面入口的 `Cache-Control: no-cache`；验收时保持旧标签页打开，进入此前未访问的功能，再普通刷新并确认新版入口和登录状态。
 
 **播放器验收**：
 

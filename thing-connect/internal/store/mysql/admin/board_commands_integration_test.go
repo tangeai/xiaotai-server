@@ -2,6 +2,7 @@ package adminmysql
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"testing"
 	"time"
@@ -29,6 +30,7 @@ func TestBoardCommandsPersistRowsAndAudit(t *testing.T) {
 	id := "board-" + suffix
 	t.Cleanup(func() {
 		_, _ = sqlDB.Exec(`DELETE FROM admin_audit_log WHERE resource_type='board_resource' AND resource_id=?`, id)
+		_, _ = sqlDB.Exec(`DELETE FROM board_detail_snapshots WHERE board_id=?`, id)
 		_, _ = sqlDB.Exec(`DELETE FROM board_resources WHERE id=?`, id)
 	})
 	store := NewBoardCommandStore(sqlDB)
@@ -71,11 +73,97 @@ func TestBoardCommandsPersistRowsAndAudit(t *testing.T) {
 		t.Fatal("published board not visible in public catalog")
 	}
 
-	if err := store.Delete(ctx, adminapp.BoardDeleteMutation{ID: id, ExpectedRevision: 3, Audit: audit}); err != nil {
+	catalog := mysqlstore.NewBoardCatalogStore(sqlDB)
+	audit.Action = "board.status"
+	offline, err := store.SetStatus(ctx, adminapp.BoardStatusMutation{ID: id, Status: "offline", ExpectedRevision: 3, UpdatedBy: 1, Audit: audit})
+	if err != nil {
 		t.Fatal(err)
 	}
+	offline.Name = "下架后编辑"
+	private, err := store.Update(ctx, adminapp.BoardMutation{Board: offline, ExpectedRevision: 4, Audit: audit})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Older servers allowed changing the private copy's URL after unpublishing.
+	privateSlug := "private-" + suffix
+	if _, err = sqlDB.Exec("UPDATE board_resources SET detail_slug=? WHERE id=?", privateSlug, id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = sqlDB.Exec("DELETE FROM board_detail_snapshots WHERE board_id=?", id); err != nil {
+		t.Fatal(err)
+	}
+	replayBackfill := func(t *testing.T) {
+		t.Helper()
+		if _, err := sqlDB.Exec("DELETE FROM schema_migrations WHERE component='admin' AND version IN (8,9)"); err != nil {
+			t.Fatal(err)
+		}
+		if err := mysqlmigrate.MigrateAdmin(sqlDB); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Run("reassigned URL stays with its current owner", func(t *testing.T) {
+		owner := board
+		owner.ID = "owner-" + suffix
+		owner.Model = "owner-model-" + suffix
+		ownerAudit := audit
+		ownerAudit.ResourceID = owner.ID
+		t.Cleanup(func() {
+			_, _ = sqlDB.Exec("DELETE FROM admin_audit_log WHERE resource_type='board_resource' AND resource_id=?", owner.ID)
+			_, _ = sqlDB.Exec("DELETE FROM board_resources WHERE id=?", owner.ID)
+		})
+		current, err := store.Create(ctx, adminapp.BoardMutation{Board: owner, Audit: ownerAudit})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = store.SetStatus(ctx, adminapp.BoardStatusMutation{ID: current.ID, Status: "published", ExpectedRevision: current.Revision, UpdatedBy: 1, Audit: ownerAudit})
+		if err != nil {
+			t.Fatal(err)
+		}
+		replayBackfill(t)
+		if b, err := catalog.PublishedBySlug(ctx, board.DetailSlug); err != nil || b.ID != current.ID {
+			t.Fatalf("reassigned URL owner=%q err=%v", b.ID, err)
+		}
+		if _, err := catalog.PublishedBySlug(ctx, privateSlug); !errors.Is(err, boardcatalog.ErrNotFound) {
+			t.Fatal("unpublished replacement address exposed", err)
+		}
+	})
+	replayBackfill(t)
+	view, err := catalog.Snapshot(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, b := range view.Listed {
+		if b.ID == id {
+			t.Fatal("offline board still listed")
+		}
+	}
+	old, err := catalog.PublishedBySlug(ctx, board.DetailSlug)
+	if err != nil || old.Name != published.Name || view.Details[board.DetailSlug].Name != published.Name {
+		t.Fatal("missing last public detail", err)
+	}
+	if _, err = catalog.PublishedBySlug(ctx, privateSlug); !errors.Is(err, boardcatalog.ErrNotFound) {
+		t.Fatal("unpublished replacement address exposed", err)
+	}
+	restored, err := boardByID(ctx, sqlDB, id, false)
+	if err != nil || restored.DetailSlug != board.DetailSlug || restored.Revision != private.Revision+1 {
+		t.Fatalf("restore public URL before republishing: slug=%q revision=%d err=%v", restored.DetailSlug, restored.Revision, err)
+	}
+	republished, err := store.SetStatus(ctx, adminapp.BoardStatusMutation{ID: id, Status: "published", ExpectedRevision: restored.Revision, UpdatedBy: 1, Audit: audit})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now, err := catalog.PublishedBySlug(ctx, board.DetailSlug)
+	if err != nil || now.Name != private.Name {
+		t.Fatal("republish lost edits", err)
+	}
+	if err := store.Delete(ctx, adminapp.BoardDeleteMutation{ID: id, ExpectedRevision: republished.Revision, Audit: audit}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = catalog.PublishedBySlug(ctx, board.DetailSlug); !errors.Is(err, boardcatalog.ErrNotFound) {
+		t.Fatal("deleted detail remains", err)
+	}
 	var auditCount int
-	if err := sqlDB.Get(&auditCount, `SELECT COUNT(*) FROM admin_audit_log WHERE resource_type='board_resource' AND resource_id=?`, id); err != nil || auditCount != 4 {
+	if err := sqlDB.Get(&auditCount, `SELECT COUNT(*) FROM admin_audit_log WHERE resource_type='board_resource' AND resource_id=?`, id); err != nil || auditCount != 7 {
 		t.Fatalf("audit count=%d err=%v", auditCount, err)
 	}
 }

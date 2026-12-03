@@ -23,16 +23,27 @@ assert_eq() {
 
 make_release_fixture() {
     local service
-    mkdir -p "$BUILD_DIR/bin" "$BUILD_DIR/user-server/static" \
-        "$BUILD_DIR/ai-server/static" "$BUILD_DIR/admin/admin-web/dist"
+    mkdir -p "$BUILD_DIR/bin" "$BUILD_DIR/bin/static" \
+        "$BUILD_DIR/admin/admin-web/dist"
     for service in "${ALL_SERVICES[@]}"; do
         printf '#!/usr/bin/env bash\n' >"$BUILD_DIR/bin/$service"
         chmod +x "$BUILD_DIR/bin/$service"
     done
-    printf 'user\n' >"$BUILD_DIR/user-server/static/index.html"
-    printf 'ai\n' >"$BUILD_DIR/ai-server/static/index.html"
+    printf 'user\n' >"$BUILD_DIR/bin/static/index.html"
     printf 'admin\n' >"$BUILD_DIR/admin/admin-web/dist/index.html"
 }
+
+test_install_root_permissions() (
+    umask 077
+    DEPLOY_ROOT="$TEST_ROOT/install-parent/site"
+    prepare_deploy_root
+    assert_eq 711 "$(stat -c %a "$TEST_ROOT/install-parent")" "new parent is traversable"
+    assert_eq 711 "$(stat -c %a "$DEPLOY_ROOT")" "new root is traversable"
+    assert_eq 700 "$(stat -c %a "$DEPLOY_ROOT/logs")" "logs keep the caller umask"
+    chmod 0750 "$DEPLOY_ROOT"
+    prepare_deploy_root
+    assert_eq 750 "$(stat -c %a "$DEPLOY_ROOT")" "existing root mode is preserved"
+)
 
 test_install_help_is_single_purpose() {
     local output
@@ -123,7 +134,7 @@ test_first_publish_never_creates_example_configs() (
         [ ! -e "$DEPLOY_ROOT/$service/config.yaml" ]
     done
     grep -qx 'user' "$DEPLOY_ROOT/user-server/static/index.html"
-    grep -qx 'ai' "$DEPLOY_ROOT/ai-server/static/index.html"
+    [[ ! -e "$DEPLOY_ROOT/ai-server/static" ]]
     grep -qx 'admin' "$DEPLOY_ROOT/admin-server/static/index.html"
 )
 
@@ -338,6 +349,7 @@ test_resume_does_not_pull_build_or_overwrite() (
     assert_eq saved-state "$(<"$DEPLOY_ROOT/var/installer/state.json")" "resume must keep installer state"
 )
 
+test_install_root_permissions
 test_install_help_is_single_purpose
 test_service_catalog_addition_updates_install_inventory
 test_installed_deployment_is_never_reopened

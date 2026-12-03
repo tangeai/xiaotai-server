@@ -105,7 +105,8 @@ validate_options() {
 }
 
 prepare_deploy_root() {
-    mkdir -p -- "$DEPLOY_ROOT" || {
+    # Nginx needs search permission on the path to www. Preserve existing directory modes.
+    (umask 066 && mkdir -p -- "$DEPLOY_ROOT") || {
         err "无法创建部署目录: $DEPLOY_ROOT"
         return 1
     }

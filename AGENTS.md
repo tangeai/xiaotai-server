@@ -62,7 +62,7 @@ Go 服务向以下目标依赖方向收敛：
 - 后台任务必须由服务组合根持有取消路径并在退出时释放；HTTP、MQTT、Redis、TiRTC 回调和设备会话变化需覆盖超时、重复、乱序、迟到回调、部分失败和重启恢复。
 - `/health/live` 只表示进程存活；`/health/ready` 反映当前服务的必需依赖。新增必需依赖时同步 readiness、服务状态上报和关闭顺序。
 - 不提交真实密钥、令牌、用户数据、设备凭证、证书或生产配置。修改日志、中间件和错误响应时检查请求体、验证码、邮箱、设备密钥和第三方凭证的脱敏。
-- 修改 npm 依赖要同步对应 lockfile；修改 Tailwind 源文件后通过脚本生成 CSS。预编译 TiRTC SDK、WASM、压缩 JS 和其他第三方二进制只作为外部产物使用，除非任务明确要求替换指定版本。
+- 修改 npm 依赖要同步对应 lockfile。预编译 TiRTC SDK、WASM、压缩 JS 和其他第三方二进制只作为外部产物使用，除非任务明确要求替换指定版本。
 
 ## 验证矩阵
 
@@ -73,7 +73,7 @@ Go 服务向以下目标依赖方向收敛：
 | Go 服务与共享包 | 对自改 Go 文件运行 `gofmt`；在 `thing-connect/` 运行相关 `go test` 和 `go vet ./...`；具备 MySQL/Redis 时运行 `THING_CONNECT_TEST_CONFIG=tests/testdata/config.yaml go test ./... -p 1 -count=1` |
 | Go 组合根、依赖或构建 | 上述检查，加 `./build.sh <受影响服务>`；跨服务或发布级改动运行完整 `./build.sh` |
 | Admin Web | `npm --prefix admin/admin-web run check` |
-| 用户 H5 / Tailwind | `npm run build:css`，并检查生成 CSS 只有预期差异 |
+| 用户 H5 | `npm --prefix ../thing-connect-client run build:h5` |
 | 微信小程序 | 在仓库根目录运行 `npm --prefix thing-connect-client run check`；页面生命周期变化再用微信开发者工具验收，授权、通话和媒体变化需真机验收 |
 
 涉及所有权、异步队列或“最新”字段时，回归必须覆盖跨边界写入、迟到/重复事件、并发新旧快照确认、重启补写，以及“写入成功但仍有超时积压”的反例；优先用窄依赖限制错误调用，并为剩余约束增加可执行检查。测试通过不替代架构边界审查。

@@ -269,7 +269,11 @@ func main() {
 		apiresp.OK(c, gin.H{"status": "ready"})
 	})
 	deviceService := adminapp.NewDeviceService(adminmysql.NewDeviceCommandStore(sqlDB))
-	boardService := adminapp.NewBoardService(adminmysql.NewBoardCommandStore(sqlDB))
+	refreshSite, err := registerWebsite(r, adminWebDirectory(cfg.Server.StaticDir), root, sqlDB, configService)
+	if err != nil {
+		log.Fatalf("official website: %v", err)
+	}
+	boardService := adminapp.NewBoardService(adminmysql.NewBoardCommandStore(sqlDB), refreshSite)
 	boardImageService, err := adminapp.NewBoardImageService(filepath.Join(root, "var", "board-images"))
 	if err != nil {
 		log.Fatalf("board image service: %v", err)
@@ -320,7 +324,11 @@ func main() {
 			}
 		}
 	}
-	go reconcileAdminRuntimeConfig(workerCtx, configService, authService, adminHTTP, files)
+	reconciled := make(chan struct{})
+	go func() {
+		defer close(reconciled)
+		reconcileAdminRuntimeConfig(workerCtx, configService, authService, adminHTTP, files, refreshSite)
+	}()
 	adminHTTP.Register(r)
 	adminHTTP.RegisterInternal(r, cfg.Internal.Key)
 	setupOptions.StaticDir = cfg.Server.StaticDir
@@ -347,10 +355,16 @@ func main() {
 	quit := make(chan os.Signal, 1)
 	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
 	<-quit
+	stopWorker()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if err := server.Shutdown(ctx); err != nil {
 		log.Printf("admin-server shutdown: %v", err)
+	}
+	select {
+	case <-reconciled:
+	case <-ctx.Done():
+		log.Printf("website reconciliation shutdown: %v", ctx.Err())
 	}
 	if err := bootstrap.Shutdown(ctx); err != nil {
 		log.Printf("installer shutdown: %v", err)
@@ -586,9 +600,14 @@ func requestBodyLimit(maxBytes int64) gin.HandlerFunc {
 	}
 }
 
-func reconcileAdminRuntimeConfig(ctx context.Context, configs *adminapp.ConfigService, auth *adminapp.AuthService, server *adminapp.HTTPServer, files *adminapp.OTAFiles) {
+func reconcileAdminRuntimeConfig(ctx context.Context, configs *adminapp.ConfigService, auth *adminapp.AuthService, server *adminapp.HTTPServer, files *adminapp.OTAFiles, refreshSite func(context.Context) error) {
 	revisions := map[string]int64{}
 	apply := func() {
+		if refreshSite != nil {
+			if err := refreshSite(ctx); err != nil && !errors.Is(err, context.Canceled) {
+				log.Printf("官网生成失败，将自动重试: %v", err)
+			}
+		}
 		applyOTAStorage(ctx, configs, files)
 		if value, _, revision, err := configs.Resolved(ctx, "system", "mfa.policy", "global", ""); err == nil && revision > revisions["mfa.policy"] {
 			var policy struct {
@@ -650,30 +669,45 @@ func publishConfigEvents(ctx context.Context, configs *adminapp.ConfigService, r
 	}
 }
 
-func serveStatic(r *gin.Engine, configured string) {
+func adminWebDirectory(configured string) string {
 	candidates := []string{configured, "admin/admin-web/dist"}
 	if executable, err := os.Executable(); err == nil {
 		candidates = append(candidates, filepath.Join(filepath.Dir(executable), "static"))
 	}
 	for _, candidate := range candidates {
 		if info, err := os.Stat(candidate); err == nil && info.IsDir() {
-			r.Static("/assets", filepath.Join(candidate, "assets"))
-			r.Static("/admin/assets", filepath.Join(candidate, "assets"))
-			favicon := filepath.Join(candidate, "favicon.svg")
-			if _, err := os.Stat(favicon); err == nil {
-				r.StaticFile("/favicon.svg", favicon)
-				r.StaticFile("/admin/favicon.svg", favicon)
-			}
-			index := filepath.Join(candidate, "index.html")
-			r.NoRoute(func(c *gin.Context) {
-				if strings.HasPrefix(c.Request.URL.Path, "/v1/") {
-					c.JSON(http.StatusNotFound, apiresp.JSON{Code: 404, Msg: "接口不存在"})
-					return
-				}
-				c.File(index)
-			})
-			return
+			return candidate
 		}
+	}
+	return ""
+}
+
+func serveStatic(r *gin.Engine, configured string) {
+	if candidate := adminWebDirectory(configured); candidate != "" {
+		r.Static("/assets", filepath.Join(candidate, "assets"))
+		r.Static("/admin/assets", filepath.Join(candidate, "assets"))
+		favicon := filepath.Join(candidate, "favicon.svg")
+		if _, err := os.Stat(favicon); err == nil {
+			r.StaticFile("/favicon.svg", favicon)
+			r.StaticFile("/admin/favicon.svg", favicon)
+		}
+		index := filepath.Join(candidate, "index.html")
+		r.NoRoute(func(c *gin.Context) {
+			if strings.HasPrefix(c.Request.URL.Path, "/v1/") {
+				c.JSON(http.StatusNotFound, apiresp.JSON{Code: 404, Msg: "接口不存在"})
+				return
+			}
+			if c.Request.URL.Path == "/" {
+				c.Redirect(http.StatusFound, "/admin/")
+				return
+			}
+			if !strings.HasPrefix(c.Request.URL.Path, "/admin/") && c.Request.URL.Path != "/admin" {
+				c.Status(http.StatusNotFound)
+				return
+			}
+			c.File(index)
+		})
+		return
 	}
 	log.Printf("admin-web static directory not found: %s", configured)
 }

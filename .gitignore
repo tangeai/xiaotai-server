@@ -5,7 +5,6 @@
 /.playwright-cli/
 /.superpowers/
 /superpowers/
-/AGENTS.md
 /CLAUDE.md
 /constitution.md
 
@@ -20,6 +19,7 @@ Thumbs.db
 # Local documentation, deployment files, and credentials
 /docs/
 /local/
+/.local/
 /thing-connect/local-deploy.sh
 .env
 .env.*
@@ -58,24 +58,9 @@ __pycache__/
 # Generated media
 *.mp4
 
-# Local simulator artifacts left in checkouts upgraded from before the migration
-/thing-connect/device-sim/.venv-macos-build/
-/thing-connect/device-sim/assets/number.*
-/thing-connect/device-sim/assets/numbers_chinese_*
-/thing-connect/device-sim/assets/*.mjpeg
-/thing-connect/device-sim/assets/video_h264_annexb_*.h264
-/thing-connect/device-sim/scripts/numbers_chinese_*
-/thing-connect/device-sim/sdk/macos-arm64/lib/libTiRTC.dylib
-/thing-connect/device-sim/device-sim-c/device-sim
-/thing-connect/device-sim/device-sim-c/device-sim-product
-/thing-connect/device-sim/device-sim-c/libdevice-reference.a
-
-/thing-connect/user-server/static/app/
-/thing-connect/user-server/static/player/
-/thing-connect/user-server/static/console/
-
-# Local homepage prototypes
-/thing-connect/user-server/prototypes/
+# Generated offline Admin demos
+/thing-connect/admin/admin-web/prototypes/ai-recognition.prototype.html
+/thing-connect/admin/admin-web/prototypes/ai-recognition-user.prototype.html
 
 # Offline IP databases are deployed as private runtime assets, not source code.
 /thing-connect/resources/ipdb/*.dat

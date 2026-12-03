@@ -99,7 +99,7 @@ export default function Roles() {
       window.addEventListener('beforeunload', warn);
       return () => window.removeEventListener('beforeunload', warn);
     }
-    if (dirty) void Taro.enableAlertBeforeUnload({ message: '角色修改尚未保存，确定离开？' });
+    if (dirty) void Taro.enableAlertBeforeUnload({ message: tr('角色修改尚未保存，确定离开？') });
     else void Taro.disableAlertBeforeUnload();
     return () => { void Taro.disableAlertBeforeUnload(); };
   }, [dirty]);

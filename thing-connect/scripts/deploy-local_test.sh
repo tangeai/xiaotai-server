@@ -16,7 +16,8 @@ printf 'bin/\nnode_modules/\nconfig.yaml\n/thing-connect/resources/ipdb/\n' >"$F
 cat >"$FIXTURE/thing-connect/build.sh" <<'BUILD'
 #!/usr/bin/env bash
 set -Eeuo pipefail
-mkdir -p bin user-server/static ai-server/static admin/admin-web/dist
+mkdir -p bin/static admin/admin-web/dist
+printf "homepage" >bin/static/index.html
 for service in admin-server device-server user-server ai-server call-server voip-server recognition-server; do
     printf '#!/usr/bin/env bash\nexit 0\n' >"bin/$service"
     chmod +x "bin/$service"
@@ -46,6 +47,7 @@ DEPLOY_LINE="$(grep -n '^    full_deploy\( || return \$?\)\?$' "$SCRIPTS/deploy-
 [ -n "$OVERRIDE_LINE" ] && [ -n "$DEPLOY_LINE" ] && [ "$OVERRIDE_LINE" -lt "$DEPLOY_LINE" ]
 echo 'PASS: local update bypasses only the production backup restore gate'
 run prepare >"$TEST_ROOT/prepare.log" 2>&1 || { cat "$TEST_ROOT/prepare.log"; exit 1; }
+test "$(stat -c %a "$TEST_ROOT/deploy with spaces")" = 711
 SNAPSHOT="$(find "$TEST_ROOT/deploy with spaces.sources" -mindepth 1 -maxdepth 1 -type d)"
 [ -f "$SNAPSHOT/repository/thing-connect/new-feature.go" ]
 for name in qqwry.dat GeoLite2-City.mmdb GeoLite2-ASN.mmdb; do [ -f "$SNAPSHOT/repository/thing-connect/resources/ipdb/$name" ]; done
@@ -55,6 +57,7 @@ grep -qE 'local change' "$SNAPSHOT/repository/thing-connect/go.mod"
 [ "$(git -C "$FIXTURE" status --porcelain)" = "$BEFORE" ]
 [ "$(stat -c %a "$SNAPSHOT")" = 700 ]
 sha256sum -c "$SNAPSHOT/source.sha256" >/dev/null
+grep -q "  bin/static/index.html$" "$SNAPSHOT/artifacts.sha256"
 (cd "$SNAPSHOT/repository/thing-connect" && sha256sum -c "$SNAPSHOT/artifacts.sha256" >/dev/null)
 echo 'PASS: snapshot includes local changes, excludes credentials, preserves source and validates digests'
 
