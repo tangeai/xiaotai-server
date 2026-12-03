@@ -5,7 +5,6 @@
 /.playwright-cli/
 /.superpowers/
 /superpowers/
-/AGENTS.md
 /CLAUDE.md
 /constitution.md
 
@@ -20,6 +19,7 @@ Thumbs.db
 # Local documentation, deployment files, and credentials
 /docs/
 /local/
+/.local/
 /thing-connect/local-deploy.sh
 .env
 .env.*
@@ -69,6 +69,10 @@ __pycache__/
 /thing-connect/device-sim/device-sim-c/device-sim
 /thing-connect/device-sim/device-sim-c/device-sim-product
 /thing-connect/device-sim/device-sim-c/libdevice-reference.a
+
+# Generated offline Admin demos
+/thing-connect/admin/admin-web/prototypes/ai-recognition.prototype.html
+/thing-connect/admin/admin-web/prototypes/ai-recognition-user.prototype.html
 
 # Local homepage prototypes
 /thing-connect/user-server/prototypes/
