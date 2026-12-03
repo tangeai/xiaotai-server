@@ -460,7 +460,7 @@
       button.textContent = language === "zh-CN" ? "English" : "中文";
       button.setAttribute(
         "aria-label",
-        language === "zh-CN" ? "Switch to English" : "切换为中文",
+        language === "zh-CN" ? "Switch to English" : "Switch to Chinese",
       );
     });
     listeners.forEach((listener) => listener(language));
@@ -469,7 +469,7 @@
   let preference = savedLanguage();
   function fallbackLanguage() {
     if (preference === "zh-CN" || preference === "en") return preference;
-    return /^zh(?:[-_]|$)/i.test(root.navigator?.language || "") ? "zh-CN" : "en";
+    return /^zh(?:[-_]|$)/i.test(root.navigator?.language || root.navigator?.languages?.[0] || "") ? "zh-CN" : "en";
   }
   function updateFallback() {
     const next = fallbackLanguage();
@@ -509,7 +509,10 @@
     t,
     getLanguage: () => language,
     setLanguage,
-    onChange: (listener) => listeners.add(listener),
+    onChange(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
   };
   if (root.WebI18n)
     root.WebI18n.onChange((next) => {

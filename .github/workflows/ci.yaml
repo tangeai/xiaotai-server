@@ -95,15 +95,11 @@ jobs:
           cache: npm
           cache-dependency-path: |
             thing-connect-client/package-lock.json
-            thing-connect/package-lock.json
             thing-connect/admin/admin-web/package-lock.json
       - name: Build web applications
         working-directory: thing-connect
         run: |
-          npm ci
           node --test internal/webui/*.test.js
-          npm run build:css
-          git diff --exit-code -- ../thing-connect-client/src/assets/web/css/tailwind.css
           node --test www/tests/*.test.cjs
           npm --prefix ../thing-connect-client ci
           npm --prefix ../thing-connect-client run build:player

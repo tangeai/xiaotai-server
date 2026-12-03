@@ -52,7 +52,7 @@ export function RoleResources({ kind, selected, change, disabled, readonly, name
     if(locked.current || disabled)return;
     locked.current=true;setBusy(true);setError('');
     try {
-      const answer=await Taro.showModal({title:'删除'+title,content:'确定删除“'+(item.name || item.id)+'”？删除前请确认其他角色的引用。',confirmText:tr("删除"),confirmColor:'#fa5151'});
+      const answer=await Taro.showModal({title:tr('删除') + ' ' + title,content:tr('确定删除“') + (item.name || item.id) + tr('”？删除前请确认其他角色的引用。'),confirmText:tr("删除"),confirmColor:'#fa5151'});
       if(!answer.confirm || !alive.current)return;
       await request(path+'/'+encodeURIComponent(item.id),'DELETE');
       if(alive.current){setOwned(rows=>rows.filter(r=>r.id!==item.id));change(selected.filter(id=>id!==item.id));}
@@ -61,7 +61,7 @@ export function RoleResources({ kind, selected, change, disabled, readonly, name
   }
   async function manageTool(item: Reference) {
     if (disabled || locked.current) return;
-    const choice = await Taro.showActionSheet({ itemList: ['编辑工具', '删除工具'] }).catch(() => undefined);
+    const choice = await Taro.showActionSheet({ itemList: [tr('编辑工具'), tr('删除工具')] }).catch(() => undefined);
     if (!choice || !alive.current) return;
     if (choice.tapIndex === 0) setEditing({ id: item.id });
     else if (choice.tapIndex === 1) await remove(item);

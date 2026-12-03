@@ -20,7 +20,7 @@ export default function Room() {
     await w.run(async () => {
       const previous = w.value!.assignment;
       if (kind === 'leave') {
-        const answer = await Taro.showModal({ title: tr("退出房间"), content: `确定让此设备退出房间 ${previous.room_code || ''}？`, confirmText: tr("退出房间") });
+        const answer = await Taro.showModal({ title: tr("退出房间"), content: tr('确定让此设备退出房间 {code}？').replace('{code}', previous.room_code || ''), confirmText: tr("退出房间") });
         if (!answer.confirm || !w.alive.current) return;
       }
       setNotice('');

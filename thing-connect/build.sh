@@ -54,8 +54,7 @@ trap cleanup_build_stage EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 if contains_service user-server; then
-    npm ci
-    npm run build:css
+    # Keep the previous console stylesheet at its public URL for cached pages.
     npm --prefix ../thing-connect-client ci
     npm --prefix ../thing-connect-client run build:player
     npm --prefix ../thing-connect-client run build:h5
@@ -103,6 +102,8 @@ if contains_service user-server; then
     if [[ -d bin/static ]]; then mv bin/static "$BUILD_STAGE/previous-static"; fi
     mv "$BUILD_STAGE/static" bin/static
 fi
+
+cleanup_build_stage
 
 full_build=1
 for service in "${ALL_SERVICES[@]}"; do

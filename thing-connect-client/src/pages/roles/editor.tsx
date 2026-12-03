@@ -42,7 +42,7 @@ export function RoleEditor({ role, draft, voices, busy, patch }: {
     try {
       let keep = false;
       if (draft.prompt && (!chosen || custom)) {
-        const answer = await Taro.showActionSheet({ itemList: ['保留我的设定', '使用新类型的默认设定'] }).catch(() => undefined);
+        const answer = await Taro.showActionSheet({ itemList: [tr('保留我的设定'), tr('使用新类型的默认设定')] }).catch(() => undefined);
         if (!answer || !alive.current) return;
         keep = answer.tapIndex === 0;
       }

@@ -30,7 +30,6 @@ git push -u origin feat/your-feature
 ```bash
 cd thing-connect
 go mod download
-npm ci
 npm --prefix ../thing-connect-client ci
 npm --prefix admin/admin-web ci
 ```
@@ -43,7 +42,7 @@ Go 版本以 `thing-connect/go.mod` 为准；前端需要 Node.js 22.12+、npm 1
 cd thing-connect
 go vet ./...
 go test ./... -p 1 -count=1
-npm run build:css
+npm --prefix ../thing-connect-client run build:h5
 npm --prefix admin/admin-web run check
 ```
 

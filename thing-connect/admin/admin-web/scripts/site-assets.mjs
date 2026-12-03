@@ -1,10 +1,19 @@
 // Include the shared brand images in the independently served public site.
-import { existsSync, cpSync, mkdirSync, copyFileSync, readFileSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  rmSync,
+  cpSync,
+  mkdirSync,
+  copyFileSync,
+  readFileSync,
+  writeFileSync,
+} from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
 const output = fileURLToPath(new URL('../dist/website/assets/', import.meta.url));
 const source = fileURLToPath(new URL('../../../www/', import.meta.url));
+rmSync(path.dirname(path.resolve(output)), { recursive: true, force: true });
 if (existsSync(source)) {
   cpSync(path.join(source, 'templates'), path.join(output, '../templates'), { recursive: true });
   cpSync(path.join(source, 'assets'), output, { recursive: true });

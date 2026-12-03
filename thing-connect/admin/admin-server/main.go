@@ -324,7 +324,11 @@ func main() {
 			}
 		}
 	}
-	go reconcileAdminRuntimeConfig(workerCtx, configService, authService, adminHTTP, files, refreshSite)
+	reconciled := make(chan struct{})
+	go func() {
+		defer close(reconciled)
+		reconcileAdminRuntimeConfig(workerCtx, configService, authService, adminHTTP, files, refreshSite)
+	}()
 	adminHTTP.Register(r)
 	adminHTTP.RegisterInternal(r, cfg.Internal.Key)
 	setupOptions.StaticDir = cfg.Server.StaticDir
@@ -351,10 +355,16 @@ func main() {
 	quit := make(chan os.Signal, 1)
 	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
 	<-quit
+	stopWorker()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if err := server.Shutdown(ctx); err != nil {
 		log.Printf("admin-server shutdown: %v", err)
+	}
+	select {
+	case <-reconciled:
+	case <-ctx.Done():
+		log.Printf("website reconciliation shutdown: %v", ctx.Err())
 	}
 	if err := bootstrap.Shutdown(ctx); err != nil {
 		log.Printf("installer shutdown: %v", err)
@@ -594,7 +604,7 @@ func reconcileAdminRuntimeConfig(ctx context.Context, configs *adminapp.ConfigSe
 	revisions := map[string]int64{}
 	apply := func() {
 		if refreshSite != nil {
-			if err := refreshSite(ctx); err != nil {
+			if err := refreshSite(ctx); err != nil && !errors.Is(err, context.Canceled) {
 				log.Printf("官网生成失败，将自动重试: %v", err)
 			}
 		}

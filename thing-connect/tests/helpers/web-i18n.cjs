@@ -6,7 +6,7 @@ module.exports = function languageRuntime(config = {default: 'zh-CN', allow_swit
   const events = {};
   const window = {
     WebLanguageConfig: config, navigator: {language: 'zh-CN'},
-    localStorage: {getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value), clear: () => storage.clear()},
+    localStorage: {getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value), clear: () => storage.clear(), get length() { return storage.size; }, key: i => [...storage.keys()][i] ?? null, removeItem: key => storage.delete(key)},
     document: {documentElement: {}, addEventListener() {}, querySelectorAll: () => []},
     addEventListener: (event, listener) => {events[event] = listener;},
   };

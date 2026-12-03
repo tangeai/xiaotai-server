@@ -14,6 +14,8 @@ async function verify(browser, width) {
   let deletedRoles = 0, savedRoles = 0;
   let submitted;
   let registration;
+  let assignment = { desired_state: 'left', state: 'left' };
+  let failJoin = true;
   let recognitionEnabled = false;
   const schemes = ['婴儿哭声检测', '吵架异常声音检测'].map((name, index) => ({
     name, scheme_id: String(index + 1), scheme_version: 1, output_mode: 'text_audio'
@@ -45,6 +47,26 @@ async function verify(browser, width) {
         }
         let data = { items: [] };
         if (pathname === '/v1/call/user/contacts') { contactReads++; data = { contacts: [] }; }
+        const roomPath = '/v1/call/group/web/device/fixture';
+        if (pathname === roomPath) data = assignment;
+        if (pathname.startsWith(roomPath + '/')) {
+          assert.equal(route.request().method(), 'POST');
+          const action = pathname.slice(roomPath.length + 1);
+          const body = route.request().postDataJSON();
+          if (action === 'leave') {
+            assert.deepEqual(body, { room_id: 'test-room', assignment_version: 7 });
+            assignment = { desired_state: 'left', state: 'left' };
+          } else {
+            assert.ok(action === 'create' || action === 'join');
+            assert.deepEqual(body, action === 'join' ? { room_code: '123456', password: '' } : { password: '' });
+            if (action === 'join' && failJoin) {
+              failJoin = false;
+              return route.fulfill({status: 409, json: {code: 409, msg: '房间已满'}});
+            }
+            assignment = { room_id: 'test-room', room_code: '123456', assignment_version: 7, desired_state: 'joined', state: 'joined' };
+          }
+          data = assignment;
+        }
         if (pathname === '/v1/config/captcha') data = { enabled: false, provider: 'yidun' };
         if (pathname === '/v1/user/login') { submitted = route.request().postDataJSON(); data = { token: 'fixture' }; }
         if (pathname === '/v1/user/register') { registration = route.request().postDataJSON(); data = { token: 'fixture' }; }
@@ -220,6 +242,21 @@ async function verify(browser, width) {
     for (const route of ['/contacts', '/recognition', '/room', '/history', '/bind', '/account', '/legal?kind=terms']) {
       await page.goto(site + route + (route.includes('?') ? '&' : '?') + 'device_id=fixture');
       await page.locator('.page').waitFor();
+      if (route === '/room' && width === 390) {
+        const formAction = label => page.locator('.room-page .wide .action').filter({ hasText: label });
+        await formAction('创建房间').click();
+        await page.getByText('123456', {exact:true}).waitFor();
+        await formAction('退出房间').click();
+        await page.locator('.taro-model__confirm').click();
+        await page.locator('.room-page .tabs .action').filter({hasText:'加入房间'}).click();
+        await formAction('加入房间').click();
+        await page.getByText('请输入 6 位房间号', {exact:true}).waitFor();
+        await page.locator('.room-page .field input').first().fill('123456');
+        await formAction('加入房间').click();
+        await page.getByText('房间已满', {exact:true}).waitFor();
+        await formAction('加入房间').click();
+        await formAction('退出房间').waitFor();
+      }
       if (route === '/bind') {
         const cells = page.locator('.code-cells');
         const group = await cells.boundingBox(), card = await page.locator('.bind-page .card').boundingBox();
@@ -352,6 +389,15 @@ async function verify(browser, width) {
     else await page.locator('input[name="password"]').focus();
     await page.keyboard.press('Enter');
     await page.waitForURL(url => url.pathname === '/agent' && url.searchParams.get('device_id') === 'fixture');
+    if (width === 390) {
+      for (const route of ['/room?device_id=fixture', '/bind']) {
+        await page.goto(site + route);
+        const content = page.locator('.page');
+        await content.locator('.action').first().waitFor();
+        // Device names are user data, independent of the interface language.
+        assert.doesNotMatch((await content.innerText()).replaceAll(device.device_name, ''), /\p{Script=Han}/u);
+      }
+    }
     assert.equal(submitted.email, 'fixture@example.test');
     assert.deepEqual(errors, []);
   } finally { await page.close(); }

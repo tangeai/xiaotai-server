@@ -11,7 +11,7 @@
   function effectiveLanguage() {
     if (config.allow_switch && valid(saved)) return saved;
     if (valid(config.default)) return config.default;
-    return /^zh(?:[-_]|$)/i.test(root.navigator?.language || '') ? 'zh-CN' : 'en';
+    return /^zh(?:[-_]|$)/i.test(root.navigator?.language || root.navigator?.languages?.[0] || '') ? 'zh-CN' : 'en';
   }
   let language = effectiveLanguage();
   function t(key, params = {}) {
@@ -111,9 +111,13 @@
   };
   root.WebI18n = {t, mark, bindText, translate, errorMessage,
     clearLocalSession: () => {
-      const preference = root.localStorage.getItem(storageKey);
-      root.localStorage.clear();
-      if (valid(preference)) root.localStorage.setItem(storageKey, preference);
+      try {
+        const storage = root.localStorage;
+        for (let i = storage.length - 1; i >= 0; i--) {
+          const key = storage.key(i);
+          if (key !== null && key !== storageKey) storage.removeItem(key);
+        }
+      } catch { /* Some embedded browsers disable local storage. */ }
     },
     getLanguage: () => language,
     locale: () => language === 'en' ? 'en-US' : 'zh-CN',

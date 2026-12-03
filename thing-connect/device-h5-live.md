@@ -183,7 +183,7 @@ Authorization: Bearer <user_jwt>
 - 媒体会话与资源释放：[session.ts](../thing-connect-client/player/session.ts)。
 - 开发、构建与测试：[用户控制台说明](../thing-connect-client/README.md)。
 
-浏览器入口为 `/player`。user-server 提供 `user-server/static/player/` 中的构建产物；旧 `/static/player.html` 地址跳转到该入口。修改播放器时编辑前端源码并重新构建。
+浏览器入口为 `/player`。user-server 从部署目录 `<DEPLOY_ROOT>/user-server/static/player/` 提供播放器文件，前端构建输出位于 `thing-connect-client/dist/player/`；旧 `/static/player.html` 地址跳转到该入口。修改播放器时编辑前端源码并重新构建。
 
 ### 1. 前置条件
 

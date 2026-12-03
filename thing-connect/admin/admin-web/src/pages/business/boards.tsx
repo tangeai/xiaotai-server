@@ -206,6 +206,7 @@ export function BoardsPage() {
     const suffix = Date.now().toString().slice(-6);
     const duplicate: Board = {
       ...board,
+      published_at: undefined,
       id: '',
       name: `${board.name} 副本`,
       model: `${board.model}-COPY-${suffix}`,

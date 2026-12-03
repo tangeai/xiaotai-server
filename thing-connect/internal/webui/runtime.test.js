@@ -32,6 +32,21 @@ test('English errors use codes and operation fallback, never Chinese upstream me
 test('session cleanup retains the language preference', () => {
   const storage=new Map([['xiaotai.site.language','en'],['token','expired-token']]);
   const ui=runtime({default:'zh-CN',allow_switch:true},null,storage);
+  const changes = [];
+  storage.set = key => changes.push(['set', key]);
+  storage.clear = () => changes.push(['clear']);
+  storage.delete = key => {
+    changes.push(['remove', key]);
+    return Map.prototype.delete.call(storage, key);
+  };
   ui.clearLocalSession();
+  assert.deepEqual(changes, [['remove', 'token']]);
   assert.deepEqual([...storage],[['xiaotai.site.language','en']]);
+});
+
+test('session cleanup tolerates inaccessible storage', () => {
+  const storage = new Map();
+  Object.defineProperty(storage, 'size', { get() { throw new Error('storage disabled'); } });
+  const ui = runtime({ default: 'auto', allow_switch: true }, null, storage);
+  assert.doesNotThrow(() => ui.clearLocalSession());
 });

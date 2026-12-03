@@ -48,6 +48,36 @@ func TestPublishUnlistsAndPreservesLastCompleteSite(t *testing.T) {
 	if previous != p.lastTarget {
 		t.Fatal("identical snapshot regenerated")
 	}
+	foreign, err := os.MkdirTemp(p.Root, "external-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(foreign, "index.html"), []byte("external"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	current := filepath.Join(p.Root, "www")
+	if err := os.Remove(current); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(foreign, current); err != nil {
+		t.Fatal(err)
+	}
+	publish()
+	contains("index.html", "external", false)
+	if _, err := os.Stat(filepath.Join(p.Root, previous)); !os.IsNotExist(err) {
+		t.Fatal("obsolete build retained", err)
+	}
+	if _, err := os.Stat(foreign); err != nil {
+		t.Fatal("external target removed", err)
+	}
+	orphan, err := os.MkdirTemp(p.Root, ".website-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	publish()
+	if _, err := os.Stat(orphan); !os.IsNotExist(err) {
+		t.Fatal("orphan retained", err)
+	}
 	failure = errors.New("database unavailable")
 	if err := p.Publish(ctx); err == nil {
 		t.Fatal("expected failure")

@@ -57,8 +57,15 @@ func (s *BoardCatalogStore) PublishedBySlug(ctx context.Context, slug string) (b
 	if err != nil {
 		return boardcatalog.Board{}, err
 	}
+	return decodeBoardSnapshot(raw)
+}
+
+func decodeBoardSnapshot(raw []byte) (boardcatalog.Board, error) {
 	var board boardcatalog.Board
-	err = json.Unmarshal(raw, &board)
+	err := json.Unmarshal(raw, &board)
+	if board.Capabilities == nil {
+		board.Capabilities = []string{}
+	}
 	return board, err
 }
 
@@ -115,8 +122,8 @@ func (s *BoardCatalogStore) Snapshot(ctx context.Context) (boardcatalog.Snapshot
 		return view, err
 	}
 	for _, raw := range archived {
-		var b boardcatalog.Board
-		if err = json.Unmarshal(raw, &b); err != nil {
+		b, err := decodeBoardSnapshot(raw)
+		if err != nil {
 			return view, err
 		}
 		if _, exists := view.Details[b.DetailSlug]; exists {

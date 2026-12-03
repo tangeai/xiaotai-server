@@ -926,6 +926,9 @@ BASH
     (cd "$root/thing-connect" && PATH="$root/stub-bin:$PATH" ./build.sh >/dev/null)
     assert_eq "$commit" "$(tr -d '[:space:]' <"$marker")" "a clean build records the exact commit"
 
+    (cd "$root/thing-connect" && PATH="$root/stub-bin:$PATH" ./build.sh >/dev/null)
+    assert_eq "$commit" "$(tr -d '[:space:]' <"$marker")" "rebuilding with existing static files records the exact commit"
+
     printf 'uncommitted\n' >"$root/thing-connect/feature.go"
     (cd "$root/thing-connect" && PATH="$root/stub-bin:$PATH" ./build.sh >/dev/null)
     assert_eq "$commit-dirty" "$(tr -d '[:space:]' <"$marker")" "a build from a modified work tree must not match the commit"

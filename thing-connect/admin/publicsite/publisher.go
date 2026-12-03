@@ -6,10 +6,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -55,8 +57,9 @@ func (p *Publisher) Publish(ctx context.Context) error {
 		return err
 	}
 	digest := sha256.Sum256(input)
-	if old != "" && p.lastTarget != "" && digest == p.lastDigest {
+	if old == p.lastTarget && p.lastTarget != "" && digest == p.lastDigest {
 		if _, err := os.Stat(filepath.Join(current, "index.html")); err == nil {
+			p.cleanPrevious(old)
 			return nil
 		}
 	}
@@ -155,10 +158,31 @@ func (p *Publisher) Publish(ctx context.Context) error {
 	}
 	switched = true
 	p.lastTarget, p.lastDigest = target, digest
-	if filepath.Base(old) == old && strings.HasPrefix(old, ".website-") {
-		return os.RemoveAll(filepath.Join(p.Root, old))
-	}
+	p.cleanPrevious(target)
 	return nil
+}
+
+// The publication lock covers this sweep, including concurrent publishers.
+// Only directories matching os.MkdirTemp's numeric suffix belong to us.
+func (p *Publisher) cleanPrevious(current string) {
+	entries, err := os.ReadDir(p.Root)
+	if err != nil {
+		slog.Warn("cannot list previous website builds", "err", err)
+		return
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		suffix, generated := strings.CutPrefix(name, ".website-")
+		if !generated || !entry.IsDir() || name == current {
+			continue
+		}
+		if _, err := strconv.ParseUint(suffix, 10, 32); err != nil {
+			continue
+		}
+		if err := os.RemoveAll(filepath.Join(p.Root, name)); err != nil {
+			slog.Warn("cannot remove previous website build", "directory", name, "err", err)
+		}
+	}
 }
 
 func writePublicFile(root, name string, data []byte) error {

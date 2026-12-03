@@ -89,3 +89,18 @@ test('static preview follows the browser until the visitor chooses a language', 
   listeners.storage({key:'xiaotai.site.language', newValue:null});
   assert.equal(text.textContent, '开发板');
 });
+
+test('language list fallback and unsubscribe work in static previews', () => {
+  const { window, listeners, toggle } = loadSiteI18n();
+  const changes = [];
+  const unsubscribe = window.SiteI18n.onChange(next => changes.push(next));
+  window.navigator.language = '';
+  window.navigator.languages = ['fr-FR'];
+  listeners.languagechange();
+  assert.equal(toggle.value, 'Switch to Chinese');
+  unsubscribe();
+  window.navigator.languages = ['zh-TW'];
+  listeners.languagechange();
+  assert.equal(window.SiteI18n.getLanguage(), 'zh-CN');
+  assert.deepEqual(changes, ['en']);
+});

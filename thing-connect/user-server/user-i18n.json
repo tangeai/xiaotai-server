@@ -439,5 +439,8 @@
   "听取设备播报或查看屏幕上的 6 位绑定码，输入上方即可绑定。": "Listen for the 6-digit binding code or read it on the device screen, then enter it above to bind the device.",
   "点击“添加设备”，输入设备绑定码完成绑定": "Select “Add device” and enter the device binding code.",
   "开启声音": "Unmute",
-  "关闭声音": "Mute"
+  "关闭声音": "Mute",
+  "请重新登录": "Sign in again.",
+  "会话已结束": "Session ended.",
+  "请求失败": "Request failed."
 }

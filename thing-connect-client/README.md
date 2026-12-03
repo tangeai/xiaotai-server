@@ -1,4 +1,4 @@
-# ThingConnect 微信小程序
+# ThingConnect H5 与微信小程序
 
 本工程使用 Taro、React 和 TypeScript，维护 ThingConnect 用户 H5 和微信小程序。开发者在本目录安装依赖、构建并导入微信开发者工具。服务端部署、设备协议和接口定义分别见[部署指南](../thing-connect/deployment.md)、[设备接入](../thing-connect/device-integration.md)和 [API Reference](../thing-connect/api-reference.md)。
 
