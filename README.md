@@ -2,66 +2,130 @@
 
 **简体中文** · [English](README.en.md)
 
-xiaotai-server 是探鸽小钛的 Go 服务端。它负责用户鉴权、设备绑定和在线状态管理，通过 MQTT 向设备下发来电信令，并为设备和客户端签发 TiRTC 连接凭证。开发者可以用它为硬件接入实时音视频、AI 语音对话、微信通话、设备互呼和多人对讲。本仓库包含 Web 控制台和微信小程序。Python 设备模拟器和 Linux C 参考实现见 [xiaotai-sim](https://github.com/tangeai/xiaotai-sim)。
+`xiaotai-server`（ThingConnect）是探鸽小钛的开源服务端与客户端套件，连接智能硬件、Web 控制台、微信小程序与管理后台。它提供设备绑定、实时音视频、AI 语音对话、微信通话、设备互呼、多人对讲、空闲声音识别和 OTA 固件升级。
 
-[体验 Web 控制台](https://xiaotai.chat) · [HTTP API](thing-connect/api-reference.md) · [自建部署](thing-connect/deployment.md) · [最新稳定版](https://github.com/tangeai/xiaotai-server/releases/latest)
+[打开控制台](https://xiaotai.chat/devices) · [自建部署](thing-connect/deployment.md) · [开发者文档](thing-connect/README.md) · [HTTP API](thing-connect/api-reference.md) · [最新发布](https://github.com/tangeai/xiaotai-server/releases/latest)
 
-![运行小钛固件的开发板连接 AI 语音对话、微信通话、设备对讲和远程实时音视频](images/xiaotai.gif)
+## 核心功能
 
-## 首次体验：跑通实时音视频
+服务端由 7 个 Go 业务服务、Admin 管理后台以及用户端 H5/微信小程序组成。各业务按需启用，服务间通过 MQTT 和内部 HTTP 协作，为设备和客户端签发 TiRTC 连接凭证。
 
-用电脑模拟一台设备，绑定到官方 Web 控制台，就能在浏览器里看到测试画面并听到声音。这个流程无需开发板或自建服务。准备一个可接收邮件的邮箱，以及一台安装 **CPython 3.10–3.14** 的 Ubuntu/Debian x86_64 电脑。Apple Silicon Mac 和 Windows x86_64 用户请按[各平台启动说明](https://github.com/tangeai/xiaotai-sim/blob/main/device-sim-py/README.md#详细说明环境搭建)准备环境。
+| 模块 | 职责 |
+|---|---|
+| `device-server` | 设备上报、绑定码与 HMAC 签名校验、MQTT Token 签发、在线状态维护、OTA 检查与状态上报 |
+| `user-server` | 邮箱注册登录、设备绑定与重置、TiRTC Token 签发、用户 Web 控制台入口 |
+| `call-server` | 设备联系人、设备互呼信令与多人对讲房间 |
+| `voip-server` | 微信 IoT VoIP 授权管理、微信回调处理与来电下发 |
+| `ai-server` | 为设备签发 TiRTC AI 语音对话连接凭证 |
+| `recognition-server` | 空闲音频识别类型管理、异步分析、结果通知与语音合成 |
+| `push-server` | 通过微信订阅消息推送异常识别通知 |
+| `admin-server` / `admin-web` | 首次安装向导、用户与设备管理、权限、动态配置、OTA 固件发布与服务状态观测 |
+| `thing-connect-client` | 用户端 H5 控制台与微信小程序 |
 
-**1. 下载代码，启动模拟器。** 模拟器自带测试音频和视频，首次运行可以直接使用。
+## 快速体验
 
-```bash
-sudo apt update
-sudo apt install -y git python3 python3-venv
-git clone https://github.com/tangeai/xiaotai-sim.git
-cd xiaotai-sim/device-sim-py
-python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install --upgrade pip
-python -m pip install -r requirements.txt
-python device_sim_main.py --mac AA:BB:CC:DD:EE:FF
+无需自建服务即可使用官方在线控制台体验完整流程。
+
+- **没有开发板**：用电脑运行 [xiaotai-sim](https://github.com/tangeai/xiaotai-sim/releases/latest) 桌面模拟器，把电脑当作一台小钛设备。
+- **已有开发板**：直接在浏览器中按 [xiaotai](https://github.com/tangeai/xiaotai) 指南烧录固件，再执行下方的绑定步骤。
+
+### 1. 启动桌面模拟器（无开发板）
+
+按系统下载桌面包，解压即可运行，无需安装 Python。
+
+- **Windows x64**：[下载 Windows ZIP](https://github.com/tangeai/xiaotai-sim/releases/latest/download/XiaoTai-Sim-Windows-x64.zip)，完整解压并保留同目录配套文件，双击 `XiaoTai-Sim.exe`。
+- **macOS（Apple 芯片）**：[下载 macOS ZIP](https://github.com/tangeai/xiaotai-sim/releases/latest/download/XiaoTai-Sim-macOS-arm64.zip)，解压后打开 `XiaoTai-Sim.app`。
+- **Linux / WSL**：参考 [xiaotai-sim 源码启动说明](https://github.com/tangeai/xiaotai-sim#快速开始)。
+
+<details>
+<summary>使用命令行一键下载并启动模拟器</summary>
+
+**Windows PowerShell**（在空文件夹中执行）：
+
+```powershell
+Invoke-WebRequest -Uri "https://github.com/tangeai/xiaotai-sim/releases/latest/download/XiaoTai-Sim-Windows-x64.zip" -OutFile XiaoTai-Sim.zip
+Expand-Archive -Path XiaoTai-Sim.zip -DestinationPath .
+.\XiaoTai-Sim\XiaoTai-Sim.exe
 ```
 
-已有绑定设备时，可在上面的启动命令末尾加上 `--creds-file /绝对路径/device_creds.json`，沿用原工作目录里该设备的凭证，然后直接验证音视频。
+**macOS 终端**（在空文件夹中执行）：
 
-**2. 绑定设备。** 保持模拟器运行，找到终端输出的六位绑定码（`验证码=xxxxxx`）。用邮箱注册或登录[小钛控制台](https://xiaotai.chat)，在设备页输入绑定码。绑定成功后，模拟器会保存设备凭证并连接服务。绑定码过期时，重启模拟器获取新码。
+```bash
+curl -fL "https://github.com/tangeai/xiaotai-sim/releases/latest/download/XiaoTai-Sim-macOS-arm64.zip" -o XiaoTai-Sim.zip && \
+  ditto -x -k XiaoTai-Sim.zip . && open ./XiaoTai-Sim.app
+```
 
-**3. 验证音视频。** 在设备列表中打开刚绑定的设备，确认能看到测试视频、听到测试音频。若启动失败，先核对 Python 版本、SDK 架构和媒体文件路径。其他平台需要匹配的 TiRTC SDK。[模拟器指南与故障排查](https://github.com/tangeai/xiaotai-sim/blob/main/device-sim-py/README.md) · [操作演示视频](https://github.com/user-attachments/assets/80ee6d4c-35dc-4425-813f-476e63ab1b40)
+</details>
 
-## 从模拟器接入真实设备
+### 2. 绑定并体验实时音视频
 
-| 开发目标 | 验证方法 | 入口 |
-|---|---|---|
-| 验证业务流程 | 在模拟器上验证设备上线与绑定，再按需体验 AI 对讲、微信 VoIP 和设备互呼。具体能力取决于固件和服务配置。 | [模拟器验证场景](https://github.com/tangeai/xiaotai-sim/blob/main/device-sim-py/README.md#按验证场景使用) |
-| 验证目标 Linux 平台 | 使用匹配 CPU 架构的 TiRTC C SDK 编译参考实现。先发送本地编码文件，确认浏览器能收到音视频，设备端能收到下行回调。 | [Linux C 参考实现](https://github.com/tangeai/xiaotai-sim/blob/main/device-sim-c/README.md) |
-| 适配产品硬件 | 接入摄像头、麦克风、扬声器和屏幕，在真机上验证采集、播放、设备身份持久化、会话释放及异常恢复。 | [设备移植指南](thing-connect/device-porting.md) |
-| 部署自己的服务 | 选择稳定版标签，配置 MySQL、Redis、MQTT Broker、TiRTC 凭证，以及所需的 AI 或微信服务。 | [部署与运维](thing-connect/deployment.md) |
+1. 启动模拟器并允许访问摄像头和麦克风，在窗口中找到**六位绑定码**并保持窗口打开。
+2. 打开[小钛设备页](https://xiaotai.chat/devices)，用邮箱注册或登录，点击「添加设备」并输入绑定码。
+3. 设备显示「在线」后，点击「实时」查看摄像头画面，点击播放器声音按钮收听麦克风音频。
 
-## 服务端职责
+用微信扫描下方二维码可打开小程序体验微信通话。自建部署时，需在微信公众平台开通 IoT VoIP 并配置 `wmpf-voip` 插件，详见[小程序接入说明](thing-connect-client/README.md)。
 
-设备通过 MQTT 接收微信及设备来电通知。发起 AI 对话时，设备向 AI 服务获取 token，再主动连接 TiRTC。各服务的接口与协议见[开发者文档](thing-connect/README.md)。
+![小钛微信小程序体验二维码](images/voip/tangexiaotai-wx.png)
 
-| 服务 | 职责 |
+## 自建部署
+
+生产部署建议使用[最新稳定版](https://github.com/tangeai/xiaotai-server/releases/latest)（Ubuntu 22.04/24.04）。安装前只需准备 **MySQL 8** 和 **Redis 7+**；MQTT Broker、TiRTC、AI、微信、OTA 对象存储和 HTTPS 均可在安装完成后通过 Admin 动态配置。
+
+1. 准备 MySQL 8、Redis 7+ 及数据库账号，在服务器运行 `install.sh` 启动 Admin 服务。
+2. 浏览器打开 `http://<服务器IP>:9000/admin/`，输入一次性令牌完成 Web 安装向导。
+3. 登录 Admin 发布必填配置（`common/tirtc` 与 Device/User 的 MQTT 配置），按需启用其他业务服务。
+4. 在服务器执行 `service-local.sh start-all` 启动服务，检查各服务的 `/health/ready` 并配置进程托管与 HTTPS。
+
+- 完整安装、版本更新、中断恢复与 OTA 固件发布配置见[安装指南](thing-connect/deployment.md)。
+- 在 Linux 或 WSL 本机联调见[本地开发联调部署](thing-connect/deployment-local.md)。
+
+## 二次开发
+
+### 目录结构
+
+```text
+xiaotai-server/
+├── thing-connect/          # 7 个 Go 业务服务、Admin Server/Web、官网与协议文档
+└── thing-connect-client/   # 用户端 H5 控制台与微信小程序
+```
+
+### 本地环境与验证
+
+Go 版本以 `thing-connect/go.mod` 为准，前端需要 **Node.js 22.12+** 与 **npm 10+**。
+
+```bash
+cd thing-connect
+go mod download
+npm --prefix ../thing-connect-client ci
+npm --prefix admin/admin-web ci
+
+go vet ./...
+go test ./... -p 1 -count=1
+npm --prefix ../thing-connect-client run build:h5
+npm --prefix admin/admin-web run check
+```
+
+连接真实 MySQL 8 与 Redis 运行完整集成测试，以及按改动范围执行的构建和浏览器验收命令见[贡献指南](CONTRIBUTING.md#验证)。
+
+### 按开发任务查找文档
+
+| 开发任务 | 入口文档 |
 |---|---|
-| `device-server` | 处理设备上报与绑定码，验证设备签名，签发 MQTT token，维护设备在线状态。 |
-| `user-server` | 提供邮箱注册登录、设备绑定与重置、TiRTC token 签发和用户 Web 控制台。 |
-| `call-server` | 管理设备联系人、呼叫信令和通话房间。 |
-| `voip-server` | 管理微信 VoIP 授权、处理微信回调并下发设备呼叫通知。 |
-| `ai-server` | 为设备签发 TiRTC AI 连接 token。 |
-| `recognition-server` | 管理音频识别类型、异步分析、结果通知与语音合成。 |
-| `push-server` | 通过微信订阅消息将识别到的异常通知设备主人。 |
-| `admin-server` / `admin-web` | 管理用户、设备、权限和动态配置，提供服务状态与审计记录。 |
+| 了解设备上线、MQTT 信令与 TiRTC 调用骨架 | [开发者文档](thing-connect/README.md) · [设备接入总览](thing-connect/device-integration.md) |
+| 查询业务 HTTP 接口、鉴权、错误码与 OTA 协议 | [HTTP API 参考](thing-connect/api-reference.md) · [错误响应规范](thing-connect/error-response-policy.md) |
+| 将协议移植到真实硬件产品 | [设备移植指南](thing-connect/device-porting.md) · [会话模型](thing-connect/device-session-model.md) |
+| 二次开发用户 H5 或微信小程序 | [客户端说明](thing-connect-client/README.md) · [Web 架构](thing-connect/client-web-architecture.md) |
+| 扩展 Admin 后台接口与动态配置 | [Admin API](thing-connect/admin/admin-server/API.md) · [Admin 说明](thing-connect/admin/admin-server/README.md) |
 
-微信通话需要在微信公众平台开通 IoT VoIP，并在[微信小程序](thing-connect-client/README.md)中接入 `wmpf-voip` 插件。用微信扫描下方二维码可进入体验。
+## 相关项目
 
-![微信 VoIP 体验二维码](images/voip/tangexiaotai-wx.png)
+| 项目 | 用途 |
+|---|---|
+| [xiaotai](https://github.com/tangeai/xiaotai) | 多板卡通用小钛固件，支持浏览器网页烧录，体验微信通话、网页实时画面、AI 对话与 OTA。 |
+| [xiaotai-sim](https://github.com/tangeai/xiaotai-sim) | 电脑端设备模拟器与 Linux C 参考实现，用于无硬件体验和协议联调。 |
+| [xiaotai-esp32](https://github.com/tangeai/xiaotai-esp32) | 基于 ESP32 开发支持语音对话、呼叫对讲和设备控制的终端。 |
+| [xiaotai-lierda](https://github.com/tangeai/xiaotai-lierda) | 在 4G 设备上实现对讲和多人通话。 |
 
-## 版本与贡献
-
-生产部署使用[最新稳定版](https://github.com/tangeai/xiaotai-server/releases/latest)。开发与验收可使用 `main` 或带 `-beta`、`-rc` 后缀的预发布版。参与开发时，从最新 `main` 创建分支，提交 Pull Request 并通过 CI 检查。
+---
 
 [贡献指南](CONTRIBUTING.md) · [安全问题反馈](SECURITY.md) · [MIT 许可证](LICENSE) · [第三方组件声明](THIRD_PARTY_NOTICES.md)
