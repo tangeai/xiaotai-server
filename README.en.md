@@ -28,7 +28,7 @@ The server consists of seven Go services, an Admin backend/web UI, and the user-
 
 You can try the full flow with the hosted console without deploying your own server.
 
-- **No development board?** Choose **Download simulator** on the [homepage](https://xiaotai.chat/). The Windows and macOS packages bundle Python. Try all features in about three minutes after download.
+- **No development board?** Choose **Download simulator** on the [homepage](https://xiaotai.chat/). The Windows and macOS packages bundle Python. Launch the simulator and enter its six-digit binding code to get started.
 - **Have a development board?** Visit the [boards section](https://xiaotai.chat/#boards) to find your model, watch a demo, or flash the firmware in your browser. Then follow the binding steps below.
 
 ### 1. Run the desktop simulator (without hardware)

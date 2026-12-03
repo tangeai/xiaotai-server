@@ -169,8 +169,9 @@ async function testHero(page, base) {
   await page.locator('.catalog-card').first().waitFor();
   for (const language of ['zh-CN', 'en']) {
     await page.evaluate(value => SiteI18n.setLanguage(value), language);
-    const bottom = await page.locator('.steps-line').evaluate(el => el.getBoundingClientRect().bottom);
-    assert(bottom <= 768, `three steps end at ${bottom}px in the 768px first screen (${language})`);
+    const bottom = await page.locator('#rtc-strip').evaluate(el => el.getBoundingClientRect().bottom);
+    assert.equal(await page.locator('.steps-line').count(), 0);
+    assert(bottom <= 768, `the feature strip ends at ${bottom}px in the 768px first screen (${language})`);
   }
 
   const download = page.locator('#hero-dl-btn');

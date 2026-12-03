@@ -9,7 +9,7 @@
     <link rel="stylesheet" href="/site-assets/css/site-header.css?v=5" />
     <link rel="stylesheet" href="/site-assets/css/brand.css?v=4" />
     <link rel="stylesheet" href="/site-assets/css/board-resources.css?v=1" />
-    <link rel="stylesheet" href="/site-assets/css/home.css?v=6" />
+    <link rel="stylesheet" href="/site-assets/css/home.css?v=7" />
     <!-- public:metadata -->
   </head>
   <body class="home-page">
@@ -79,11 +79,11 @@
               </a>
               <span class="grad" id="hero-accent-line" data-i18n="landing.heroAccent">下载即体验。</span>
             </h1>
-            <p class="hero-sub" data-i18n="landing.heroCopy">小钛开源示例可直接复用，也可基于底层平台自由开发你的音视频硬件产品。</p>
+            <p class="hero-sub" data-i18n="landing.heroCopy">用小钛体验基于 TiRTC 的实时音视频，也可复用开源示例，开发自己的硬件产品。</p>
           </div>
           <div class="stage-slide" data-stage="sim" aria-hidden="true" inert>
             <img class="stage-sim-image" src="/site-assets/images/simulator-desktop.png" width="876" height="666" alt="小钛桌面模拟器界面" data-i18n-alt="landing.simImage" />
-            <p class="stage-caption" id="sim-caption" data-i18n="landing.simCaption">下载成功后 3 分钟即可体验全部功能（免装 Python，调用电脑摄像头与麦克风）</p>
+            <p class="stage-caption" id="sim-caption" data-i18n="landing.simCaption">桌面模拟器使用电脑的摄像头和麦克风，输入 6 位绑定码后即可开始体验。</p>
           </div>
           <div class="stage-slide" data-stage="boards" aria-hidden="true" inert>
             <div class="stage-boards-wrap">
@@ -105,7 +105,7 @@
         <div class="hero-cta reveal d3">
           <a id="hero-dl-btn" class="btn-download" href="https://github.com/tangeai/xiaotai-sim/releases/latest/download/XiaoTai-Sim-Windows-x64.zip" target="_blank" rel="noreferrer" data-hover-preview="sim">
             <span id="hero-dl-icon" aria-hidden="true"></span>
-            <span id="hero-dl-label" data-i18n="landing.downloadWin">下载桌面模拟器（Windows）</span>
+            <span id="hero-dl-label" data-i18n="landing.downloadWin">下载桌面模拟器（Windows x64）</span>
           </a>
           <a class="btn-board" href="#boards" data-hover-preview="boards" data-i18n="landing.boardCTA">已有开发板 · 网页烧录 →</a>
           <button type="button" class="btn-video-ghost" id="btn-hero-video" aria-controls="stage-video" aria-expanded="false">
@@ -115,7 +115,7 @@
         </div>
 
         <div class="cta-meta reveal d3">
-          <span id="os-hint" data-i18n="landing.hintWin">免装 Python，下载后 3 分钟体验全部功能</span>
+          <span id="os-hint" data-i18n="landing.hintDesktop">免装 Python，启动后输入 6 位绑定码即可开始体验</span>
           <span aria-hidden="true">·</span>
           <button type="button" data-os="win" aria-pressed="true">Windows</button>
           <button type="button" data-os="mac" aria-pressed="false">macOS</button>
@@ -172,14 +172,6 @@
             <button type="button" data-cap="intercom" aria-pressed="false" data-i18n="landing.intercom">设备对讲</button>
             <button type="button" data-cap="live" aria-pressed="false" data-i18n="landing.live">实时音视频</button>
           </div>
-        </div>
-
-        <div class="steps-line" aria-label="体验步骤" data-i18n-aria-label="landing.steps">
-          <span><b aria-hidden="true">01</b><span data-i18n="landing.step1">启动模拟器或烧录开发板</span></span>
-          <i aria-hidden="true">→</i>
-          <span><b aria-hidden="true">02</b><a href="/devices" data-i18n="landing.bindConsole">控制台</a><span data-i18n="landing.step2">输入 6 位绑定码</span></span>
-          <i aria-hidden="true">→</i>
-          <span><b aria-hidden="true">03</b><span data-i18n="landing.step3">立即体验</span></span>
         </div>
       </section>
 
@@ -299,9 +291,9 @@
 
     <!-- public:bootstrap -->
     <script src="/v1/config/language.js"></script>
-    <script src="/site-assets/site-i18n.js?v=14"></script>
+    <script src="/site-assets/site-i18n.js?v=15"></script>
     <script src="/site-assets/site-brand.js?v=1"></script>
     <script src="/site-assets/board-resources.js?v=2"></script>
-    <script src="/site-assets/home.js?v=6"></script>
+    <script src="/site-assets/home.js?v=7"></script>
   </body>
 </html>
