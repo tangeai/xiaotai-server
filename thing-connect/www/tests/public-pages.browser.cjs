@@ -81,11 +81,27 @@ async function testLayouts(page, base) {
         if (await page.locator('html').getAttribute('lang') !== language)
           await page.locator('[data-site-language-toggle]').click();
         await assertNoOverflow(page, url + ' overflow at ' + width + ' ' + language);
+        if (url === '/') {
+          const links = page.locator('#nav-links a:not([hidden])');
+          assert.deepEqual(await links.evaluateAll(items => items.map(link => link.getAttribute('href'))),
+            ['https://community.tangeai.cn', 'https://github.com/tangeai/xiaotai', '/login', '/register']);
+          assert.equal(await links.locator('svg[aria-hidden="true"]').count(), 4);
+          const languageButton = page.locator('[data-site-language-toggle]');
+          assert(await languageButton.evaluate(button => getComputedStyle(button, '::before').maskImage !== 'none'));
+          if (width > 1080) assert(await links.last().isVisible());
+          if (width === 320) {
+            assert(await page.locator('#site-name').evaluate(brand => brand.scrollWidth <= brand.clientWidth));
+          }
+        }
         if (width <= 768) {
           const menu = page.locator('.menu-button');
           const box = await menu.boundingBox();
           assert(box.width >= 43.99 && box.height >= 43.99);
           await menu.click();
+          if (url === '/') {
+            assert.equal(await page.locator('#nav-links a:visible').count(), 4);
+            await assertNoOverflow(page, 'homepage mobile menu overflow at ' + width + ' ' + language);
+          }
           await page.keyboard.press('Escape');
           assert.equal(await menu.getAttribute('aria-expanded'), 'false');
           assert(await menu.evaluate(el => el === document.activeElement));
@@ -367,8 +383,8 @@ async function testDownloadsAndDialogs(browser, base) {
     await page.goto(base + '/');
     await page.evaluate(() => localStorage.setItem('token', 'browser-test-token'));
     await page.reload();
-    assert(await page.locator('.nav-actions [data-auth-user]').isVisible());
-    assert(await page.locator('.nav-actions [data-auth-guest]').isHidden());
+    assert(await page.locator('#nav-links [data-auth-user]').isVisible());
+    assert.equal(await page.locator('#nav-links [data-auth-guest]:visible').count(), 0);
     await page.evaluate(() => localStorage.removeItem('token'));
     await page.goto(base + '/#routes');
     assert(await page.locator('#routes').isVisible());

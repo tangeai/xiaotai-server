@@ -968,7 +968,67 @@ dialog.help-modal::backdrop {
 }
 
 .site-header .nav-links {
-  gap: 22px;
+  gap: 4px;
+}
+
+.site-header .nav-links .nav-item,
+.site-header .site-language-switch {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 38px;
+  padding: 7px 11px;
+  border-radius: 9px;
+  font-size: 13px;
+  font-weight: 650;
+  line-height: 1.35;
+  white-space: nowrap;
+  transition: color 0.16s, background 0.16s, border-color 0.16s;
+}
+
+.site-header .nav-links .nav-item svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+
+.site-header .nav-links .nav-item:hover {
+  color: var(--accent);
+  background: var(--surface-2);
+}
+
+.site-header .nav-links .nav-primary {
+  margin-inline: 4px;
+  padding-inline: 13px;
+  background: var(--accent);
+  color: #fff;
+}
+
+.site-header .nav-links .nav-primary:hover,
+.site-header .nav.menu-open .nav-links .nav-primary:hover {
+  background: var(--accent-hover);
+  color: #fff;
+}
+
+/* The language runtime replaces the button text when the locale changes. */
+.site-header .site-language-switch::before {
+  content: "";
+  flex: none;
+  width: 16px;
+  height: 16px;
+  background: currentColor;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.75'%3E%3Ccircle cx='12' cy='12' r='9'/%3E%3Cellipse cx='12' cy='12' rx='4' ry='9'/%3E%3Cpath d='M3 12h18'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+
+.site-header .nav.menu-open .nav-links .nav-item {
+  justify-content: flex-start;
+  gap: 10px;
+  min-height: 44px;
+}
+
+.site-header .nav.menu-open .nav-links .nav-primary {
+  margin: 4px 0 0;
 }
 
 .stage-sim-image {
@@ -1366,6 +1426,20 @@ dialog.help-modal {
   .wrap,
   .site-header .nav {
     width: calc(100% - 32px);
+  }
+
+  .site-header .nav {
+    gap: 8px;
+  }
+
+  .site-header .brand {
+    gap: 7px;
+  }
+
+  .site-header .site-language-switch {
+    gap: 5px;
+    min-height: 44px;
+    padding-inline: 9px;
   }
 
   h1 {
