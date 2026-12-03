@@ -16,7 +16,7 @@ printf 'bin/\nnode_modules/\nconfig.yaml\n/thing-connect/resources/ipdb/\n' >"$F
 cat >"$FIXTURE/thing-connect/build.sh" <<'BUILD'
 #!/usr/bin/env bash
 set -Eeuo pipefail
-mkdir -p bin ai-server/static admin/admin-web/dist
+mkdir -p bin admin/admin-web/dist
 for service in admin-server device-server user-server ai-server call-server voip-server recognition-server; do
     printf '#!/usr/bin/env bash\nexit 0\n' >"bin/$service"
     chmod +x "bin/$service"

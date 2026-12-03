@@ -101,7 +101,7 @@ jobs:
         working-directory: thing-connect
         run: |
           npm ci
-          node --test user-server/tests/*.test.js
+          node --test internal/webui/*.test.js
           npm run build:css
           git diff --exit-code -- ../thing-connect-client/src/assets/web/css/tailwind.css
           node --test www/tests/*.test.cjs

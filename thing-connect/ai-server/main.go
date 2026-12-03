@@ -34,7 +34,7 @@ import (
 	"thing-connect/internal/webui"
 )
 
-//go:embed static/ai-i18n.json
+//go:embed ai-i18n.json
 var languageMessages string
 
 func main() {

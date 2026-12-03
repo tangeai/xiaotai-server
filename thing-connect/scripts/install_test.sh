@@ -24,13 +24,12 @@ assert_eq() {
 make_release_fixture() {
     local service
     mkdir -p "$BUILD_DIR/bin" "$BUILD_DIR/bin/static" \
-        "$BUILD_DIR/ai-server/static" "$BUILD_DIR/admin/admin-web/dist"
+        "$BUILD_DIR/admin/admin-web/dist"
     for service in "${ALL_SERVICES[@]}"; do
         printf '#!/usr/bin/env bash\n' >"$BUILD_DIR/bin/$service"
         chmod +x "$BUILD_DIR/bin/$service"
     done
     printf 'user\n' >"$BUILD_DIR/bin/static/index.html"
-    printf 'ai\n' >"$BUILD_DIR/ai-server/static/index.html"
     printf 'admin\n' >"$BUILD_DIR/admin/admin-web/dist/index.html"
 }
 
@@ -123,7 +122,7 @@ test_first_publish_never_creates_example_configs() (
         [ ! -e "$DEPLOY_ROOT/$service/config.yaml" ]
     done
     grep -qx 'user' "$DEPLOY_ROOT/user-server/static/index.html"
-    grep -qx 'ai' "$DEPLOY_ROOT/ai-server/static/index.html"
+    [[ ! -e "$DEPLOY_ROOT/ai-server/static" ]]
     grep -qx 'admin' "$DEPLOY_ROOT/admin-server/static/index.html"
 )
 
