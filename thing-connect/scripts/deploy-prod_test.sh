@@ -19,6 +19,16 @@ assert_eq() {
     fi
 }
 
+test_release_root_permissions() (
+    umask 077
+    DEPLOY_ROOT="$TEST_ROOT/prod-parent/site"
+    source "$DEPLOY_SCRIPT_DIR/deploy-prod.sh"
+    assert_eq 711 "$(stat -c %a "$DEPLOY_ROOT")" "release root is traversable"
+    chmod 0750 "$DEPLOY_ROOT"
+    source "$DEPLOY_SCRIPT_DIR/deploy-prod.sh"
+    assert_eq 750 "$(stat -c %a "$DEPLOY_ROOT")" "existing release root mode is preserved"
+)
+
 test_http_admin_cookie_is_allowed_by_default() {
     assert_eq "1" "$ALLOW_INSECURE_ADMIN_COOKIE" \
         "default HTTP deployment must allow a non-Secure Admin cookie"
@@ -1627,6 +1637,7 @@ test_ip_database_only_update_is_not_skipped() (
     release_state_is_current
 )
 
+test_release_root_permissions
 test_http_admin_cookie_is_allowed_by_default
 test_migration_refuses_missing_or_unverified_database_backup
 test_current_database_skips_backup_gate

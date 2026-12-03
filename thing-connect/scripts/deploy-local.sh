@@ -195,7 +195,7 @@ local_install() (
         previous="${LOCAL_DEPLOY_ROOT}.backup-$(date +%Y%m%d-%H%M%S)-$$"
         [ ! -e "$previous" ] || { local_error '备份目标已存在'; return 1; }
         mv -- "$LOCAL_DEPLOY_ROOT" "$previous"
-        mkdir -m 0755 -- "$LOCAL_DEPLOY_ROOT"
+        mkdir -m 0711 -- "$LOCAL_DEPLOY_ROOT"
         # Preserve the same deploy lock inode across the directory rename.
         ln -- "$previous/deploy.lock" "$LOCAL_DEPLOY_ROOT/deploy.lock"
         local_log "旧安装已归档到 $previous；旧数据库未修改。请在安装页使用新的空库。"
@@ -454,7 +454,8 @@ local_main() {
     fi
     case "$action" in prepare|install|update|start|stop|status|gateway|gateway-stop) ;; *) local_usage; return 2 ;; esac
     local_validate
-    mkdir -p -- "$LOCAL_DEPLOY_ROOT"
+    # Nginx needs search permission on the path to www. Preserve existing directory modes.
+    (umask 066 && mkdir -p -- "$LOCAL_DEPLOY_ROOT")
     # Serialize all operations with the same lock used by install.sh/deploy-prod.sh.
     exec 9>"$LOCAL_DEPLOY_ROOT/deploy.lock"
     flock -n 9 || { local_error '另一个安装或发布任务正在运行'; return 1; }

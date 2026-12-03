@@ -1618,7 +1618,7 @@ INSERT INTO ai_role_types (id,name,voice_id,voice_model,prompt,sort_order,status
 
 INSERT INTO ai_role_types (id,name,voice_id,voice_model,prompt,sort_order,status,revision,language,source_voice_id,match_kind) SELECT 'catalog-189','中文（中国）知音 · 星语189','','cosyvoice-v3-flash','',1189,'offline',2,'zh','zh-CN-XiaoyouMultilingualNeural','missing' WHERE NOT EXISTS (SELECT 1 FROM ai_role_types WHERE id='catalog-189' OR name='中文（中国）知音 · 星语189');
 
-INSERT IGNORE INTO schema_migrations (component, version) VALUES ('admin', 2),('admin', 3),('admin', 4),('admin', 5),('admin', 6),('admin', 7), ('admin', 8);
+INSERT IGNORE INTO schema_migrations (component, version) VALUES ('admin', 2),('admin', 3),('admin', 4),('admin', 5),('admin', 6),('admin', 7), ('admin', 8), ('admin', 9);
 
 CREATE TABLE IF NOT EXISTS recognition_user_event_outbox (
  label_text VARCHAR(256) NOT NULL DEFAULT '' COMMENT '异常识别标签展示文本',

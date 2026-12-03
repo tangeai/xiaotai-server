@@ -641,12 +641,14 @@ Device、User、VoIP、AI、Call 和 Recognition 可以各自运行多个实例�
 
 | 路径 | 去向 |
 |---|---|
-| `/admin/`、`/v1/admin/` | Admin |
+| `/`、`/boards`、开发板详情、指南及 `/site-assets/` 等[官网路径](#官网公开页面) | 从部署根目录的 `www` 读取；首页文件不可读时，`/` 回退到用户入口 |
+| `/v1/boards`、`/v1/boards/*`、`/v1/board-images/*` | Admin 公开开发板接口 |
+| `/admin/`、`/v1/admin/` | Admin；转发时保留完整路径（`proxy_pass http://admin_server;`） |
 | 各业务 API | 对应业务服务 |
 | 其他路径 | User H5 |
 | 所有内部接口 | 明确拒绝，不向公网代理 |
 
-- 模板属于运维配置，`install.sh` 不会把它写入系统。
+- 生产站点的 Nginx 配置由运维维护。升级现有站点时，将模板路由合入实际生效的域名配置，保留域名、TLS 和实例地址，再校验并重载 Nginx。
 - Nginx 与服务同机时，安装页面的 `trusted_proxies` 使用默认值 `127.0.0.1`，不要填写 `0.0.0.0/0`。
 - 模板只监听 80，不申请或管理证书。已有证书时自行增加 443、证书路径和 HTTP 跳转，再执行 `sudo nginx -t && sudo systemctl reload nginx`。
 - 安装页面填写的统一对外访问地址和 HTTPS Cookie 必须与最终入口一致，不能只改 Nginx。

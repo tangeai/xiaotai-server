@@ -22,7 +22,8 @@ if [ "$DEPLOY_ROOT_INPUT" = "/" ]; then
     echo "[ERROR] DEPLOY_ROOT 不能是文件系统根目录"
     exit 1
 fi
-if ! mkdir -p -- "$DEPLOY_ROOT_INPUT"; then
+# Nginx needs search permission on the path to www. Preserve existing directory modes.
+if ! (umask 066 && mkdir -p -- "$DEPLOY_ROOT_INPUT"); then
     echo "[ERROR] 无法创建部署目录: ${DEPLOY_ROOT_INPUT}"
     exit 1
 fi

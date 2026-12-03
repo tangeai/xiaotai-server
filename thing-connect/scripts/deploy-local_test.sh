@@ -46,6 +46,7 @@ DEPLOY_LINE="$(grep -n '^    full_deploy\( || return \$?\)\?$' "$SCRIPTS/deploy-
 [ -n "$OVERRIDE_LINE" ] && [ -n "$DEPLOY_LINE" ] && [ "$OVERRIDE_LINE" -lt "$DEPLOY_LINE" ]
 echo 'PASS: local update bypasses only the production backup restore gate'
 run prepare >"$TEST_ROOT/prepare.log" 2>&1 || { cat "$TEST_ROOT/prepare.log"; exit 1; }
+test "$(stat -c %a "$TEST_ROOT/deploy with spaces")" = 711
 SNAPSHOT="$(find "$TEST_ROOT/deploy with spaces.sources" -mindepth 1 -maxdepth 1 -type d)"
 [ -f "$SNAPSHOT/repository/thing-connect/new-feature.go" ]
 for name in qqwry.dat GeoLite2-City.mmdb GeoLite2-ASN.mmdb; do [ -f "$SNAPSHOT/repository/thing-connect/resources/ipdb/$name" ]; done

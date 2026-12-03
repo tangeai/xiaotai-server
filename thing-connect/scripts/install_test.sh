@@ -33,6 +33,18 @@ make_release_fixture() {
     printf 'admin\n' >"$BUILD_DIR/admin/admin-web/dist/index.html"
 }
 
+test_install_root_permissions() (
+    umask 077
+    DEPLOY_ROOT="$TEST_ROOT/install-parent/site"
+    prepare_deploy_root
+    assert_eq 711 "$(stat -c %a "$TEST_ROOT/install-parent")" "new parent is traversable"
+    assert_eq 711 "$(stat -c %a "$DEPLOY_ROOT")" "new root is traversable"
+    assert_eq 700 "$(stat -c %a "$DEPLOY_ROOT/logs")" "logs keep the caller umask"
+    chmod 0750 "$DEPLOY_ROOT"
+    prepare_deploy_root
+    assert_eq 750 "$(stat -c %a "$DEPLOY_ROOT")" "existing root mode is preserved"
+)
+
 test_install_help_is_single_purpose() {
     local output
     output="$(usage)"
@@ -337,6 +349,7 @@ test_resume_does_not_pull_build_or_overwrite() (
     assert_eq saved-state "$(<"$DEPLOY_ROOT/var/installer/state.json")" "resume must keep installer state"
 )
 
+test_install_root_permissions
 test_install_help_is_single_purpose
 test_service_catalog_addition_updates_install_inventory
 test_installed_deployment_is_never_reopened
