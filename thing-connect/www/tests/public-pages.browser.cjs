@@ -111,10 +111,10 @@ async function testLayouts(page, base) {
           assert.equal(await page.locator('.chip-tags span').count(), 16);
           assert.equal(await page.locator('.proto-bar').count(), 0);
           const github = page.locator('.hero-github');
-          assert.equal(await github.getAttribute('href'), 'https://github.com/tangeai/xiaotai-server');
+          assert.equal(await github.getAttribute('href'), 'https://github.com/tangeai/xiaotai');
           assert.equal(await github.getAttribute('aria-label'), language === 'zh-CN'
-            ? '在 GitHub 查看 xiaotai-server 仓库'
-            : 'View the xiaotai-server repository on GitHub');
+            ? '在 GitHub 查看 xiaotai 仓库'
+            : 'View the xiaotai repository on GitHub');
           assert(await github.locator('svg use').evaluate(mark => mark.getBBox().width > 0));
           const title = await page.locator('#hero-title-line').boundingBox();
           const icon = await github.boundingBox();
