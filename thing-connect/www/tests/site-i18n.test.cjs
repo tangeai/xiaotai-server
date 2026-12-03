@@ -28,7 +28,9 @@ function loadSiteI18n(savedLanguage = null) {
     '[data-i18n-aria-label]': [aria],
     '[data-site-language-toggle]': [toggle],
   };
+  const listeners = {};
   const window = {
+    addEventListener(type, listener) { listeners[type] = listener; },
     navigator: { language: 'zh-CN' },
     localStorage: {
       getItem(key) { return storage.get(key) || null; },
@@ -40,7 +42,7 @@ function loadSiteI18n(savedLanguage = null) {
     },
   };
   vm.runInNewContext(source, { window });
-  return { window, text, aria, toggle, storage };
+  return { window, text, aria, toggle, storage, listeners };
 }
 
 test('switching language updates UI, language metadata, and persists across pages', () => {
@@ -70,4 +72,20 @@ test('every marked home and boards UI string has an English translation', () => 
     assert.notEqual(window.SiteI18n.t(key), key, key);
   }
   assert.equal(window.SiteI18n.t('boards.productImage', { name: '原始板卡名' }), '原始板卡名 product image');
+});
+
+test('static preview follows the browser until the visitor chooses a language', () => {
+  const { window, listeners, text, toggle, storage } = loadSiteI18n('invalid');
+  window.navigator.language = 'de-DE';
+  listeners.languagechange();
+  assert.equal(text.textContent, 'Boards');
+  assert.equal(storage.get('xiaotai.site.language'), 'invalid');
+  window.navigator.language = 'zh-Hant-HK';
+  listeners.languagechange();
+  assert.equal(text.textContent, '开发板');
+  toggle.click();
+  listeners.languagechange();
+  assert.equal(text.textContent, 'Boards');
+  listeners.storage({key:'xiaotai.site.language', newValue:null});
+  assert.equal(text.textContent, '开发板');
 });

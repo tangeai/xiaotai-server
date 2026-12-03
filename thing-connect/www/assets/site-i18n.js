@@ -466,26 +466,41 @@
     listeners.forEach((listener) => listener(language));
   }
 
+  let preference = savedLanguage();
+  function fallbackLanguage() {
+    if (preference === "zh-CN" || preference === "en") return preference;
+    return /^zh(?:[-_]|$)/i.test(root.navigator?.language || "") ? "zh-CN" : "en";
+  }
+  function updateFallback() {
+    const next = fallbackLanguage();
+    if (language === next) return;
+    language = next;
+    apply();
+  }
   function setLanguage(nextLanguage) {
-    if (!dictionaries[nextLanguage]) return;
+    if (nextLanguage !== "zh-CN" && nextLanguage !== "en") return;
     if (root.WebI18n) {
       root.WebI18n.setLanguage(nextLanguage);
       return;
     }
-    language = nextLanguage;
+    preference = nextLanguage;
     try {
-      root.localStorage.setItem(storageKey, language);
+      root.localStorage.setItem(storageKey, preference);
     } catch (_) {
       /* Storage may be disabled. */
     }
-    apply();
+    updateFallback();
   }
 
-  language =
-    root.WebI18n?.getLanguage() ||
-    savedLanguage() ||
-    (/^zh\b/i.test(root.navigator?.language || "") ? "zh-CN" : "en");
-  if (!dictionaries[language]) language = "zh-CN";
+  language = root.WebI18n?.getLanguage() || fallbackLanguage();
+  if (!root.WebI18n) {
+    root.addEventListener?.("languagechange", updateFallback);
+    root.addEventListener?.("storage", event => {
+      if (event.key !== storageKey && event.key !== null) return;
+      preference = event.newValue;
+      updateFallback();
+    });
+  }
   root.SiteI18n = {
     setBrand(value) {
       brand = value;

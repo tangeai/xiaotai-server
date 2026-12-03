@@ -8,7 +8,7 @@ const server = http.createServer((req, res) => {
  const url = new URL(req.url, 'http://localhost');
  if (url.pathname === '/v1/config/language.js') {
   res.setHeader('Content-Type', 'text/javascript');
-  return res.end('window.WebLanguageConfig={default:"en",allow_switch:true};'+fs.readFileSync(root+'/internal/webui/runtime.js','utf8')+';WebI18n.addMessages('+fs.readFileSync(root+'/internal/webui/common.json','utf8')+');');
+  return res.end('window.WebLanguageConfig={default:"auto",allow_switch:true};'+fs.readFileSync(root+'/internal/webui/runtime.js','utf8')+';WebI18n.addMessages('+fs.readFileSync(root+'/internal/webui/common.json','utf8')+');');
  }
  if(pages[url.pathname]) {res.setHeader('Content-Type','text/html');return res.end(pages[url.pathname]);}
  const file = url.pathname.startsWith('/static/legal/') ? path.join(root, '../thing-connect-client/src/legal', path.basename(url.pathname)) : url.pathname.startsWith('/site-assets/') ? root+'/admin/admin-web/dist/website/assets/'+url.pathname.slice('/site-assets/'.length) : url.pathname.startsWith('/static/') ? root+'/../thing-connect-client/src/assets/web/'+url.pathname.slice('/static/'.length) : url.pathname==='/' ? root+'/www/templates/index.html' : url.pathname==='/boards' ? root+'/www/templates/boards.html' : null;
@@ -19,7 +19,7 @@ const server = http.createServer((req, res) => {
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  const browser = await chromium.launch({headless:true,executablePath:process.env.PLAYWRIGHT_CHROMIUM || undefined,args:['--no-sandbox']});
  try {
-  const context=await browser.newContext({locale:'zh-CN'}), page=await context.newPage(), errors=[];
+  const context=await browser.newContext({locale:'fr-FR'}), page=await context.newPage(), errors=[];
   page.on('pageerror',error=>errors.push(error.message));
   async function english(label) {
    const leftovers=await page.evaluate(()=>{
@@ -33,6 +33,25 @@ const server = http.createServer((req, res) => {
    assert.equal(await page.locator('html').getAttribute('lang'),'en',label);
   }
   const base='http://127.0.0.1:'+server.address().port;
+  await page.goto(base+'/boards');
+  await english('French browser uses English');
+  async function changeSystemLanguage(locale) {
+    await page.evaluate(value => {
+      Object.defineProperty(navigator, 'language', {configurable:true, value});
+      window.dispatchEvent(new Event('languagechange'));
+    }, locale);
+  }
+  await changeSystemLanguage('zh-Hant-TW');
+  assert.equal(await page.locator('html').getAttribute('lang'), 'zh-CN');
+  assert.equal(await page.locator('[data-site-language-toggle]').first().innerText(), 'English');
+  await changeSystemLanguage('ja-JP');
+  await english('Japanese browser uses English');
+  await page.locator('[data-site-language-toggle]').first().click();
+  await changeSystemLanguage('de-DE');
+  assert.equal(await page.locator('html').getAttribute('lang'), 'zh-CN');
+  await page.reload();
+  assert.equal(await page.locator('html').getAttribute('lang'), 'zh-CN');
+  await page.locator('[data-site-language-toggle]').first().click();
   for(const url of ['/','/boards','/getting-started','/faq','/guides/simulator','/guides/wechat-voip','/guides/linux-device','/boards/demo','/static/legal/terms.html#service','/static/legal/privacy.html']) {
    await page.goto(base+url);await page.waitForTimeout(250);await english(url);
    if(url.includes('/legal/'))assert(page.url().includes('.en.html'),'legal page follows English preference');
