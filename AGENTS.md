@@ -50,7 +50,7 @@ Go 服务向以下目标依赖方向收敛：
 
 - 公开 JSON 字段、HTTP 状态、业务码、鉴权方式、MQTT topic/payload、Redis key/TTL、服务发现字段和配置默认值都属于兼容性契约。除非需求明确允许破坏性变化，保持现有消费者可继续工作。
 - 客户端按数值 `code` 处理业务，不按 `msg` 文本分支。`msg` 使用可操作的简体中文；SQL、Redis、MQTT、上游 SDK、内网地址、堆栈和密钥等原始信息只进入脱敏日志。
-- 所有内部接口，包括 `/v1/internal/*` 与 `/v1/{ai,voip,call}/internal/*`，只用于服务间调用，使用共同的 `internal.key`，不进入公网代理。六个业务服务共享 `jwt_secret`，七个服务共享 `internal.key`，Admin 使用独立的 `admin.jwt_secret`。
+- 所有内部接口，包括 `/v1/internal/*` 与 `/v1/{ai,voip,call}/internal/*`，只用于服务间调用，使用共同的 `internal.key`，不进入公网代理。七个业务服务共享 `jwt_secret` 和 `internal.key`，Admin 使用独立的 `admin.jwt_secret`。
 - MySQL 8 是数据库语义基线。数据库集成测试使用真实 MySQL/Redis 和库名以 `_test` 结尾的专用数据库，不能用 SQLite 替代。
 - Schema 变化同时更新有序、可重复执行的迁移与 `thing-connect/scripts/schema.sql`。迁移保留既有数据；应用运行账号只依赖 DML 权限，DDL 由迁移账号执行。
 - 多表、配额或所有权不变量必须在同一数据库事务内完成，并用唯一约束、条件更新或锁处理并发。事务中不等待 HTTP、MQTT、邮件等远端副作用。

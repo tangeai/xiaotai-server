@@ -9,22 +9,12 @@ Git 索引，也不拉取远程代码。它使用现有 Web 安装器创建数�
 使用统一 H5 入口时还需要 Nginx。完整依赖版本要求见 [部署指南](deployment.md)。
 本地 HTTP 联调在安装页关闭 HTTPS Cookie；开机自启、证书和日志轮转不属于本地脚本。
 
-## 在已有安装测试独立播放器
-
-在仓库根目录执行：
-
-```bash
-sudo bash thing-connect/scripts/deploy-local.sh update
-```
-
-更新成功后，使用 `/opt/thing-connect/deploy-local.sh` 执行后续更新。通过本地同源网关打开 `/devices`，登录并点击在线设备的「实时」。`/player` 的 JS、CSS 地址以 `/static/player/assets/` 开头，登录和设备等页面默认加载 `/static/console/`。多实例本地网关需要一个内网入口；已有系统 Nginx 接管内网入口时，可用现有网关，或运行 `sudo env GATEWAY_PUBLIC_ONLY=1 /opt/thing-connect/deploy-local.sh gateway` 单独启动本机 `http://localhost:18080` 用户入口。
-
 ## 首次部署
 
-从当前源码仓库执行：
+从当前源码仓库根目录执行：
 
 ```bash
-cd /home/workspace/xiaotai-server
+cd <仓库路径>
 sudo env \
   PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin \
   bash thing-connect/scripts/deploy-local.sh install
@@ -151,14 +141,14 @@ sudo bash thing-connect/scripts/deploy-local.sh prepare
 数据库恢复演练确认：
 
 ```bash
-cd /home/workspace/xiaotai-server
+cd <仓库路径>
 sudo env \
   PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin \
-  SOURCE_ROOT=/home/workspace/xiaotai-server \
+  SOURCE_ROOT="$PWD" \
   bash thing-connect/scripts/deploy-local.sh update
 ```
 
-不必提前停止业务服务或独立 Nginx。若使用独立 Nginx，并且本次更新涉及代理路由，更新成功后执行：
+不必提前停止业务服务或独立 Nginx。更新成功后，也可直接用 `/opt/thing-connect/deploy-local.sh` 执行后续更新。通过本地同源网关打开 `/devices`，登录并点击在线设备的「实时」可验收独立播放器（`/player` 静态资源以 `/static/player/assets/` 开头，登录和设备页加载 `/static/console/`）。已有系统 Nginx 接管内网入口时，可运行 `sudo env GATEWAY_PUBLIC_ONLY=1 /opt/thing-connect/deploy-local.sh gateway` 单独启动本机 `http://localhost:18080` 用户入口。若使用独立 Nginx 且本次更新涉及代理路由，更新成功后执行：
 
 ```bash
 sudo /opt/thing-connect/deploy-local.sh gateway-stop
