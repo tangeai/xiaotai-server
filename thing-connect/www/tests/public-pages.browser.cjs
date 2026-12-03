@@ -110,6 +110,16 @@ async function testLayouts(page, base) {
           assert.equal(await card.locator('h3 a').getAttribute('href'), '/boards/sample-0');
           assert.equal(await page.locator('.chip-tags span').count(), 16);
           assert.equal(await page.locator('.proto-bar').count(), 0);
+          const github = page.locator('.hero-github');
+          assert.equal(await github.getAttribute('href'), 'https://github.com/tangeai/xiaotai-server');
+          assert.equal(await github.getAttribute('aria-label'), language === 'zh-CN'
+            ? '在 GitHub 查看 xiaotai-server 仓库'
+            : 'View the xiaotai-server repository on GitHub');
+          assert(await github.locator('svg use').evaluate(mark => mark.getBBox().width > 0));
+          const title = await page.locator('#hero-title-line').boundingBox();
+          const icon = await github.boundingBox();
+          const accent = await page.locator('#hero-accent-line').boundingBox();
+          assert(icon.y >= title.y + title.height && icon.y + icon.height <= accent.y);
           assert.equal(await page.locator('.mobile-previews').isVisible(), width <= 680);
           if (width === 390) {
             await page.locator('.product-art').filter({ hasNot: page.locator('.board-video-play') }).last().click();

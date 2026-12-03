@@ -234,6 +234,30 @@ h1 {
   max-width: 760px;
 }
 
+h1 > span {
+  display: block;
+}
+
+.hero-github {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  margin: 2px auto;
+  border-radius: 50%;
+  color: var(--ink-soft);
+}
+
+.hero-github:hover {
+  color: var(--accent);
+  background: var(--surface-2);
+}
+
+.hero-github svg {
+  width: 22px;
+  height: 22px;
+}
+
 h1 .grad {
   background: linear-gradient(110deg, #065d67 0%, #087d89 45%, #16a89c 100%);
   -webkit-background-clip: text;
@@ -1300,6 +1324,24 @@ dialog.help-modal {
 
 .qr-modal-body a {
   color: var(--accent);
+}
+
+@media (min-width: 861px) and (max-height: 820px) {
+  .hero {
+    padding-top: 40px;
+  }
+
+  .kicker {
+    margin-bottom: 16px;
+  }
+
+  .hero-stage {
+    margin-bottom: 22px;
+  }
+
+  .rtc-strip {
+    margin-top: 24px;
+  }
 }
 
 @media (max-width: 860px) {
