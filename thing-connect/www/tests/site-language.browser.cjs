@@ -67,6 +67,36 @@ const server = http.createServer((req, res) => {
   for(const url of ['/','/boards','/getting-started','/faq','/guides/simulator','/guides/wechat-voip','/guides/linux-device','/boards/demo','/static/legal/terms.html#service','/static/legal/privacy.html']) {
    await page.goto(base+url);await page.waitForTimeout(250);await english(url);
    if(url.includes('/legal/'))assert(page.url().includes('.en.html'),'legal page follows English preference');
+   if (url === '/') {
+    await page.route('https://player.bilibili.com/**', route => route.fulfill({ body: 'Video player fixture' }));
+    await page.locator('[data-os="linux"]').click();
+    await page.locator('#drawer-alt').click();
+    assert.equal(await page.locator('#drawer-alt').innerText(), 'Linux C reference implementation');
+    await page.locator('[data-cap="intercom"]').click();
+    await page.locator('#btn-hero-video').click();
+    const frame = page.locator('#stage-video-frame iframe');
+    assert.equal(await frame.getAttribute('title'), 'Xiaotai feature demo');
+    assert.match(await page.locator('meta[name="description"]').getAttribute('content'), /^Download the Xiaotai/);
+    await english('home with the source drawer and video open');
+    await page.evaluate(() => WebI18n.setLanguage('zh-CN'));
+    assert.equal(await frame.getAttribute('title'), '探鸽 · 小钛功能演示');
+    assert.equal(await page.locator('#drawer-alt').innerText(), 'Linux C 参考实现');
+    assert.match(await page.locator('#rtc-title').innerText(), /设备互呼/);
+    await page.keyboard.press('Escape');
+    await page.locator('[data-open-qr="miniprogram"]').click();
+    const dialog = page.locator('#qr-miniprogram');
+    assert.equal(await dialog.locator('strong').innerText(), '在微信里体验小钛');
+    await page.evaluate(() => WebI18n.setLanguage('en'));
+    assert.equal(await dialog.locator('strong').innerText(), 'Try Xiaotai on WeChat');
+    assert.equal(await dialog.locator('img').getAttribute('alt'), 'WeChat mini-program QR code');
+    await english('home with the QR dialog open');
+    await page.keyboard.press('Escape');
+    await page.locator('#open-help').click();
+    await page.locator('[data-help-tab="mac"]').click();
+    assert.match(await page.locator('#help-macos').innerText(), /Apple silicon/);
+    await english('home with the macOS help dialog open');
+    await page.keyboard.press('Escape');
+   }
    if(pages[url.split('#')[0]] && url!=='/' && url!=='/boards') {
     await page.evaluate(()=>WebI18n.setLanguage('zh-CN'));
     assert.equal(await page.locator('html').getAttribute('lang'),'zh-CN');

@@ -63,7 +63,11 @@ func RegisterPublicPages(r *gin.Engine, staticDir string, site *sitebrand.State,
 		}
 		text := string(raw)
 		text = titleRE.ReplaceAllString(text, `<title data-site-page="`+file+`">{{.Title}}</title>`)
-		text = descriptionRE.ReplaceAllString(text, `<meta name="description" content="{{.Description}}">`)
+		descriptionTag := `<meta name="description" content="{{.Description}}">`
+		if route == "/" {
+			descriptionTag = `<meta name="description" content="{{.Description}}" data-i18n-content="home.description">`
+		}
+		text = descriptionRE.ReplaceAllString(text, descriptionTag)
 		text = brandRE.ReplaceAllString(text, `${1}{{.Site.Name}}${2}`)
 		text = strings.Replace(text, "<!-- public:metadata -->", publicMetadata, 1)
 		text = strings.Replace(text, "<!-- public:bootstrap -->", `<script id="site-brand-data" type="application/json">{{.SiteJSON}}</script><script id="public-catalog-data" type="application/json">{{.CatalogJSON}}</script>`, 1)
@@ -89,7 +93,7 @@ func RegisterPublicPages(r *gin.Engine, staticDir string, site *sitebrand.State,
 	for path, tpl := range templates {
 		route, view := path, tpl
 		r.Match([]string{http.MethodGet, http.MethodHead}, route, func(c *gin.Context) {
-			// Only public board videos may embed the configured Bilibili player.
+			// Public demo videos use the Bilibili player.
 			if policy := c.Writer.Header().Get("Content-Security-Policy"); policy != "" {
 				c.Header("Content-Security-Policy", policy+"; frame-src https://player.bilibili.com")
 			}
@@ -128,8 +132,8 @@ func RegisterPublicPages(r *gin.Engine, staticDir string, site *sitebrand.State,
 			if route == "/" && len(boards) > 3 {
 				boards = boards[:3]
 			}
-			title := "开源 AI 音视频方案 | " + current.Name
-			description := current.Name + "提供 AI 语音对话、设备与微信通话、设备互呼及多人对讲、远程实时音视频。选择开发板下载固件，联网绑定即可体验；提供服务端、Web 与微信小程序源码。"
+			title := "TiRTC 实时音视频平台 · 全链路开源 | " + current.Name
+			description := "下载" + current.Name + "桌面模拟器或网页烧录开发板，体验 AI 对话、微信通话、设备对讲与实时音视频。"
 			websiteDescription := description
 			if route == "/boards" {
 				title = "开发板与固件 | " + current.Name

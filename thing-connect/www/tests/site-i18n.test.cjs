@@ -74,6 +74,27 @@ test('every marked home and boards UI string has an English translation', () => 
   assert.equal(window.SiteI18n.t('boards.productImage', { name: '原始板卡名' }), '原始板卡名 product image');
 });
 
+test('homepage interactive copy is available in both languages', () => {
+  const english = loadSiteI18n('en').window.SiteI18n;
+  const chinese = loadSiteI18n('zh-CN').window.SiteI18n;
+  const html = fs.readFileSync(path.join(staticDir, 'templates/index.html'), 'utf8');
+  const script = fs.readFileSync(path.join(staticDir, 'assets/home.js'), 'utf8');
+  const keys = new Set([
+    ...Array.from(html.matchAll(/"(landing\.[\w.]+)"/g), match => match[1]),
+    ...Array.from(script.matchAll(/"(landing\.[\w.]+)"/g), match => match[1]),
+    ...['ai', 'wechat', 'intercom', 'live'].flatMap(cap => ['Title', 'Copy'].map(suffix => 'landing.' + cap + suffix)),
+    'home.description',
+  ]);
+  for (const key of keys) {
+    assert.match(chinese.t(key), /[\u3400-\u9fff]/, key + ' Chinese');
+    assert.notEqual(english.t(key), key, key + ' English');
+    assert.doesNotMatch(english.t(key), /[\u3400-\u9fff]/, key + ' English');
+  }
+  assert.equal([...keys].filter(key => key.startsWith('landing.chip.')).length, 16);
+  assert.equal(chinese.t('landing.chip.espressif'), '乐鑫 ESP32 全系');
+  assert.equal(english.t('landing.chip.espressif'), 'Espressif ESP32 family');
+});
+
 test('static preview follows the browser until the visitor chooses a language', () => {
   const { window, listeners, text, toggle, storage } = loadSiteI18n('invalid');
   window.navigator.language = 'de-DE';

@@ -2,9 +2,11 @@
 
 [简体中文](README.md) · **English**
 
-`xiaotai-server` (ThingConnect) is the open-source backend and client suite for XiaoTai. It connects smart devices, the web console, the WeChat Mini Program, and the Admin panel, providing device binding, live audio and video, AI voice chat, WeChat calling, device-to-device calls, group intercom, idle sound recognition, and OTA firmware updates.
+XiaoTai is an end-to-end open-source example built on the [TiRTC real-time audio and video platform](https://docs.tange.ai/products/tirtc/). Reuse the example or integrate the TiRTC SDK into your own audio and video hardware.
 
-[Open the console](https://xiaotai.chat/devices) · [Self-hosting guide](thing-connect/deployment.md) · [Developer guide (Chinese)](thing-connect/README.md) · [HTTP API (Chinese)](thing-connect/api-reference.md) · [Latest release](https://github.com/tangeai/xiaotai-server/releases/latest)
+`xiaotai-server` (ThingConnect) is the backend and client suite for XiaoTai. It connects smart devices, the web console, the WeChat Mini Program, and the Admin panel, providing device binding, live audio and video, AI voice chat, WeChat calling, device-to-device calls, group intercom, idle sound recognition, and OTA firmware updates.
+
+[Try XiaoTai](https://xiaotai.chat/) · [Open the console](https://xiaotai.chat/devices) · [Self-hosting guide](thing-connect/deployment.md) · [Developer guide (Chinese)](thing-connect/README.md) · [HTTP API (Chinese)](thing-connect/api-reference.md) · [Latest release](https://github.com/tangeai/xiaotai-server/releases/latest)
 
 ## Core capabilities
 
@@ -26,16 +28,18 @@ The server consists of seven Go services, an Admin backend/web UI, and the user-
 
 You can try the full flow with the hosted console without deploying your own server.
 
-- **No development board**: Run the [xiaotai-sim](https://github.com/tangeai/xiaotai-sim/releases/latest) desktop simulator to use your computer as a XiaoTai device.
-- **Have a development board**: Flash firmware from your browser via [xiaotai](https://github.com/tangeai/xiaotai), then follow the binding steps below.
+- **No development board?** Choose **Download simulator** on the [homepage](https://xiaotai.chat/). The Windows and macOS packages bundle Python. Try all features in about three minutes after download.
+- **Have a development board?** Visit the [boards section](https://xiaotai.chat/#boards) to find your model, watch a demo, or flash the firmware in your browser. Then follow the binding steps below.
 
 ### 1. Run the desktop simulator (without hardware)
 
-Download the package for your OS and extract it. It bundles the runtime, so Python is not required.
+The homepage selects a download for your operating system. On Windows or macOS, extract the entire ZIP before launching.
 
 - **Windows x64**: [Download Windows ZIP](https://github.com/tangeai/xiaotai-sim/releases/latest/download/XiaoTai-Sim-Windows-x64.zip), extract all files together, and double-click `XiaoTai-Sim.exe`.
 - **macOS (Apple Silicon)**: [Download macOS ZIP](https://github.com/tangeai/xiaotai-sim/releases/latest/download/XiaoTai-Sim-macOS-arm64.zip), extract it, and open `XiaoTai-Sim.app`.
 - **Linux / WSL**: Follow the [xiaotai-sim source setup guide](https://github.com/tangeai/xiaotai-sim/blob/main/README.en.md).
+
+If GitHub downloads are slow, choose **Slow download? Run from source** on the homepage to copy the clone and Python virtual environment commands for your OS. See the [xiaotai-sim quick start](https://github.com/tangeai/xiaotai-sim/blob/main/README.en.md) for prerequisites.
 
 <details>
 <summary>Download and launch from the command line</summary>
@@ -54,6 +58,17 @@ Expand-Archive -Path XiaoTai-Sim.zip -DestinationPath .
 curl -fL "https://github.com/tangeai/xiaotai-sim/releases/latest/download/XiaoTai-Sim-macOS-arm64.zip" -o XiaoTai-Sim.zip && \
   ditto -x -k XiaoTai-Sim.zip . && open ./XiaoTai-Sim.app
 ```
+
+</details>
+
+<details>
+<summary>Troubleshoot simulator startup</summary>
+
+Download the ZIP from the official release and verify its SHA-256 checksum against the matching `.sha256` file.
+
+- **Windows**. Extract the entire ZIP, then run `XiaoTai-Sim.exe` from the extracted folder. If you see “Windows protected your PC,” choose **More info**, then **Run anyway**. If you confirm an antivirus false positive, trust only the extracted folder and try again.
+- **macOS**. The package requires Apple silicon. If macOS can’t verify the developer, select **Open Anyway** in **System Settings → Privacy & Security**. If the app still won’t open, run `xattr -dr com.apple.quarantine XiaoTai-Sim.app` from its folder in Terminal and try again.
+- **Camera or microphone unavailable?** Grant access when prompted on first launch. If you previously denied access, enable it in your system privacy settings and restart the simulator.
 
 </details>
 
