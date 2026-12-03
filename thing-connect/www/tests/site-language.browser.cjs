@@ -33,6 +33,18 @@ const server = http.createServer((req, res) => {
    assert.equal(await page.locator('html').getAttribute('lang'),'en',label);
   }
   const base='http://127.0.0.1:'+server.address().port;
+  const noScriptPage = await browser.newPage({ javaScriptEnabled: false });
+  try {
+   for (const name of ['terms', 'privacy']) {
+    const response = await noScriptPage.goto(base + '/static/legal/' + name + '.html');
+    assert.equal(response.status(), 200);
+    assert.match(await noScriptPage.locator('main h1').innerText(), /小钛/);
+    assert.match(await noScriptPage.locator('main .meta').innerText(), /文本更新日期/);
+    assert.ok(await noScriptPage.locator('main h2#s1').isVisible());
+   }
+  } finally {
+   await noScriptPage.close();
+  }
   await page.goto(base+'/boards');
   await english('French browser uses English');
   async function changeSystemLanguage(locale) {
