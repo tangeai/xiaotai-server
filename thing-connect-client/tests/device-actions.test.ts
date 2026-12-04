@@ -9,8 +9,8 @@ function nodes(value: any): Node[] {
   if (Array.isArray(value)) return value.flatMap(nodes);
   return [value, ...nodes(value.props?.children)];
 }
-function render(state: string, online: boolean, menu = false) {
-  const device = { device_id: 'device/a', device_name: '测试设备', status: 1, online };
+function render(state: string, online: boolean, menu = false, voip?: Record<string, unknown>) {
+  const device = { device_id: 'device/a', device_name: '测试设备', status: 1, online, profiles: { voip } };
   const values = [[device], false, true, '', { [device.device_id]: { state, serverSynced: true } }, menu ? device : undefined];
   let cursor = 0;
   const navigation: string[] = [], intents: string[] = [], tabActions: string[] = [], toasts: string[] = [];
@@ -54,8 +54,8 @@ test('主按钮区分授权和呼叫；离线允许授权但不允许呼叫', as
   for (const [state, online, label, disabled, intent] of [
     ['missing', false, '授权微信通话', false, 'authorize'],
     ['disabled', true, '开启通话提醒', false, 'authorize'],
-    ['authorized', true, '微信通话', false, 'wechat-call'],
-    ['unknown', true, '确认通话授权', false, 'wechat-call'],
+    ['authorized', true, '语音通话', false, 'wechat-voice'],
+    ['unknown', true, '确认通话授权', false, 'wechat-voice'],
 
   ] as const) {
     const { tree, intents } = render(state, online);
@@ -67,6 +67,25 @@ test('主按钮区分授权和呼叫；离线允许授权但不允许呼叫', as
       button.props.onClick();
       await Promise.resolve();
       assert.deepEqual(intents, [intent]);
+    }
+  }
+});
+
+test('仅上报 VoIP 上行视频的设备显示视频通话入口', async () => {
+  for (const [voip, hasVideo] of [
+    [{ up_video_mt: 'h264', no_video: true }, true],
+    [{ down_video_mt: 'mjpeg' }, false],
+    [{ up_video_mt: 'none' }, false],
+  ] as const) {
+    const { tree, intents } = render('authorized', true, false, voip);
+    const group = nodes(tree).find(n => n.props?.className === 'device-actions device-primary-actions')!;
+    const buttons = nodes(group).filter(n => n.type === 'action');
+    const videoButton = buttons.find(button => nodes(button).some(n => n.props?.children?.includes?.('视频通话')));
+    assert.equal(!!videoButton, hasVideo);
+    if (videoButton) {
+      videoButton.props.onClick();
+      await Promise.resolve();
+      assert.deepEqual(intents, ['wechat-video']);
     }
   }
 });

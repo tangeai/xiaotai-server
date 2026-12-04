@@ -539,7 +539,6 @@ int device_sign(const char *device_id, const char *device_key,
       "camera_rotation": 0, // 可选，画面顺时针旋转角度：0、90、180、270
       "hor_mirror": false, // 可选，是否水平镜像
       "vert_mirror": false, // 可选，是否垂直镜像
-      "no_video": false, // 可选，是否明确声明无视频
       "aspect_ratio": "4:3", // 可选，画面宽高比；统一接口支持正数或宽:高字符串
       "object_fit": "contain" // 可选，画面缩放方式；voip 为 fill/contain，其他场景另支持 cover
     },
@@ -553,7 +552,6 @@ int device_sign(const char *device_id, const char *device_key,
       "camera_rotation": 0, // 可选，画面顺时针旋转角度：0、90、180、270
       "hor_mirror": false, // 可选，是否水平镜像
       "vert_mirror": false, // 可选，是否垂直镜像
-      "no_video": false, // 可选，是否明确声明无视频
       "aspect_ratio": "4:3", // 可选，画面宽高比；统一接口支持正数或宽:高字符串
       "object_fit": "contain" // 可选，画面缩放方式；voip 为 fill/contain，其他场景另支持 cover
     },
@@ -562,6 +560,7 @@ int device_sign(const char *device_id, const char *device_key,
       "screen_height": 480, // 可选，设备显示区域高度，单位像素
       "up_video_mt": "h264", // 可选，设备发送视频的编码；stream/call 为数组，voip 为单个字符串
       "down_video_mt": "mjpeg", // 可选，设备接收视频的编码；stream/call 为数组，voip 为单个字符串
+      "up_audio_mt": "alaw", // 设备发送给微信小程序的音频编码，仅用于能力展示
       "down_audio_mt": "amr", // 可选，设备接收音频的编码；stream/call 为数组，voip 为单个字符串
       "audio_rate": 8000, // 可选，音频采样率，单位 Hz
       "audio_channels": 1, // 可选，声道数：1 或 2
@@ -578,12 +577,13 @@ int device_sign(const char *device_id, const char *device_key,
 }
 ```
 
-`profiles` 必须包含至少一个场景：`stream`（实时查看）、`call`（设备通话）、`voip`（微信 VoIP）。正文最大 16 KiB。每个场景的字段均可省略，未知字段和 `null` 被拒绝。兼容旧设备时，服务端忽略 `profiles.voip.no_video` 的上报值。`hardware.hw_rev`、`hardware.chip_model`、`hardware.board_model` 都是可选的硬件标识字符串。固件版本使用三段十进制数字 `x.y.z`，每段除 0 本身外不能以 0 开头。构建号单独放在 `build_number`。
+`profiles` 必须包含至少一个场景：`stream`（实时查看）、`call`（设备通话）、`voip`（微信 VoIP）。正文最大 16 KiB。每个场景的字段均可省略，未知字段和 `null` 被拒绝。服务端接受旧设备上报的 `no_video`，并在保存与返回能力时忽略该字段。`hardware.hw_rev`、`hardware.chip_model`、`hardware.board_model` 都是可选的硬件标识字符串。固件版本使用三段十进制数字 `x.y.z`，每段除 0 本身外不能以 0 开头。构建号单独放在 `build_number`。
 
 | 字段 | 类型 | 适用场景 | 必填 | 说明 |
 |---|---|---|:---:|---|
 | `up_audio_mt` | string[] | `stream`、`call` | 否 | 设备发送音频的编码，最多 8 项，按首选顺序排列 |
 | `down_audio_mt` | string[] | `stream`、`call` | 否 | 设备接收音频的编码，最多 8 项，按首选顺序排列 |
+| `up_audio_mt` | string | `voip` | 否 | 设备发送给微信小程序的音频编码，仅用于能力展示 |
 | `down_audio_mt` | string | `voip` | 否 | 设备接收微信小程序音频的编码 |
 | `up_video_mt` | string[] | `stream`、`call` | 否 | 设备发送视频的编码，最多 8 项，按首选顺序排列 |
 | `down_video_mt` | string[] | `stream`、`call` | 否 | 设备接收视频的编码，最多 8 项，按首选顺序排列 |
@@ -599,7 +599,6 @@ int device_sign(const char *device_id, const char *device_key,
 | `down_video_rotation` | integer | `voip` | 否 | 微信下行视频编码方向：`0` 使用默认行为，`1` 输出正向画面，`2` 保留旋转画面；默认 `0`，可省略 |
 | `hor_mirror` | boolean | 全部 | 否 | 是否水平镜像 |
 | `vert_mirror` | boolean | 全部 | 否 | 是否垂直镜像 |
-| `no_video` | boolean | `stream`、`call` | 否 | 是否明确声明该场景无视频 |
 | `aspect_ratio` | number 或 string | 全部 | 否 | 正数比例，或 `宽:高` 字符串；字符串中的宽、高为 1–9999 |
 | `object_fit` | string | 全部 | 否 | `stream`、`call` 支持 `fill`、`contain`、`cover`；`voip` 支持 `fill`、`contain` |
 | `screen_width` | integer | `voip` | 否 | 设备显示区域像素宽度，范围 1–16384 |
@@ -609,7 +608,16 @@ int device_sign(const char *device_id, const char *device_key,
 
 音频编码支持 `alaw`、`g711a`、`pcm`、`opus`、`amr`、`amr_nb`、`amr_wb`、`aac`；视频编码支持 `h264`、`h265`、`mjpeg`、`none`。`stream`、`call` 的编码字段也接受以逗号、斜杠、分号、竖线或空白分隔的字符串，服务端按分隔符转换为能力列表；`voip` 的编码字段只接受单个字符串。
 
-空数组表示明确不支持，省略字段表示未上报。设备只应声明自身实际支持的能力，接口允许的编码不代表每种业务都支持该编码。
+新设备按场景上报实际可用的收发能力。同一硬件在不同场景中可使用不同编码。缺少硬件或该场景不支持对应能力时，省略相应的编码字段。
+
+| 设备在该场景中的能力 | 上报字段 |
+|---|---|
+| 麦克风采集并发送声音 | `up_audio_mt` |
+| 扬声器播放接收的声音 | `down_audio_mt` |
+| 摄像头采集并发送画面 | `up_video_mt` |
+| 解码并在屏幕上显示接收的画面 | `down_video_mt` |
+
+`stream` 和 `call` 兼容旧设备传入空列表，各场景均兼容视频编码 `none`。两种写法都表示该方向没有可用编码。历史 VoIP 数据中的统一视频编码 `video_mt` 可补齐缺少方向编码的字段。
 
 每次请求**完整替换携带场景的能力快照**，未携带的场景保留。`{"profiles":{"call":{}}}` 清除设备通话场景的已报字段。不要把同一场景拆成多次字段增量上报；同场景请求须串行，重试复用原快照。重复请求幂等；合并后的完整快照没有变化时，服务端不重复更新数据库。最后提交的不同快照生效，不同场景并发上报不会相互覆盖。
 
@@ -635,7 +643,7 @@ int device_sign(const char *device_id, const char *device_key,
 | `profiles.call` | object | 三选一或多选 | 设备通话能力快照 |
 | `profiles.voip` | object | 三选一或多选 | 微信 VoIP 能力快照 |
 
-场景中 `up_*` 表示设备发送能力，`down_*` 表示设备接收能力。`audio_rate`、`audio_channels`、`camera_rotation`、`down_video_rotation` 为整数；`hor_mirror`、`vert_mirror`、`no_video` 为布尔值。`down_video_rotation` 缺省时按 `0` 处理。服务端只返回设备实际已报的 streamid，不补齐缺省字段；显式 `0` 保留。字段或整个场景缺失时，由客户端逐字段使用默认值：`stream` 上行音频/视频为 `10/11`、下行音频/视频为 `14/15`。四个 streamid 字段仅适用于 `stream` 场景。其他字段无隐式补全值。
+场景中 `up_*` 表示设备发送能力，`down_*` 表示设备接收能力。`audio_rate`、`audio_channels`、`camera_rotation`、`down_video_rotation` 为整数；`hor_mirror`、`vert_mirror` 为布尔值。`down_video_rotation` 缺省时按 `0` 处理。服务端只返回设备实际已报的 streamid，不补齐缺省字段；显式 `0` 保留。字段或整个场景缺失时，由客户端逐字段使用默认值：`stream` 上行音频/视频为 `10/11`、下行音频/视频为 `14/15`。四个 streamid 字段仅适用于 `stream` 场景。其他字段无隐式补全值。
 
 设备在建立实时查看连接前通过 `profiles.stream` 上报 streamid，并使实际发送、接收、订阅及关键帧处理使用相同值。同一连接的音频与视频不能共用流 ID。客户端订阅 `up_*_streamid`，向设备发送时使用 `down_*_streamid`；值为 `0` 时不能当成缺省。Web 实时查看读取 `profiles.stream` 的上行音视频和下行音频 ID；当前页面不发送视频。上报不会改写设备固件的媒体参数，也不会切换现有连接；修改后应重新建立连接。
 
@@ -1190,7 +1198,6 @@ Authorization: Bearer <user_jwt>
           "camera_rotation": 0, // 画面顺时针旋转角度：0、90、180、270
           "hor_mirror": false, // 是否水平镜像
           "vert_mirror": false, // 是否垂直镜像
-          "no_video": false, // 是否明确声明无视频
           "aspect_ratio": "4:3", // 画面宽高比；统一接口支持正数或宽:高字符串
           "object_fit": "contain" // 画面缩放方式；voip 为 fill/contain，其他场景另支持 cover
         },
@@ -1204,7 +1211,6 @@ Authorization: Bearer <user_jwt>
           "camera_rotation": 0, // 画面顺时针旋转角度：0、90、180、270
           "hor_mirror": false, // 是否水平镜像
           "vert_mirror": false, // 是否垂直镜像
-          "no_video": false, // 是否明确声明无视频
           "aspect_ratio": "4:3", // 画面宽高比；统一接口支持正数或宽:高字符串
           "object_fit": "contain" // 画面缩放方式；voip 为 fill/contain，其他场景另支持 cover
         },
@@ -1213,6 +1219,7 @@ Authorization: Bearer <user_jwt>
           "screen_height": 480, // 设备显示区域高度，单位像素
           "up_video_mt": "h264", // 设备发送视频的编码；stream/call 为数组，voip 为单个字符串
           "down_video_mt": "mjpeg", // 设备接收视频的编码；stream/call 为数组，voip 为单个字符串
+          "up_audio_mt": "alaw", // 设备发送给微信小程序的音频编码，仅用于能力展示
           "down_audio_mt": "amr", // 设备接收音频的编码；stream/call 为数组，voip 为单个字符串
           "audio_rate": 8000, // 音频采样率，单位 Hz
           "audio_channels": 1, // 声道数：1 或 2
@@ -1609,7 +1616,6 @@ Authorization: Bearer <user_jwt>
         "camera_rotation": 0, // 画面顺时针旋转角度：0、90、180、270
         "hor_mirror": false, // 是否水平镜像
         "vert_mirror": false, // 是否垂直镜像
-        "no_video": false, // 是否明确声明无视频
         "aspect_ratio": "4:3", // 画面宽高比；统一接口支持正数或宽:高字符串
         "object_fit": "contain" // 画面缩放方式；voip 为 fill/contain，其他场景另支持 cover
       },
@@ -1623,7 +1629,6 @@ Authorization: Bearer <user_jwt>
         "camera_rotation": 0, // 画面顺时针旋转角度：0、90、180、270
         "hor_mirror": false, // 是否水平镜像
         "vert_mirror": false, // 是否垂直镜像
-        "no_video": false, // 是否明确声明无视频
         "aspect_ratio": "4:3", // 画面宽高比；统一接口支持正数或宽:高字符串
         "object_fit": "contain" // 画面缩放方式；voip 为 fill/contain，其他场景另支持 cover
       },
@@ -1632,6 +1637,7 @@ Authorization: Bearer <user_jwt>
         "screen_height": 480, // 设备显示区域高度，单位像素
         "up_video_mt": "h264", // 设备发送视频的编码；stream/call 为数组，voip 为单个字符串
         "down_video_mt": "mjpeg", // 设备接收视频的编码；stream/call 为数组，voip 为单个字符串
+        "up_audio_mt": "alaw", // 设备发送给微信小程序的音频编码，仅用于能力展示
         "down_audio_mt": "amr", // 设备接收音频的编码；stream/call 为数组，voip 为单个字符串
         "audio_rate": 8000, // 音频采样率，单位 Hz
         "audio_channels": 1, // 声道数：1 或 2
@@ -1978,7 +1984,6 @@ Authorization: Bearer <user_jwt>
 |---|---|---|---|---|
 | [验证微信回调地址](#get-v1voipnotificationwx_app_id) | 微信服务器 | GET | `/v1/voip/notification/:wx_app_id` | 必需：微信签名 |
 | [接收微信呼叫通知](#post-v1voipnotificationwx_app_id) | 微信服务器 | POST | `/v1/voip/notification/:wx_app_id` | 必需：微信签名；AES 模式另验消息签名 |
-| [上报微信 VoIP 配置（已弃用）](#post-v1voipdeviceprofile) | 旧版设备 | POST | `/v1/voip/device/profile` | 必需：正式设备 JWT（mqtt_token） |
 | [查询设备的微信联系人](#get-v1voipdevicecontacts) | 设备 | GET | `/v1/voip/device/contacts` | 必需：正式设备 JWT（mqtt_token） |
 | [查询微信联系人（兼容字段）](#get-v1voipdevicecallers) | 设备 | GET | `/v1/voip/device/callers` | 必需：正式设备 JWT（mqtt_token） |
 | [设备发起微信呼叫](#post-v1voipdevicecall) | 设备 | POST | `/v1/voip/device/call` | 必需：正式设备 JWT（mqtt_token） |
@@ -2110,7 +2115,7 @@ Authorization: Bearer <user_jwt>
 | payload.wx_payload | 微信原始 `Payload` 字符串（通常是 Base64 文本），始终携带；服务端不改写该值 |
 | payload.wx_call_id | `Payload.id`（Payload 可解析时携带）；服务端自动生成 Payload 时等于 `/voip/device/call` 返回的 call_id |
 | payload.wx_from | 主叫标识（Payload 可解析时携带） |
-| payload.wx_room_type | 房间类型 `voice` 或 `video`，与 TiRTC 凭证一致。回调 Payload 无法解析、缺少类型或类型未知时为 `voice` |
+| payload.wx_room_type | 房间类型 `voice` 或 `video`，与 TiRTC 凭证一致。回调中的透传 Payload 无法解析、缺少类型或类型未知时，按旧版兼容规则使用 `voice` |
 
 **路径参数**
 
@@ -2179,92 +2184,6 @@ Authorization: Bearer <user_jwt>
 ```
 
 这些字段由微信生成，设备和 H5 不直接构造此回调。返回 `errcode` 为 integer，`errmsg` 为 string；含义见本接口错误表。
-
----
-
-<a id="post-v1voipdeviceprofile"></a>
-
-### 上报微信 VoIP 配置（已弃用）
-
-**接口**：`POST /v1/voip/device/profile`
-
-**调用方**：旧版设备。
-
-该路径仅用于兼容旧版设备。新设备统一调用
-[`POST /v1/device/profile`](#post-v1deviceprofile)，并把下列字段放入
-`profiles.voip`。两条路径使用同一份 VoIP 配置。
-
-**鉴权**：`Authorization: Bearer <mqtt_token>`，JWT 必须包含 `device_id`。
-
-**请求体**：JSON 对象，最大 512 字节。示例展示全部已定义字段；实际请求仅携带需要的可选项，移除注释后使用紧凑 JSON，并检查正文大小。
-
-| 字段 | 类型 | 必填 | 说明 |
-|---|---|:---:|---|
-| `screen_width` | integer | 否 | 设备显示区域宽度 |
-| `screen_height` | integer | 否 | 设备显示区域高度 |
-| `camera_rotation` | integer | 否 | 顺时针旋转角度：`0`、`90`、`180`、`270` |
-| `down_video_rotation` | integer | 否 | 微信下行视频编码方向：`0` 使用默认行为，`1` 输出正向画面，`2` 保留旋转画面；默认 `0`，可省略 |
-| `aspect_ratio` | number | 否 | 视频宽高比，必须大于 0 |
-| `hor_mirror` | boolean | 否 | 是否水平镜像 |
-| `vert_mirror` | boolean | 否 | 是否垂直镜像 |
-| `object_fit` | string | 否 | `fill` 或 `contain` |
-| `audio_rate` | integer | 否 | 8000、16000、24000、32000、44100 或 48000 |
-| `audio_channels` | integer | 否 | 1 或 2 |
-| `video_mt` | string | 否 | 旧版统一视频编码；缺少方向字段时同时转换为 `up_video_mt` 和 `down_video_mt` |
-| `up_video_mt` | string | 否 | 设备发给小程序的视频编码 |
-| `down_video_mt` | string | 否 | 设备接收小程序视频的编码 |
-| `down_audio_mt` | string | 否 | 设备接收小程序音频的编码 |
-| `video_res_mode` | string | 否 | `auto`、`fit_screen` 或 `fill_screen` |
-| `calling_timeout_sec` | integer | 否 | 呼叫超时秒数，范围 1–300 |
-
-兼容接口保留旧请求中的扩展媒体字段，并忽略 `no_video`。`device_id`、微信 Session、Room、Token、AppID、
-ModelID 和 Payload 等会话身份字段不会写入；它们始终由服务端按当前呼叫生成。方向字段
-与 `video_mt` 同时存在时，方向字段优先。用户设备列表只返回统一接口定义的公开字段，
-不会把旧扩展字段透传给 Web 或小程序。
-
-**请求示例**
-
-```jsonc
-{
-  "screen_width": 640, // 可选，设备显示区域宽度
-  "screen_height": 480, // 可选，设备显示区域高度
-  "up_video_mt": "h264", // 可选，设备发给小程序的视频编码
-  "down_video_mt": "mjpeg", // 可选，设备接收小程序视频的编码
-  "down_audio_mt": "amr", // 可选，设备接收小程序音频的编码
-  "audio_rate": 8000, // 可选，8000、16000、24000、32000、44100 或 48000
-  "audio_channels": 1, // 可选，1 或 2
-  "camera_rotation": 90, // 可选，顺时针旋转角度：0、90、180、270
-  "down_video_rotation": 1, // 可选，微信下行视频编码方向：0 使用默认行为，1 输出正向画面，2 保留旋转画面；默认 0，可省略
-  "aspect_ratio": 1.7777777778, // 可选，视频宽高比，必须大于 0
-  "hor_mirror": true, // 可选，是否水平镜像
-  "vert_mirror": false, // 可选，是否垂直镜像
-  "object_fit": "contain", // 可选，fill 或 contain
-  "video_res_mode": "fit_screen", // 可选，auto、fit_screen 或 fill_screen
-  "calling_timeout_sec": 30, // 可选，呼叫超时秒数，范围 1–300
-  "video_mt": "h264" // 可选，旧版统一视频编码；缺少方向字段时同时转换为 up_video_mt 和 down_video_mt
-}
-```
-
-**成功响应**：HTTP 200，
-
-```jsonc
-{
-  "code": 0, // 业务码：本接口成功为 0
-  "msg": "ok" // 结果说明，业务判断使用 code
-}
-```
-
-响应包含
-`Deprecation: true` 和 `Link: </v1/device/profile>; rel="successor-version"` Header。
-
-**错误码**
-
-| code | HTTP | 含义 |
-|---|---|---|
-| 401 | 401 | 设备 JWT 缺失、无效或过期 |
-| 40000 | 200 | JSON 格式、512 字节上限，或视频 UI 字段类型、取值不合法 |
-| 6006 | 200 | 设备已解绑 |
-| 50000 | 200 | 保存失败 |
 
 ---
 
@@ -2426,7 +2345,7 @@ ModelID 和 Payload 等会话身份字段不会写入；它们始终由服务端
 | 请求方式 | 行为 |
 |----------|------|
 | 省略 `payload` | 接口生成包含 `id`、`from`、`to`、`room_type` 的 JSON；`id` 等于响应中的 `call_id` |
-| 传入自定义 `payload` | 按原值透传；如需精确关联 MQTT 回铃，应自行包含 `id`、`from`、`to`、`room_type` |
+| 传入自定义 `payload` | JSON 对象中的自定义字段保留，其他文本存入 `custom_payload`。服务端统一写入 `id`、`from`、`to`、`room_type` |
 
 `payload` / `wxa_payload` 仅用于加入房间和设备通知链路，微信和 TiRTC 不解析其业务内容。
 
@@ -2436,6 +2355,7 @@ ModelID 和 Payload 等会话身份字段不会写入；它们始终由服务端
 |--------|------|
 | 设备状态 | 设备必须仍处于绑定状态 |
 | 视频能力 | `wx_room_type=video` 时，上行或下行至少上报一种有效的视频编码；`none` 不表示视频能力 |
+| VoIP 媒体参数 | `audio_rate` 为 8000 或 16000，`audio_channels` 为 1 或 2。已报的下行音频和上下行视频编码须符合 [探鸽云 Token 接口](https://docs.tange.ai/products/wxvoip/api-reference/server-api.html) |
 | 联系人授权 | 授权必须为 `active`；`wx_model_id` 取自授权记录 |
 | 小程序 | `wx_app_id` 用于选择小程序并匹配授权；省略时使用默认 AppID |
 | 重复呼叫 | 同一设备或联系人 30 秒内不能重复发起；微信房间通知成功下发到在线设备后解除限制 |
@@ -2474,7 +2394,7 @@ ModelID 和 Payload 等会话身份字段不会写入；它们始终由服务端
 | code | HTTP | 含义 |
 |------|------|------|
 | 401 | 401 | JWT 缺失、无效、过期或缺少 `device_id` claim |
-| 40000 | 200 | JSON 解析失败、必填字段缺失、wx_room_type 非法、device_id 与 JWT 不一致，或视频呼叫缺少可用视频编码 |
+| 40000 | 200 | JSON 解析失败、必填字段缺失、wx_room_type 非法、device_id 与 JWT 不一致，或 VoIP 媒体参数缺失或不符合签发要求 |
 | 40205 | 200 | 微信 VoIP 授权不存在或已失效 |
 | 40900 | 200 | 同一设备或联系人短时间内重复发起 |
 | 50001 | 200 | 微信 App 未配置 |

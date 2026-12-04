@@ -9,7 +9,6 @@ const scenes = [
 ] as const;
 const names: Record<string, string> = {
   ...profileFieldNames,
-  up_audio_mt: '上行音频格式',
   up_video_streamid: '上行视频流 ID',
   up_audio_streamid: '上行音频流 ID',
   down_video_streamid: '下行视频流 ID',

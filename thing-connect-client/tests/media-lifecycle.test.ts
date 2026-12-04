@@ -105,14 +105,14 @@ for (const operation of ['read-authorizations', 'login'] as const) {
     const h = harness();
     const release = h.holdNative(operation);
     const authorization = operation === 'read-authorizations' ? { state: 'unknown', serverSynced: false } : auth;
-    const attempt = h.api.performMedia('wechat-call', device, authorization);
+    const attempt = h.api.performMedia('wechat-voice', device, authorization);
     await flush();
     h.setSession('another-fixture-session');
     release();
     await assert.rejects(attempt, /登录状态已变更/);
     assert.deepEqual(h.requests, []);
     assert.deepEqual(h.options, []);
-    await h.api.performMedia('wechat-call', device, auth);
+    await h.api.performMedia('wechat-voice', device, auth);
     assert.equal(h.navigations.length, 1);
   });
 }
@@ -120,7 +120,7 @@ for (const operation of ['read-authorizations', 'login'] as const) {
 test('外呼建房和通话期间，应用前台与通话页回调都不能应用别的来电', async () => {
   const h = harness();
   const release = h.holdCall();
-  const call = h.api.performMedia('wechat-call', videoDevice, auth);
+  const call = h.api.performMedia('wechat-video', videoDevice, auth);
   while (h.options.length === 0) await Promise.resolve();
   h.setEnter(incomingB);
   h.api.refreshIncomingMedia();
@@ -159,13 +159,13 @@ test('来电补设置绑定原房间，其他房间结束不会取消它，结�
 test('建房结果返回前收到结束事件，迟到的建房结果不会恢复已结束通话', async () => {
   const h = harness();
   const release = h.holdCall();
-  const call = h.api.performMedia('wechat-call', videoDevice, auth);
+  const call = h.api.performMedia('wechat-video', videoDevice, auth);
   while (h.options.length === 0) await Promise.resolve();
   h.emit({ eventName: 'endVoip', roomId: 'room-1' });
   release();
   await assert.rejects(call, /通话已结束/);
   assert.equal(h.navigations.length, 0);
-  await h.api.performMedia('wechat-call', videoDevice, auth);
+  await h.api.performMedia('wechat-video', videoDevice, auth);
   assert.equal(h.navigations.length, 1);
 });
 
@@ -176,7 +176,7 @@ for (const [outcome, message] of [
   test(`切换账号后丢弃迟到的建房结果并释放本地状态：${outcome}`, async () => {
     const h = harness();
     const release = h.holdCall();
-    const call = h.api.performMedia('wechat-call', videoDevice, auth);
+    const call = h.api.performMedia('wechat-video', videoDevice, auth);
     while (h.options.length === 0) await Promise.resolve();
     h.setSession('another-fixture-session');
     if (outcome === '插件挂断失败') h.failHangup();
@@ -185,10 +185,10 @@ for (const [outcome, message] of [
     assert.deepEqual(h.navigations, []);
     assert.deepEqual(h.hangups, ['room-1']);
     assert(!h.requests.some(request => request.path.endsWith('/cancel')));
-    await h.api.performMedia('wechat-call', videoDevice, auth);
+    await h.api.performMedia('wechat-video', videoDevice, auth);
     assert.equal(h.navigations.length, 1);
     h.emit({ eventName: 'endVoip', roomId: 'room-1' });
-    await assert.rejects(h.api.performMedia('wechat-call', videoDevice, auth), /已有通话正在进行/);
+    await assert.rejects(h.api.performMedia('wechat-video', videoDevice, auth), /已有通话正在进行/);
   });
 }
 
@@ -213,43 +213,45 @@ test('同一房间的设备或方向不匹配，或者配置缺少房间标识�
 });
 test('模拟器通话明确拦截且不创建呼叫；实时播放仍能打开', async () => {
   const h = harness('devtools');
-  await assert.rejects(h.api.performMedia('wechat-call', device, auth), /手机微信/);
+  await assert.rejects(h.api.performMedia('wechat-voice', device, auth), /手机微信/);
   assert.equal(h.requests.length, 0); assert.equal(h.options.length, 0);
   await h.api.performMedia('playback', device, auth);
   assert.match(h.navigations[0], /pages\/playback/);
 });
 test('微信回调的 payload 携带建房时选择的语音或视频类型', async () => {
-  for (const roomType of ['voice', 'video']) {
+  for (const roomType of ['voice', 'video'] as const) {
     const { api, options } = harness();
-    const voip = { no_video: true, up_video_mt: roomType === 'voice' ? 'none' : 'h264' };
-    await api.performMedia('wechat-call', { ...device, profiles: { ...device.profiles, voip } }, auth);
+    const voip = { no_video: true, up_video_mt: 'h264', down_video_mt: 'mjpeg' };
+    await api.performMedia(roomType === 'voice' ? 'wechat-voice' : 'wechat-video', { ...device, profiles: { ...device.profiles, voip } }, auth);
     assert.equal(options[0].roomType, roomType);
     assert.equal(JSON.parse(options[0].payload).room_type, roomType);
+    assert.equal(options[0].enableCallerCamera, roomType === 'video');
+    assert.equal(options[0].enableListenerCamera, roomType === 'video');
   }
 });
 test('旧房间回调不结束新会话，正确挂断释放后可以再呼叫', async () => {
-  const h = harness(); await h.api.performMedia('wechat-call', device, auth);
+  const h = harness(); await h.api.performMedia('wechat-voice', device, auth);
   assert.equal(h.options[0].roomType, 'voice');
   h.emit({ eventName: 'hangUpVoip', roomId: 'old-room' });
-  await assert.rejects(h.api.performMedia('wechat-call', device, auth), /已有通话/);
+  await assert.rejects(h.api.performMedia('wechat-voice', device, auth), /已有通话/);
   h.emit({ eventName: 'hangUpVoip', roomId: 'room-1' });
-  await h.api.performMedia('wechat-call', device, auth);
+  await h.api.performMedia('wechat-voice', device, auth);
   const cancel = h.requests.filter(r => r.path.endsWith('/cancel'));
   assert.equal(cancel.length, 1); assert.equal(cancel[0].body.wx_room_id, 'room-1'); assert.equal(h.options.length, 2);
   h.emit({ eventName: 'finishVoip', roomId: 'room-2' });
 });
 test('通话页打开失败发送取消，不遗留本地通话锁', async () => {
   const h = harness(); h.failNavigation();
-  await assert.rejects(h.api.performMedia('wechat-call', device, auth), /通话页面打开失败/);
-  await assert.rejects(h.api.performMedia('wechat-call', device, auth), /通话页面打开失败/);
+  await assert.rejects(h.api.performMedia('wechat-voice', device, auth), /通话页面打开失败/);
+  await assert.rejects(h.api.performMedia('wechat-voice', device, auth), /通话页面打开失败/);
   assert.equal(h.options.length, 2); assert.equal(h.requests.filter(r => r.path.endsWith('/cancel')).length, 2);
 });
 test('连续一百轮呼叫和结束无锁残留，同一时刻重复点击只创建一间房', async () => {
   const h = harness();
   for (let i = 1; i <= 100; i++) {
     const results = await Promise.allSettled([
-      h.api.performMedia('wechat-call', device, auth),
-      h.api.performMedia('wechat-call', device, auth),
+      h.api.performMedia('wechat-voice', device, auth),
+      h.api.performMedia('wechat-voice', device, auth),
     ]);
     assert.equal(results.filter(r => r.status === 'fulfilled').length, 1);
     assert.equal(h.options.length, i);
@@ -260,15 +262,15 @@ test('连续一百轮呼叫和结束无锁残留，同一时刻重复点击只�
 
 for (const eventName of ['busy', 'timeout']) {
   test(eventName + ' 释放当前房间，重复和旧事件不影响下一通', async () => {
-    const h = harness(); await h.api.performMedia('wechat-call', device, auth);
+    const h = harness(); await h.api.performMedia('wechat-voice', device, auth);
     h.emit({ eventName, roomId: 'room-1' });
     assert.equal(h.toasts.length, 1);
     h.emit({ eventName, roomId: 'room-1' });
     h.emit({ eventName: 'endVoip', roomId: 'room-1' });
     assert.equal(h.toasts.length, 1);
-    await h.api.performMedia('wechat-call', device, auth);
+    await h.api.performMedia('wechat-voice', device, auth);
     h.emit({ eventName, roomId: 'room-1' });
-    await assert.rejects(h.api.performMedia('wechat-call', device, auth), /已有通话/);
+    await assert.rejects(h.api.performMedia('wechat-voice', device, auth), /已有通话/);
     h.emit({ eventName: 'endVoip', roomId: 'room-2' });
   });
 }
@@ -277,10 +279,10 @@ for (const failure of ['none', 'plugin', 'server']) {
     const h = harness(); h.failNavigation();
     if (failure === 'plugin') h.failHangup();
     if (failure === 'server') h.failCancel();
-    await assert.rejects(h.api.performMedia('wechat-call', device, auth), /通话页面打开失败/);
+    await assert.rejects(h.api.performMedia('wechat-voice', device, auth), /通话页面打开失败/);
     assert.deepEqual(h.hangups, ['room-1']);
     assert.equal(h.requests.filter(r => r.path.endsWith('/cancel')).length, 1);
-    await assert.rejects(h.api.performMedia('wechat-call', device, auth), /通话页面打开失败/);
+    await assert.rejects(h.api.performMedia('wechat-voice', device, auth), /通话页面打开失败/);
     assert.equal(h.options.length, 2);
   });
 }

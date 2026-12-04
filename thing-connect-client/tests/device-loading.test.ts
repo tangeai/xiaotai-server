@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { loadSource } from './helpers/load-source.ts';
+import type { DeviceAuthorization } from '../src/platform/media.ts';
 
 const flush = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
 function nodes(value: any): any[] {
@@ -9,13 +10,14 @@ function nodes(value: any): any[] {
   if (Array.isArray(value)) return value.flatMap(nodes);
   return [value, ...nodes(value.props?.children)];
 }
-function harness(deviceName = '测试') {
+function harness(deviceName = '测试', voip?: { up_video_mt: string }) {
   const state: any[] = [], refs: any[] = [], cleanups: (() => void)[] = [];
   let cursor = 0, refCursor = 0, mounted = false, show = () => {}, pull = () => {}, stopped = 0;
   const authorizations: { resolve(value: unknown): void; reject(error: unknown): void }[] = [];
   const jsx = (type: unknown, props: any) => ({ type, props });
-  const device = { device_id: 'device', device_name: deviceName, online: true, status: 1 };
+  const device = { device_id: 'device', device_name: deviceName, online: true, status: 1, profiles: { voip } };
   const intents: string[] = [];
+  let confirmedAuthorization: DeviceAuthorization | undefined;
   const writes: { path: string; method: string; body: any }[] = [];
   let resolveWrite = () => {}, changed = 0;
   const source = loadSource(fileURLToPath(new URL('../src/pages/devices/index.tsx', import.meta.url)), {
@@ -37,7 +39,10 @@ function harness(deviceName = '测试') {
     '../../platform/media': {
       mediaCapabilities: () => ({ platform: 'weapp', playback: true }), cacheDeviceMedia() {},
       refreshAuthorizations: () => new Promise((resolve, reject) => authorizations.push({ resolve, reject })),
-      performMedia: async (intent: string) => { intents.push(intent); },
+      performMedia: async (intent: string, _device: unknown, _previous: unknown, onAuthorization: (auth: DeviceAuthorization) => void) => {
+        intents.push(intent);
+        if (confirmedAuthorization) onAuthorization(confirmedAuthorization);
+      },
     },
   });
   function render() { cursor = 0; refCursor = 0; const tree = source.default(); mounted = true; return tree; }
@@ -46,7 +51,7 @@ function harness(deviceName = '测试') {
     return nodes(group).find(n => n.type === 'action');
   }
   render();
-  return { render, callButton, writes, resolveWrite: () => resolveWrite(), changed: () => changed, show: () => show(), pull: () => pull(), stopped: () => stopped, authorizations, intents, unmount: () => cleanups.forEach(fn => fn()) };
+  return { render, callButton, writes, resolveWrite: () => resolveWrite(), changed: () => changed, show: () => show(), pull: () => pull(), stopped: () => stopped, authorizations, intents, confirmAuthorization: (auth: DeviceAuthorization) => { confirmedAuthorization = auth; }, unmount: () => cleanups.forEach(fn => fn()) };
 }
 test('慢授权不阻塞列表和下拉结束，未知授权仍经媒体模块确认', async () => {
   const h = harness(); h.show(); await flush();
@@ -54,12 +59,22 @@ test('慢授权不阻塞列表和下拉结束，未知授权仍经媒体模块�
   const button = h.callButton(); assert.equal(button.props.disabled, false);
   assert.ok(nodes(button).some(n => n.props?.children?.includes?.('确认通话授权')));
   button.props.onClick(); await flush();
-  assert.deepEqual(h.intents, ['wechat-call']);
+  assert.deepEqual(h.intents, ['wechat-voice']);
 });
 test('授权刷新失败保持未知，不显示为已撤销', async () => {
   const h = harness(); h.show(); await flush();
   h.authorizations[0].reject(new Error('offline')); await flush();
   assert.ok(nodes(h.callButton()).some(n => n.props?.children?.includes?.('确认通话授权')));
+});
+test('确认通话授权成功后直接显示已授权设备的视频入口', async () => {
+  const h = harness('测试', { up_video_mt: 'h264' });
+  h.show(); await flush();
+  h.authorizations[0].reject(new Error('offline')); await flush();
+  assert.equal(nodes(h.render()).some(n => n.props?.children?.includes?.('视频通话')), false);
+  h.confirmAuthorization({ state: 'authorized', serverSynced: true });
+  h.callButton().props.onClick(); await flush();
+  assert.deepEqual(h.intents, ['wechat-voice']);
+  assert.ok(nodes(h.render()).some(n => n.props?.children?.includes?.('视频通话')));
 });
 test('旧授权刷新不能覆盖手动授权后的结果', async () => {
   const h = harness(); h.show(); await flush();
@@ -70,7 +85,7 @@ test('旧授权刷新不能覆盖手动授权后的结果', async () => {
   assert.deepEqual(h.intents, ['authorize']);
   h.authorizations[2].resolve({ device: { state: 'authorized', serverSynced: true } }); await flush();
   h.authorizations[1].resolve({ device: { state: 'missing', serverSynced: false } }); await flush();
-  assert.ok(nodes(h.callButton()).some(n => n.props?.children?.includes?.('微信通话')));
+  assert.ok(nodes(h.callButton()).some(n => n.props?.children?.includes?.('语音通话')));
 });
 test('卸载后迟到的授权结果不回写', async () => {
   const h = harness(); h.show(); await flush(); h.unmount();

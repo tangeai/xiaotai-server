@@ -90,6 +90,7 @@ export function VoIPDevicesPage() {
     'audio_channels',
     'up_video_mt',
     'down_video_mt',
+    'up_audio_mt',
     'down_audio_mt',
     'calling_timeout_sec',
   ];

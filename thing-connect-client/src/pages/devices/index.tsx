@@ -10,7 +10,7 @@ import { Action, Field, Notice, RobotIcon, Sheet } from '../../components/ui';
 import { request, token, errorText } from '../../services/api';
 import { readDevices } from '../../services/device-directory';
 import { deviceRevision, devicesChanged } from '../../services/device-events';
-import type { Device, MediaIntent } from '../../domain/devices';
+import { canCallWithVideo, type Device, type MediaIntent } from '../../domain/devices';
 import { cacheDeviceMedia, mediaCapabilities, performMedia, refreshAuthorizations, type DeviceAuthorization } from '../../platform/media';
 
 const unknownAuth: DeviceAuthorization = { state: 'unknown', serverSynced: false };
@@ -93,11 +93,16 @@ export default function Devices() {
     }
     const authRev = authRevision.current, session = token(), id = device.device_id;
     const action = intent === 'playback' ? authActions.current[id] : (authActions.current[id] = (authActions.current[id] || 0) + 1);
+    const updateAuthorization = (auth: DeviceAuthorization) => {
+      if (alive.current && authRev === authRevision.current && action === authActions.current[id] && session === token()) {
+        setAuthorizations(current => ({ ...current, [id]: auth }));
+      }
+    };
     await mutate(async () => {
-      await performMedia(intent, device, authorizations[device.device_id] || unknownAuth);
+      await performMedia(intent, device, authorizations[id] || unknownAuth, updateAuthorization);
       if (intent === 'authorize' && alive.current && session === token()) {
         const auth = await refreshAuthorizations([device]);
-        if (alive.current && authRev === authRevision.current && action === authActions.current[id] && session === token()) setAuthorizations(current => ({ ...current, ...auth }));
+        updateAuthorization(auth[id]);
       }
     });
   }
@@ -138,8 +143,6 @@ export default function Devices() {
     const auth = authorizations[device.device_id] || unknownAuth;
     return auth.state === 'authorized' ? auth.serverSynced ? '已授权' : '待同步' : auth.state === 'disabled' ? '提醒已关闭' : auth.state === 'missing' ? '待授权' : '待确认';
   };
-  const needsAuthorization = (device: Device) => ['missing', 'disabled'].includes(authorizations[device.device_id]?.state || 'unknown');
-  const callLabel = (device: Device) => authorizations[device.device_id]?.state === 'missing' ? '授权微信通话' : authorizations[device.device_id]?.state === 'disabled' ? '开启通话提醒' : (authorizations[device.device_id]?.state === 'authorized' ? '微信通话' : '确认通话授权');
   return <View className='page devices-page'>
       <View className='row between device-list-header'>
         <View className='device-list-heading'><Text className='title'>{tr("我的设备")}</Text>{(devices.length > 0 || initialized && !loading && !error) && <Text className='device-count'>{tr('（')}{devices.length}{tr(' 台）')}</Text>}</View>
@@ -155,6 +158,9 @@ export default function Devices() {
         ? <View className='card empty'><Action onClick={() => void load()}>{tr('重新加载设备')}</Action></View>
         : <View className='card empty'>{tr("添加第一台设备，开始使用小钛")}</View>)}
       <View className='device-list-grid'>{devices.map(device => {
+        const authState = authorizations[device.device_id]?.state || 'unknown';
+        const needsAuthorization = authState === 'missing' || authState === 'disabled';
+        const callLabel = authState === 'missing' ? '授权微信通话' : authState === 'disabled' ? '开启通话提醒' : authState === 'authorized' ? '语音通话' : '确认通话授权';
         const summary = dashboard.summary(device.device_id);
         const unknown = summary ? tr('待更新') : '…';
         const links = [
@@ -167,7 +173,14 @@ export default function Devices() {
         </View><Text className='device-id'>ID: {device.device_id}</Text></View><Action disabled={busy} onClick={() => setMenu(device)}>⋯</Action></View>
         <View className='device-actions device-primary-actions'>{capabilities.platform === 'h5' ? <Action secondary onClick={() => setShowCallGuide(true)}>
           <View className='device-primary-label'><View className='device-action-icon device-action-phone' ariaHidden />{tr('微信通话')}</View>
-        </Action> : <Action secondary muted={!device.online && !needsAuthorization(device)} disabled={busy || loading} onClick={() => void media(needsAuthorization(device) ? 'authorize' : 'wechat-call', device)}><View className='device-primary-label'><View className={'device-action-icon ' + (needsAuthorization(device) ? 'device-action-shield' : 'device-action-phone')} ariaHidden />{callLabel(device)}</View></Action>}<Action muted={!device.online} disabled={busy || !capabilities.playback} onClick={() => void media('playback', device)}><View className='device-primary-label'><View className='device-action-icon device-action-play' ariaHidden />{tr("实时查看")}</View></Action></View>
+        </Action> : <>
+          <Action secondary muted={!device.online && !needsAuthorization} disabled={busy || loading} onClick={() => void media(needsAuthorization ? 'authorize' : 'wechat-voice', device)}>
+            <View className='device-primary-label'><View className={'device-action-icon ' + (needsAuthorization ? 'device-action-shield' : 'device-action-phone')} ariaHidden />{tr(callLabel)}</View>
+          </Action>
+          {authState === 'authorized' && canCallWithVideo(device) && <Action secondary muted={!device.online} disabled={busy || loading} onClick={() => void media('wechat-video', device)}>
+            <View className='device-primary-label'><View className='device-action-icon device-action-video' ariaHidden />{tr('视频通话')}</View>
+          </Action>}
+        </>}<Action muted={!device.online} disabled={busy || !capabilities.playback} onClick={() => void media('playback', device)}><View className='device-primary-label'><View className='device-action-icon device-action-play' ariaHidden />{tr("实时查看")}</View></Action></View>
         <View className='device-feature-links'>
           {links.map(({ page, title, status, active }) => <Action key={page} ariaLabel={tr(title) + ' ' + status}
             onClick={() => void Taro.navigateTo({ url: '/pages/' + page + '/index?device_id=' + encodeURIComponent(device.device_id) })}>

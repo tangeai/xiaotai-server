@@ -58,14 +58,15 @@ func (s *storeStub) Get(context.Context, string) (*Snapshot, error) {
 }
 
 func TestValidateSceneSpecificFields(t *testing.T) {
-	valid := json.RawMessage(`{"screen_width":640,"screen_height":480,"up_video_mt":"h264","down_video_mt":"mjpeg","down_video_rotation":1,"down_audio_mt":"amr","audio_rate":8000,"audio_channels":1,"video_res_mode":"fit_screen","calling_timeout_sec":30}`)
+	valid := json.RawMessage(`{"screen_width":640,"screen_height":480,"up_video_mt":"h264","down_video_mt":"mjpeg","down_video_rotation":1,"up_audio_mt":"alaw","down_audio_mt":"amr","audio_rate":8000,"audio_channels":1,"video_res_mode":"fit_screen","calling_timeout_sec":30}`)
 	if err := Validate(map[string]json.RawMessage{"voip": valid}); err != nil {
 		t.Fatal(err)
 	}
 	for _, scenes := range []map[string]json.RawMessage{
 		{"stream": json.RawMessage(`{"screen_width":640}`)},
 		{"voip": json.RawMessage(`{"up_video_mt":["h264"]}`)},
-		{"voip": json.RawMessage(`{"up_audio_mt":"alaw"}`)},
+		{"voip": json.RawMessage(`{"up_audio_mt":["alaw"]}`)},
+		{"voip": json.RawMessage(`{"up_audio_mt":"none"}`)},
 		{"voip": json.RawMessage(`{"has_camera":true}`)},
 		{"voip": json.RawMessage(`{"calling_timeout_sec":0}`)},
 		{"call": json.RawMessage(`{"down_video_rotation":1}`)},
@@ -103,8 +104,8 @@ func TestServiceUsesOneStoreBoundary(t *testing.T) {
 	if err := service.Report(context.Background(), "device-1", scenes); err != nil {
 		t.Fatal(err)
 	}
-	if string(store.written["voip"]) != `{"down_video_mt":"none","up_video_mt":"none"}` || string(store.written["call"]) != string(scenes["call"]) {
-		t.Fatalf("written=%s", store.written["voip"])
+	if string(store.written["voip"]) != `{"down_video_mt":"none","up_video_mt":"none"}` || string(store.written["call"]) != `{}` {
+		t.Fatalf("written=%s", store.written)
 	}
 	if string(scenes["voip"]) != `{"no_video":true,"up_video_mt":"none","down_video_mt":"none"}` {
 		t.Fatal("report modified its input")
@@ -115,21 +116,24 @@ func TestServiceUsesOneStoreBoundary(t *testing.T) {
 	}
 }
 
-func TestVoIPReportIgnoresHistoricalNoVideoValues(t *testing.T) {
+func TestReportIgnoresHistoricalNoVideoValues(t *testing.T) {
 	for _, value := range []string{"true", "false", "null", `"obsolete"`} {
 		store := &storeStub{bound: true}
-		voip := json.RawMessage(fmt.Sprintf(`{"up_video_mt":"h264","no_video":%s}`, value))
-		if err := NewService(store).Report(context.Background(), "device-1", map[string]json.RawMessage{"voip": voip}); err != nil {
+		raw := json.RawMessage(fmt.Sprintf(`{"up_video_mt":"h264","no_video":%s}`, value))
+		profiles := map[string]json.RawMessage{"stream": raw, "call": raw, "voip": raw}
+		if err := NewService(store).Report(context.Background(), "device-1", profiles); err != nil {
 			t.Fatal(err)
 		}
-		if got := string(store.written["voip"]); got != `{"up_video_mt":"h264"}` {
-			t.Fatalf("no_video=%s stored scene=%s", value, got)
+		for scene := range profiles {
+			if got := string(store.written[scene]); got != `{"up_video_mt":"h264"}` {
+				t.Fatalf("%s no_video=%s stored scene=%s", scene, value, got)
+			}
 		}
 	}
 }
 
 func TestPublicAddsDerivedVoIPFieldsInsideScene(t *testing.T) {
-	profile := `{"stream":{"up_video_mt":["h264"],"no_video":true},"voip":{"up_video_mt":"none","down_video_mt":"mjpeg","no_video":true}}`
+	profile := `{"stream":{"up_video_mt":["h264"],"no_video":true},"call":{"down_audio_mt":["opus"],"no_video":true},"voip":{"up_audio_mt":"alaw","down_video_mt":"mjpeg","no_video":true}}`
 	public := Public(&profile)
 	voip := public["voip"]
 	if string(voip["has_camera"]) != "false" || string(voip["has_screen"]) != "true" ||
@@ -139,8 +143,15 @@ func TestPublicAddsDerivedVoIPFieldsInsideScene(t *testing.T) {
 	if _, ok := public["stream"]["has_camera"]; ok {
 		t.Fatal("derived VoIP field leaked into stream")
 	}
-	if _, ok := voip["no_video"]; ok || string(public["stream"]["no_video"]) != "true" {
-		t.Fatalf("no_video projected for wrong scene: %v", public)
+	for _, scene := range []string{"stream", "call", "voip"} {
+		if _, ok := public[scene]["no_video"]; ok {
+			t.Fatalf("%s exposes historic no_video: %v", scene, public)
+		}
+	}
+	if string(public["stream"]["up_video_mt"]) != `["h264"]` ||
+		string(public["call"]["down_audio_mt"]) != `["opus"]` ||
+		string(voip["up_audio_mt"]) != `"alaw"` || voip["up_video_mt"] != nil || voip["down_audio_mt"] != nil {
+		t.Fatalf("directional capabilities changed: %v", public)
 	}
 }
 

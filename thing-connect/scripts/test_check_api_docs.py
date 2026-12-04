@@ -23,6 +23,12 @@ class APIDocsCheckTest(unittest.TestCase):
     def test_current_contract(self):
         self.assertEqual(self.errors_for(self.original), [])
 
+    def test_legacy_voip_profile_is_registered_without_public_docs(self):
+        route = ('POST', '/v1/voip/device/profile')
+        self.assertIn(route, CHECKER.registered_routes())
+        text = self.original + '\n**接口**：`POST /v1/voip/device/profile`\n'
+        self.assertIn(f'Documented route absent from code: {route}', self.errors_for(text))
+
     def test_redirect_registration_is_part_of_contract(self):
         with TemporaryDirectory() as directory:
             root = Path(directory)

@@ -140,8 +140,8 @@ export const profileFieldNames: Record<string, string> = {
   audio_channels: '音频声道数',
   up_video_mt: '上行视频格式',
   down_video_mt: '下行视频格式',
+  up_audio_mt: '上行音频格式',
   down_audio_mt: '下行音频格式',
-  no_video: '不支持视频',
   calling_timeout_sec: '呼叫超时时间（秒）',
 };
 export const routeNames: Record<string, string> = {
