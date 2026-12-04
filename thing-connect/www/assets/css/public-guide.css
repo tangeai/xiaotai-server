@@ -4,7 +4,7 @@
   --muted: #637178;
   --accent: #087d89;
   --line: #dce6e8;
-  --paper: #fbfdfd;
+  --paper: #fff;
   font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
   color: var(--ink);
   background: var(--paper);
@@ -15,18 +15,9 @@ body { margin: 0; line-height: 1.7; overflow-wrap: anywhere; }
 a { color: inherit; text-decoration: none; }
 a:hover { color: var(--accent); }
 a:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 5px; border-radius: 4px; }
-.shell { width: min(calc(100% - 48px), 1120px); margin-inline: auto; }
+.shell { width: min(calc(100% - 64px), 1120px); margin-inline: auto; }
 h1,h2,h3,p { margin: 0; }
 h1,h2,h3 { text-wrap: pretty; }
-.guide-brand-name { max-width: 240px; overflow: hidden; text-overflow: ellipsis; }
-.site-header .nav-links [aria-current] { color: var(--accent); font-weight: 700; }
-.guide-mobile { display: none; position: relative; flex: none; }
-.guide-mobile summary { display: grid; align-content: center; gap: 5px; width: 44px; height: 44px; border: 1px solid var(--line); border-radius: 10px; cursor: pointer; list-style: none; background: white; }
-.guide-mobile summary::-webkit-details-marker { display: none; }
-.guide-mobile summary span { width: 18px; height: 2px; background: var(--ink); margin: auto; }
-.guide-mobile > div { position: absolute; right: 0; top: 52px; width: 240px; padding: 8px; background: white; border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 16px 40px #17202615; }
-.guide-mobile a { display: block; padding: 10px 16px; border-radius: 7px; }
-.guide-mobile a:hover { background: #eef7f7; }
 .breadcrumb { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin: 28px 0 0; font-size: 12px; color: #7b878b; overflow-wrap: anywhere; }
 .breadcrumb a { color: #53676c; }
 .eyebrow { display: inline-flex; gap: 9px; align-items: center; color: var(--accent); font-size: 12px; font-weight: 700; letter-spacing: .06em; }
@@ -50,13 +41,11 @@ h1 { font-size: clamp(30px,3.5vw,44px); font-weight: 750; letter-spacing: -.045e
 .journey-heading p { font-size: 13px; color: var(--muted); }
 .journey-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 20px; }
 .journey-card { display: flex; flex-direction: column; padding: 30px; background: white; border: 1px solid var(--line); border-radius: 16px; scroll-margin-top: 100px; }
-.step-number { display: block; font-size: 12px; font-weight: 700; color: var(--accent); margin-bottom: 20px; font-variant-numeric: tabular-nums; }
 .journey-copy { display: flex; flex-direction: column; flex: 1; align-items: flex-start; }
 .journey-card h2 { font-size: 20px; line-height: 1.5; letter-spacing: -.025em; }
 .journey-card p { font-size: 14px; color: var(--muted); line-height: 1.95; margin: 14px 0 24px; }
 .journey-card .text-link { margin-top: auto; }
-.journey-card:first-child { grid-column: 1/-1; flex-direction: row; gap: 32px; background: #f0f7f7; }
-.journey-card:first-child .step-number { margin-top: 5px; }
+.journey-card:first-child { grid-column: 1/-1; background: #f0f7f7; }
 .journey-card:first-child p { max-width: 890px; margin-bottom: 16px; }
 .faq-layout { display: grid; grid-template-columns: 260px minmax(0,1fr); gap: 58px; margin-top: 38px; align-items: start; }
 .faq-sidebar { position: sticky; top: 105px; }
@@ -101,10 +90,9 @@ h1 { font-size: clamp(30px,3.5vw,44px); font-weight: 750; letter-spacing: -.045e
 .resource-card:hover { border-color: #82bbc1; color: var(--ink); }.resource-icon { color: var(--accent); font-size: 12px; font-weight: 700; }.resource-card h3 { font-size: 18px; margin-top: 16px; }.resource-card p { color: var(--muted); font-size: 13px; margin: 10px 0 22px; }
 .merchant-note { display: flex; flex-wrap: wrap; gap: 12px; font-size: 12px; color: var(--muted); padding-top: 20px; }.merchant-note a { color: var(--accent); }
 .help-banner { margin: 64px 0; padding: 34px 38px; background: #edf7f7; border: 1px solid #d2e7e8; border-radius: 18px; display: flex; align-items: center; justify-content: space-between; gap: 30px; }.help-banner h2 { font-size: 24px; margin: 9px 0; }.help-banner p { font-size: 14px; color: var(--muted); }.help-banner .button { flex: none; }
-.guide-footer { border-top: 1px solid var(--line); background: #f4f8f8; }.footer-main { display: grid; grid-template-columns: 1fr 1fr auto; gap: 48px; padding-block: 40px; }.footer-identity .brand { display: flex; align-items: center; gap: 10px; font-size: 17px; font-weight: 750; overflow-wrap: anywhere; }.footer-identity p { font-size: 13px; color: var(--muted); margin: 12px 0 6px; }.footer-identity > a:last-child { font-size: 13px; color: var(--muted); }.footer-main nav { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 22px; align-content: start; font-size: 13px; }.footer-support { display: flex; gap: 16px; align-items: center; }.footer-support img { border-radius: 8px; padding: 5px; background: white; }.footer-support strong { font-size: 13px; }.footer-support p { font-size: 12px; color: var(--muted); margin-top: 6px; }.footer-bottom { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; border-top: 1px solid var(--line); padding-block: 18px; font-size: 11px; color: #7a878c; }
-@media(max-width:1080px) { .guide-mobile { display: block; }.guide-hero { gap: 36px; }.footer-main { grid-template-columns: 1fr 1fr; }.footer-support { grid-column: 1/-1; }.product-hero { gap: 30px; }.faq-layout { gap: 32px; grid-template-columns: 220px minmax(0,1fr); } }
-@media(max-width:760px) { .guide-hero { grid-template-columns: 1fr; padding: 34px 0; gap: 24px; }.hero-note { display: none; }.journey-grid { grid-template-columns: 1fr; }.journey-card { padding: 24px; }.journey-card:first-child { flex-direction: column; gap: 0; }.faq-layout { grid-template-columns: 1fr; margin-top: 26px; }.faq-sidebar { position: static; }.faq-sidebar nav { display: none; }.sidebar-note { margin: 0; padding: 0; border: 0; }.faq-sidebar > .eyebrow { display: none; }.sidebar-note p { margin: 5px 0; }.product-hero { grid-template-columns: 1fr; gap: 26px; }.product-gallery img { height: 280px; }.product-placeholder { min-height: 280px; }.product-intro { padding: 0; }.resource-grid { grid-template-columns: 1fr; }.resource-card { padding: 24px; }.resource-card p { margin-bottom: 16px; }.section-heading { align-items: start; flex-direction: column; gap: 10px; }.help-banner { align-items: start; flex-direction: column; padding: 28px; }.footer-main { gap: 28px; }.footer-main nav { grid-template-columns: 1fr; }.footer-support { flex-wrap: wrap; } }
-@media(max-width:620px) { .shell { width: calc(100% - 32px); }.breadcrumb { margin-top: 20px; }.guide-brand-name { max-width: 210px; }.lead { font-size: 15px; }.hero-actions { gap: 18px; }.journey-heading { align-items: start; flex-direction: column; gap: 5px; }.faq-item summary { font-size: 15px; padding: 20px; gap: 14px; }.faq-answer { padding: 0 20px 22px; }.product-gallery { padding: 20px; }.product-gallery img { height: 240px; }.product-actions .button { flex: 1; white-space: nowrap; padding-inline: 14px; gap: 12px; }.help-banner { margin-block: 40px; }.help-banner h2 { font-size: 21px; }.footer-main { grid-template-columns: 1fr; }.footer-main nav { grid-template-columns: 1fr 1fr; }.footer-support { grid-column: auto; }.footer-bottom { flex-direction: column; }.board-resources { margin-top: 42px; } }
+@media(max-width:1080px) { .guide-hero { gap: 36px; }.product-hero { gap: 30px; }.faq-layout { gap: 32px; grid-template-columns: 220px minmax(0,1fr); } }
+@media(max-width:760px) { .guide-hero { grid-template-columns: 1fr; padding: 34px 0; gap: 24px; }.hero-note { display: none; }.journey-grid { grid-template-columns: 1fr; }.journey-card { padding: 24px; }.faq-layout { grid-template-columns: 1fr; margin-top: 26px; }.faq-sidebar { position: static; }.faq-sidebar nav { display: none; }.sidebar-note { margin: 0; padding: 0; border: 0; }.faq-sidebar > .eyebrow { display: none; }.sidebar-note p { margin: 5px 0; }.product-hero { grid-template-columns: 1fr; gap: 26px; }.product-gallery img { height: 280px; }.product-placeholder { min-height: 280px; }.product-intro { padding: 0; }.resource-grid { grid-template-columns: 1fr; }.resource-card { padding: 24px; }.resource-card p { margin-bottom: 16px; }.section-heading { align-items: start; flex-direction: column; gap: 10px; }.help-banner { align-items: start; flex-direction: column; padding: 28px; } }
+@media(max-width:620px) { .shell { width: calc(100% - 32px); }.breadcrumb { margin-top: 20px; }.lead { font-size: 15px; }.hero-actions { gap: 18px; }.journey-heading { align-items: start; flex-direction: column; gap: 5px; }.faq-item summary { font-size: 15px; padding: 20px; gap: 14px; }.faq-answer { padding: 0 20px 22px; }.product-gallery { padding: 20px; }.product-gallery img { height: 240px; }.product-actions .button { flex: 1; white-space: nowrap; padding-inline: 14px; gap: 12px; }.help-banner { margin-block: 40px; }.help-banner h2 { font-size: 21px; }.board-resources { margin-top: 42px; } }
 @media(prefers-reduced-motion:reduce) { * { transition: none !important; } }
 
 /* Scenario tutorials share the public page shell and use a focused reading column. */

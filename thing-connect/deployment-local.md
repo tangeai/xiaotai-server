@@ -1,7 +1,7 @@
 # 本地开发联调部署
 
 [`scripts/deploy-local.sh`](scripts/deploy-local.sh) 将本地工作区部署到 `/opt/thing-connect`。
-源码可以包含未提交的修改。脚本在独立快照中构建服务清单中的服务和 Web，不修改开发仓库的
+默认从本地工作区打包，可以包含未提交的修改。脚本在独立快照中构建服务清单中的服务和 Web，不修改开发仓库的
 Git 索引，也不拉取远程代码。它使用现有 Web 安装器创建数据库结构，使用
 `service-local.sh` 管理进程，适用于 Linux / WSL 开发联调。
 
@@ -148,14 +148,42 @@ sudo env \
   bash thing-connect/scripts/deploy-local.sh update
 ```
 
-不必提前停止业务服务或独立 Nginx。更新成功后，也可直接用 `/opt/thing-connect/deploy-local.sh` 执行后续更新。通过本地同源网关打开 `/devices`，登录并点击在线设备的「实时」可验收独立播放器（`/player` 静态资源以 `/static/player/assets/` 开头，登录和设备页加载 `/static/console/`）。已有系统 Nginx 接管内网入口时，可运行 `sudo env GATEWAY_PUBLIC_ONLY=1 /opt/thing-connect/deploy-local.sh gateway` 单独启动本机 `http://localhost:18080` 用户入口。若使用独立 Nginx 且本次更新涉及代理路由，更新成功后执行：
+不必提前停止业务服务或独立 Nginx。更新成功后，也可直接用 `/opt/thing-connect/deploy-local.sh` 执行后续更新。
+
+### 选择源码工作区或分支
+
+从已安装目录更新时，脚本使用 `local-source-path` 中记录的上次源码目录。用 `SOURCE_ROOT`
+切到另一个 Git 工作区时，该工作区中未提交的源码也会参与构建。成功更新后记住这个目录。
+
+```bash
+cd /opt/thing-connect
+sudo env SOURCE_ROOT=/绝对路径/工作区 ./deploy-local.sh update
+```
+
+`prepare` 和 `update` 支持 `--branch <分支>`。脚本从 `SOURCE_ROOT` 或记录的源码仓库解析
+分支，并从它指向的提交打包。提交号与分支引用保存在快照中的 `source-commit` 和
+`source-branch`。指定分支时仍会从源码目录补入存在且未提交的三个本地 IP 归属地数据库文件。
+
+```bash
+cd /opt/thing-connect
+sudo ./deploy-local.sh prepare --branch feat/example
+sudo ./deploy-local.sh update --branch feat/example
+```
+
+远程跟踪分支用 `origin/feat/example`。使用前在源码仓库执行 `git fetch origin` 获取最新引用。
+已安装的脚本会在分支更新时保留。旧脚本的 `help` 没有显示 `--branch` 时，先按本节开头的源码
+更新命令运行带该选项的源码脚本，更新成功后即可从安装目录使用。
+
+### 更新后验收
+
+通过本地同源网关打开 `/devices`，登录并点击在线设备的「实时」可验收独立播放器（`/player` 静态资源以 `/static/player/assets/` 开头，登录和设备页加载 `/static/console/`）。已有系统 Nginx 接管内网入口时，可运行 `sudo env GATEWAY_PUBLIC_ONLY=1 /opt/thing-connect/deploy-local.sh gateway` 单独启动本机 `http://localhost:18080` 用户入口。若使用独立 Nginx 且本次更新涉及代理路由，更新成功后执行：
 
 ```bash
 sudo /opt/thing-connect/deploy-local.sh gateway-stop
 sudo /opt/thing-connect/deploy-local.sh gateway
 ```
 
-更新先完成源码快照、构建和配置检查，再自动停止受管服务、迁移及发布，最后按 Admin 优先顺序启动并检查 readiness。报告成功前，脚本使用用户服务的 Redis 配置验证设备列表可读。整组 Device 冷启动且没有 Broker 管理接口时，离线判定通常需要等待约 150 秒；等待超时会返回失败，已启动的服务继续运行。构建或前置检查失败不停止原服务。
+更新先完成源码快照、构建和配置检查，再自动停止受管服务、迁移及发布，最后按 Admin 优先顺序启动并检查 readiness。设置 `WAIT_FOR_DEVICE_LIST=1` 可额外等待设备列表可读。整组 Device 冷启动且没有 Broker 管理接口时，离线判定通常需要等待约 150 秒。构建或前置检查失败不停止原服务。
 
 使用自行维护的 Nginx 入口时，按 [Nginx 模板](deploy/nginx/thing-connect.nginx.conf) 将 `/v1/push/` 转发至推送服务，并保留 `/v1/push/internal` 及其子路径的公网 404 规则。匿名访问 `/v1/push/user/preferences/route-test/alarm` 应返回 401；若入口返回 404 而直接访问推送服务返回 401，请检查该域名实际使用的代理配置。
 

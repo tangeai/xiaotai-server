@@ -645,91 +645,6 @@ html:not(:lang(en)) .sim-help-doc {
   overflow-wrap: anywhere;
 }
 
-/* Footer */
-footer {
-  border-top: 1px solid var(--line);
-  padding: 34px 0;
-  font-size: 13px;
-  color: var(--muted-light);
-}
-
-.footer-inner {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  flex-wrap: wrap;
-}
-
-.footer-links {
-  display: flex;
-  gap: 20px;
-  flex-wrap: wrap;
-  align-items: center;
-  color: var(--muted);
-}
-
-.footer-links a:hover,
-.footer-links button:hover {
-  color: var(--ink);
-}
-
-.footer-qr-trigger {
-  background: none;
-  border: none;
-  padding: 0;
-  color: var(--accent);
-  font-size: 13px;
-  font-weight: 550;
-}
-
-dialog.qr-modal,
-dialog.sim-preview-modal,
-dialog.help-modal {
-  width: min(360px, 90vw);
-  border: 1px solid var(--line);
-  border-radius: 18px;
-  padding: 0;
-  background: #fff;
-  color: var(--ink);
-  box-shadow: 0 24px 56px rgba(15, 23, 42, 0.22);
-}
-
-dialog.qr-modal::backdrop,
-dialog.sim-preview-modal::backdrop,
-dialog.help-modal::backdrop {
-  background: rgba(15, 23, 42, 0.48);
-  backdrop-filter: blur(4px);
-}
-
-.qr-modal-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 14px 18px;
-  border-bottom: 1px solid var(--line);
-}
-
-.qr-modal-head strong {
-  font-size: 15px;
-}
-
-.qr-modal-head button {
-  border: none;
-  background: var(--surface);
-  color: var(--muted);
-  width: 28px;
-  height: 28px;
-  border-radius: 50%;
-  font-size: 17px;
-  line-height: 1;
-}
-
-.qr-modal-body {
-  padding: 24px 22px 26px;
-  text-align: center;
-}
-
 dialog.sim-preview-modal {
   width: min(960px, calc(100% - 24px));
 }
@@ -761,86 +676,6 @@ dialog.sim-preview-modal {
   align-items: center;
   justify-content: center;
   gap: 10px 16px;
-}
-
-.qr-modal-body p {
-  margin: 0 0 6px;
-  font-size: 14px;
-  color: var(--ink-soft);
-}
-
-[hidden] {
-  display: none !important;
-}
-
-.site-header .nav {
-  width: min(1120px, calc(100% - 64px));
-  min-height: 64px;
-  gap: 12px;
-}
-
-.site-header .nav-links {
-  gap: 4px;
-}
-
-.site-header .nav-links .nav-item,
-.site-header .site-language-switch {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 7px;
-  min-height: 38px;
-  padding: 7px 11px;
-  border-radius: 9px;
-  font-size: 13px;
-  font-weight: 650;
-  line-height: 1.35;
-  white-space: nowrap;
-  transition: color 0.16s, background 0.16s, border-color 0.16s;
-}
-
-.site-header .nav-links .nav-item svg {
-  flex: none;
-  width: 16px;
-  height: 16px;
-}
-
-.site-header .nav-links .nav-item:hover {
-  color: var(--accent);
-  background: var(--surface-2);
-}
-
-.site-header .nav-links .nav-primary {
-  margin-inline: 4px;
-  padding-inline: 13px;
-  background: var(--accent);
-  color: #fff;
-}
-
-.site-header .nav-links .nav-primary:hover,
-.site-header .nav.menu-open .nav-links .nav-primary:hover {
-  background: var(--accent-hover);
-  color: #fff;
-}
-
-/* The language runtime replaces the button text when the locale changes. */
-.site-header .site-language-switch::before {
-  content: "";
-  flex: none;
-  width: 16px;
-  height: 16px;
-  background: currentColor;
-  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.75'%3E%3Ccircle cx='12' cy='12' r='9'/%3E%3Cellipse cx='12' cy='12' rx='4' ry='9'/%3E%3Cpath d='M3 12h18'/%3E%3C/svg%3E") center / contain no-repeat;
-}
-
-.site-header .nav.menu-open .nav-links .nav-item {
-  justify-content: flex-start;
-  gap: 10px;
-  min-height: 44px;
-}
-
-.site-header .nav.menu-open .nav-links .nav-primary {
-  margin: 4px 0 0;
 }
 
 #hero-dl-icon {
@@ -960,26 +795,6 @@ dialog.help-modal {
   font-size: 12.5px;
 }
 
-.site-footer {
-  color: var(--muted);
-  overflow-wrap: anywhere;
-}
-
-.qr-modal-body img {
-  display: block;
-  width: 100%;
-  height: auto;
-  margin: 0 auto 14px;
-}
-
-#qr-support img {
-  max-width: 196px;
-}
-
-.qr-modal-body a {
-  color: var(--accent);
-}
-
 @media (max-width: 860px) {
   .hero {
     padding: 38px 0 34px;
@@ -1004,23 +819,8 @@ dialog.help-modal {
 }
 
 @media (max-width: 480px) {
-  .wrap,
-  .site-header .nav {
+  .wrap {
     width: calc(100% - 32px);
-  }
-
-  .site-header .nav {
-    gap: 8px;
-  }
-
-  .site-header .brand {
-    gap: 7px;
-  }
-
-  .site-header .site-language-switch {
-    gap: 5px;
-    min-height: 44px;
-    padding-inline: 9px;
   }
 
   h1 {
@@ -1072,9 +872,6 @@ dialog.help-modal {
     justify-content: center;
   }
 
-  .footer-links {
-    gap: 6px 14px;
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -6,8 +6,6 @@
   const featured = document.querySelector('#featured-list');
   const list = document.querySelector('#board-list');
   const dialog = document.querySelector('#detail-dialog');
-  const nav = document.querySelector('.site-header .nav');
-  const menuButton = document.querySelector('.menu-button');
   let boards = [];
 
   const text = (tag, className, value) => {
@@ -92,7 +90,7 @@
     setLink('#detail-flash', board.web_flasher_url);
     setLink('#detail-guide', board.flashing_guide_url);
     document.querySelector('#merchant-note').hidden = !board.purchase_url;
-    history.replaceState(null, '', `/boards#${encodeURIComponent(board.detail_slug)}`);
+    if (board.detail_slug) history.replaceState(null, '', `/boards#${encodeURIComponent(board.detail_slug)}`);
     dialog.showModal();
   }
   function render(data) {
@@ -108,6 +106,7 @@
   function openRequestedDetail() {
     let requested = '';
     try { requested = decodeURIComponent(location.hash.slice(1)); } catch (_) { /* Ignore malformed links. */ }
+    if (!requested) return;
     const selected = boards.find((board) => board.detail_slug === requested);
     if (selected) openDetail(selected);
   }
@@ -127,30 +126,7 @@
   dialog.addEventListener('close', () => history.replaceState(null, '', '/boards'));
   document.querySelector('#retry').addEventListener('click', load);
   window.addEventListener('hashchange', openRequestedDetail);
-  menuButton.addEventListener('click', () => {
-    const open = nav.classList.toggle('menu-open');
-    menuButton.setAttribute('aria-expanded', String(open));
-    menuButton.setAttribute('aria-label', i18n.t(open ? 'site.menuClose' : 'site.menuOpen'));
-  });
-  document.querySelectorAll('.nav-links a').forEach((link) => link.addEventListener('click', () => {
-    nav.classList.remove('menu-open');
-    menuButton.setAttribute('aria-expanded', 'false');
-    menuButton.setAttribute('aria-label', i18n.t('site.menuOpen'));
-  }));
-  document.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape' && nav.classList.contains('menu-open')) {
-      menuButton.click();
-      menuButton.focus();
-    }
-  });
-  document.addEventListener('click', (event) => {
-    if (nav.classList.contains('menu-open') && !nav.contains(event.target)) menuButton.click();
-  });
-  const loggedIn = Boolean(localStorage.getItem('token'));
-  document.querySelectorAll('[data-auth-guest]').forEach((item) => { item.hidden = loggedIn; });
-  document.querySelectorAll('[data-auth-user]').forEach((item) => { item.hidden = !loggedIn; });
   i18n.onChange(() => {
-    menuButton.setAttribute('aria-label', i18n.t(nav.classList.contains('menu-open') ? 'site.menuClose' : 'site.menuOpen'));
     document.querySelector('#board-count').textContent = i18n.t(boards.length === 1 ? 'boards.countOne' : 'boards.count', { count: boards.length });
     featured.replaceChildren(...boards.slice(0, 20).map(featuredCard));
     list.replaceChildren(...boards.slice(20).map(boardRow));

@@ -3,8 +3,14 @@ const fs = require('node:fs');
 const path = require('node:path');
 const http = require('node:http');
 const assert = require('node:assert/strict');
+const { execFileSync } = require('node:child_process');
 
 const root = path.resolve(__dirname, '../..');
+const pages = JSON.parse(execFileSync(process.env.GO || 'go', ['run', './www/tests/fixtures/public-pages'], {
+  cwd: root,
+  encoding: 'utf8',
+}));
+const bootstrap = /<script id="site-brand-data"[^>]*>.*?<\/script><script id="public-catalog-data"[^>]*>.*?<\/script>/s;
 const output = path.join(root, '../output/playwright');
 fs.mkdirSync(output, { recursive: true });
 
@@ -18,9 +24,14 @@ const server = http.createServer((req, res) => {
     res.setHeader('Content-Type', 'text/javascript');
     return res.end(languageScript);
   }
+  if (pathname === '/' || pathname === '/boards') {
+    res.setHeader('Content-Type', 'text/html');
+    // Use the published shell while the individual scenarios control catalog responses.
+    return res.end(pages[pathname].replace(bootstrap, '<!-- public:bootstrap -->'));
+  }
   const file = pathname.startsWith('/site-assets/')
     ? path.join(root, 'admin/admin-web/dist/website/assets', pathname.slice('/site-assets/'.length))
-    : { '/': root + '/www/templates/index.html', '/boards': root + '/www/templates/boards.html' }[pathname];
+    : null;
   if (!file || !fs.existsSync(file)) {
     res.writeHead(404);
     return res.end();
@@ -437,7 +448,9 @@ async function testDownloadsAndDialogs(browser, base) {
       catalogRequests.push(route.request().url());
       if (state === 'loading') await loadingGate;
       const home = new URL(route.request().headers().referer || base).pathname === '/';
-      const boards = state === 'empty' ? [] : home ? featured : [sampleBoard];
+      const boards = state === 'empty' ? [] : home ? featured : [
+        state === 'slugless' ? { ...sampleBoard, detail_slug: '' } : sampleBoard,
+      ];
       return route.fulfill({ json: state === 'error' ? { code: 50000, msg: '目录加载失败' } : { code: 200, data: { boards } } });
     });
     await page.route('**' + boardImage, route => route.fulfill({ path: root + '/www/assets/images/simulator-desktop.png' }));
@@ -510,6 +523,16 @@ async function testDownloadsAndDialogs(browser, base) {
     await page.getByRole('dialog').waitFor();
     await page.keyboard.press('Escape');
     await page.waitForURL(base + '/boards');
+    state = 'slugless';
+    await page.reload();
+    await page.locator('.featured-card').waitFor();
+    assert(await page.locator('#detail-dialog').isHidden());
+    await page.locator('.featured-card .detail').click();
+    assert(await page.locator('#detail-dialog').isVisible());
+    assert(await page.locator('#detail-page').isHidden());
+    assert.equal(page.url(), base + '/boards');
+    await page.keyboard.press('Escape');
+    state = 'ready';
 
     for (const url of ['/', '/boards']) {
       await page.setViewportSize({ width: 320, height: 900 });

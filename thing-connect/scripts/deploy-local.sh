@@ -1,17 +1,21 @@
 #!/usr/bin/env bash
-# Deploy a reproducible snapshot of the local workspace through the normal installer.
+# Deploy a local source snapshot through the normal installer.
 set -Eeuo pipefail
 umask 077
 
 LOCAL_SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+LOCAL_CONTROLLER_SOURCE="$LOCAL_SCRIPT_DIR/${BASH_SOURCE[0]##*/}"
 LOCAL_DEPLOY_ROOT="${DEPLOY_ROOT:-/opt/thing-connect}"
 LOCAL_SOURCE_ROOT="${SOURCE_ROOT:-}"
+LOCAL_SOURCE_BRANCH=""
+LOCAL_SOURCE_REF=""
+LOCAL_SOURCE_COMMIT=""
 LOCAL_ARCHIVE_EXISTING=0
 LOCAL_SNAPSHOT=""
 
 local_usage() {
     cat <<'USAGE'
-用法: deploy-local.sh <命令> [--archive-existing]
+用法: deploy-local.sh <命令> [选项]
 
   prepare   从本地源码生成独立快照，完整构建服务清单中的服务和 Web；不替换服务
   install   发布快照并启动 Web 首次安装页面；未完成安装可恢复
@@ -22,12 +26,16 @@ local_usage() {
   gateway   启动独立 Nginx 本机入口（默认 127.0.0.1:18080）
   gateway-stop  停止这个脚本启动的独立 Nginx
 
+prepare / update 的 --branch <分支> 从指定分支的已提交源码构建。
+支持本地分支或 origin/<分支> 等远程跟踪分支，不自动拉取或切换分支。
+
 环境变量：
-  SOURCE_ROOT       本地仓库根目录，默认脚本所在仓库（包含未提交文件）
+  SOURCE_ROOT       本地仓库根目录，默认脚本所在仓库或安装时记录的仓库
   DEPLOY_ROOT       安装目录，默认 /opt/thing-connect
   GATEWAY_PORT      独立 Nginx 端口，默认 18080
   GATEWAY_PUBLIC_ONLY  设为 1 仅启动用户与 Admin 入口，沿用已有内网网关
   MIGRATION_CONFIG  独立 DDL 账号配置；未指定时先用 Admin 运行配置只读检查
+  WAIT_FOR_DEVICE_LIST  update 时设为 1，额外等待设备列表可读（默认 0）
 
 install --archive-existing 仅用于全新安装：要求旧服务全部停止，将旧目录
 整体移动到旁边的带时间戳目录，旧数据库保持原样。Web 安装必须填写新的空库。
@@ -72,21 +80,47 @@ local_validate() {
     esac
 }
 
-local_prepare() {
-    local archive_root file
-    ( source "$LOCAL_SOURCE_ROOT/thing-connect/scripts/install.sh"; require_commands ) || return 1
-    # Keep snapshots outside the installation root so archiving it cannot invalidate paths.
-    archive_root="${LOCAL_DEPLOY_ROOT}.sources"
-    mkdir -p -- "$archive_root"
-    chmod 0700 "$archive_root"
-    LOCAL_SNAPSHOT="$(mktemp -d "$archive_root/$(date +%Y%m%d-%H%M%S).XXXXXX")"
-    local_log "打包本地源码到 $LOCAL_SNAPSHOT"
-    git -C "$LOCAL_SOURCE_ROOT" rev-parse HEAD >"$LOCAL_SNAPSHOT/source-commit"
-    local -a source_paths=(thing-connect thing-connect-client/.gitignore thing-connect-client/config thing-connect-client/src thing-connect-client/scripts thing-connect-client/player thing-connect-client/package.json thing-connect-client/package-lock.json thing-connect-client/tsconfig.json)
-    git -C "$LOCAL_SOURCE_ROOT" status --porcelain=v1 --untracked-files=all -- "${source_paths[@]}" >"$LOCAL_SNAPSHOT/source-status"
+local_resolve_branch() {
+    local ref
+    if [[ "$LOCAL_SOURCE_BRANCH" == -* ]] ||
+        ! git check-ref-format "refs/heads/$LOCAL_SOURCE_BRANCH"; then
+        local_error "无效的分支名: $LOCAL_SOURCE_BRANCH"; return 2
+    fi
+    for ref in "refs/heads/$LOCAL_SOURCE_BRANCH" "refs/remotes/$LOCAL_SOURCE_BRANCH"; do
+        if LOCAL_SOURCE_COMMIT="$(git -C "$LOCAL_SOURCE_ROOT" show-ref --verify --hash "$ref" 2>/dev/null)"; then
+            LOCAL_SOURCE_REF="$ref"
+            return 0
+        fi
+    done
+    local_error "在 $LOCAL_SOURCE_ROOT 找不到分支 $LOCAL_SOURCE_BRANCH；远程分支请先 git fetch，再用 origin/<分支>"
+    return 1
+}
+
+local_archive_branch() {
+    local entry file
+    local -a paths=()
+    for file in "$@"; do
+        if git -C "$LOCAL_SOURCE_ROOT" cat-file -e "$LOCAL_SOURCE_COMMIT:$file" 2>/dev/null; then
+            paths+=("$file")
+        fi
+    done
+    if ! git -C "$LOCAL_SOURCE_ROOT" cat-file -e "$LOCAL_SOURCE_COMMIT:thing-connect/go.mod" 2>/dev/null; then
+        local_error "分支 $LOCAL_SOURCE_BRANCH 缺少 thing-connect/go.mod"; return 1
+    fi
+    git -C "$LOCAL_SOURCE_ROOT" ls-tree -rz --full-tree "$LOCAL_SOURCE_COMMIT" -- "${paths[@]}" >"$LOCAL_SNAPSHOT/tree.list"
+    while IFS= read -r -d '' entry; do
+        case "$entry" in
+            '100644 blob '*|'100755 blob '*) ;;
+            *) local_error "分支快照只接受普通文件，拒绝符号链接和子模块: ${entry#*$'\t'}"; return 1 ;;
+        esac
+    done <"$LOCAL_SNAPSHOT/tree.list"
+    git -C "$LOCAL_SOURCE_ROOT" archive --format=tar "$LOCAL_SOURCE_COMMIT" -- "${paths[@]}" >"$LOCAL_SNAPSHOT/source.tar"
+}
+
+local_list_worktree_files() {
+    local file
     # Git supplies the allowlist: ignored credentials, node_modules and build outputs are excluded.
-    git -C "$LOCAL_SOURCE_ROOT" ls-files -z --cached --others --exclude-standard -- .gitignore "${source_paths[@]}" >"$LOCAL_SNAPSHOT/files.all"
-    : >"$LOCAL_SNAPSHOT/files.list"
+    git -C "$LOCAL_SOURCE_ROOT" ls-files -z --cached --others --exclude-standard -- "$@" >"$LOCAL_SNAPSHOT/files.all"
     while IFS= read -r -d '' file; do
         [ -e "$LOCAL_SOURCE_ROOT/$file" ] || [ -L "$LOCAL_SOURCE_ROOT/$file" ] || continue
         [ ! -L "$LOCAL_SOURCE_ROOT/$file" ] || {
@@ -95,18 +129,56 @@ local_prepare() {
         [ -f "$LOCAL_SOURCE_ROOT/$file" ] || {
             local_error "源码快照只接受普通文件: $file"; return 1;
         }
-        printf '%s\0' "$file" >>"$LOCAL_SNAPSHOT/files.list"
+        printf '%s\0' "$file"
     done <"$LOCAL_SNAPSHOT/files.all"
+}
+
+local_prepare() {
+    local archive_root file source_version source_commit tar_mode
+    local -a source_paths=(.gitignore thing-connect thing-connect-client/.gitignore thing-connect-client/config thing-connect-client/src thing-connect-client/scripts thing-connect-client/player thing-connect-client/package.json thing-connect-client/package-lock.json thing-connect-client/tsconfig.json)
+    # Keep snapshots outside the installation root so archiving it cannot invalidate paths.
+    archive_root="${LOCAL_DEPLOY_ROOT}.sources"
+    mkdir -p -- "$archive_root"
+    chmod 0700 "$archive_root"
+    LOCAL_SNAPSHOT="$(mktemp -d "$archive_root/$(date +%Y%m%d-%H%M%S).XXXXXX")"
+    if [ -n "$LOCAL_SOURCE_REF" ]; then
+        source_commit="$LOCAL_SOURCE_COMMIT"
+        local_log "打包 $LOCAL_SOURCE_REF @ $source_commit 到 $LOCAL_SNAPSHOT"
+        printf '%s\n' "$LOCAL_SOURCE_REF" >"$LOCAL_SNAPSHOT/source-branch"
+        : >"$LOCAL_SNAPSHOT/source-status"
+        local_archive_branch "${source_paths[@]}"
+        : >"$LOCAL_SNAPSHOT/files.list"
+        tar_mode=--append
+        source_version="$(git -C "$LOCAL_SOURCE_ROOT" describe --tags "$source_commit" 2>/dev/null || true)"
+    else
+        local_log "打包本地工作区到 $LOCAL_SNAPSHOT"
+        source_commit="$(git -C "$LOCAL_SOURCE_ROOT" rev-parse HEAD)"
+        git -C "$LOCAL_SOURCE_ROOT" status --porcelain=v1 --untracked-files=all -- "${source_paths[@]}" >"$LOCAL_SNAPSHOT/source-status"
+        local_list_worktree_files "${source_paths[@]}" >"$LOCAL_SNAPSHOT/files.list"
+        tar_mode=--create
+        source_version="$(git -C "$LOCAL_SOURCE_ROOT" describe --tags --dirty 2>/dev/null || true)"
+    fi
+    printf '%s\n' "$source_commit" >"$LOCAL_SNAPSHOT/source-commit"
     # Explicit private runtime assets, excluded from Git. No local/ contents.
     for file in thing-connect/resources/ipdb/qqwry.dat thing-connect/resources/ipdb/GeoLite2-City.mmdb thing-connect/resources/ipdb/GeoLite2-ASN.mmdb; do
-        [ ! -L "$LOCAL_SOURCE_ROOT/$file" ] || return 1
+        if [ -n "$LOCAL_SOURCE_REF" ] &&
+            git -C "$LOCAL_SOURCE_ROOT" cat-file -e "$source_commit:$file" 2>/dev/null; then
+            continue
+        fi
+        [ -e "$LOCAL_SOURCE_ROOT/$file" ] || [ -L "$LOCAL_SOURCE_ROOT/$file" ] || continue
+        if [ "$(realpath -- "$LOCAL_SOURCE_ROOT/$file")" != "$LOCAL_SOURCE_ROOT/$file" ]; then
+            local_error "IP 数据库文件不能通过符号链接读取: $file"; return 1
+        fi
         [ ! -f "$LOCAL_SOURCE_ROOT/$file" ] || printf '%s\0' "$file" >>"$LOCAL_SNAPSHOT/files.list"
     done
-    tar -C "$LOCAL_SOURCE_ROOT" --null --verbatim-files-from --no-recursion \
-        -T "$LOCAL_SNAPSHOT/files.list" -cf "$LOCAL_SNAPSHOT/source.tar"
+    if [ "$tar_mode" = --create ] || [ -s "$LOCAL_SNAPSHOT/files.list" ]; then
+        tar "$tar_mode" --file="$LOCAL_SNAPSHOT/source.tar" -C "$LOCAL_SOURCE_ROOT" \
+            --null --verbatim-files-from --no-recursion -T "$LOCAL_SNAPSHOT/files.list"
+    fi
     sha256sum "$LOCAL_SNAPSHOT/source.tar" >"$LOCAL_SNAPSHOT/source.sha256"
     mkdir "$LOCAL_SNAPSHOT/repository"
     tar -xf "$LOCAL_SNAPSHOT/source.tar" -C "$LOCAL_SNAPSHOT/repository"
+    ( source "$LOCAL_SNAPSHOT/repository/thing-connect/scripts/install.sh"; require_commands ) || return 1
     # This private commit identifies the exact deployed worktree, without touching the user's Git index.
     git -C "$LOCAL_SNAPSHOT/repository" -c init.templateDir= init -q
     git -C "$LOCAL_SNAPSHOT/repository" config core.autocrlf false
@@ -115,9 +187,6 @@ local_prepare() {
         -c user.name=local-deploy -c user.email=local-deploy@localhost \
         -c commit.gpgSign=false commit -qm 'Local deployment source snapshot'
     # The snapshot has no tags or source history; name the build after the source repository.
-    local source_version source_commit
-    source_version="$(git -C "$LOCAL_SOURCE_ROOT" describe --tags --dirty 2>/dev/null || true)"
-    source_commit="$(cat "$LOCAL_SNAPSHOT/source-commit")"
     (
         cd "$LOCAL_SNAPSHOT/repository/thing-connect"
         BUILD_VERSION="$source_version" BUILD_COMMIT="${source_commit:0:7}" ./build.sh
@@ -291,6 +360,11 @@ local_start_updated() {
 
 local_update() (
     local check_config="${MIGRATION_CONFIG:-}"
+    local wait_for_device_list="${WAIT_FOR_DEVICE_LIST:-0}"
+    case "$wait_for_device_list" in
+        0|1) ;;
+        *) local_error 'WAIT_FOR_DEVICE_LIST 必须为 0 或 1'; return 2 ;;
+    esac
     if [ -z "$check_config" ]; then
         if [ -r "$LOCAL_DEPLOY_ROOT/admin-server/migration-config.yaml" ]; then
             check_config="$LOCAL_DEPLOY_ROOT/admin-server/migration-config.yaml"
@@ -341,14 +415,19 @@ local_update() (
         local_error '启动验收失败，服务保持停止；请检查 logs 下的服务日志'; return 1
     fi
     printf '%s\n' "$LOCAL_SNAPSHOT" >"$LOCAL_DEPLOY_ROOT/local-release-path"
-    cp -- "$BUILD_DIR/scripts/deploy-local.sh" "$LOCAL_DEPLOY_ROOT/.deploy-local.sh.new"
-    chmod 0755 "$LOCAL_DEPLOY_ROOT/.deploy-local.sh.new"
-    mv -f "$LOCAL_DEPLOY_ROOT/.deploy-local.sh.new" "$LOCAL_DEPLOY_ROOT/deploy-local.sh"
+    # A deployment can use an older branch without downgrading the installed controller.
+    if [ ! "$LOCAL_CONTROLLER_SOURCE" -ef "$LOCAL_DEPLOY_ROOT/deploy-local.sh" ]; then
+        cp -- "$LOCAL_CONTROLLER_SOURCE" "$LOCAL_DEPLOY_ROOT/.deploy-local.sh.new"
+        chmod 0755 "$LOCAL_DEPLOY_ROOT/.deploy-local.sh.new"
+        mv -f "$LOCAL_DEPLOY_ROOT/.deploy-local.sh.new" "$LOCAL_DEPLOY_ROOT/deploy-local.sh"
+    fi
     printf '%s\n' "$LOCAL_SOURCE_ROOT" >"$LOCAL_DEPLOY_ROOT/local-source-path"
-    local user_config
-    user_config="$(service_config_path user-server)" || return 1
-    local_log '等待设备列表可读（设备服务全部冷启动时约需 150 秒）'
-    (cd "$BUILD_DIR" && go run ./scripts/local-presence-ready -config "$user_config") || return 1
+    if [ "$wait_for_device_list" = 1 ]; then
+        local user_config
+        user_config="$(service_config_path user-server)" || return 1
+        local_log '等待设备列表可读（设备服务全部冷启动时约需 150 秒）'
+        (cd "$BUILD_DIR" && go run ./scripts/local-presence-ready -config "$user_config") || return 1
+    fi
     if [ "${LOCAL_RECOGNITION_PENDING:-0}" = 1 ]; then
         local_log '发布完成；recognition-server 待配置，发布 MQTT 后执行 deploy-local.sh start'
     else
@@ -449,11 +528,17 @@ local_main() {
     case "$action" in help|-h|--help) local_usage; return 0 ;; esac
     if [ "$#" = 1 ] && [ "$1" = --archive-existing ] && [ "$action" = install ]; then
         LOCAL_ARCHIVE_EXISTING=1
+    elif [[ "$action" = prepare || "$action" = update ]] &&
+        [ "$#" = 2 ] && [ "$1" = --branch ] && [ -n "$2" ]; then
+        LOCAL_SOURCE_BRANCH="$2"
     elif [ "$#" != 0 ]; then
         local_usage; return 2
     fi
     case "$action" in prepare|install|update|start|stop|status|gateway|gateway-stop) ;; *) local_usage; return 2 ;; esac
     local_validate
+    if [ -n "$LOCAL_SOURCE_BRANCH" ]; then
+        local_resolve_branch || return $?
+    fi
     # Nginx needs search permission on the path to www. Preserve existing directory modes.
     (umask 066 && mkdir -p -- "$LOCAL_DEPLOY_ROOT")
     # Serialize all operations with the same lock used by install.sh/deploy-prod.sh.
