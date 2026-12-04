@@ -95,7 +95,7 @@ export default function Devices() {
     const action = intent === 'playback' ? authActions.current[id] : (authActions.current[id] = (authActions.current[id] || 0) + 1);
     await mutate(async () => {
       await performMedia(intent, device, authorizations[device.device_id] || unknownAuth);
-      if (intent === 'authorize' && alive.current) {
+      if (intent === 'authorize' && alive.current && session === token()) {
         const auth = await refreshAuthorizations([device]);
         if (alive.current && authRev === authRevision.current && action === authActions.current[id] && session === token()) setAuthorizations(current => ({ ...current, ...auth }));
       }

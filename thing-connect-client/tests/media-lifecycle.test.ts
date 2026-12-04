@@ -2,6 +2,10 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { loadSource } from './helpers/load-source.ts';
+
+type NativeOperation = 'authorize' | 'read-authorizations' | 'login';
+const flush = () => new Promise<void>(resolve => setImmediate(resolve));
+
 function harness(platform = 'ios') {
   let event: (value: object) => void = () => {}, count = 0;
   const requests: { path: string; body: any }[] = [], navigations: string[] = [], options: any[] = [];
@@ -9,9 +13,14 @@ function harness(platform = 'ios') {
   const timers = new Map<number, () => void>();
   let timerID = 0, enterOptions: object | undefined, onloadOptions: object | undefined;
   let callGate: Promise<void> | undefined;
+  let nativeGate: { operation: NativeOperation; resume?: () => void } | undefined;
   let session = 'fixture-session';
   let failNavigation = false, failHangup = false, failCancel = false;
   const hangups: string[] = [], toasts: string[] = [];
+  function completeNative(operation: NativeOperation, done: () => void) {
+    if (nativeGate?.operation === operation) nativeGate.resume = done;
+    else done();
+  }
   class ApiError extends Error { code: number; constructor(code: number, message: string) { super(message); this.code = code; } }
   const plugin = {
     CALL_PAGE_PATH: 'plugin://voip/call',
@@ -24,13 +33,26 @@ function harness(platform = 'ios') {
   };
   const api = loadSource(fileURLToPath(new URL('../src/platform/media.weapp.ts', import.meta.url)), {
     '@tarojs/taro': { __esModule: true, default: {
-      getDeviceInfo: () => ({ platform }), getAccountInfoSync: () => ({ miniProgram: { appId: 'fixture-app' } }), login: async () => ({ code: 'fixture-code' }),
+      getDeviceInfo: () => ({ platform }), getAccountInfoSync: () => ({ miniProgram: { appId: 'fixture-app' } }),
+      login: () => new Promise(resolve => completeNative('login', () => resolve({ code: 'fixture-code' }))),
       navigateTo: async ({ url }: { url: string }) => { if (failNavigation) throw new Error('navigation failed'); navigations.push(url); }, showToast({ title }: { title: string }) { toasts.push(title); }, openSetting: async () => {},
     } },
-    '../services/api': { ApiError, token: () => session, request: async (path: string, _method: string, body: unknown) => { requests.push({ path, body }); if (failCancel && path.endsWith('/cancel')) throw new Error('cancel failed'); return /wechat-mini-login/.test(path) ? { wx_user_openid: 'fixture-openid' } : {}; } },
+    '../services/api': { ApiError, token: () => session, request: async (path: string, _method: string, body: unknown) => {
+      requests.push({ path, body });
+      if (failCancel && path.endsWith('/cancel')) throw new Error('cancel failed');
+      if (path.endsWith('/wechat-mini-login')) return { wx_user_openid: 'fixture-openid' };
+      if (path.endsWith('/sn-ticket')) return { sn_ticket: 'fixture-ticket', device_name: '测试设备' };
+      return {};
+    } },
   }, {
     requirePlugin: () => ({ default: plugin }),
-    wx: { getDeviceVoIPList() {}, requestDeviceVoIP() {}, getStorageSync() {}, getWindowInfo: () => ({ screenWidth: 360, screenHeight: 780 }) },
+    wx: {
+      getDeviceVoIPList({ success }: { success(value: { list: { sn: string; status: number }[] }): void }) {
+        completeNative('read-authorizations', () => success({ list: [{ sn: 'fixture-device', status: 1 }] }));
+      },
+      requestDeviceVoIP({ success }: { success(): void }) { completeNative('authorize', success); },
+      getStorageSync() {}, getWindowInfo: () => ({ screenWidth: 360, screenHeight: 780 }),
+    },
     WX_MODEL_ID: 'fixture-model',
     setTimeout: (callback: () => void) => { timers.set(++timerID, callback); return timerID; },
     clearTimeout: (id: number) => timers.delete(id),
@@ -44,6 +66,15 @@ function harness(platform = 'ios') {
     setOnload: (value: object) => { onloadOptions = value; },
     setSession: (value: string) => { session = value; },
     holdCall: () => { let release!: () => void; callGate = new Promise(resolve => { release = resolve; }); return release; },
+    holdNative(operation: NativeOperation) {
+      const gate: NonNullable<typeof nativeGate> = { operation };
+      nativeGate = gate;
+      return () => {
+        assert.ok(gate.resume, '原生操作已进入等待状态');
+        nativeGate = undefined;
+        gate.resume();
+      };
+    },
     flushTimers: () => { for (const [id, callback] of timers) { timers.delete(id); callback(); } },
   };
 }
@@ -54,6 +85,37 @@ const incoming = (roomId: string, callerId: string, camera_rotation: number, obj
   ({ query: { roomId, callerId, isCaller: false, camera_rotation, object_fit } });
 const incomingA = incoming('room-A', 'device-A', 90, 'contain');
 const incomingB = incoming('room-B', 'device-B', 270, 'fill');
+
+test('切换账号后迟到的微信授权不能用新账号登录或上报，重新发起可以授权', async () => {
+  const h = harness();
+  const release = h.holdNative('authorize');
+  const authorization = { state: 'missing', serverSynced: false };
+  const attempt = h.api.performMedia('authorize', device, authorization);
+  await flush();
+  h.setSession('another-fixture-session');
+  release();
+  await assert.rejects(attempt, /登录状态已变更/);
+  assert.deepEqual(h.requests.map(request => request.path), ['/v1/voip/user/sn-ticket']);
+  await h.api.performMedia('authorize', device, authorization);
+  assert.equal(h.requests.at(-1)?.path, '/v1/voip/user/report-auth');
+});
+
+for (const operation of ['read-authorizations', 'login'] as const) {
+  test('外呼期间切换账号，迟到的微信回调不能继续登录或建房：' + operation, async () => {
+    const h = harness();
+    const release = h.holdNative(operation);
+    const authorization = operation === 'read-authorizations' ? { state: 'unknown', serverSynced: false } : auth;
+    const attempt = h.api.performMedia('wechat-call', device, authorization);
+    await flush();
+    h.setSession('another-fixture-session');
+    release();
+    await assert.rejects(attempt, /登录状态已变更/);
+    assert.deepEqual(h.requests, []);
+    assert.deepEqual(h.options, []);
+    await h.api.performMedia('wechat-call', device, auth);
+    assert.equal(h.navigations.length, 1);
+  });
+}
 
 test('外呼建房和通话期间，应用前台与通话页回调都不能应用别的来电', async () => {
   const h = harness();
