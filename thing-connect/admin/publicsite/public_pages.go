@@ -46,10 +46,13 @@ const staticCatalogCards = `{{range .Boards}}<article class="catalog-card"><div 
 // RegisterPublicPages renders the same catalog to people and crawlers. Only presentation
 // belongs here; publication/filtering stays in the catalog business module.
 func RegisterPublicPages(r *gin.Engine, staticDir string, site *sitebrand.State, catalog *boardcatalog.Service) error {
+	chrome, err := template.ParseFiles(filepath.Join(staticDir, "site-chrome.html"))
+	if err != nil {
+		return err
+	}
 	templates := map[string]*template.Template{}
 	titleRE := regexp.MustCompile(`(?s)<title[^>]*>.*?</title>`)
 	descriptionRE := regexp.MustCompile(`(?s)<meta\s+name="description"[^>]*>`)
-	brandRE := regexp.MustCompile(`(?s)(<span[^>]*data-i18n="site.brand"[^>]*>).*?(</span>)`)
 	routes := map[string]string{"/": "index.html", "/boards": "boards.html", "/getting-started": "public-guide.html", "/faq": "public-guide.html", "/boards/:slug": "public-guide.html"}
 	tutorials := make(map[string]*publicTutorial, len(publicTutorials))
 	for i := range publicTutorials {
@@ -65,11 +68,13 @@ func RegisterPublicPages(r *gin.Engine, staticDir string, site *sitebrand.State,
 		text := string(raw)
 		text = titleRE.ReplaceAllString(text, `<title data-site-page="`+file+`">{{.Title}}</title>`)
 		descriptionTag := `<meta name="description" content="{{.Description}}">`
-		if route == "/" {
+		switch route {
+		case "/":
 			descriptionTag = `<meta name="description" content="{{.Description}}" data-i18n-content="home.description">`
+		case "/boards":
+			descriptionTag = `<meta name="description" content="{{.Description}}" data-i18n-content="boards.description">`
 		}
 		text = descriptionRE.ReplaceAllString(text, descriptionTag)
-		text = brandRE.ReplaceAllString(text, `${1}{{.Site.Name}}${2}`)
 		text = strings.Replace(text, "<!-- public:metadata -->", publicMetadata, 1)
 		text = strings.Replace(text, "<!-- public:bootstrap -->", `<script id="site-brand-data" type="application/json">{{.SiteJSON}}</script><script id="public-catalog-data" type="application/json">{{.CatalogJSON}}</script>`, 1)
 		switch route {
@@ -80,7 +85,11 @@ func RegisterPublicPages(r *gin.Engine, staticDir string, site *sitebrand.State,
 			// The catalog remains useful without JavaScript, including resource links.
 			text = strings.Replace(text, `<section id="featured-list" class="featured-list" aria-label="开发板" data-i18n-aria-label="site.boards"></section>`, `<section id="featured-list" class="featured-list" aria-label="开发板" data-i18n-aria-label="site.boards"></section><noscript><div class="catalog-static">`+staticCatalogCards+`</div></noscript>`, 1)
 		}
-		parsed, err := template.New(file).Parse(text)
+		parsed, err := chrome.Clone()
+		if err != nil {
+			return err
+		}
+		parsed, err = parsed.New(file).Parse(text)
 		if err != nil {
 			return err
 		}

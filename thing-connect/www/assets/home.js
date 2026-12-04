@@ -2,49 +2,6 @@
   "use strict";
   const i18n = window.SiteI18n;
   const t = i18n.t;
-  const nav = document.querySelector(".site-header .nav");
-  const menu = document.querySelector(".menu-button");
-  function closeMenu() {
-    nav.classList.remove("menu-open");
-    menu.setAttribute("aria-expanded", "false");
-    menu.setAttribute("aria-label", t("site.menuOpen"));
-  }
-  menu.addEventListener("click", () => {
-    const open = nav.classList.toggle("menu-open");
-    menu.setAttribute("aria-expanded", String(open));
-    menu.setAttribute(
-      "aria-label",
-      t(open ? "site.menuClose" : "site.menuOpen"),
-    );
-  });
-  nav
-    .querySelectorAll("a")
-    .forEach((link) => link.addEventListener("click", closeMenu));
-  document.addEventListener("click", (event) => {
-    if (!nav.contains(event.target)) closeMenu();
-  });
-  document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && nav.classList.contains("menu-open")) {
-      event.preventDefault();
-      closeMenu();
-      menu.focus();
-    }
-  });
-  let loggedIn = false;
-  try {
-    loggedIn = Boolean(localStorage.getItem("token"));
-  } catch {
-    /* Storage can be disabled. */
-  }
-  document.querySelectorAll("[data-auth-guest]").forEach((item) => {
-    item.hidden = loggedIn;
-  });
-  document.querySelectorAll("[data-auth-user]").forEach((item) => {
-    item.hidden = !loggedIn;
-  });
-  document.querySelector("#year").textContent = String(
-    new Date().getFullYear(),
-  );
   const boardPreview = document.querySelector("#stage-boards");
   const boardPreviewStatus = document.querySelector("#stage-board-state");
   const boardPreviewCopy = document.querySelector("#stage-board-copy");
@@ -425,11 +382,7 @@ make WERROR=1 && ./device-sim --mac AA:BB:CC:DD:EE:FF`,
     help.querySelector('[aria-pressed="true"]').focus();
   });
 
-  for (const button of document.querySelectorAll("[data-open-qr]")) {
-    const dialog = document.getElementById(`qr-${button.dataset.openQr}`);
-    button.addEventListener("click", () => dialog.showModal());
-  }
-  for (const dialog of document.querySelectorAll("dialog")) {
+  for (const dialog of [help, document.querySelector("#sim-preview")]) {
     dialog.addEventListener("click", (event) => {
       if (event.target === dialog) dialog.close();
     });
@@ -448,7 +401,6 @@ make WERROR=1 && ./device-sim --mac AA:BB:CC:DD:EE:FF`,
   }
 
   i18n.onChange((language) => {
-    menu.setAttribute("aria-label", t(nav.classList.contains("menu-open") ? "site.menuClose" : "site.menuOpen"));
     setDrawerOpen(!drawer.hidden);
     renderCommands();
     updateCopyStatus(copyResult);

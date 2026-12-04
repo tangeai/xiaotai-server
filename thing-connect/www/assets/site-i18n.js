@@ -102,7 +102,7 @@
     "boards.retry": "Reload",
     "boards.empty": "Board information is coming soon",
     "boards.emptyCopy":
-      "Visit the community to suggest a board and describe how you would use it.",
+      "Use the link below to suggest a board and describe how you would use it.",
     "boards.more": "More boards",
     "boards.vendorBoard": "Vendor / board",
     "boards.model": "Full model",
@@ -112,7 +112,8 @@
     "boards.requestTitle": "Can’t find your board?",
     "boards.requestCopy":
       "Submit the full model, official documentation, and intended use. We’ll review it for adaptation.",
-    "boards.requestLink": "Suggest a board",
+    "boards.requestLink": "Suggest a board on GitHub",
+    "boards.detailPage": "View full details →",
     "boards.close": "Close details",
     "boards.playVideo": "Watch demo video",
     "boards.chip": "Chip",

@@ -9,7 +9,7 @@
     const nodes = [];
     while (walker.nextNode()) nodes.push(walker.currentNode);
     for (const node of nodes) {
-      if (node.parentElement.closest('script, style, pre, code, [data-user-content], [data-brand-zh], [data-language-toggle]')) continue;
+      if (node.parentElement.closest('script, style, pre, code, [data-user-content]')) continue;
       const original = node.textContent;
       const key = original.trim();
       if (!key) continue;
@@ -23,14 +23,11 @@
     }));
     const title = document.title;
     function updateGuideLanguage() {
-      scope.querySelectorAll('[data-brand-zh]').forEach(element => {
-        element.textContent = i18n.getLanguage() === 'en' ? element.dataset.brandEn || element.dataset.brandZh : element.dataset.brandZh;
-      });
       attributes.forEach(({element, values}) => values.forEach(([name, value]) => {
         if (!element.closest('[data-user-content]')) element.setAttribute(name, i18n.t(value));
       }));
       const heading = scope.querySelector('h1')?.textContent;
-      const brand = scope.querySelector('[data-brand-zh]')?.textContent;
+      const brand = document.querySelector('.site-header [data-i18n="site.brand"]')?.textContent;
       document.title = i18n.getLanguage() === 'en' && heading && brand ? heading + ' | ' + brand : title;
     }
     updateGuideLanguage();
@@ -43,15 +40,7 @@
     updateVideo();
     i18n?.onChange(updateVideo);
   }
-  const menu = document.querySelector('.guide-mobile');
-  document.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape' && menu?.open) {
-      menu.open = false;
-      menu.querySelector('summary').focus();
-    }
-  });
   document.addEventListener('click', (event) => {
-    if (menu?.open && (!menu.contains(event.target) || event.target.closest('a'))) menu.open = false;
     const questionLink = event.target.closest('.faq-sidebar a[href^="#"]');
     if (questionLink) openAnswer(questionLink.getAttribute('href'));
   });

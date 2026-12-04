@@ -4,11 +4,10 @@
   const i18n = window.SiteI18n;
   function updateTitle() {
     const title = document.querySelector("title");
-    const key =
-      title?.dataset.i18n ||
-      (title?.dataset.sitePage === "index.html"
-        ? "home.title"
-        : "boards.title");
+    const key = title?.dataset.i18n || {
+      "index.html": "home.title",
+      "boards.html": "boards.title",
+    }[title?.dataset.sitePage];
     if (key === "home.title" || key === "boards.title") {
       const prefix =
         key === "home.title"
