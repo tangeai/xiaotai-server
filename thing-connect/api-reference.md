@@ -587,8 +587,8 @@ int device_sign(const char *device_id, const char *device_key,
 | `down_audio_mt` | string | `voip` | 否 | 设备接收微信小程序音频的编码 |
 | `up_video_mt` | string[] | `stream`、`call` | 否 | 设备发送视频的编码，最多 8 项，按首选顺序排列 |
 | `down_video_mt` | string[] | `stream`、`call` | 否 | 设备接收视频的编码，最多 8 项，按首选顺序排列 |
-| `up_video_mt` | string | `voip` | 否 | 设备发送给微信小程序的视频编码 |
-| `down_video_mt` | string | `voip` | 否 | 设备接收微信小程序视频的编码 |
+| `up_video_mt` | string | `voip` | 否 | 设备发送给微信小程序的视频编码。`h264`、`h265`、`mjpeg` 或 `none`，省略等同于 `none` |
+| `down_video_mt` | string | `voip` | 否 | 设备接收微信小程序视频的编码。微信 VoIP 支持 `h264`、`mjpeg` 或 `none`，省略等同于 `none` |
 | `up_audio_streamid` | integer | `stream` | 否 | 设备发送音频的流 ID，0–15；`stream` 默认 10 |
 | `up_video_streamid` | integer | `stream` | 否 | 设备发送视频的流 ID，0–15；`stream` 默认 11 |
 | `down_audio_streamid` | integer | `stream` | 否 | 设备接收音频的流 ID，0–15；`stream` 默认 14 |
@@ -617,7 +617,7 @@ int device_sign(const char *device_id, const char *device_key,
 | 摄像头采集并发送画面 | `up_video_mt` |
 | 解码并在屏幕上显示接收的画面 | `down_video_mt` |
 
-`stream` 和 `call` 兼容旧设备传入空列表，各场景均兼容视频编码 `none`。两种写法都表示该方向没有可用编码。历史 VoIP 数据中的统一视频编码 `video_mt` 可补齐缺少方向编码的字段。
+`stream` 和 `call` 兼容旧设备传入空列表，各场景均兼容视频编码 `none`。两种写法都表示该方向没有可用编码。服务端使用上下行字段向探鸽云申请 VoIP 通话凭证时，会将缺省的视频方向填为 `none`。历史 VoIP 数据中的统一视频编码 `video_mt` 可补齐缺少方向编码的字段，旧版统一编码仍可用于签发凭证。
 
 每次请求**完整替换携带场景的能力快照**，未携带的场景保留。`{"profiles":{"call":{}}}` 清除设备通话场景的已报字段。不要把同一场景拆成多次字段增量上报；同场景请求须串行，重试复用原快照。重复请求幂等；合并后的完整快照没有变化时，服务端不重复更新数据库。最后提交的不同快照生效，不同场景并发上报不会相互覆盖。
 

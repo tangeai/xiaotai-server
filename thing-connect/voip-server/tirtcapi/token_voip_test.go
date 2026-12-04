@@ -163,6 +163,33 @@ func TestTokenWxvoipRequest_RejectsNonObjectProfile(t *testing.T) {
 	}
 }
 
+func TestTokenWxvoipRequest_OmittedVideoDirectionsMatchExplicitNone(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		omitted  string
+		explicit string
+		video    bool
+	}{
+		{"uplink only", `{"up_video_mt":"mjpeg"}`, `{"up_video_mt":"mjpeg","down_video_mt":"none"}`, true},
+		{"downlink only", `{"down_video_mt":"h264"}`, `{"up_video_mt":"none","down_video_mt":"h264"}`, true},
+		{"voice", `{}`, `{"up_video_mt":"none","down_video_mt":"none"}`, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			omitted, err := json.Marshal(TokenWxvoipRequest{Profile: json.RawMessage(tt.omitted), VideoCall: tt.video})
+			if err != nil {
+				t.Fatal(err)
+			}
+			explicit, err := json.Marshal(TokenWxvoipRequest{Profile: json.RawMessage(tt.explicit), VideoCall: tt.video})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(omitted) != string(explicit) {
+				t.Fatalf("omitted direction generated %s, explicit none generated %s", omitted, explicit)
+			}
+		})
+	}
+}
+
 func TestTokenWxvoipRequest_NormalizesLegacyVideoFields(t *testing.T) {
 	tests := []struct {
 		name        string
