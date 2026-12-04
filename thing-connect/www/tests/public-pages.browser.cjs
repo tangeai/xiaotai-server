@@ -573,11 +573,21 @@ async function testMobileVideoRedirect(browser, base) {
       'https://example.test/demo/flash', 'https://example.test/demo/source', 'https://example.test/demo/shop',
     ]);
     assert(await page.locator('#merchant-note').isVisible());
+    const blockEmbeddedPlayer = route => route.abort();
+    await page.route('https://player.bilibili.com/**', blockEmbeddedPlayer);
     await page.locator('.board-video-play').click();
     const demoPlayer = new URL(await page.locator('.board-video-dialog iframe').getAttribute('src'));
     assert.equal(demoPlayer.searchParams.get('bvid'), 'BV1qrJ166EEv');
+    const detailVideoURL = 'https://www.bilibili.com/video/BV1qrJ166EEv/';
+    const detailVideoLink = page.locator('.board-video-dialog a');
+    assert.equal(await detailVideoLink.getAttribute('href', { timeout: 2000 }), detailVideoURL);
+    await page.context().route(detailVideoURL, route => route.fulfill({ body: 'Bilibili video page fixture' }));
+    const [videoPage] = await Promise.all([page.waitForEvent('popup'), detailVideoLink.click()]);
+    await videoPage.waitForURL(detailVideoURL);
+    await videoPage.close();
     await page.keyboard.press('Escape');
     await page.locator('.board-video-dialog').waitFor({ state: 'detached' });
+    await page.unroute('https://player.bilibili.com/**', blockEmbeddedPlayer);
     await page.goto(base + '/boards');
     await page.locator('.featured-card h2 a').click();
     await page.waitForURL(base + '/boards/demo');
