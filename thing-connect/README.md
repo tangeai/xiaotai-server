@@ -510,7 +510,6 @@ if (g_ai_conn && !g_ai_started && now_ms() - g_ai_connect_at >= 300) {
          "down_video_mt": "mjpeg",
          "video_res_mode": "fit_screen",
          "down_audio_mt": "amr",
-         "no_video": false,
          "calling_timeout_sec": 30
        }
      }

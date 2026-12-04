@@ -286,22 +286,6 @@ func (s *Server) postDeviceCall(c *gin.Context) {
 		apiresp.Fail(c, apiresp.ErrBadParam, "wx_room_type 必须为 video 或 voice")
 		return
 	}
-	wxQuery := req.WxQuery
-	if req.WxRoomType == "video" {
-		profile, err := s.GetDeviceProfile(c.Request.Context(), req.DeviceID)
-		if err != nil {
-			apiresp.Fail(c, apiresp.ErrInternal, "query profile: "+err.Error())
-			return
-		}
-		if strings.TrimSpace(profile) != "" {
-			uiConfig := videoUIConfigFromProfile(profile)
-			wxQuery = queryWithVideoUIConfig(wxQuery, uiConfig)
-		}
-	}
-	wxAppID := req.WxAppID
-	if wxAppID == "" {
-		wxAppID = s.Config().DefaultVoipAppID()
-	}
 	bound, err := s.isDeviceBound(c.Request.Context(), req.DeviceID)
 	if err != nil {
 		apiresp.Fail(c, apiresp.ErrInternal, "query device binding: "+err.Error())
@@ -310,6 +294,23 @@ func (s *Server) postDeviceCall(c *gin.Context) {
 	if !bound {
 		apiresp.Fail(c, apiresp.ErrDeviceUnbound, "设备已解绑，请重新完成设备绑定")
 		return
+	}
+	wxQuery := req.WxQuery
+	if req.WxRoomType == "video" {
+		profile, err := s.GetDeviceProfile(c.Request.Context(), req.DeviceID)
+		if err != nil {
+			apiresp.Fail(c, apiresp.ErrInternal, "query profile: "+err.Error())
+			return
+		}
+		if err := deviceprofile.RequireVoIPVideo(json.RawMessage(profile)); err != nil {
+			apiresp.Fail(c, apiresp.ErrBadParam, err.Error())
+			return
+		}
+		wxQuery = queryWithVideoUIConfig(wxQuery, videoUIConfigFromProfile(profile))
+	}
+	wxAppID := req.WxAppID
+	if wxAppID == "" {
+		wxAppID = s.Config().DefaultVoipAppID()
 	}
 	auth, err := s.getActiveDeviceAuth(
 		c.Request.Context(), req.DeviceID, req.WxUserOpenid, wxAppID,

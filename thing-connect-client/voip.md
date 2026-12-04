@@ -70,7 +70,7 @@
   → 设备确认通知并接听
 ```
 
-项目传入 `isCloud: true`，以触发服务端回调；`payload` 用于外呼关联，由服务端作为 `wx_payload` 下发。`callDevice` 成功返回 `roomId` 后，客户端保存设备 ID、房间号和账号会话，再进入插件 `CALL_PAGE_PATH`。
+项目传入 `isCloud: true` 以触发服务端回调。`payload.room_type` 与建房的 `roomType` 一致，供服务端[按本次通话类型签发 TiRTC 凭证](../thing-connect/device-voip.md#1-收到-call_incoming)。服务端将微信回调中的原始 payload 作为 `wx_payload` 下发。`callDevice` 成功返回 `roomId` 后，客户端保存设备 ID、房间号和账号会话，再进入插件 `CALL_PAGE_PATH`。
 
 失败通过异常处理，调用结束释放创建中的锁。`timeLimit` 是最大通话时长，不是创建房间的接口超时；项目不为 `callDevice` 增加独立的强制超时。接口参数见[微信 callDevice](https://developers.weixin.qq.com/miniprogram/dev/framework/device/voip-plugin/api/callDevice.html)。
 
@@ -79,10 +79,10 @@
 来电可能直接拉起插件通话页，入呼初始化在应用级完成：
 
 1. 应用启动初始化插件，读取 `getPluginEnterOptions`；应用显示时补读入呼参数。
-2. 插件触发 `callPageOnShow` 时，读取 `getPluginOnloadOptions` 并设置画面参数。
-3. 同一事件中安排一次 `0ms` 延迟补设置，兼容插件来电页初始化时序。
+2. 插件触发 `callPageOnShow` 时，读取 `getPluginOnloadOptions`，核对房间、设备和呼叫方向后应用对应的画面参数。
+3. 同一事件安排一次 `0ms` 延迟设置，使用本次回调已核对的配置。只有该房间仍属于当前账号会话时才应用。
 
-这两次 UI 设置有时序用途，不能直接合并。`src/platform/voip/voip-incoming-query.js` 兼容对象、字符串以及包含字面量 `\u0026` 分隔符的入呼参数；缺失的视频字段可由 `profiles.voip` 缓存补齐。冷启动来电仍需设备提供可用参数，并通过真机验证。
+来电参数需要包含可识别的房间、设备和方向。外呼创建期间及其通话过程中，来电不会覆盖画面配置。`src/platform/voip/voip-incoming-query.js` 兼容对象、字符串以及包含字面量 `\u0026` 分隔符的入呼参数。画面字段可由该设备的 `profiles.voip` 缓存补齐。冷启动与前后台切换需使用手机微信验收。
 
 ### 结束与异常收尾
 

@@ -19,10 +19,16 @@ test('设备摄像头对应被叫画面，屏幕对应手机主叫摄像头', ()
     [{ up_video_mt: 'h264' }, false, true], [{ down_video_mt: 'mjpeg' }, true, false],
     [{ up_video_mt: 'h264', down_video_mt: 'mjpeg' }, true, true],
     [{ up_video_mt: 'h264', has_camera: false }, false, false],
+    [{ has_camera: true, has_screen: true }, false, false],
+    [{ up_video_mt: 'invalid', down_video_mt: 'none', has_camera: true }, false, false],
   ] as const) {
     const result = decideMedia('wechat-call', { ...device, profiles: { voip: profile } }, 'authorized', weapp);
     assert.equal(result.action, 'wechat-call');
-    if (result.action === 'wechat-call') { assert.equal(result.callerCamera, callerCamera); assert.equal(result.listenerCamera, listenerCamera); }
+    if (result.action === 'wechat-call') {
+      assert.equal(result.callerCamera, callerCamera);
+      assert.equal(result.listenerCamera, listenerCamera);
+      assert.equal(result.roomType, callerCamera || listenerCamera ? 'video' : 'voice');
+    }
   }
 });
 test('未授权、授权关闭、读取失败不能混为一谈', () => {

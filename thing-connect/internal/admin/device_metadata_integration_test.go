@@ -30,7 +30,7 @@ func TestAdminVoipViewExposesOptionalProfileMetadata(t *testing.T) {
 		_, _ = db.Exec(`DELETE FROM device_profile WHERE device_id=?`, deviceID)
 		_, _ = db.Exec(`DELETE FROM device_bind WHERE device_id=?`, deviceID)
 	})
-	profile := `{"hardware":{"chip_model":"arm64","board_model":"board-a","hw_rev":"1.3"},"firmware_version":"1.1.1","voip":{"audio_rate":8000}}`
+	profile := `{"hardware":{"chip_model":"arm64","board_model":"board-a","hw_rev":"1.3"},"firmware_version":"1.1.1","voip":{"audio_rate":8000,"no_video":true}}`
 	if _, err := db.Exec(`INSERT INTO device_profile (device_id,profile) VALUES (?,?)`, deviceID, profile); err != nil {
 		t.Fatal(err)
 	}
@@ -54,6 +54,7 @@ func TestAdminVoipViewExposesOptionalProfileMetadata(t *testing.T) {
 					HWRev      string `json:"hw_rev"`
 				} `json:"hardware"`
 				FirmwareVersion string         `json:"firmware_version"`
+				Profile         string         `json:"profile"`
 				Attributes      map[string]any `json:"attributes"`
 			} `json:"data"`
 		}
@@ -65,6 +66,9 @@ func TestAdminVoipViewExposesOptionalProfileMetadata(t *testing.T) {
 		}
 		if path == "/voip/devices/"+deviceID+"/profile" && response.Data.Attributes["audio_rate"] != float64(8000) {
 			t.Fatalf("GET %s attributes=%v", path, response.Data.Attributes)
+		}
+		if _, ok := response.Data.Attributes["no_video"]; ok || response.Data.Profile != `{"audio_rate":8000}` {
+			t.Fatalf("GET %s exposed historical no_video: profile=%s attributes=%v", path, response.Data.Profile, response.Data.Attributes)
 		}
 	}
 }

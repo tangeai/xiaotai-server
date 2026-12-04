@@ -5,31 +5,165 @@ import { loadSource } from './helpers/load-source.ts';
 function harness(platform = 'ios') {
   let event: (value: object) => void = () => {}, count = 0;
   const requests: { path: string; body: any }[] = [], navigations: string[] = [], options: any[] = [];
+  const ui: any[] = [];
+  const timers = new Map<number, () => void>();
+  let timerID = 0, enterOptions: object | undefined, onloadOptions: object | undefined;
+  let callGate: Promise<void> | undefined;
+  let session = 'fixture-session';
   let failNavigation = false, failHangup = false, failCancel = false;
   const hangups: string[] = [], toasts: string[] = [];
   class ApiError extends Error { code: number; constructor(code: number, message: string) { super(message); this.code = code; } }
-  const plugin = { CALL_PAGE_PATH: 'plugin://voip/call', callDevice: async (value: unknown) => { options.push(value); return { roomId: 'room-' + ++count }; }, forceHangUpVoip(room: string) { hangups.push(room); if (failHangup) throw new Error('hangup failed'); event({ eventName: 'cancelVoip', roomId: room }); }, setUIConfig() {}, onVoipEvent(fn: typeof event) { event = fn; } };
+  const plugin = {
+    CALL_PAGE_PATH: 'plugin://voip/call',
+    callDevice: async (value: unknown) => { options.push(value); if (callGate) await callGate; return { roomId: 'room-' + ++count }; },
+    forceHangUpVoip(room: string) { hangups.push(room); if (failHangup) throw new Error('hangup failed'); event({ eventName: 'cancelVoip', roomId: room }); },
+    setUIConfig(config: object) { ui.push(config); },
+    getPluginEnterOptions: () => enterOptions,
+    getPluginOnloadOptions: () => onloadOptions,
+    onVoipEvent(fn: typeof event) { event = fn; },
+  };
   const api = loadSource(fileURLToPath(new URL('../src/platform/media.weapp.ts', import.meta.url)), {
     '@tarojs/taro': { __esModule: true, default: {
       getDeviceInfo: () => ({ platform }), getAccountInfoSync: () => ({ miniProgram: { appId: 'fixture-app' } }), login: async () => ({ code: 'fixture-code' }),
       navigateTo: async ({ url }: { url: string }) => { if (failNavigation) throw new Error('navigation failed'); navigations.push(url); }, showToast({ title }: { title: string }) { toasts.push(title); }, openSetting: async () => {},
     } },
-    '../services/api': { ApiError, token: () => 'fixture-session', request: async (path: string, _method: string, body: unknown) => { requests.push({ path, body }); if (failCancel && path.endsWith('/cancel')) throw new Error('cancel failed'); return /wechat-mini-login/.test(path) ? { wx_user_openid: 'fixture-openid' } : {}; } },
-    './voip/voip-video-profile': { buildVideoUIConfig: () => ({}), cachedProfile() {}, incomingDeviceID() {}, updateDeviceVideoProfileCache() {}, downVideoRotationOption: () => ({}) },
-    './voip/voip-ui-config': { buildVoipUIConfig: () => ({}), CALL_DIRECTION: {}, phoneDisplaySnapshot: () => ({}) },
-    './voip/voip-incoming-query': { parseIncomingQuery: () => ({}) },
-  }, { requirePlugin: () => ({ default: plugin }), wx: { getDeviceVoIPList() {}, requestDeviceVoIP() {} }, WX_MODEL_ID: 'fixture-model' });
+    '../services/api': { ApiError, token: () => session, request: async (path: string, _method: string, body: unknown) => { requests.push({ path, body }); if (failCancel && path.endsWith('/cancel')) throw new Error('cancel failed'); return /wechat-mini-login/.test(path) ? { wx_user_openid: 'fixture-openid' } : {}; } },
+  }, {
+    requirePlugin: () => ({ default: plugin }),
+    wx: { getDeviceVoIPList() {}, requestDeviceVoIP() {}, getStorageSync() {}, getWindowInfo: () => ({ screenWidth: 360, screenHeight: 780 }) },
+    WX_MODEL_ID: 'fixture-model',
+    setTimeout: (callback: () => void) => { timers.set(++timerID, callback); return timerID; },
+    clearTimeout: (id: number) => timers.delete(id),
+  });
   api.initializeMedia();
-  return { api, requests, navigations, options, hangups, toasts, failHangup: () => { failHangup = true; }, failCancel: () => { failCancel = true; }, emit: (value: object) => event(value), failNavigation: () => { failNavigation = true; } };
+  return {
+    api, requests, navigations, options, hangups, toasts, ui,
+    failHangup: () => { failHangup = true; }, failCancel: () => { failCancel = true; },
+    emit: (value: object) => event(value), failNavigation: () => { failNavigation = true; },
+    setEnter: (value: object) => { enterOptions = value; },
+    setOnload: (value: object) => { onloadOptions = value; },
+    setSession: (value: string) => { session = value; },
+    holdCall: () => { let release!: () => void; callGate = new Promise(resolve => { release = resolve; }); return release; },
+    flushTimers: () => { for (const [id, callback] of timers) { timers.delete(id); callback(); } },
+  };
 }
 const device = { device_id: 'fixture-device', device_name: '测试设备', online: true, status: 1, profiles: { stream: { up_video_mt: ['h264'] }, voip: { no_video: true } } };
 const auth = { state: 'authorized', serverSynced: true };
+const videoDevice = { ...device, profiles: { voip: { up_video_mt: 'h264', camera_rotation: 90, object_fit: 'contain' } } };
+const incoming = (roomId: string, callerId: string, camera_rotation: number, object_fit: string) =>
+  ({ query: { roomId, callerId, isCaller: false, camera_rotation, object_fit } });
+const incomingA = incoming('room-A', 'device-A', 90, 'contain');
+const incomingB = incoming('room-B', 'device-B', 270, 'fill');
+
+test('外呼建房和通话期间，应用前台与通话页回调都不能应用别的来电', async () => {
+  const h = harness();
+  const release = h.holdCall();
+  const call = h.api.performMedia('wechat-call', videoDevice, auth);
+  while (h.options.length === 0) await Promise.resolve();
+  h.setEnter(incomingB);
+  h.api.refreshIncomingMedia();
+  release();
+  await call;
+  h.setOnload(incomingB);
+  h.emit({ eventName: 'callPageOnShow', roomId: 'room-1', isCaller: true });
+  h.flushTimers();
+  assert.equal(h.ui.length, 1);
+  assert.equal(h.ui[0].listenerUI.cameraRotation, 90);
+  assert.equal(h.ui[0].listenerUI.objectFit, 'contain');
+});
+
+test('来电补设置绑定原房间，其他房间结束不会取消它，结束后旧参数不会重开', () => {
+  const h = harness();
+  h.setOnload(incomingA);
+  h.emit({ eventName: 'callPageOnShow', roomId: 'room-A', isCaller: false });
+  h.emit({ eventName: 'endVoip', roomId: 'room-B' });
+  h.setOnload(incomingB);
+  h.flushTimers();
+  assert.deepEqual(h.ui.map(config => config.callerUI.cameraRotation), [90, 90]);
+  assert(h.ui.every(config => config.callerUI.objectFit === 'contain'));
+  h.emit({ eventName: 'endVoip', roomId: 'room-A', isCaller: false });
+  h.setEnter(incomingA);
+  h.api.refreshIncomingMedia();
+  assert.equal(h.ui.length, 2);
+  h.setEnter(incomingB);
+  h.api.refreshIncomingMedia();
+  assert.equal(h.ui.length, 2);
+  h.setEnter(incoming('room-C', 'device-B', 270, 'fill'));
+  h.api.refreshIncomingMedia();
+  assert.equal(h.ui.at(-1).callerUI.cameraRotation, 270);
+  assert.equal(h.ui.at(-1).callerUI.objectFit, 'fill');
+});
+
+test('建房结果返回前收到结束事件，迟到的建房结果不会恢复已结束通话', async () => {
+  const h = harness();
+  const release = h.holdCall();
+  const call = h.api.performMedia('wechat-call', videoDevice, auth);
+  while (h.options.length === 0) await Promise.resolve();
+  h.emit({ eventName: 'endVoip', roomId: 'room-1' });
+  release();
+  await assert.rejects(call, /通话已结束/);
+  assert.equal(h.navigations.length, 0);
+  await h.api.performMedia('wechat-call', videoDevice, auth);
+  assert.equal(h.navigations.length, 1);
+});
+
+for (const [outcome, message] of [
+  ['挂断成功', /登录状态已变更，请重试/],
+  ['插件挂断失败', /登录状态已变更，结束旧通话未完全确认/],
+] as const) {
+  test(`切换账号后丢弃迟到的建房结果并释放本地状态：${outcome}`, async () => {
+    const h = harness();
+    const release = h.holdCall();
+    const call = h.api.performMedia('wechat-call', videoDevice, auth);
+    while (h.options.length === 0) await Promise.resolve();
+    h.setSession('another-fixture-session');
+    if (outcome === '插件挂断失败') h.failHangup();
+    release();
+    await assert.rejects(call, message);
+    assert.deepEqual(h.navigations, []);
+    assert.deepEqual(h.hangups, ['room-1']);
+    assert(!h.requests.some(request => request.path.endsWith('/cancel')));
+    await h.api.performMedia('wechat-call', videoDevice, auth);
+    assert.equal(h.navigations.length, 1);
+    h.emit({ eventName: 'endVoip', roomId: 'room-1' });
+    await assert.rejects(h.api.performMedia('wechat-call', videoDevice, auth), /已有通话正在进行/);
+  });
+}
+
+test('同一房间的设备或方向不匹配，或者配置缺少房间标识时不应用画面', () => {
+  const h = harness();
+  h.setEnter(incomingA);
+  h.api.refreshIncomingMedia();
+  const event = { eventName: 'callPageOnShow', roomId: 'room-A', deviceId: 'device-A', isCaller: false };
+  for (const options of [
+    incoming('room-A', 'device-B', 270, 'fill'),
+    { query: { ...incomingA.query, isCaller: true, camera_rotation: 270 } },
+    { query: { callerId: 'device-A', isCaller: false, camera_rotation: 270 } },
+  ]) {
+    h.setOnload(options);
+    h.emit(event);
+    h.flushTimers();
+  }
+  h.emit({ eventName: 'endVoip', roomId: 'room-A', deviceId: 'device-B', isCaller: false });
+  h.setEnter(incomingB);
+  h.api.refreshIncomingMedia();
+  assert.deepEqual(h.ui.map(config => config.callerUI.cameraRotation), [90]);
+});
 test('模拟器通话明确拦截且不创建呼叫；实时播放仍能打开', async () => {
   const h = harness('devtools');
   await assert.rejects(h.api.performMedia('wechat-call', device, auth), /手机微信/);
   assert.equal(h.requests.length, 0); assert.equal(h.options.length, 0);
   await h.api.performMedia('playback', device, auth);
   assert.match(h.navigations[0], /pages\/playback/);
+});
+test('微信回调的 payload 携带建房时选择的语音或视频类型', async () => {
+  for (const roomType of ['voice', 'video']) {
+    const { api, options } = harness();
+    const voip = { no_video: true, up_video_mt: roomType === 'voice' ? 'none' : 'h264' };
+    await api.performMedia('wechat-call', { ...device, profiles: { ...device.profiles, voip } }, auth);
+    assert.equal(options[0].roomType, roomType);
+    assert.equal(JSON.parse(options[0].payload).room_type, roomType);
+  }
 });
 test('旧房间回调不结束新会话，正确挂断释放后可以再呼叫', async () => {
   const h = harness(); await h.api.performMedia('wechat-call', device, auth);

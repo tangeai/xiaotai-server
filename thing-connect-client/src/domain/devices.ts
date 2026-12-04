@@ -34,7 +34,7 @@ export type MediaDecision =
   | { action: 'wechat-call'; roomType: 'voice' | 'video'; callerCamera: boolean; listenerCamera: boolean; profile: MediaProfile };
 
 function video(value: string | string[] | undefined): boolean {
-  return (Array.isArray(value) ? value : [value]).some(v => typeof v === 'string' && !!v.trim() && v.toLowerCase() !== 'none');
+  return (Array.isArray(value) ? value : [value]).some(v => typeof v === 'string' && /^(h264|h265|mjpeg)$/i.test(v.trim()));
 }
 
 // An explicit user intent is never converted from playback into a phone call.
@@ -57,7 +57,7 @@ export function decideMedia(intent: MediaIntent, device: Device, authorization: 
   if (authorization === 'missing') return { action: 'authorize' };
   const profile = device.profiles?.voip;
   if (!profile) return blocked('设备尚未上报微信通话能力，请刷新后重试');
-  const listenerCamera = profile.no_video !== true && (profile.has_camera ?? video(profile.up_video_mt));
-  const callerCamera = profile.no_video !== true && (profile.has_screen ?? video(profile.down_video_mt));
+  const listenerCamera = profile.has_camera !== false && video(profile.up_video_mt);
+  const callerCamera = profile.has_screen !== false && video(profile.down_video_mt);
   return { action: 'wechat-call', roomType: callerCamera || listenerCamera ? 'video' : 'voice', callerCamera, listenerCamera, profile };
 }
