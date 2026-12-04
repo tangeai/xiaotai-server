@@ -1,131 +1,530 @@
-const {chromium}=require(process.env.PLAYWRIGHT_MODULE || '../../../thing-connect-client/node_modules/playwright');
-const fs=require('fs'),path=require('path'),http=require('http'),assert=require('assert/strict');
-const root=path.resolve(__dirname,'../..');
-fs.mkdirSync(path.join(root,'../output/playwright'),{recursive:true});
-const requests=[],errors=[];
-const server=http.createServer((req,res)=>{const url=new URL(req.url,'http://localhost');let file;
- if(url.pathname==='/v1/config/language.js'){res.setHeader('Content-Type','text/javascript');res.end('window.WebLanguageConfig={default:"zh-CN",allow_switch:true};'+fs.readFileSync(root+'/internal/webui/runtime.js','utf8')+';WebI18n.addMessages('+fs.readFileSync(root+'/internal/webui/common.json','utf8')+');');return;}
- file=url.pathname.startsWith('/site-assets/') ? root+'/admin/admin-web/dist/website/assets/'+url.pathname.slice('/site-assets/'.length) : url.pathname.startsWith('/static/')?root+'/../thing-connect-client/src/assets/web/'+url.pathname.slice('/static/'.length):url.pathname==='/'?root+'/www/templates/index.html':url.pathname==='/boards'?root+'/www/templates/boards.html':null;
- if(!file || !fs.existsSync(file)){res.writeHead(404);res.end();return;}res.setHeader('Content-Type',file.endsWith('.js')?'text/javascript':file.endsWith('.css')?'text/css':'text/html');res.end(fs.readFileSync(file));});
-(async()=>{
- await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
- const base='http://127.0.0.1:'+server.address().port;
- const browser=await chromium.launch({headless:true,executablePath:process.env.PLAYWRIGHT_CHROMIUM,args:['--no-sandbox']});
- try {
- const page=await browser.newPage({reducedMotion:'reduce'});page.on('pageerror',e=>errors.push(e.message));
- let failed=false;
- await page.route('**/v1/config/site',route=>route.fulfill({json:{code:200,data:{name:'自定义站点',name_en:'Custom site'}}}));
- const sampleBoard={name:'小钛开发板完整型号与名称检查',model:'ESP32-S3-DISPLAY-LONG-MODEL-NUMBER',vendor:'测试厂商',chip:'ESP32-S3',adaptation_status:'ready',summary:'用于浏览器交互验证的测试开发板。',detail_slug:'sample',capabilities:['AI 对话','实时音视频','设备对讲'],effect_video_url:'https://www.bilibili.com/video/BV1qrJ166EEv/',web_flasher_url:'https://example.test/flash',repository_url:'https://github.com/example/sample',firmware_url:'https://example.test/firmware',flashing_guide_url:'https://example.test/guide'};
- await page.route('**/v1/boards',route=>{const home=new URL(route.request().headers().referer||base).pathname==='/';const boards=home?Array.from({length:4},(_,i)=>({...sampleBoard,name:sampleBoard.name+' '+(i+1),detail_slug:'sample-'+i,effect_video_url:i===0?sampleBoard.effect_video_url:''})): [sampleBoard];return route.fulfill({json:failed?{code:50000,msg:'目录加载失败'}:{code:200,data:{boards}}});});
- await page.route('https://player.bilibili.com/**',route=>route.fulfill({contentType:'text/html',body:'Video player fixture'}));
- for(const width of [320,390,768,1024,1100,1200,1280,1440,1920]){
-  await page.setViewportSize({width,height:900});
-  for(const url of ['/','/boards']){
-   await page.goto(base+url);await page.waitForFunction(()=>window.SiteI18n);
-   if(url==='/boards')await page.locator('.featured-card').waitFor();else await page.locator('.catalog-card').first().waitFor();
-   for(const language of ['zh-CN','en']){
-    if(await page.locator('html').getAttribute('lang')!==language)await page.locator('[data-site-language-toggle]').click();
-    assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),url+' overflow '+width+' '+language+' '+JSON.stringify(await page.evaluate(()=>[...document.querySelectorAll('body *')].map(e=>({tag:e.tagName,cls:e.className,x:e.getBoundingClientRect().x,right:e.getBoundingClientRect().right})).filter(e=>e.right>innerWidth+1||e.x< -1).slice(0,12))));
-    if(width<=768){const menu=page.locator('.menu-button');const menuBox=await menu.boundingBox();assert(menuBox.width>=43.99&&menuBox.height>=43.99,JSON.stringify({url,width,language,menuBox}));await menu.click();await page.keyboard.press('Escape');assert.equal(await menu.getAttribute('aria-expanded'),'false');assert(await menu.evaluate(e=>e===document.activeElement));await menu.click();await page.mouse.click(2,850);assert.equal(await menu.getAttribute('aria-expanded'),'false');}
-    const card=page.locator(url==='/'?'.catalog-card':'.featured-card').first();
-    assert.deepEqual(await card.locator('.catalog-actions a').evaluateAll(links=>links.map(a=>a.href)),[sampleBoard.web_flasher_url,sampleBoard.flashing_guide_url,sampleBoard.firmware_url,sampleBoard.repository_url]);
-    if(width===390){
-     await card.locator('.board-video-play').click();
-     assert.equal(new URL(await page.locator('.board-video-dialog iframe').getAttribute('src')).searchParams.get('bvid'),'BV1qrJ166EEv');
-     await page.keyboard.press('Escape');await page.locator('.board-video-dialog').waitFor({state:'detached'});
-     if(url==='/'){
-      await page.locator('.product-art').nth(1).click();
-      assert.equal(await page.locator('.board-video-dialog').count(),0);
-     }
-    }
-    if(url==='/'){
-     assert.equal(await page.locator('.catalog-card .board-status,.catalog-card .board-capabilities').count(),0,'homepage cards omit repeated status and capabilities');
-     assert.equal(await page.locator('.catalog-card').count(),3,'homepage shows three boards from a larger catalog');
-     assert.equal(await page.locator('.catalog-card h3 a').first().getAttribute('href'),'/boards/sample-0','hydration and language switching preserve permanent detail links');
-     const navBox=await page.locator('.site-header .nav').boundingBox(),heroBox=await page.locator('.hero').boundingBox();
-     const footerBox=await page.locator('.footer-contact').boundingBox();assert(Math.abs(footerBox.x-heroBox.x)<1&&Math.abs(footerBox.width-heroBox.width)<1,'footer aligns with content');
-     assert(Math.abs(navBox.x-heroBox.x)<1&&Math.abs(navBox.width-heroBox.width)<1,'homepage header and content must align');
-     const boardBox=await page.locator('.showcase .board').boundingBox(),captionBox=await page.locator('.device-caption').boundingBox();
-     const showcaseBox=await page.locator('.showcase').boundingBox();
-     assert(boardBox.x>=showcaseBox.x-1&&boardBox.x+boardBox.width<=showcaseBox.x+showcaseBox.width+1,'board must not be clipped '+width+' '+language+' '+JSON.stringify({boardBox,showcaseBox}));
-     assert(captionBox.y>=boardBox.y+boardBox.height+6,'board caption overlaps board '+width+' '+language+' '+JSON.stringify({boardBox,captionBox}));
-     const featureBox=await page.locator('.feature-tabs').boundingBox();
-     assert(width<=1250?featureBox.y+featureBox.height<boardBox.y:featureBox.x+featureBox.width<boardBox.x,'feature controls must not overlap board '+width+' '+language);
-     assert.equal(await page.locator('.feature-tabs button>svg').count(),4);
-     if(language==='zh-CN')assert(!(await page.locator('h1').innerText()).endsWith('。'));
-     assert.equal(await page.locator('a[href^="mailto:"]').getAttribute('href'),'mailto:'+await page.locator('a[href^="mailto:"]').innerText());
-     await page.locator('#simulator-details').evaluate(e=>e.open=true);assert.equal(await page.locator('.catalog-actions .guide-link').first().getAttribute('href'),'https://example.test/guide'); assert.equal(await page.locator('dialog').count(),0);const tabs=page.locator('[data-sim-tab]');await tabs.first().focus();await page.keyboard.press('ArrowRight');assert.equal(await tabs.nth(1).getAttribute('aria-selected'),'true');
-    }else{
-     assert.match(await page.locator('.board-capabilities').innerText(),/实时音视频/);
-     await page.locator('.featured-card .detail').click();await page.getByRole('dialog',{name:'小钛开发板完整型号与名称检查'}).waitFor();
-     assert.equal(await page.locator('.featured-card h2 a').getAttribute('href'),'/boards/sample');assert.equal(await page.locator('#detail-page').getAttribute('href'),'/boards/sample');
-     assert(await page.locator('#detail-guide').isVisible());assert(await page.locator('#detail-buy').isHidden());
-     const box=await page.locator('#detail-dialog').boundingBox();assert(box.x>=0&&box.x+box.width<=width);
-     await page.keyboard.press('Escape');assert(await page.locator('#detail-dialog').isHidden());
-    }
-    await page.evaluate(()=>scrollTo({top:0,behavior:'instant'}));await page.waitForTimeout(250);
-    if(url==='/'&&language==='zh-CN'&&(width===390||width===1440)){await page.screenshot({path:root+'/../output/playwright/home-full-'+width+'.png',fullPage:true});}
-    await page.evaluate(()=>scrollTo(0,0));await page.screenshot({path:root+'/../output/playwright/public-review-'+(url==='/'?'home':'boards')+'-'+language+'-'+width+'.png'});
-   }
+const { chromium } = require(process.env.PLAYWRIGHT_MODULE || '../../../thing-connect-client/node_modules/playwright');
+const fs = require('node:fs');
+const path = require('node:path');
+const http = require('node:http');
+const assert = require('node:assert/strict');
+
+const root = path.resolve(__dirname, '../..');
+const output = path.join(root, '../output/playwright');
+fs.mkdirSync(output, { recursive: true });
+
+const languageScript = 'window.WebLanguageConfig={default:"zh-CN",allow_switch:true};'
+  + fs.readFileSync(root + '/internal/webui/runtime.js', 'utf8')
+  + ';WebI18n.addMessages(' + fs.readFileSync(root + '/internal/webui/common.json', 'utf8') + ');';
+const contentTypes = { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/html', '.png': 'image/png', '.svg': 'image/svg+xml' };
+const server = http.createServer((req, res) => {
+  const { pathname } = new URL(req.url, 'http://localhost');
+  if (pathname === '/v1/config/language.js') {
+    res.setHeader('Content-Type', 'text/javascript');
+    return res.end(languageScript);
   }
- }
- await page.setViewportSize({width:1440,height:1000});
- await page.goto(base+'/');await page.locator('.catalog-card').first().waitFor();
- assert.equal(await page.locator('.brand [data-i18n="site.brand"]').innerText(),'Custom site');
- for(let scene=0;scene<4;scene++){
-  await page.locator('[data-feature="'+scene+'"]').click();
-  assert.equal(await page.locator('.showcase .screen').getAttribute('data-scene'),String(scene));
-  assert.equal(await page.locator('[data-feature="'+scene+'"]').getAttribute('aria-pressed'),'true');
-  assert(await page.locator('#screen-title').innerText());
-  assert.equal(await page.locator('.connection-track').count(),2);
-  const routes=await page.locator('.connection-track').evaluateAll(nodes=>nodes.map(node=>node.getAttribute('d')));
-  assert.notEqual(routes[0],routes[1],'outbound and inbound routes stay separate');
-  assert(await page.locator('.connection-layer').evaluate(svg=>svg.animationsPaused()),'reduced motion pauses data packets');
- }
- assert(await page.locator('.camera-preview svg').isVisible());
- assert.equal(await page.locator('#toggle-animation').count(),0);
- await page.emulateMedia({reducedMotion:'no-preference'});
- await page.locator('[data-feature="1"]').click();
- await page.waitForFunction(()=>document.querySelector('.screen').classList.contains('call-connected'));
- await page.emulateMedia({reducedMotion:'reduce'});
- await page.waitForFunction(()=>document.querySelector('.screen').classList.contains('animation-paused'));
- for(const primary of await page.locator('.intro .primary,.catalog-actions .primary').all()){
-  await primary.hover();await page.waitForTimeout(250);
-  assert.equal(await primary.evaluate(e=>getComputedStyle(e).backgroundColor),'rgb(6, 108, 118)','primary links and buttons share hover styling');
- }
- // The board changes pose without replacing the running data packet elements.
- await page.emulateMedia({reducedMotion:'no-preference'});
- await page.waitForFunction(()=>!document.querySelector('.connection-layer').animationsPaused());
- await page.evaluate(()=>scrollTo({top:0,behavior:'instant'}));
- const routeBefore=await page.locator('#flow-route-0').getAttribute('d');
- await page.evaluate(()=>{window.packetBefore=document.querySelector('.connection-particle');});
- await page.locator('.showcase .board').hover();
- await page.waitForFunction(()=>document.querySelector('.board').classList.contains('is-facing'));
- await page.waitForTimeout(650);
- assert.notEqual(await page.locator('#flow-route-0').getAttribute('d'),routeBefore,'wires follow board rotation');
- assert(await page.evaluate(()=>window.packetBefore===document.querySelector('.connection-particle')),'rotation preserves the packet animation');
- await page.mouse.move(20,20);await page.waitForTimeout(650);
- assert(!(await page.locator('.board').evaluate(el=>el.classList.contains('is-facing'))));
- await page.emulateMedia({reducedMotion:'reduce'});
- await page.waitForFunction(()=>document.querySelector('.connection-layer').animationsPaused());
- assert(await page.locator('.screen').evaluate(el=>el.classList.contains('animation-paused')),'reduced motion stops screen animation');
- const catalogRequests=[];page.on('request',r=>{if(r.url().endsWith('/v1/boards'))catalogRequests.push(r.url());});
- await page.route(base+'/',async route=>{const response=await route.fetch();const html=await response.text();await route.fulfill({response,body:html.replace('<!-- public:bootstrap -->','<script id="site-brand-data" type="application/json">{"name":"服务端站点","name_en":"SSR site","revision":7}</script><script id="public-catalog-data" type="application/json">{"status":"ready","boards":[{"name":"SSR board","detail_slug":"ssr-board","capabilities":[],"chip":"TEST"}]}</script>')});});
- await page.goto(base+'/');await page.locator('.catalog-card').first().waitFor();
- assert.equal(await page.locator('.catalog-card h3').innerText(),'SSR board');
- assert.equal(await page.locator('.catalog-card h3 a').getAttribute('href'),'/boards/ssr-board','server bootstrapped catalog retains detail links');
- assert.equal(await page.locator('.brand [data-i18n="site.brand"]').innerText(),'SSR site');
- assert.equal(catalogRequests.length,0);
- await page.unroute(base+'/');
- failed=true;await page.goto(base+'/');await page.locator('#home-board-retry').waitFor();failed=false;await page.locator('#home-board-retry').click();await page.locator('.catalog-card').first().waitFor();
- failed=true;await page.goto(base+'/boards');await page.locator('#catalog-error').waitFor();failed=false;await page.locator('#retry').click();await page.locator('.featured-card').waitFor();assert(await page.locator('#catalog-error').isHidden());
- await page.goto(base+'/boards#sample');await page.getByRole('dialog').waitFor();await page.keyboard.press('Escape');await page.waitForURL(base+'/boards');assert.equal(new URL(page.url()).hash,'');
- for(const url of ['/','/boards']) {
-  await page.setViewportSize({width:320,height:900});await page.goto(base+url);
-  await page.waitForFunction(()=>window.SiteI18n);
-  await page.evaluate(()=>SiteI18n.setBrand({name:'名称'.repeat(20),name_en:'Long brand '.repeat(3)}));
-  assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'long configured brand overflow '+url);
- }
- assert.deepEqual(errors,[]);console.log('PASS public pages: 9 viewport widths, Chinese/English, mobile menu Escape/outside click, terminal keyboard tabs, email link, board capabilities/detail/resources, retry and deep link');
- }finally{await browser.close();server.close();}
-})().catch(e=>{console.error(e);server.close();process.exitCode=1;});
+  const file = pathname.startsWith('/site-assets/')
+    ? path.join(root, 'admin/admin-web/dist/website/assets', pathname.slice('/site-assets/'.length))
+    : { '/': root + '/www/templates/index.html', '/boards': root + '/www/templates/boards.html' }[pathname];
+  if (!file || !fs.existsSync(file)) {
+    res.writeHead(404);
+    return res.end();
+  }
+  res.setHeader('Content-Type', contentTypes[path.extname(file)] || 'application/octet-stream');
+  res.end(fs.readFileSync(file));
+});
+
+const boardImage = '/v1/board-images/' + 'a'.repeat(64) + '.png';
+const missingImage = '/v1/board-images/' + 'b'.repeat(64) + '.png';
+const sampleBoard = {
+  name: '小钛开发板完整型号与名称检查',
+  model: 'ESP32-S3-DISPLAY-LONG-MODEL-NUMBER',
+  vendor: '测试厂商',
+  chip: 'ESP32-S3',
+  adaptation_status: 'ready',
+  summary: '用于浏览器交互验证的测试开发板。',
+  detail_slug: 'sample',
+  capabilities: ['AI 对话', '实时音视频', '设备对讲'],
+  effect_video_url: 'https://www.bilibili.com/video/BV1qrJ166EEv/',
+  web_flasher_url: 'https://example.test/flash',
+  repository_url: 'https://github.com/example/sample',
+  firmware_url: 'https://example.test/firmware',
+  flashing_guide_url: 'https://example.test/guide',
+  image_url: boardImage,
+};
+const featured = Array.from({ length: 4 }, (_, i) => ({
+  ...sampleBoard,
+  name: sampleBoard.name + ' ' + (i + 1),
+  detail_slug: i === 2 ? '' : 'sample-' + i,
+  effect_video_url: i === 0 ? sampleBoard.effect_video_url : '',
+  image_url: i === 1 ? missingImage : boardImage,
+}));
+const releaseBase = 'https://github.com/tangeai/xiaotai-sim/releases/latest/download/';
+const windowsZip = releaseBase + 'XiaoTai-Sim-Windows-x64.zip';
+const macZip = releaseBase + 'XiaoTai-Sim-macOS-arm64.zip';
+const netdiskURL = 'https://drive.weixin.qq.com/s?k=ALUApweEAAcE1VXEAt';
+
+async function assertNoOverflow(page, description) {
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), description);
+}
+
+async function assertStage(page, name) {
+  const active = page.locator('#hero-stage .stage-slide.active');
+  assert.equal(await active.count(), 1);
+  assert.equal(await active.getAttribute('data-stage'), name);
+  assert.equal(await active.getAttribute('aria-hidden'), 'false');
+  assert.equal(await page.locator('#hero-stage [inert]').count(), 2);
+  assert.equal(await page.locator('[role="tab"][aria-selected="true"]').getAttribute('data-stage-tab'), name);
+}
+
+async function testLayouts(page, base) {
+  for (const width of [320, 390, 768, 1024, 1100, 1200, 1280, 1366, 1440, 1920]) {
+    await page.setViewportSize({ width, height: 900 });
+    for (const url of ['/', '/boards']) {
+      await page.goto(base + url);
+      const card = page.locator('.featured-card').first();
+      if (url === '/boards') await card.waitFor();
+      for (const language of ['zh-CN', 'en']) {
+        if (await page.locator('html').getAttribute('lang') !== language)
+          await page.locator('[data-site-language-toggle]').click();
+        await assertNoOverflow(page, url + ' overflow at ' + width + ' ' + language);
+        if (url === '/') {
+          const links = page.locator('#nav-links .nav-item:not([hidden])');
+          assert.deepEqual(await links.evaluateAll(items => items.map(link => link.getAttribute('href'))),
+            ['https://community.tangeai.cn', 'https://github.com/tangeai/xiaotai', '/login', '/register']);
+          assert.equal(await links.locator('svg[aria-hidden="true"]').count(), 4);
+          const languageButton = page.locator('[data-site-language-toggle]');
+          assert(await languageButton.evaluate(button => getComputedStyle(button, '::before').maskImage !== 'none'));
+          assert.equal(await page.locator('.site-header a[href="/getting-started"]').count(), 0);
+          assert(await page.locator('.site-footer a[href="/getting-started"]').isVisible());
+          if (width > 1080) assert(await links.last().isVisible());
+          if (width === 320) {
+            assert(await page.locator('#site-name').evaluate(brand => brand.scrollWidth <= brand.clientWidth));
+          }
+        }
+        if (width <= 768) {
+          const menu = page.locator('.menu-button');
+          const box = await menu.boundingBox();
+          assert(box.width >= 43.99 && box.height >= 43.99);
+          await menu.click();
+          if (url === '/') {
+            assert.equal(await page.locator('#nav-links a:visible').count(), 4);
+            await assertNoOverflow(page, 'homepage mobile menu overflow at ' + width + ' ' + language);
+          }
+          await page.keyboard.press('Escape');
+          assert.equal(await menu.getAttribute('aria-expanded'), 'false');
+          assert(await menu.evaluate(el => el === document.activeElement));
+          await menu.click();
+          await page.mouse.click(2, 850);
+          assert.equal(await menu.getAttribute('aria-expanded'), 'false');
+        }
+        if (url === '/') {
+          assert.equal(await page.locator('#home-boards, .hero-github, .proto-bar').count(), 0);
+          const chips = page.locator('.chip-list');
+          assert.equal(await chips.getByRole('listitem').count(), 16);
+          assert.equal(await chips.locator('a, button, [tabindex]').count(), 0);
+          const title = await page.locator('#hero-title').boundingBox();
+          const visual = await page.locator('#boards').boundingBox();
+          assert(width > 860 ? title.x + title.width < visual.x : title.y + title.height < visual.y);
+          if (language === 'zh-CN' && [320, 390, 1440].includes(width)) {
+            await page.evaluate(() => scrollTo({ top: 0, behavior: 'instant' }));
+            await page.screenshot({ path: path.join(output, 'home-full-' + width + '.png'), fullPage: true });
+          }
+        } else {
+          assert.deepEqual(await card.locator('.catalog-actions a').evaluateAll(links => links.map(a => a.href)), [
+            sampleBoard.web_flasher_url, sampleBoard.flashing_guide_url, sampleBoard.firmware_url, sampleBoard.repository_url,
+          ]);
+          if (width === 390) {
+            await card.locator('.board-video-play').click();
+            const player = new URL(await page.locator('.board-video-dialog iframe').getAttribute('src'));
+            assert.equal(player.searchParams.get('bvid'), 'BV1qrJ166EEv');
+            await page.keyboard.press('Escape');
+            await page.locator('.board-video-dialog').waitFor({ state: 'detached' });
+          }
+          assert.match(await page.locator('.board-capabilities').innerText(), /实时音视频/);
+          await card.locator('.detail').click();
+          await page.getByRole('dialog', { name: sampleBoard.name }).waitFor();
+          assert.equal(await card.locator('h2 a').getAttribute('href'), '/boards/sample');
+          assert.equal(await page.locator('#detail-page').getAttribute('href'), '/boards/sample');
+          assert(await page.locator('#detail-guide').isVisible());
+          assert(await page.locator('#detail-buy').isHidden());
+          const box = await page.locator('#detail-dialog').boundingBox();
+          assert(box.x >= 0 && box.x + box.width <= width);
+          await page.keyboard.press('Escape');
+          assert(await page.locator('#detail-dialog').isHidden());
+        }
+      }
+    }
+  }
+}
+
+async function testHero(page, base) {
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await page.goto(base + '/');
+  const title = page.locator('#hero-title');
+  const guide = page.locator('.hero-copy .binding-guide');
+  assert.equal(await page.locator('#rtc-strip, .steps-line').count(), 0);
+  for (const language of ['zh-CN', 'en']) {
+    await page.evaluate(value => SiteI18n.setLanguage(value), language);
+    for (const selector of ['.kicker', '#hero-title', '.hero-sub', '.hero-cta', '.binding-guide', '.cta-meta', '#boards']) {
+      const box = await page.locator(selector).boundingBox();
+      assert(box && box.y >= 0 && box.y + box.height <= 768, `${selector} must fit the first screen (${language})`);
+    }
+    const project = page.locator('.kicker').getByRole('link', {
+      name: language === 'zh-CN' ? 'GitHub 源码' : 'Source on GitHub',
+    });
+    assert.equal(await project.getAttribute('href'), 'https://github.com/tangeai/xiaotai');
+    const previewTabs = page.getByRole('tablist', { name: language === 'zh-CN' ? '预览内容' : 'Preview content' });
+    assert.equal(await previewTabs.getByRole('tab').count(), 3);
+    const actions = await page.locator('.hero-cta').boundingBox();
+    const hint = page.locator('#os-hint');
+    assert((await hint.boundingBox()).y >= actions.y + actions.height);
+    assert((await guide.boundingBox()).y > (await hint.boundingBox()).y);
+    assert.equal(await page.locator('#hero-dl-btn').getAttribute('aria-describedby'), 'os-hint');
+    const picker = page.getByRole('group', { name: language === 'zh-CN' ? '选择系统' : 'Choose your OS' });
+    assert.deepEqual(await picker.getByRole('button').allTextContents(), ['Windows', 'macOS', 'Linux']);
+    const netdisk = page.locator('.download-help .netdisk-download');
+    assert.equal(await netdisk.getAttribute('href'), netdiskURL);
+    assert.equal(await netdisk.isVisible(), language === 'zh-CN');
+    assert.deepEqual(await title.locator('span').allTextContents(), language === 'zh-CN'
+      ? ['给你的硬件接入', 'AI 对话与实时音视频']
+      : ['Add AI conversations', 'and live AV to your hardware']);
+    assert((await guide.boundingBox()).y >= actions.y + actions.height);
+    assert.equal(await guide.locator('a').getAttribute('href'), '/devices');
+    assert.equal(await guide.innerText(), language === 'zh-CN'
+      ? '启动模拟器或烧录开发板后，进入控制台输入 6 位绑定码。'
+      : 'After launching the simulator or flashing a board, open the console and enter the 6-digit binding code.');
+  }
+
+  const download = page.locator('#hero-dl-btn');
+  const board = page.locator('[data-hover-preview="boards"]');
+  const boardTab = page.locator('#tab-boards');
+  const simTab = page.locator('#tab-sim');
+  const video = page.locator('#tab-video');
+  const player = page.locator('#stage-video-frame iframe');
+  const titleBox = await title.boundingBox();
+  const titleText = await title.innerText();
+  await assertStage(page, 'sim');
+  const screenshot = page.locator('.stage-sim-image');
+  assert(await screenshot.evaluate(img => img.decode().then(() => img.naturalWidth > 0)));
+  const screenshotWidth = (await screenshot.boundingBox()).width;
+  await screenshot.click();
+  const preview = page.getByRole('dialog', { name: 'Xiaotai desktop simulator window' });
+  const enlarged = preview.locator('img');
+  assert(await enlarged.evaluate(img => img.decode().then(() => img.naturalWidth > 0)));
+  assert((await enlarged.boundingBox()).width > screenshotWidth);
+  assert.equal(await enlarged.getAttribute('src'), await screenshot.evaluate(img => img.src));
+  assert.equal(await preview.locator('#sim-preview-download').getAttribute('href'), windowsZip);
+  assert(await preview.locator('.netdisk-download').isHidden());
+  await page.keyboard.press('Escape');
+  assert(await preview.isHidden());
+  assert(await page.locator('#open-sim-preview').evaluate(el => el === document.activeElement));
+  await assertStage(page, 'sim');
+  assert.equal(await board.getAttribute('href'), '/boards');
+  await board.hover();
+  await page.mouse.move(10, 10);
+  await page.waitForTimeout(220);
+  await assertStage(page, 'sim');
+  await board.hover();
+  await assertStage(page, 'sim');
+  await page.locator('[data-stage="boards"].active').waitFor();
+  await assertStage(page, 'boards');
+  await page.waitForFunction(() => document.querySelectorAll('#stage-boards img').length === 2
+    && [...document.querySelectorAll('#stage-boards img')].every(img => img.complete && img.naturalWidth));
+  assert.deepEqual(await page.locator('#stage-boards strong').allTextContents(), featured.slice(0, 3).map(b => b.name));
+  assert.deepEqual(await page.locator('#stage-boards img').evaluateAll(images => images.map(i => i.getAttribute('src'))), [boardImage, boardImage]);
+  assert(await page.locator('.stage-board-tile').nth(1).locator('.board-image-fallback').isVisible());
+  assert.deepEqual(await page.locator('.stage-board-tile').evaluateAll(tiles => tiles.map(tile => tile.getAttribute('href'))),
+    ['/boards/sample-0', '/boards/sample-1', '/boards']);
+  assert.equal(await page.locator('#stage-boards-panel .stage-caption a').getAttribute('href'), '/boards');
+
+  await download.hover();
+  await page.locator('[data-stage="sim"].active').waitFor();
+  await page.mouse.move(10, 10);
+  await simTab.focus();
+  await page.keyboard.press('ArrowRight');
+  assert(await boardTab.evaluate(el => el === document.activeElement));
+  await page.keyboard.press('Enter');
+  await assertStage(page, 'boards');
+  await simTab.click();
+  await assertStage(page, 'sim');
+
+  await boardTab.hover();
+  await page.mouse.move(10, 10);
+  await page.waitForTimeout(220);
+  await assertStage(page, 'sim');
+  await boardTab.hover();
+  await page.locator('[data-stage="boards"].active').waitFor();
+  await assertStage(page, 'boards');
+  await simTab.hover();
+  await page.locator('[data-stage="sim"].active').waitFor();
+  await assertStage(page, 'sim');
+  await video.hover();
+  const play = page.getByRole('button', { name: 'Play demo video' });
+  await play.waitFor();
+  await assertStage(page, 'video');
+  assert.equal(await player.count(), 0);
+  await play.click();
+  assert.equal(await player.count(), 1);
+  await boardTab.hover();
+  await page.locator('[data-stage="boards"].active').waitFor();
+  await assertStage(page, 'boards');
+  assert.equal(await player.count(), 0);
+
+  for (const [close, expected] of [
+    [() => page.keyboard.press('Escape'), 'sim'],
+    [() => page.locator('#close-stage-video').click(), 'sim'],
+    [() => video.click(), 'sim'],
+    [() => boardTab.click(), 'boards'],
+  ]) {
+    await video.click();
+    await assertStage(page, 'video');
+    const playerURL = new URL(await player.getAttribute('src'));
+    assert.equal(playerURL.origin, 'https://player.bilibili.com');
+    assert.equal(playerURL.searchParams.get('bvid'), 'BV1JpsP63EhY');
+    assert.equal(playerURL.searchParams.get('autoplay'), '1');
+    await board.hover();
+    await page.waitForTimeout(220);
+    await assertStage(page, 'video');
+    assert.deepEqual(await title.boundingBox(), titleBox);
+    assert.equal(await title.innerText(), titleText);
+    await close();
+    await assertStage(page, expected);
+    assert.equal(await player.count(), 0);
+  }
+}
+
+async function testDownloadsAndDialogs(browser, base) {
+  for (const [os, platform, expected] of [
+    ['Windows', 'Win32', windowsZip],
+    ['macOS', 'MacIntel', macZip],
+    ['Linux', 'Linux x86_64', 'https://github.com/tangeai/xiaotai-sim#快速开始'],
+  ]) {
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, reducedMotion: 'reduce' });
+    try {
+      await context.addInitScript(value => {
+        Object.defineProperty(navigator, 'platform', { get: () => value });
+        Object.defineProperty(navigator, 'userAgentData', { get: () => undefined });
+        Object.defineProperty(navigator, 'clipboard', { value: { writeText: async text => { window.copiedCommand = text; } } });
+      }, platform);
+      const page = await context.newPage();
+      await page.route('https://player.bilibili.com/**', route => route.fulfill({ body: 'Video player fixture' }));
+      await page.goto(base + '/');
+      const download = page.locator('#hero-dl-btn');
+      assert.equal(decodeURI(await download.getAttribute('href')), expected);
+      assert.match(await download.innerText(), new RegExp(os));
+      await page.locator('#open-sim-preview').tap();
+      const preview = page.getByRole('dialog', { name: '小钛桌面模拟器界面' });
+      const previewDownload = preview.locator('#sim-preview-download');
+      assert.equal(decodeURI(await previewDownload.getAttribute('href')), expected);
+      assert.equal(await previewDownload.innerText(), await download.locator('#hero-dl-label').innerText());
+      assert.equal(await preview.getByRole('link', { name: '网盘下载' }).getAttribute('href'), netdiskURL);
+      await preview.getByRole('button', { name: '关闭' }).tap();
+      assert(await preview.isHidden());
+      await page.locator('#open-help').click();
+      const help = page.getByRole('dialog', { name: '模拟器打不开怎么办' });
+      assert.doesNotMatch(await help.innerText(), /SHA-256/);
+      const helpTab = help.getByRole('button', { name: os === 'macOS' ? 'macOS' : 'Windows' });
+      assert.equal(await helpTab.getAttribute('aria-pressed'), 'true');
+      await help.getByRole('button', { name: 'macOS' }).click();
+      assert.match(await help.locator('#help-macos').innerText(), /xattr -dr/);
+      await assertNoOverflow(page, '390px help dialog overflows');
+      await page.keyboard.press('Escape');
+      assert(await help.isHidden());
+      await download.focus();
+      await assertStage(page, 'sim');
+      const sourceToggle = page.locator('#toggle-source');
+      const source = page.locator('#source-drawer');
+      if (os === 'Linux') assert(await source.isVisible());
+      else {
+        assert(await source.isHidden());
+        await sourceToggle.click();
+      }
+      assert.equal(await sourceToggle.getAttribute('aria-expanded'), 'true');
+      assert.match(await page.locator('#drawer-code').innerText(), /git clone/);
+      await page.locator('#drawer-alt').click();
+      assert.match(await page.locator('#drawer-code').innerText(), os === 'Linux' ? /make WERROR=1/ : /releases\/latest\/download/);
+      await page.locator('#copy-drawer-code').click();
+      await page.waitForFunction(() => window.copiedCommand === document.querySelector('#drawer-code').textContent);
+      assert.match(await page.locator('#copy-status').innerText(), /已复制/);
+      await assertNoOverflow(page, os + ' drawer overflows on mobile');
+
+      await page.locator('[data-os="mac"]').click();
+      assert.equal(await download.getAttribute('href'), macZip);
+      assert(await source.isVisible());
+      await page.locator('#drawer-code').click();
+      assert(await source.isVisible());
+      await page.mouse.click(2, 90);
+      assert(await source.isHidden());
+      assert.equal(await sourceToggle.innerText(), '命令行运行 ▾');
+      await sourceToggle.click();
+      assert(await source.isVisible());
+      await page.keyboard.press('Escape');
+      assert(await source.isHidden());
+      assert(await sourceToggle.evaluate(button => button === document.activeElement));
+      await page.locator('[data-os="linux"]').click();
+      assert(await source.isVisible());
+      await page.goto(base + '/#simulator');
+      assert(await source.isVisible());
+      await page.setViewportSize({ width: 320, height: 844 });
+      await page.locator('#tab-video').click();
+      await assertStage(page, 'video');
+      await assertNoOverflow(page, '320px video overflows');
+      await page.locator('#close-stage-video').click();
+      await assertStage(page, 'sim');
+      await page.locator('[data-open-qr="miniprogram"]').click();
+      let dialog = page.getByRole('dialog', { name: '在微信里体验小钛' });
+      assert(await dialog.isVisible());
+      assert.equal(await dialog.locator('img').getAttribute('src'), '/site-assets/images/wx-xiaotai.png?v=2');
+      assert(await dialog.locator('img').evaluate(img => img.decode().then(() => img.naturalWidth > 0)));
+      await assertNoOverflow(page, '320px mini-program dialog overflows');
+      await page.keyboard.press('Escape');
+      assert(await dialog.isHidden());
+      await page.locator('[data-open-qr="support"]').click();
+      dialog = page.getByRole('dialog', { name: '商务合作与技术咨询' });
+      assert.equal(await dialog.locator('img').getAttribute('src'), '/site-assets/images/wecom-support.png');
+      assert(await dialog.locator('img').evaluate(img => img.decode().then(() => img.naturalWidth > 0)));
+      assert.equal(await dialog.getByRole('link', { name: 'openapi@tange.ai' }).getAttribute('href'), 'mailto:openapi@tange.ai');
+      await assertNoOverflow(page, '320px support dialog overflows');
+      await dialog.getByRole('button', { name: '关闭' }).click();
+      assert(await dialog.isHidden());
+    } finally {
+      await context.close();
+    }
+  }
+
+  const phone = await browser.newPage({
+    viewport: { width: 390, height: 844 },
+    isMobile: true,
+    hasTouch: true,
+    userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1',
+  });
+  try {
+    await phone.route('**/v1/boards', route => route.fulfill({ json: { code: 200, data: { boards: featured } } }));
+    await phone.route('**' + boardImage, route => route.fulfill({ path: root + '/www/assets/images/simulator-desktop.png' }));
+    await phone.goto(base + '/');
+    assert.equal(await phone.locator('#hero-dl-btn').getAttribute('href'), windowsZip);
+    assert.match(await phone.locator('#os-hint').innerText(), /请在电脑上打开本页/);
+    assert(await phone.locator('.stage-sim-image').evaluate(img => img.decode().then(() => img.naturalWidth > 0)));
+    for (const width of [320, 390]) {
+      await phone.setViewportSize({ width, height: 844 });
+      await phone.locator('#open-sim-preview').tap();
+      const preview = phone.locator('#sim-preview');
+      assert(await preview.locator('#sim-preview-mobile-hint').isVisible());
+      const box = await preview.boundingBox();
+      assert(box.x >= 0 && box.x + box.width <= width);
+      await assertNoOverflow(phone, `${width}px simulator dialog overflows`);
+      await preview.getByRole('button', { name: '关闭' }).tap();
+    }
+    await phone.locator('#tab-boards').tap();
+    await assertStage(phone, 'boards');
+    await phone.locator('.stage-board-tile').first().waitFor();
+    assert.equal(await phone.locator('.stage-board-tile').count(), 3);
+    await assertNoOverflow(phone, 'iPhone board preview overflows');
+  } finally {
+    await phone.close();
+  }
+}
+
+(async () => {
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const base = 'http://127.0.0.1:' + server.address().port;
+  const browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM || undefined, args: ['--no-sandbox'] });
+  try {
+    const page = await browser.newPage({ reducedMotion: 'reduce' });
+    const errors = [];
+    const catalogRequests = [];
+    let state = 'ready';
+    page.on('pageerror', error => errors.push(error.message));
+    await page.route('**/v1/config/site', route => route.fulfill({ json: { code: 200, data: { name: '自定义站点', name_en: 'Custom site' } } }));
+    let loadingGate;
+    await page.route('**/v1/boards', async route => {
+      catalogRequests.push(route.request().url());
+      if (state === 'loading') await loadingGate;
+      const home = new URL(route.request().headers().referer || base).pathname === '/';
+      const boards = state === 'empty' ? [] : home ? featured : [sampleBoard];
+      return route.fulfill({ json: state === 'error' ? { code: 50000, msg: '目录加载失败' } : { code: 200, data: { boards } } });
+    });
+    await page.route('**' + boardImage, route => route.fulfill({ path: root + '/www/assets/images/simulator-desktop.png' }));
+    await page.route('https://player.bilibili.com/**', route => route.fulfill({ contentType: 'text/html', body: 'Video player fixture' }));
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, 'platform', { get: () => 'Win32' });
+      Object.defineProperty(navigator, 'userAgentData', { get: () => undefined });
+    });
+
+    await testLayouts(page, base);
+    await testHero(page, base);
+    await testDownloadsAndDialogs(browser, base);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(base + '/');
+    await page.evaluate(() => localStorage.setItem('token', 'browser-test-token'));
+    await page.reload();
+    assert(await page.locator('#nav-links [data-auth-user]').isVisible());
+    assert.equal(await page.locator('#nav-links [data-auth-guest]:visible').count(), 0);
+    await page.evaluate(() => localStorage.removeItem('token'));
+    await page.goto(base + '/#routes');
+    assert(await page.locator('#routes').isVisible());
+    await page.goto(base + '/#boards');
+    await page.waitForFunction(() => document.querySelector('#boards').getBoundingClientRect().top < innerHeight / 2);
+
+    await assertStage(page, 'boards');
+
+    const requestCount = catalogRequests.length;
+    await page.route(base + '/', async route => {
+      const response = await route.fetch();
+      const body = (await response.text()).replace('<!-- public:bootstrap -->',
+        '<script id="site-brand-data" type="application/json">{"name":"服务端站点","name_en":"SSR site","revision":7}</script>'
+        + '<script id="public-catalog-data" type="application/json">{"status":"ready","boards":[{"name":"SSR board","detail_slug":"ssr-board","chip":"TEST"}]}</script>');
+      await route.fulfill({ response, body });
+    });
+    await page.goto(base + '/');
+    await page.locator('#tab-boards').click();
+    assert.equal(await page.locator('#stage-boards strong').innerText(), 'SSR board');
+    assert.equal(await page.locator('.stage-board-tile').getAttribute('href'), '/boards/ssr-board');
+    assert.match(await page.locator('.brand [data-i18n="site.brand"]').innerText(), /SSR site|服务端站点/);
+    assert.equal(catalogRequests.length, requestCount);
+    await page.unroute(base + '/');
+
+    let completeLoading;
+    loadingGate = new Promise(resolve => { completeLoading = resolve; });
+    state = 'loading';
+    await page.goto(base + '/?catalog-test=1#boards');
+    assert.equal(await page.locator('#stage-boards').getAttribute('aria-busy'), 'true');
+    assert.match(await page.locator('#stage-board-state').innerText(), /Loading boards|正在加载开发板/);
+    state = 'ready';
+    completeLoading();
+    await page.locator('.stage-board-tile').first().waitFor();
+    for (const [catalogState, message] of [
+      ['empty', /No boards|暂无已上架开发板/],
+      ['error', /Could not load the board preview|开发板预览加载失败/],
+    ]) {
+      state = catalogState;
+      await page.reload();
+      await assertStage(page, 'boards');
+      await page.waitForFunction(() => document.querySelector('#stage-boards').getAttribute('aria-busy') === 'false');
+      assert.match(await page.locator('#stage-board-state').innerText(), message);
+      assert.equal(await page.locator('#stage-boards-panel .stage-caption a').getAttribute('href'), '/boards');
+    }
+    await page.goto(base + '/boards');
+    await page.locator('#catalog-error').waitFor();
+    state = 'ready';
+    await page.locator('#retry').click();
+    await page.locator('.featured-card').waitFor();
+    assert(await page.locator('#catalog-error').isHidden());
+    await page.goto(base + '/boards#sample');
+    await page.getByRole('dialog').waitFor();
+    await page.keyboard.press('Escape');
+    await page.waitForURL(base + '/boards');
+
+    for (const url of ['/', '/boards']) {
+      await page.setViewportSize({ width: 320, height: 900 });
+      await page.goto(base + url);
+      await page.evaluate(() => SiteI18n.setBrand({ name: '名称'.repeat(20), name_en: 'Long brand '.repeat(3) }));
+      await assertNoOverflow(page, 'long configured brand overflows on ' + url);
+    }
+    assert.deepEqual(errors, []);
+    console.log('PASS public pages: responsive layout, bilingual controls, stage previews and video, download drawer, QR dialogs, binding guidance, catalog hydration and retry');
+  } finally {
+    await browser.close();
+    await new Promise(resolve => server.close(resolve));
+  }
+})().catch(error => {
+  console.error(error);
+  server.close();
+  process.exitCode = 1;
+});

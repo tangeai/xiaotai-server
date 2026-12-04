@@ -2,9 +2,11 @@
 
 **简体中文** · [English](README.en.md)
 
-`xiaotai-server`（ThingConnect）是探鸽小钛的开源服务端与客户端套件，连接智能硬件、Web 控制台、微信小程序与管理后台。它提供设备绑定、实时音视频、AI 语音对话、微信通话、设备互呼、多人对讲、空闲声音识别和 OTA 固件升级。
+探鸽小钛是基于 [TiRTC 实时音视频平台](https://docs.tange.ai/products/tirtc/) 的全链路开源示例。你可以直接复用小钛，也可以集成 TiRTC SDK 开发自己的音视频硬件产品。
 
-[打开控制台](https://xiaotai.chat/devices) · [自建部署](thing-connect/deployment.md) · [开发者文档](thing-connect/README.md) · [HTTP API](thing-connect/api-reference.md) · [最新发布](https://github.com/tangeai/xiaotai-server/releases/latest)
+`xiaotai-server`（ThingConnect）包含小钛的服务端与客户端，连接智能硬件、Web 控制台、微信小程序与管理后台。它提供设备绑定、实时音视频、AI 语音对话、微信通话、设备互呼、多人对讲、空闲声音识别和 OTA 固件升级。
+
+[官网快速体验](https://xiaotai.chat/) · [打开控制台](https://xiaotai.chat/devices) · [自建部署](thing-connect/deployment.md) · [开发者文档](thing-connect/README.md) · [HTTP API](thing-connect/api-reference.md) · [最新发布](https://github.com/tangeai/xiaotai-server/releases/latest)
 
 ## 核心功能
 
@@ -26,16 +28,18 @@
 
 无需自建服务即可使用官方在线控制台体验完整流程。
 
-- **没有开发板**：用电脑运行 [xiaotai-sim](https://github.com/tangeai/xiaotai-sim/releases/latest) 桌面模拟器，把电脑当作一台小钛设备。
-- **已有开发板**：直接在浏览器中按 [xiaotai](https://github.com/tangeai/xiaotai) 指南烧录固件，再执行下方的绑定步骤。
+- **没有开发板**：在[官网首页](https://xiaotai.chat/)选择「下载桌面模拟器」。Windows 和 macOS 桌面包免装 Python，下载后 3 分钟即可体验全部功能。
+- **已有开发板**：在[开发板目录](https://xiaotai.chat/boards)选型号、看实机演示，再按对应指南烧录和绑定。
 
 ### 1. 启动桌面模拟器（无开发板）
 
-按系统下载桌面包，解压即可运行，无需安装 Python。
+首页按电脑系统选择下载入口。Windows 和 macOS 下载 ZIP 后，完整解压再启动。
 
 - **Windows x64**：[下载 Windows ZIP](https://github.com/tangeai/xiaotai-sim/releases/latest/download/XiaoTai-Sim-Windows-x64.zip)，完整解压并保留同目录配套文件，双击 `XiaoTai-Sim.exe`。
 - **macOS（Apple 芯片）**：[下载 macOS ZIP](https://github.com/tangeai/xiaotai-sim/releases/latest/download/XiaoTai-Sim-macOS-arm64.zip)，解压后打开 `XiaoTai-Sim.app`。
 - **Linux / WSL**：参考 [xiaotai-sim 源码启动说明](https://github.com/tangeai/xiaotai-sim#快速开始)。
+
+在首页展开「命令行运行」，可按系统复制源码启动命令，或在 Windows 和 macOS 上复制 ZIP 下载与启动命令。运行源码前，请按 [xiaotai-sim 快速开始](https://github.com/tangeai/xiaotai-sim#快速开始)安装对应依赖。
 
 <details>
 <summary>使用命令行一键下载并启动模拟器</summary>
@@ -54,6 +58,15 @@ Expand-Archive -Path XiaoTai-Sim.zip -DestinationPath .
 curl -fL "https://github.com/tangeai/xiaotai-sim/releases/latest/download/XiaoTai-Sim-macOS-arm64.zip" -o XiaoTai-Sim.zip && \
   ditto -x -k XiaoTai-Sim.zip . && open ./XiaoTai-Sim.app
 ```
+
+</details>
+
+<details>
+<summary>模拟器打不开怎么办</summary>
+
+- **Windows**：完整解压后，从解压目录打开 `XiaoTai-Sim.exe`。若出现「Windows 已保护你的电脑」，点击「更多信息 → 仍要运行」。确认杀毒软件误报后，仅将解压目录加入信任，再重新运行。
+- **macOS**：桌面包仅支持 Apple 芯片。若提示「无法验证开发者」，在「系统设置 → 隐私与安全性」点击「仍要打开」。若仍无法打开，在 App 所在目录执行 `xattr -dr com.apple.quarantine XiaoTai-Sim.app`，然后重试。
+- **相机或麦克风不可用**：首次启动时允许访问。已拒绝权限时，在系统隐私设置中授权后重启模拟器。
 
 </details>
 
