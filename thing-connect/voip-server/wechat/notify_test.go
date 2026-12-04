@@ -1,9 +1,11 @@
 package wechat
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"encoding/xml"
 	"errors"
 	"io"
 	"net/http"
@@ -146,13 +148,120 @@ func (s stubProfiler) GetDeviceVoipContactRemark(
 
 type stubPublisher struct {
 	called  bool
+	count   int
 	payload any
 }
 
 func (s *stubPublisher) Publish(_ string, _ byte, payload any) error {
 	s.called = true
+	s.count++
 	s.payload = payload
 	return nil
+}
+
+type notificationProfiler struct {
+	stubProfiler
+	state string
+}
+
+func (p *notificationProfiler) AcquireVoipNotification(_ context.Context, _, _ string) (bool, error) {
+	if p.state != "" {
+		return false, nil
+	}
+	p.state = "processing"
+	return true, nil
+}
+
+func (p *notificationProfiler) IsVoipNotificationComplete(_ context.Context, _, _ string) (bool, error) {
+	return p.state == "complete", nil
+}
+
+func (p *notificationProfiler) CompleteVoipNotification(_ context.Context, _, _ string) error {
+	p.state = "complete"
+	return nil
+}
+
+func (p *notificationProfiler) ReleaseVoipNotification(_ context.Context, _, _ string) {
+	p.state = ""
+}
+
+func TestHandleNotificationRoomTypeAndRetry(t *testing.T) {
+	tests := []struct {
+		name     string
+		payload  string
+		roomType string
+		retry    bool
+	}{
+		{name: "older payload without room type", payload: `{"id":"fixture-call"}`, roomType: "voice"},
+		{name: "video retries after device reports a codec", payload: `{"room_type":"video"}`, roomType: "video", retry: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			requests := make(chan map[string]json.RawMessage, 3)
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var request map[string]json.RawMessage
+				if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+					http.Error(w, "invalid token request", http.StatusBadRequest)
+					return
+				}
+				requests <- request
+				_, _ = io.WriteString(w, `{"code":0,"data":{"peer_id":"whips://fixture","token":"fixture-token"}}`)
+			}))
+			defer srv.Close()
+
+			message, err := xml.Marshal(voipMessage{
+				MsgType: "event", Event: "iot_voip_notify", Action: "join_voip_room",
+				RoomID: "fixture-room", Sn: "fixture-device", Payload: tt.payload,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			prof := &notificationProfiler{stubProfiler: stubProfiler{profile: `{"down_video_mt":"none"}`}}
+			var publisher stubPublisher
+			router := gin.New()
+			router.POST("/notification", func(c *gin.Context) {
+				HandleNotification(c, "fixture-app",
+					WxAppCfg{ModelID: "fixture-model", Token: "testtoken"},
+					TirtcServerCfg{BaseURL: srv.URL, AccessID: "id", AppID: "app", SecretKey: "secret"},
+					&publisher, prof, nil)
+			})
+			post := func(wantCode int) {
+				t.Helper()
+				request := httptest.NewRequest(http.MethodPost,
+					"/notification?signature=d4165bffb097ee301b4364296e6a865bd9562417&timestamp=1614900000&nonce=123456",
+					bytes.NewReader(message))
+				response := httptest.NewRecorder()
+				router.ServeHTTP(response, request)
+				var result struct {
+					Code int `json:"errcode"`
+				}
+				if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil || response.Code != http.StatusOK || result.Code != wantCode {
+					t.Fatalf("callback status=%d body=%s, want HTTP 200 and errcode %d", response.Code, response.Body, wantCode)
+				}
+			}
+
+			if tt.retry {
+				post(ErrCodeWxaPushToDeviceFailed)
+				if publisher.called || len(requests) != 0 || prof.state != "" {
+					t.Fatal("unsupported video should release the callback reservation without requesting a token or notifying the device")
+				}
+				prof.profile = `{"down_video_mt":"mjpeg"}`
+			}
+			post(0)
+			post(0)
+			if publisher.count != 1 || len(requests) != 1 || prof.state != "complete" {
+				t.Fatalf("completed callback retry produced tokens=%d notifications=%d state=%q", len(requests), publisher.count, prof.state)
+			}
+			var noVideo bool
+			if err := json.Unmarshal((<-requests)["no_video"], &noVideo); err != nil || noVideo != (tt.roomType == "voice") {
+				t.Fatalf("token request no_video=%t, err=%v, room type=%s", noVideo, err, tt.roomType)
+			}
+			push := publisher.payload.(map[string]any)["payload"].(map[string]any)
+			if got := push["wx_room_type"]; got != tt.roomType {
+				t.Fatalf("incoming call room type = %v, want %s", got, tt.roomType)
+			}
+		})
+	}
 }
 
 func TestPushJoinToDevice_RejectsKnownOfflineDevice(t *testing.T) {

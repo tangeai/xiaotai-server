@@ -107,20 +107,28 @@ test('建房结果返回前收到结束事件，迟到的建房结果不会恢�
   assert.equal(h.navigations.length, 1);
 });
 
-test('切换账号后，迟到的建房结果不会打开旧账号的通话页', async () => {
-  const h = harness();
-  const release = h.holdCall();
-  const call = h.api.performMedia('wechat-call', videoDevice, auth);
-  while (h.options.length === 0) await Promise.resolve();
-  h.setSession('another-fixture-session');
-  release();
-  await assert.rejects(call, /登录状态已变更/);
-  assert.deepEqual(h.navigations, []);
-  assert.deepEqual(h.hangups, ['room-1']);
-  assert(!h.requests.some(request => request.path.endsWith('/cancel')));
-  await h.api.performMedia('wechat-call', videoDevice, auth);
-  assert.equal(h.navigations.length, 1);
-});
+for (const [outcome, message] of [
+  ['挂断成功', /登录状态已变更，请重试/],
+  ['插件挂断失败', /登录状态已变更，结束旧通话未完全确认/],
+] as const) {
+  test(`切换账号后丢弃迟到的建房结果并释放本地状态：${outcome}`, async () => {
+    const h = harness();
+    const release = h.holdCall();
+    const call = h.api.performMedia('wechat-call', videoDevice, auth);
+    while (h.options.length === 0) await Promise.resolve();
+    h.setSession('another-fixture-session');
+    if (outcome === '插件挂断失败') h.failHangup();
+    release();
+    await assert.rejects(call, message);
+    assert.deepEqual(h.navigations, []);
+    assert.deepEqual(h.hangups, ['room-1']);
+    assert(!h.requests.some(request => request.path.endsWith('/cancel')));
+    await h.api.performMedia('wechat-call', videoDevice, auth);
+    assert.equal(h.navigations.length, 1);
+    h.emit({ eventName: 'endVoip', roomId: 'room-1' });
+    await assert.rejects(h.api.performMedia('wechat-call', videoDevice, auth), /已有通话正在进行/);
+  });
+}
 
 test('同一房间的设备或方向不匹配，或者配置缺少房间标识时不应用画面', () => {
   const h = harness();
