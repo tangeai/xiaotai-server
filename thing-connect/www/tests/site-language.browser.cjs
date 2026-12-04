@@ -86,6 +86,8 @@ const server = http.createServer((req, res) => {
    if (url === '/') {
     await page.locator('#tab-sim').click();
     const screenshot = page.locator('.stage-sim-image');
+    const simulatorCaption = page.locator('#stage-sim .stage-caption');
+    assert.equal(await simulatorCaption.innerText(), 'Try real-time AI audio and video on your computer without a development board.');
     assert.match(await screenshot.getAttribute('src'), /simulator-desktop-en\.png/);
     assert(await screenshot.evaluate(image => image.decode().then(() => image.naturalWidth > 0)));
     await page.getByRole('button', { name: /Enlarge screenshot/ }).click();
@@ -94,6 +96,7 @@ const server = http.createServer((req, res) => {
     assert.match(await preview.locator('img').getAttribute('src'), /simulator-desktop-en\.png/);
     assert(await preview.locator('.netdisk-download').isHidden());
     await page.evaluate(() => WebI18n.setLanguage('zh-CN'));
+    assert.equal(await simulatorCaption.innerText(), '不用开发板，在电脑上体验AI实时音视频。');
     const chinesePreview = page.getByRole('dialog', { name: '小钛桌面模拟器界面' });
     assert.match(await chinesePreview.locator('img').getAttribute('src'), /simulator-desktop\.png/);
     assert(await chinesePreview.getByRole('link', { name: '网盘下载' }).isVisible());
