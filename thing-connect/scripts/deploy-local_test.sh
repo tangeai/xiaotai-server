@@ -23,10 +23,29 @@ for service in admin-server device-server user-server ai-server call-server voip
     chmod +x "bin/$service"
 done
 git rev-parse HEAD >bin/.release-commit
+printf '%s\n' "$BUILD_VERSION" "$BUILD_COMMIT" >bin/build-source
 BUILD
 chmod +x "$FIXTURE/thing-connect/build.sh"
 git -C "$FIXTURE" add --all
 git -C "$FIXTURE" -c user.name=test -c user.email=test@localhost -c commit.gpgSign=false commit -qm fixture
+FIXTURE_HEAD="$(git -C "$FIXTURE" rev-parse HEAD)"
+git -C "$FIXTURE" worktree add -qb feat/site "$TEST_ROOT/site-worktree"
+printf 'site branch\n' >>"$TEST_ROOT/site-worktree/thing-connect/go.mod"
+printf '#!/usr/bin/env bash\nexit 2\n' >"$TEST_ROOT/site-worktree/thing-connect/scripts/deploy-local.sh"
+cat >"$TEST_ROOT/site-worktree/thing-connect/scripts/deploy-prod.sh" <<'STUB'
+publish_service_catalog() { :; }
+publish_local_service_script() { :; }
+full_deploy() { cp "$BUILD_DIR/go.mod" "$DEPLOY_ROOT/published-go.mod"; }
+STUB
+git -C "$TEST_ROOT/site-worktree" -c user.name=test -c user.email=test@localhost -c commit.gpgSign=false commit -qam 'site branch'
+SITE_COMMIT="$(git -C "$FIXTURE" rev-parse refs/heads/feat/site)"
+git -C "$FIXTURE" tag v1.2.3 "$SITE_COMMIT"
+git -C "$FIXTURE" update-ref refs/remotes/origin/feat/site "$SITE_COMMIT"
+ln -s /etc/passwd "$TEST_ROOT/site-worktree/thing-connect/external-link"
+git -C "$TEST_ROOT/site-worktree" add thing-connect/external-link
+git -C "$TEST_ROOT/site-worktree" -c user.name=test -c user.email=test@localhost -c commit.gpgSign=false commit -qm 'external link'
+git -C "$TEST_ROOT/site-worktree" branch -m unsafe-site
+git -C "$FIXTURE" branch feat/site "$SITE_COMMIT"
 printf 'local change\n' >>"$FIXTURE/thing-connect/go.mod"
 printf 'untracked feature\n' >"$FIXTURE/thing-connect/new-feature.go"
 printf 'private secret\n' >"$FIXTURE/thing-connect/config.yaml"
@@ -61,8 +80,49 @@ grep -q "  bin/static/index.html$" "$SNAPSHOT/artifacts.sha256"
 (cd "$SNAPSHOT/repository/thing-connect" && sha256sum -c "$SNAPSHOT/artifacts.sha256" >/dev/null)
 echo 'PASS: snapshot includes local changes, excludes credentials, preserves source and validates digests'
 
+BRANCH_DEPLOY="$TEST_ROOT/installed deploy"
+mkdir "$BRANCH_DEPLOY"
+cp "$SCRIPTS/deploy-local.sh" "$BRANCH_DEPLOY/deploy-local.sh"
+printf '%s\n' "$FIXTURE" >"$BRANCH_DEPLOY/local-source-path"
+run_installed() { env -u SOURCE_ROOT DEPLOY_ROOT="$BRANCH_DEPLOY" "$BRANCH_DEPLOY/deploy-local.sh" "$@"; }
+run_installed prepare --branch origin/feat/site >"$TEST_ROOT/branch.log" 2>&1 || { cat "$TEST_ROOT/branch.log"; exit 1; }
+BRANCH_SNAPSHOT="$(find "$BRANCH_DEPLOY.sources" -mindepth 1 -maxdepth 1 -type d)"
+grep -qx refs/remotes/origin/feat/site "$BRANCH_SNAPSHOT/source-branch"
+grep -qx "$SITE_COMMIT" "$BRANCH_SNAPSHOT/source-commit"
+test ! -s "$BRANCH_SNAPSHOT/source-status"
+grep -qx 'site branch' "$BRANCH_SNAPSHOT/repository/thing-connect/go.mod"
+if grep -q 'local change' "$BRANCH_SNAPSHOT/repository/thing-connect/go.mod"; then exit 1; fi
+printf '%s\n' v1.2.3 "${SITE_COMMIT:0:7}" | cmp - "$BRANCH_SNAPSHOT/repository/thing-connect/bin/build-source"
+test ! -e "$BRANCH_SNAPSHOT/repository/thing-connect/new-feature.go"
+test ! -e "$BRANCH_SNAPSHOT/repository/thing-connect/config.yaml"
+grep -qx dataset "$BRANCH_SNAPSHOT/repository/thing-connect/resources/ipdb/qqwry.dat"
+sha256sum -c "$BRANCH_SNAPSHOT/source.sha256" >/dev/null
+if run_installed prepare --branch unsafe-site >"$TEST_ROOT/unsafe-branch.log" 2>&1; then exit 1; fi
+grep -q '符号链接' "$TEST_ROOT/unsafe-branch.log"
+if run_installed prepare --branch v1.2.3 >"$TEST_ROOT/missing-branch.log" 2>&1; then exit 1; fi
+grep -q '找不到分支' "$TEST_ROOT/missing-branch.log"
+printf 'fixture\n' >"$TEST_ROOT/branch-migration.yaml"
+env -u SOURCE_ROOT DEPLOY_ROOT="$BRANCH_DEPLOY" MIGRATION_CONFIG="$TEST_ROOT/branch-migration.yaml" bash -c '
+    source "$DEPLOY_ROOT/deploy-local.sh"
+    local_prepare_recognition() { :; }
+    local_prepare_push() { :; }
+    local_start_updated() { :; }
+    supervisorctl() { :; }
+    local_main update --branch feat/site
+' >"$TEST_ROOT/branch-update.log" 2>&1 || { cat "$TEST_ROOT/branch-update.log"; exit 1; }
+IFS= read -r BRANCH_SNAPSHOT <"$BRANCH_DEPLOY/local-release-path"
+grep -qx refs/heads/feat/site "$BRANCH_SNAPSHOT/source-branch"
+grep -qx "$SITE_COMMIT" "$BRANCH_SNAPSHOT/source-commit"
+grep -qx 'site branch' "$BRANCH_DEPLOY/published-go.mod"
+cmp "$SCRIPTS/deploy-local.sh" "$BRANCH_DEPLOY/deploy-local.sh"
+[ "$(git -C "$FIXTURE" rev-parse HEAD)" = "$FIXTURE_HEAD" ]
+[ "$(git -C "$FIXTURE" status --porcelain)" = "$BEFORE" ]
+echo 'PASS: installed prepare and update select the exact branch commit and retain the controller'
+
 if run nonsense >/dev/null 2>&1; then exit 1; fi
 if run prepare --archive-existing >/dev/null 2>&1; then exit 1; fi
+if run prepare --branch >/dev/null 2>&1; then exit 1; fi
+if run status --branch feat/site >/dev/null 2>&1; then exit 1; fi
 if DEPLOY_ROOT=/opt SOURCE_ROOT="$FIXTURE" "$SCRIPTS/deploy-local.sh" prepare >/dev/null 2>&1; then exit 1; fi
 echo 'PASS: invalid command, option and root rejected'
 
