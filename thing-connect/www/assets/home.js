@@ -5,6 +5,11 @@
   const boardPreview = document.querySelector("#stage-boards");
   const boardPreviewStatus = document.querySelector("#stage-board-state");
   const boardPreviewCopy = document.querySelector("#stage-board-copy");
+  const boardControls = document.querySelector("#stage-board-controls");
+  const previousBoards = document.querySelector("#stage-board-prev");
+  const nextBoards = document.querySelector("#stage-board-next");
+  const compactBoards = matchMedia("(max-width: 480px)");
+  const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
   let catalogState = "loading";
   const element = (tag, className, text) => {
     const node = document.createElement(tag);
@@ -40,6 +45,7 @@
     if (imageURL) {
       const image = element("img", "");
       image.alt = "";
+      image.loading = "lazy";
       image.addEventListener("load", () => { fallback.hidden = true; }, { once: true });
       image.addEventListener("error", () => image.remove(), { once: true });
       image.src = imageURL;
@@ -70,11 +76,35 @@
   }
 
   function showCatalog(items, status) {
-    const boards = items.filter((board) => typeof board?.name === "string").slice(0, 3);
+    const boards = items.filter((board) => typeof board?.name === "string");
     catalogState = status === "error" ? "error" : boards.length ? "ready" : "empty";
     boardPreview.replaceChildren(...boards.map(previewTile));
     renderCatalogStatus();
+    updateBoardControls();
   }
+
+  function updateBoardControls() {
+    const limit = boardPreview.scrollWidth - boardPreview.clientWidth;
+    boardControls.hidden = limit <= 1;
+    previousBoards.disabled = boardPreview.scrollLeft <= 1;
+    nextBoards.disabled = boardPreview.scrollLeft >= limit - 1;
+  }
+
+  function scrollBoards(direction) {
+    const [first, second] = boardPreview.children;
+    if (!second) return;
+    const step = second.getBoundingClientRect().left - first.getBoundingClientRect().left;
+    const target = Math.round(boardPreview.scrollLeft / step) + direction * (compactBoards.matches ? 1 : 3);
+    boardPreview.scrollTo({
+      left: target * step,
+      behavior: reducedMotion.matches ? "instant" : "smooth",
+    });
+  }
+
+  previousBoards.addEventListener("click", () => scrollBoards(-1));
+  nextBoards.addEventListener("click", () => scrollBoards(1));
+  boardPreview.addEventListener("scroll", updateBoardControls, { passive: true });
+  new ResizeObserver(updateBoardControls).observe(boardPreview);
 
   async function loadCatalog() {
     try {
@@ -98,7 +128,7 @@
   const playVideoButton = document.querySelector("#play-stage-video");
   const closeVideoButton = document.querySelector("#close-stage-video");
   const hoverMedia = matchMedia("(hover: hover) and (width > 680px)");
-  let currentStage = "sim";
+  let currentStage = "boards";
   let previewTimer;
   let player;
 
@@ -137,7 +167,7 @@
 
   function closeVideo() {
     showStage("sim");
-    tabs[0].focus({ preventScroll: true });
+    document.querySelector("#tab-sim").focus({ preventScroll: true });
   }
 
   function schedulePreview(name) {

@@ -291,14 +291,22 @@ h1 .grad {
 }
 
 .stage-boards-grid {
+  --board-gap: 10px;
   width: 100%;
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
+  display: flex;
+  gap: var(--board-gap);
+  overflow: auto hidden;
+  overscroll-behavior-x: contain;
+  scroll-snap-type: x mandatory;
+  scrollbar-width: none;
 }
+
+.stage-boards-grid::-webkit-scrollbar { display: none; }
 
 .stage-board-tile {
   min-width: 0;
+  flex: 0 0 calc((100% - 2 * var(--board-gap)) / 3);
+  scroll-snap-align: start;
   background: #fff;
   border: 1px solid var(--line);
   border-radius: 12px;
@@ -309,6 +317,10 @@ h1 .grad {
 
 .stage-board-tile:hover {
   border-color: var(--accent);
+}
+
+.stage-board-tile:focus-visible {
+  outline-offset: -2px;
 }
 
 .stage-board-tile strong {
@@ -338,6 +350,30 @@ h1 .grad {
   color: var(--accent);
   font-weight: 600;
 }
+
+.stage-board-caption { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.stage-board-controls { display: flex; flex: none; gap: 6px; }
+.stage-board-controls button {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  background: #fff;
+  cursor: pointer;
+}
+.stage-board-controls button span {
+  width: 7px;
+  height: 7px;
+  border: solid currentColor;
+  border-width: 0 2px 2px 0;
+  transform: translateX(-1px) rotate(-45deg);
+}
+.stage-board-controls button:first-child span { transform: translateX(1px) rotate(135deg); }
+.stage-board-controls button:hover:enabled { background: var(--surface-2); }
+.stage-board-controls button:disabled { opacity: .45; cursor: default; }
 
 .stage-video-caption {
   display: flex;
@@ -846,11 +882,20 @@ dialog.help-modal {
   }
 
   .stage-boards-grid {
-    gap: 5px;
+    --board-gap: 8px;
   }
 
   .stage-board-tile {
-    padding: 4px;
+    flex-basis: 100%;
+  }
+
+  .stage-board-tile .product-art {
+    height: clamp(86px, 28vw, 110px);
+  }
+
+  .stage-board-controls button {
+    width: 44px;
+    height: 44px;
   }
 
   .visual-tabs button {

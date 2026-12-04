@@ -29,6 +29,10 @@ const server = http.createServer((req, res) => {
     // Use the published shell while the individual scenarios control catalog responses.
     return res.end(pages[pathname].replace(bootstrap, '<!-- public:bootstrap -->'));
   }
+  if (pathname === '/boards/demo') {
+    res.setHeader('Content-Type', 'text/html');
+    return res.end(pages[pathname]);
+  }
   const file = pathname.startsWith('/site-assets/')
     ? path.join(root, 'admin/admin-web/dist/website/assets', pathname.slice('/site-assets/'.length))
     : null;
@@ -49,7 +53,7 @@ const sampleBoard = {
   chip: 'ESP32-S3',
   adaptation_status: 'ready',
   summary: '用于浏览器交互验证的测试开发板。',
-  detail_slug: 'sample',
+  detail_slug: 'demo',
   capabilities: ['AI 对话', '实时音视频', '设备对讲'],
   effect_video_url: 'https://www.bilibili.com/video/BV1qrJ166EEv/',
   web_flasher_url: 'https://example.test/flash',
@@ -58,7 +62,7 @@ const sampleBoard = {
   flashing_guide_url: 'https://example.test/guide',
   image_url: boardImage,
 };
-const featured = Array.from({ length: 4 }, (_, i) => ({
+const featured = Array.from({ length: 7 }, (_, i) => ({
   ...sampleBoard,
   name: sampleBoard.name + ' ' + (i + 1),
   detail_slug: i === 2 ? '' : 'sample-' + i,
@@ -138,26 +142,16 @@ async function testLayouts(page, base) {
           }
         } else {
           assert.deepEqual(await card.locator('.catalog-actions a').evaluateAll(links => links.map(a => a.href)), [
-            sampleBoard.web_flasher_url, sampleBoard.flashing_guide_url, sampleBoard.firmware_url, sampleBoard.repository_url,
+            sampleBoard.web_flasher_url, sampleBoard.repository_url,
           ]);
-          if (width === 390) {
-            await card.locator('.board-video-play').click();
-            const player = new URL(await page.locator('.board-video-dialog iframe').getAttribute('src'));
-            assert.equal(player.searchParams.get('bvid'), 'BV1qrJ166EEv');
-            await page.keyboard.press('Escape');
-            await page.locator('.board-video-dialog').waitFor({ state: 'detached' });
-          }
           assert.match(await page.locator('.board-capabilities').innerText(), /实时音视频/);
-          await card.locator('.detail').click();
-          await page.getByRole('dialog', { name: sampleBoard.name }).waitFor();
-          assert.equal(await card.locator('h2 a').getAttribute('href'), '/boards/sample');
-          assert.equal(await page.locator('#detail-page').getAttribute('href'), '/boards/sample');
-          assert(await page.locator('#detail-guide').isVisible());
-          assert(await page.locator('#detail-buy').isHidden());
-          const box = await page.locator('#detail-dialog').boundingBox();
-          assert(box.x >= 0 && box.x + box.width <= width);
-          await page.keyboard.press('Escape');
-          assert(await page.locator('#detail-dialog').isHidden());
+          assert.equal(await card.locator('h2 a').getAttribute('href'), '/boards/demo');
+          assert.equal(await card.locator('a.board-photo').getAttribute('href'), '/boards/demo');
+          assert.equal(await page.locator('#detail-dialog').count(), 0);
+          assert(await page.locator('.footer-links a').first().evaluate(link => {
+            const style = getComputedStyle(link);
+            return style.color === getComputedStyle(link.parentElement).color && style.textDecorationLine === 'none';
+          }));
         }
       }
     }
@@ -181,7 +175,8 @@ async function testHero(page, base) {
     });
     assert.equal(await project.getAttribute('href'), 'https://github.com/tangeai/xiaotai');
     const previewTabs = page.getByRole('tablist', { name: language === 'zh-CN' ? '预览内容' : 'Preview content' });
-    assert.equal(await previewTabs.getByRole('tab').count(), 3);
+    assert.deepEqual(await previewTabs.getByRole('tab').evaluateAll(tabs => tabs.map(tab => tab.id)),
+      ['tab-boards', 'tab-sim', 'tab-video']);
     const actions = await page.locator('.hero-cta').boundingBox();
     const hint = page.locator('#os-hint');
     assert((await hint.boundingBox()).y >= actions.y + actions.height);
@@ -210,7 +205,8 @@ async function testHero(page, base) {
   const player = page.locator('#stage-video-frame iframe');
   const titleBox = await title.boundingBox();
   const titleText = await title.innerText();
-  await assertStage(page, 'sim');
+  await assertStage(page, 'boards');
+  await simTab.click();
   const screenshot = page.locator('.stage-sim-image');
   assert(await screenshot.evaluate(img => img.decode().then(() => img.naturalWidth > 0)));
   const screenshotWidth = (await screenshot.boundingBox()).width;
@@ -235,20 +231,33 @@ async function testHero(page, base) {
   await assertStage(page, 'sim');
   await page.locator('[data-stage="boards"].active').waitFor();
   await assertStage(page, 'boards');
-  await page.waitForFunction(() => document.querySelectorAll('#stage-boards img').length === 2
-    && [...document.querySelectorAll('#stage-boards img')].every(img => img.complete && img.naturalWidth));
-  assert.deepEqual(await page.locator('#stage-boards strong').allTextContents(), featured.slice(0, 3).map(b => b.name));
-  assert.deepEqual(await page.locator('#stage-boards img').evaluateAll(images => images.map(i => i.getAttribute('src'))), [boardImage, boardImage]);
+  await page.waitForFunction(() => document.querySelector('#stage-boards').getAttribute('aria-busy') === 'false');
+  assert.deepEqual(await page.locator('#stage-boards strong').allTextContents(), featured.map(b => b.name));
+  assert.equal(await page.locator('#stage-boards img').first().getAttribute('src'), boardImage);
   assert(await page.locator('.stage-board-tile').nth(1).locator('.board-image-fallback').isVisible());
   assert.deepEqual(await page.locator('.stage-board-tile').evaluateAll(tiles => tiles.map(tile => tile.getAttribute('href'))),
-    ['/boards/sample-0', '/boards/sample-1', '/boards']);
+    featured.map(board => board.detail_slug ? '/boards/' + board.detail_slug : '/boards'));
   assert.equal(await page.locator('#stage-boards-panel .stage-caption a').getAttribute('href'), '/boards');
+  const previous = page.getByRole('button', { name: 'Previous boards' });
+  const next = page.getByRole('button', { name: 'Next boards' });
+  assert(await previous.isDisabled());
+  await next.click();
+  await page.waitForFunction(() => {
+    const rail = document.querySelector('#stage-boards');
+    return Math.abs(rail.children[3].getBoundingClientRect().left - rail.getBoundingClientRect().left) < 2;
+  });
+  await next.click();
+  await page.waitForFunction(() => document.querySelector('#stage-board-next').disabled);
+  assert(await page.locator('.stage-board-tile').last().evaluate(tile =>
+    tile.getBoundingClientRect().right <= tile.parentElement.getBoundingClientRect().right + 1));
+  await previous.click();
+  await page.waitForFunction(() => !document.querySelector('#stage-board-next').disabled);
 
   await download.hover();
   await page.locator('[data-stage="sim"].active').waitFor();
   await page.mouse.move(10, 10);
   await simTab.focus();
-  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('ArrowLeft');
   assert(await boardTab.evaluate(el => el === document.activeElement));
   await page.keyboard.press('Enter');
   await assertStage(page, 'boards');
@@ -319,6 +328,7 @@ async function testDownloadsAndDialogs(browser, base) {
       const download = page.locator('#hero-dl-btn');
       assert.equal(decodeURI(await download.getAttribute('href')), expected);
       assert.match(await download.innerText(), new RegExp(os));
+      await page.locator('#tab-sim').tap();
       await page.locator('#open-sim-preview').tap();
       const preview = page.getByRole('dialog', { name: '小钛桌面模拟器界面' });
       const previewDownload = preview.locator('#sim-preview-download');
@@ -409,6 +419,7 @@ async function testDownloadsAndDialogs(browser, base) {
     await phone.route('**/v1/boards', route => route.fulfill({ json: { code: 200, data: { boards: featured } } }));
     await phone.route('**' + boardImage, route => route.fulfill({ path: root + '/www/assets/images/simulator-desktop.png' }));
     await phone.goto(base + '/');
+    await phone.locator('#tab-sim').tap();
     assert.equal(await phone.locator('#hero-dl-btn').getAttribute('href'), windowsZip);
     assert.match(await phone.locator('#os-hint').innerText(), /请在电脑上打开本页/);
     assert(await phone.locator('.stage-sim-image').evaluate(img => img.decode().then(() => img.naturalWidth > 0)));
@@ -425,7 +436,17 @@ async function testDownloadsAndDialogs(browser, base) {
     await phone.locator('#tab-boards').tap();
     await assertStage(phone, 'boards');
     await phone.locator('.stage-board-tile').first().waitFor();
-    assert.equal(await phone.locator('.stage-board-tile').count(), 3);
+    assert.equal(await phone.locator('.stage-board-tile').count(), featured.length);
+    const rail = await phone.locator('#stage-boards').boundingBox();
+    const touch = await phone.context().newCDPSession(phone);
+    const x = rail.x + rail.width * .85;
+    const y = rail.y + rail.height / 2;
+    await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+    for (const fraction of [.15, .3, .45, .6, .75]) {
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x - rail.width * fraction, y }] });
+    }
+    await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await phone.waitForFunction(() => document.querySelector('#stage-boards').scrollLeft > 0);
     await assertNoOverflow(phone, 'iPhone board preview overflows');
   } finally {
     await phone.close();
@@ -519,19 +540,28 @@ async function testDownloadsAndDialogs(browser, base) {
     await page.locator('#retry').click();
     await page.locator('.featured-card').waitFor();
     assert(await page.locator('#catalog-error').isHidden());
-    await page.goto(base + '/boards#sample');
-    await page.getByRole('dialog').waitFor();
+    await page.locator('.featured-card a.board-photo').click();
+    await page.waitForURL(base + '/boards/demo');
+    assert.deepEqual(await page.locator('.product-actions a').evaluateAll(links => links.map(a => a.href)), [
+      'https://example.test/demo/flash', 'https://example.test/demo/source', 'https://example.test/demo/shop',
+    ]);
+    assert(await page.locator('#merchant-note').isVisible());
+    await page.locator('.board-video-play').click();
+    const demoPlayer = new URL(await page.locator('.board-video-dialog iframe').getAttribute('src'));
+    assert.equal(demoPlayer.searchParams.get('bvid'), 'BV1qrJ166EEv');
     await page.keyboard.press('Escape');
-    await page.waitForURL(base + '/boards');
+    await page.locator('.board-video-dialog').waitFor({ state: 'detached' });
+    await page.goto(base + '/boards');
+    await page.locator('.featured-card h2 a').click();
+    await page.waitForURL(base + '/boards/demo');
+    await page.goto(base + '/boards#demo');
+    await page.waitForURL(base + '/boards/demo');
     state = 'slugless';
-    await page.reload();
+    await page.goto(base + '/boards');
     await page.locator('.featured-card').waitFor();
-    assert(await page.locator('#detail-dialog').isHidden());
-    await page.locator('.featured-card .detail').click();
-    assert(await page.locator('#detail-dialog').isVisible());
-    assert(await page.locator('#detail-page').isHidden());
+    assert.equal(await page.locator('.featured-card h2 a, .featured-card a.board-photo').count(), 0);
+    assert.equal(await page.locator('#detail-dialog').count(), 0);
     assert.equal(page.url(), base + '/boards');
-    await page.keyboard.press('Escape');
     state = 'ready';
 
     for (const url of ['/', '/boards']) {

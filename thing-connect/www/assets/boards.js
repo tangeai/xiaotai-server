@@ -5,7 +5,6 @@
   const statusClass = { ready: 'ready', adapting: 'doing', planned: 'planned' };
   const featured = document.querySelector('#featured-list');
   const list = document.querySelector('#board-list');
-  const dialog = document.querySelector('#detail-dialog');
   let boards = [];
 
   const text = (tag, className, value) => {
@@ -23,17 +22,12 @@
     return element;
   };
   const status = (board) => text('span', `status ${statusClass[board.adaptation_status] || 'planned'}`, i18n.t(statusNames[board.adaptation_status] || 'boards.planned'));
-  const detailButton = (board) => {
-    const button = text('button', 'detail', i18n.t('boards.details'));
-    button.type = 'button';
-    button.addEventListener('click', () => openDetail(board));
-    return button;
-  };
+  const detailURL = (board) => board.detail_slug ? `/boards/${encodeURIComponent(board.detail_slug)}` : '';
   const detailHeading = (board) => {
     const heading = text('h2', '', board.name);
     if (board.detail_slug) {
       const link = text('a', '', board.name);
-      link.href = `/boards/${encodeURIComponent(board.detail_slug)}`;
+      link.href = detailURL(board);
       heading.replaceChildren(link);
     }
     return heading;
@@ -41,15 +35,17 @@
   const featuredCard = (board) => {
     const card = document.createElement('article');
     card.className = 'featured-card';
-    const photo = text('div', 'board-photo', '');
+    const url = detailURL(board);
+    const photo = text(url ? 'a' : 'div', 'board-photo');
+    if (url) photo.href = url;
     photo.append(image(board));
-    window.BoardResources.enableVideo(photo, board.effect_video_url, board.name);
     card.append(photo);
     const identity = document.createElement('div');
     identity.append(text('small', '', board.vendor), detailHeading(board), text('code', '', board.model));
     if (board.capabilities?.length) identity.append(text('p', 'board-capabilities', board.capabilities.join(' · ')));
-    card.append(identity, status(board), detailButton(board));
-    card.append(window.BoardResources.actions(board, i18n.t));
+    card.append(identity, status(board));
+    const resources = window.BoardResources.actions(board, i18n.t);
+    if (resources.childElementCount) card.append(resources);
     return card;
   };
   const boardRow = (board) => {
@@ -58,41 +54,11 @@
     const identity = document.createElement('div');
     identity.className = 'identity';
     identity.append(text('small', '', board.vendor), detailHeading(board));
-    row.append(identity, text('code', 'model', board.model), text('b', 'chip', board.chip), text('span', 'capabilities', (board.capabilities || []).join(' · ')), status(board), detailButton(board));
-    row.append(window.BoardResources.actions(board, i18n.t));
+    row.append(identity, text('code', 'model', board.model), text('b', 'chip', board.chip), text('span', 'capabilities', (board.capabilities || []).join(' · ')), status(board));
+    const resources = window.BoardResources.actions(board, i18n.t);
+    if (resources.childElementCount) row.append(resources);
     return row;
   };
-  const setLink = (id, url) => {
-    const element = document.querySelector(id);
-    element.hidden = !url;
-    if (url) element.href = url;
-    else element.removeAttribute('href');
-  };
-  function openDetail(board) {
-    const detailImage = document.querySelector('#detail-image');
-    detailImage.src = board.image_url || fallbackImage;
-    const photo = detailImage.parentElement;
-    window.BoardResources.enableVideo(photo, board.effect_video_url, board.name);
-    detailImage.alt = i18n.t('boards.productImage', { name: board.name });
-    detailImage.onerror = () => { detailImage.src = fallbackImage; };
-    document.querySelector('#detail-vendor').textContent = board.vendor;
-    document.querySelector('#detail-name').textContent = board.name;
-    document.querySelector('#detail-summary').textContent = board.summary;
-    document.querySelector('#detail-model').textContent = board.model;
-    document.querySelector('#detail-chip').textContent = board.chip;
-    document.querySelector('#detail-maker').textContent = board.vendor;
-    document.querySelector('#detail-caps').textContent = (board.capabilities || []).join(' · ');
-    setLink('#detail-page', board.detail_slug ? `/boards/${encodeURIComponent(board.detail_slug)}` : '');
-    setLink('#detail-video', board.effect_video_url);
-    setLink('#detail-buy', board.purchase_url);
-    setLink('#detail-firmware', board.firmware_url);
-    setLink('#detail-repo', board.repository_url);
-    setLink('#detail-flash', board.web_flasher_url);
-    setLink('#detail-guide', board.flashing_guide_url);
-    document.querySelector('#merchant-note').hidden = !board.purchase_url;
-    if (board.detail_slug) history.replaceState(null, '', `/boards#${encodeURIComponent(board.detail_slug)}`);
-    dialog.showModal();
-  }
   function render(data) {
     boards = data.boards || [];
     document.querySelector('#board-count').textContent = i18n.t(boards.length === 1 ? 'boards.countOne' : 'boards.count', { count: boards.length });
@@ -108,7 +74,7 @@
     try { requested = decodeURIComponent(location.hash.slice(1)); } catch (_) { /* Ignore malformed links. */ }
     if (!requested) return;
     const selected = boards.find((board) => board.detail_slug === requested);
-    if (selected) openDetail(selected);
+    if (selected) location.replace(detailURL(selected));
   }
   async function load() {
     document.querySelector('#catalog-error').hidden = true;
@@ -121,17 +87,12 @@
       document.querySelector('#catalog-error').hidden = false;
     }
   }
-  dialog.querySelector('.dialog-close').addEventListener('click', () => dialog.close());
-  dialog.addEventListener('click', (event) => { if (event.target === dialog) dialog.close(); });
-  dialog.addEventListener('close', () => history.replaceState(null, '', '/boards'));
   document.querySelector('#retry').addEventListener('click', load);
   window.addEventListener('hashchange', openRequestedDetail);
   i18n.onChange(() => {
     document.querySelector('#board-count').textContent = i18n.t(boards.length === 1 ? 'boards.countOne' : 'boards.count', { count: boards.length });
     featured.replaceChildren(...boards.slice(0, 20).map(featuredCard));
     list.replaceChildren(...boards.slice(20).map(boardRow));
-    const detailName = document.querySelector('#detail-name').textContent;
-    if (detailName) document.querySelector('#detail-image').alt = i18n.t('boards.productImage', { name: detailName });
   });
   const initial = document.getElementById('public-catalog-data');
   if (initial) {

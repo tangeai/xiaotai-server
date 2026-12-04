@@ -84,6 +84,7 @@ const server = http.createServer((req, res) => {
     await page.keyboard.press('Escape');
    }
    if (url === '/') {
+    await page.locator('#tab-sim').click();
     const screenshot = page.locator('.stage-sim-image');
     assert.match(await screenshot.getAttribute('src'), /simulator-desktop-en\.png/);
     assert(await screenshot.evaluate(image => image.decode().then(() => image.naturalWidth > 0)));
