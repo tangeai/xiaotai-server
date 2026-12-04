@@ -5,11 +5,10 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <link rel="icon" type="image/svg+xml" href="/site-assets/favicon.svg?v=20261110" />
     <title data-i18n="home.title">TiRTC 实时音视频平台 · 全链路开源 | 探鸽 · 小钛</title>
-    <meta name="description" content="下载小钛桌面模拟器或网页烧录开发板，体验 AI 对话、微信通话、设备对讲与实时音视频。" data-i18n-content="home.description" />
+    <meta name="description" content="下载小钛桌面模拟器或烧录已适配的开发板，体验 AI 对话、微信通话、设备对讲与实时音视频。" data-i18n-content="home.description" />
     <link rel="stylesheet" href="/site-assets/css/site-header.css?v=5" />
     <link rel="stylesheet" href="/site-assets/css/brand.css?v=4" />
-    <link rel="stylesheet" href="/site-assets/css/board-resources.css?v=1" />
-    <link rel="stylesheet" href="/site-assets/css/home.css?v=7" />
+    <link rel="stylesheet" href="/site-assets/css/home.css?v=17" />
     <!-- public:metadata -->
   </head>
   <body class="home-page">
@@ -24,11 +23,11 @@
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M15 13a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v11l3-3zM9 17h8l4 4V10a2 2 0 0 0-1-1.7"/>
             </svg>
-            <span data-i18n="site.community">社区</span>
+            <span data-i18n="site.community">开放社区</span>
           </a>
           <a class="nav-item" href="https://github.com/tangeai/xiaotai" target="_blank" rel="noreferrer">
             <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-              <path id="github-mark" d="M12 .7a11.5 11.5 0 0 0-3.64 22.4c.58.1.79-.25.79-.56v-2.23c-3.22.7-3.9-1.37-3.9-1.37-.53-1.34-1.29-1.7-1.29-1.7-1.05-.72.08-.7.08-.7 1.17.08 1.78 1.2 1.78 1.2 1.03 1.77 2.7 1.26 3.36.97.1-.75.4-1.26.73-1.55-2.57-.29-5.27-1.28-5.27-5.69 0-1.26.45-2.28 1.19-3.09-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.16 1.18A10.9 10.9 0 0 1 12 6.12c.98 0 1.95.13 2.87.39 2.2-1.49 3.16-1.18 3.16-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.83 1.19 3.09 0 4.42-2.71 5.39-5.29 5.68.42.36.79 1.07.79 2.16v3.22c0 .31.21.67.8.56A11.5 11.5 0 0 0 12 .7Z"/>
+              <path d="M12 .7a11.5 11.5 0 0 0-3.64 22.4c.58.1.79-.25.79-.56v-2.23c-3.22.7-3.9-1.37-3.9-1.37-.53-1.34-1.29-1.7-1.29-1.7-1.05-.72.08-.7.08-.7 1.17.08 1.78 1.2 1.78 1.2 1.03 1.77 2.7 1.26 3.36.97.1-.75.4-1.26.73-1.55-2.57-.29-5.27-1.28-5.27-5.69 0-1.26.45-2.28 1.19-3.09-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.16 1.18A10.9 10.9 0 0 1 12 6.12c.98 0 1.95.13 2.87.39 2.2-1.49 3.16-1.18 3.16-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.83 1.19 3.09 0 4.42-2.71 5.39-5.29 5.68.42.36.79 1.07.79 2.16v3.22c0 .31.21.67.8.56A11.5 11.5 0 0 0 12 .7Z"/>
             </svg>
             <span>GitHub</span>
           </a>
@@ -65,81 +64,78 @@
     <main id="top">
       <section class="hero wrap" id="routes" aria-labelledby="hero-title">
         <div class="hero-glow" aria-hidden="true"></div>
-        <div class="kicker reveal" id="simulator">
-          <span class="dot" aria-hidden="true"></span>
-          <span><b data-i18n="landing.kickerPlatform">TiRTC 实时音视频平台</b> · <span data-i18n="landing.kickerSource">全链路开源</span></span>
-        </div>
-
-        <div class="hero-stage reveal d1" id="hero-stage">
-          <div class="stage-slide active" data-stage="default" aria-hidden="false">
-            <h1 id="hero-title" aria-labelledby="hero-title-line hero-accent-line">
-              <span id="hero-title-line" data-i18n="landing.heroTitle">硬件实时音视频，</span>
-              <a class="hero-github" href="https://github.com/tangeai/xiaotai" target="_blank" rel="noreferrer" aria-label="在 GitHub 查看 xiaotai 仓库" data-i18n-aria-label="landing.heroGitHub">
-                <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><use href="#github-mark"></use></svg>
-              </a>
-              <span class="grad" id="hero-accent-line" data-i18n="landing.heroAccent">下载即体验。</span>
+        <div class="hero-grid">
+          <div class="hero-copy" id="simulator">
+            <div class="kicker">
+              <span class="dot" aria-hidden="true"></span>
+              <span><a href="https://github.com/tangeai/xiaotai" target="_blank" rel="noreferrer"><span data-i18n="landing.kickerSource">小钛开源项目</span> <span aria-hidden="true">↗</span></a> · <span data-i18n="landing.kickerPlatform">基于 TiRTC</span></span>
+            </div>
+            <h1 id="hero-title">
+              <span id="hero-title-line" data-i18n="landing.heroTitle">给你的硬件接入</span>
+              <span class="grad" id="hero-accent-line" data-i18n="landing.heroAccent">AI 对话与实时音视频</span>
             </h1>
-            <p class="hero-sub" data-i18n="landing.heroCopy">用小钛体验基于 TiRTC 的实时音视频，也可复用开源示例，开发自己的硬件产品。</p>
-          </div>
-          <div class="stage-slide" data-stage="sim" aria-hidden="true" inert>
-            <img class="stage-sim-image" src="/site-assets/images/simulator-desktop.png" width="876" height="666" alt="小钛桌面模拟器界面" data-i18n-alt="landing.simImage" />
-            <p class="stage-caption" id="sim-caption" data-i18n="landing.simCaption">桌面模拟器使用电脑的摄像头和麦克风，输入 6 位绑定码后即可开始体验。</p>
-          </div>
-          <div class="stage-slide" data-stage="boards" aria-hidden="true" inert>
-            <div class="stage-boards-wrap">
-              <div class="stage-boards-grid" id="stage-boards"></div>
-              <p class="stage-caption" id="stage-board-state" data-i18n="landing.loading">正在加载开发板…</p>
+            <p class="hero-sub" data-i18n="landing.heroCopy">小钛是基于 TiRTC 的开源硬件示例，提供可复用的设备固件、服务端和客户端。</p>
+            <div class="hero-cta">
+              <a id="hero-dl-btn" class="btn-download" href="https://github.com/tangeai/xiaotai-sim/releases/latest/download/XiaoTai-Sim-Windows-x64.zip" target="_blank" rel="noreferrer" data-hover-preview="sim" aria-describedby="os-hint">
+                <span id="hero-dl-icon" aria-hidden="true"></span>
+                <span id="hero-dl-label" data-i18n="landing.downloadWin">下载桌面模拟器（Windows）</span>
+              </a>
+              <a class="btn-board" href="/boards" data-hover-preview="boards" data-i18n="landing.boardCTA">已有开发板 · 选型烧录 →</a>
             </div>
-          </div>
-          <div class="stage-slide" id="stage-video" data-stage="video" aria-hidden="true" inert>
-            <div class="stage-video-box">
-              <div class="stage-video-bar">
-                <strong data-i18n="landing.videoTitle">探鸽 · 小钛功能演示</strong>
-                <button type="button" id="close-stage-video" data-i18n="landing.closeVideo">收起视频 ×</button>
+
+            <div class="cta-meta">
+              <p id="os-hint" data-i18n="landing.hintDesktop">桌面模拟器免装 Python，下载后约 3 分钟即可体验全部功能。</p>
+              <div class="cta-options">
+                <div class="os-picker" role="group" aria-labelledby="os-picker-label">
+                  <span id="os-picker-label" data-i18n="landing.chooseOS">选择系统</span>
+                  <button type="button" data-os="win" aria-pressed="true">Windows</button>
+                  <button type="button" data-os="mac" aria-pressed="false">macOS</button>
+                  <button type="button" data-os="linux" aria-pressed="false">Linux</button>
+                </div>
+                <div class="download-help">
+                  <a class="netdisk-download" href="https://drive.weixin.qq.com/s?k=ALUApweEAAcE1VXEAt" target="_blank" rel="noreferrer">网盘下载</a>
+                  <button type="button" class="source-toggle" id="toggle-source" aria-controls="source-drawer" aria-expanded="false" data-i18n="landing.openSourceDrawer">命令行运行 ▾</button>
+                  <button type="button" class="source-toggle" id="open-help" aria-haspopup="dialog" data-i18n="landing.openHelp">模拟器打不开？</button>
+                  <a class="source-toggle sim-help-doc" href="https://github.com/tangeai/xiaotai-sim/blob/main/README.en.md" target="_blank" rel="noreferrer" data-i18n="landing.openHelp">Simulator won’t open?</a>
+                </div>
               </div>
-              <div class="stage-video-frame" id="stage-video-frame"></div>
+            </div>
+            <p class="binding-guide"><span data-i18n="landing.bindAfterStart">启动模拟器或烧录开发板后，</span><a href="/devices" data-i18n="landing.bindConsole">进入控制台</a><span data-i18n="landing.bindCode">输入 6 位绑定码。</span></p>
+          </div>
+          <div class="hero-visual" id="boards">
+            <div class="visual-tabs" role="tablist" aria-label="预览内容" data-i18n-aria-label="landing.preview">
+              <button type="button" role="tab" id="tab-sim" data-stage-tab="sim" aria-selected="true" aria-controls="stage-sim" data-i18n="landing.simTab">桌面模拟器</button>
+              <button type="button" role="tab" id="tab-boards" data-stage-tab="boards" aria-selected="false" aria-controls="stage-boards-panel" tabindex="-1" data-i18n="landing.boardsTab">开发板</button>
+              <button type="button" role="tab" id="tab-video" data-stage-tab="video" aria-selected="false" aria-controls="stage-video" tabindex="-1"><span aria-hidden="true">▶</span> <span data-i18n="landing.watchDemo">演示视频</span></button>
+            </div>
+            <div class="hero-stage" id="hero-stage">
+              <div class="stage-slide active" id="stage-sim" data-stage="sim" role="tabpanel" aria-labelledby="tab-sim" aria-hidden="false">
+                <div class="stage-art">
+                  <button class="stage-sim-trigger" id="open-sim-preview" type="button" aria-haspopup="dialog" aria-controls="sim-preview">
+                    <img class="stage-sim-image" src="/site-assets/images/simulator-desktop.png?v=2" width="1100" height="768" alt="小钛桌面模拟器界面" data-i18n-alt="landing.simImage" />
+                    <span class="stage-sim-zoom" data-i18n="landing.enlargeSim">放大截图</span>
+                  </button>
+                </div>
+                <p class="stage-caption" data-i18n="landing.simCaption">模拟器调用电脑摄像头和麦克风，启动后显示 6 位绑定码。</p>
+              </div>
+              <div class="stage-slide" id="stage-boards-panel" data-stage="boards" role="tabpanel" aria-labelledby="tab-boards" aria-hidden="true" inert>
+                <div class="stage-art">
+                  <div class="stage-boards-grid" id="stage-boards" aria-busy="true"><!-- public:board-preview --></div>
+                  <p class="stage-board-state" id="stage-board-state" role="status" data-i18n="landing.loading">正在加载开发板…</p>
+                </div>
+                <p class="stage-caption"><span id="stage-board-copy" data-i18n="landing.stageBoards" hidden>ESP32 全系及多款主流芯片已适配，点击板卡查看烧录方法与效果视频 · </span><a href="/boards" data-i18n="landing.moreBoards">查看全部开发板 →</a></p>
+              </div>
+              <div class="stage-slide" id="stage-video" data-stage="video" role="tabpanel" aria-labelledby="tab-video" aria-hidden="true" inert>
+                <div class="stage-art stage-video-frame" id="stage-video-frame">
+                  <button type="button" id="play-stage-video"><span aria-hidden="true">▶</span> <span data-i18n="landing.playVideo">播放演示视频</span></button>
+                </div>
+                <div class="stage-caption stage-video-caption">
+                  <span data-i18n="landing.videoTitle">探鸽 · 小钛功能演示</span>
+                  <button type="button" id="close-stage-video" data-i18n="landing.closeVideo">收起视频 ×</button>
+                </div>
+              </div>
             </div>
           </div>
-        </div>
-
-        <div class="hero-cta reveal d3">
-          <a id="hero-dl-btn" class="btn-download" href="https://github.com/tangeai/xiaotai-sim/releases/latest/download/XiaoTai-Sim-Windows-x64.zip" target="_blank" rel="noreferrer" data-hover-preview="sim">
-            <span id="hero-dl-icon" aria-hidden="true"></span>
-            <span id="hero-dl-label" data-i18n="landing.downloadWin">下载桌面模拟器（Windows x64）</span>
-          </a>
-          <a class="btn-board" href="#boards" data-hover-preview="boards" data-i18n="landing.boardCTA">已有开发板 · 网页烧录 →</a>
-          <button type="button" class="btn-video-ghost" id="btn-hero-video" aria-controls="stage-video" aria-expanded="false">
-            <span class="play-circle" aria-hidden="true">▶</span>
-            <span data-i18n="landing.watchDemo">看演示视频</span>
-          </button>
-        </div>
-
-        <div class="cta-meta reveal d3">
-          <span id="os-hint" data-i18n="landing.hintDesktop">免装 Python，启动后输入 6 位绑定码即可开始体验</span>
-          <span aria-hidden="true">·</span>
-          <button type="button" data-os="win" aria-pressed="true">Windows</button>
-          <button type="button" data-os="mac" aria-pressed="false">macOS</button>
-          <button type="button" data-os="linux" aria-pressed="false">Linux</button>
-          <span aria-hidden="true">·</span>
-          <button type="button" class="source-toggle" id="toggle-source" aria-controls="source-drawer" aria-expanded="false" data-i18n="landing.openSourceDrawer">下载慢？拉代码运行 ▾</button>
-          <span aria-hidden="true">·</span>
-          <button type="button" class="source-toggle" id="open-help" aria-haspopup="dialog" data-i18n="landing.openHelp">打不开？</button>
-        </div>
-
-        <div class="mobile-previews">
-          <figure>
-            <div class="mobile-preview-art">
-              <img class="mobile-sim-image" src="/site-assets/images/simulator-desktop.png" width="876" height="666" alt="" />
-            </div>
-            <figcaption data-i18n="landing.simImage">小钛桌面模拟器界面</figcaption>
-          </figure>
-          <figure>
-            <div class="mobile-preview-art">
-              <div class="mobile-boards" id="mobile-boards"></div>
-              <p id="mobile-board-state" data-i18n="landing.loading">正在加载开发板…</p>
-            </div>
-            <figcaption data-i18n="landing.mobileBoards">已适配开发板</figcaption>
-          </figure>
         </div>
 
         <div class="source-drawer" id="source-drawer" hidden>
@@ -158,36 +154,6 @@
           <p class="copy-status" role="status" id="copy-status"></p>
         </div>
 
-        <div class="rtc-strip reveal d3" id="rtc-strip" aria-label="小钛实时音视频能力示意" data-i18n-aria-label="landing.homeAria">
-          <div class="rtc-live-left">
-            <div class="rtc-icon-stage" id="rtc-icon-stage" aria-hidden="true"></div>
-            <div class="rtc-status">
-              <strong id="rtc-title" data-i18n="landing.aiTitle">AI 语音对话 · 低延迟流式交互</strong>
-              <small id="rtc-desc" data-i18n="landing.aiCopy">桌面模拟器与开发板均可直接体验，全链路开源可定制</small>
-            </div>
-          </div>
-          <div class="rtc-pills" role="group" aria-label="切换示例能力" data-i18n-aria-label="landing.chooseCapability">
-            <button type="button" data-cap="ai" aria-pressed="true" data-i18n="landing.chat">AI 对话</button>
-            <button type="button" data-cap="wechat" aria-pressed="false" data-i18n="landing.wechat">微信通话</button>
-            <button type="button" data-cap="intercom" aria-pressed="false" data-i18n="landing.intercom">设备对讲</button>
-            <button type="button" data-cap="live" aria-pressed="false" data-i18n="landing.live">实时音视频</button>
-          </div>
-        </div>
-      </section>
-
-      <section class="section" id="boards" aria-labelledby="boards-heading">
-        <div class="wrap">
-          <div class="section-top">
-            <div>
-              <h2 id="boards-heading" data-i18n="landing.boardsTitle">已有开发板？选型号，网页一键烧录</h2>
-              <p data-i18n="landing.boardsHint">ESP32 全系及多款主流芯片均支持适配，点击板卡可查看实机效果视频或直接网页烧录。</p>
-            </div>
-            <a class="text-arrow" href="/boards" data-i18n="landing.moreBoards">查看全部开发板与选型 →</a>
-          </div>
-          <div class="board-grid" id="home-boards" aria-busy="true"></div>
-          <p id="home-board-state" role="status" data-i18n="landing.loading">正在加载开发板…</p>
-          <button type="button" id="home-board-retry" data-i18n="boards.retry" hidden>重试</button>
-        </div>
       </section>
 
       <section class="platform-band" id="platform" aria-labelledby="platform-heading">
@@ -195,7 +161,7 @@
           <div class="platform-band-top">
             <div>
               <h2 id="platform-heading" data-i18n="landing.platformTitle">TiRTC 实时音视频平台 · 多芯片支持</h2>
-              <p data-i18n="landing.platformCopy">基于底座打造，支持直接复用或集成 SDK 扩展任意音视频业务</p>
+              <p data-i18n="landing.platformCopy">小钛基于 TiRTC 打造。你也可以直接集成 TiRTC SDK，开发其他音视频业务。</p>
             </div>
             <div class="platform-band-links">
               <a class="text-arrow" href="https://docs.tange.ai/products/tirtc/download.html" target="_blank" rel="noreferrer" data-i18n="landing.sdkDownload">下载 SDK ↗</a>
@@ -204,24 +170,24 @@
               <a href="https://github.com/tangeai/xiaotai-server" target="_blank" rel="noreferrer" data-i18n="landing.serverSource">服务端源码 ↗</a>
             </div>
           </div>
-          <div class="chip-tags" aria-label="TiRTC 支持芯片" data-i18n-aria-label="landing.chips">
-            <span data-i18n="landing.chip.espressif">乐鑫 ESP32 全系</span>
-            <span data-i18n="landing.chip.beken">博通集成 BK7258</span>
-            <span data-i18n="landing.chip.eigencomm">移芯 EC71X</span>
-            <span data-i18n="landing.chip.ingenic">君正 T23 / T30 / T31 / T40 / T41 / X2000</span>
-            <span data-i18n="landing.chip.sigmastar">星宸 SS375 / SSD202D / MS336D</span>
-            <span data-i18n="landing.chip.allwinner">全志 V821 / V853 / X7</span>
-            <span data-i18n="landing.chip.hisilicon">海思 HI3516CV608 / CV610</span>
-            <span data-i18n="landing.chip.rockchip">瑞芯微 RV / RK</span>
-            <span data-i18n="landing.chip.cvitek">晶视 CV181X / CV182X / CV1835</span>
-            <span data-i18n="landing.chip.anyka">安凯微 Anyka</span>
-            <span data-i18n="landing.chip.axera">爱芯元智 Axera</span>
-            <span data-i18n="landing.chip.fullhan">富瀚微 Fullhan</span>
-            <span data-i18n="landing.chip.goke">国科微 Goke</span>
-            <span data-i18n="landing.chip.novatek">联咏 Novatek</span>
-            <span data-i18n="landing.chip.augentix">多方 Augentix</span>
-            <span data-i18n="landing.chip.eeasy">亿智 Eeasy Tech</span>
-          </div>
+          <ul class="chip-list" role="list" aria-label="TiRTC 支持芯片" data-i18n-aria-label="landing.chips">
+            <li data-i18n="landing.chip.espressif">乐鑫 ESP32 全系</li>
+            <li data-i18n="landing.chip.beken">博通集成 BK7258</li>
+            <li data-i18n="landing.chip.eigencomm">移芯 EC71X</li>
+            <li data-i18n="landing.chip.ingenic">君正 T23 / T30 / T31 / T40 / T41 / X2000</li>
+            <li data-i18n="landing.chip.sigmastar">星宸 SS375 / SSD202D / MS336D</li>
+            <li data-i18n="landing.chip.allwinner">全志 V821 / V853 / X7</li>
+            <li data-i18n="landing.chip.hisilicon">海思 HI3516CV608 / CV610</li>
+            <li data-i18n="landing.chip.rockchip">瑞芯微 RV / RK</li>
+            <li data-i18n="landing.chip.cvitek">晶视 CV181X / CV182X / CV1835</li>
+            <li data-i18n="landing.chip.anyka">安凯微 Anyka</li>
+            <li data-i18n="landing.chip.axera">爱芯元智 Axera</li>
+            <li data-i18n="landing.chip.fullhan">富瀚微 Fullhan</li>
+            <li data-i18n="landing.chip.goke">国科微 Goke</li>
+            <li data-i18n="landing.chip.novatek">联咏 Novatek</li>
+            <li data-i18n="landing.chip.augentix">多方 Augentix</li>
+            <li data-i18n="landing.chip.eeasy">亿智 Eeasy Tech</li>
+          </ul>
           <p class="platform-systems" data-i18n="landing.systems">支持系统：Linux · RTOS · LiteOS · Android · Windows · macOS</p>
         </div>
       </section>
@@ -241,6 +207,21 @@
       </div>
     </footer>
 
+    <dialog class="sim-preview-modal" id="sim-preview" aria-labelledby="sim-preview-title">
+      <form method="dialog" class="qr-modal-head">
+        <strong id="sim-preview-title" data-i18n="landing.simImage">小钛桌面模拟器界面</strong>
+        <button type="submit" aria-label="关闭" data-i18n-aria-label="landing.close" autofocus>×</button>
+      </form>
+      <div class="sim-preview-body">
+        <img id="sim-preview-image" width="1100" height="768" alt="小钛桌面模拟器界面" data-i18n-alt="landing.simImage" />
+        <div class="sim-preview-downloads">
+          <a id="sim-preview-download" class="btn-download" target="_blank" rel="noreferrer"></a>
+          <a class="netdisk-download" href="https://drive.weixin.qq.com/s?k=ALUApweEAAcE1VXEAt" target="_blank" rel="noreferrer">网盘下载</a>
+        </div>
+        <p id="sim-preview-mobile-hint" data-i18n="landing.hintMobile" hidden>手机访问？请在电脑上打开本页下载模拟器</p>
+      </div>
+    </dialog>
+
     <dialog class="help-modal" id="help-modal" aria-labelledby="help-modal-title">
       <form method="dialog" class="qr-modal-head">
         <strong id="help-modal-title" data-i18n="landing.helpTitle">模拟器打不开怎么办</strong>
@@ -251,7 +232,6 @@
           <button type="button" data-help-tab="win" aria-pressed="true" aria-controls="help-windows">Windows</button>
           <button type="button" data-help-tab="mac" aria-pressed="false" aria-controls="help-macos">macOS</button>
         </div>
-        <p><a href="https://github.com/tangeai/xiaotai-sim/releases/latest" target="_blank" rel="noreferrer" data-i18n="landing.helpVerify">请从官方 Release 下载 ZIP，并在继续前与该版本的 SHA-256 校验文件核对。</a></p>
         <ol id="help-windows" data-help-panel="win">
           <li data-i18n="landing.helpWinExtract">先完整解压 ZIP，再打开解压目录中的 XiaoTai-Sim.exe。</li>
           <li data-i18n="landing.helpWinOpen">出现「Windows 已保护你的电脑」时，点击「更多信息 → 仍要运行」。</li>
@@ -291,9 +271,8 @@
 
     <!-- public:bootstrap -->
     <script src="/v1/config/language.js"></script>
-    <script src="/site-assets/site-i18n.js?v=15"></script>
+    <script src="/site-assets/site-i18n.js?v=23"></script>
     <script src="/site-assets/site-brand.js?v=1"></script>
-    <script src="/site-assets/board-resources.js?v=2"></script>
-    <script src="/site-assets/home.js?v=7"></script>
+    <script src="/site-assets/home.js?v=13"></script>
   </body>
 </html>

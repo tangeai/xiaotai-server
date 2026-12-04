@@ -2,7 +2,6 @@
   "use strict";
   const i18n = window.SiteI18n;
   const t = i18n.t;
-  const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
   const nav = document.querySelector(".site-header .nav");
   const menu = document.querySelector(".menu-button");
   function closeMenu() {
@@ -46,18 +45,10 @@
   document.querySelector("#year").textContent = String(
     new Date().getFullYear(),
   );
-  // The homepage consumes the existing catalog in its published sort order.
-  // Links go directly to each board's resources, with no second selection step.
-  const grid = document.querySelector("#home-boards");
-  const status = document.querySelector("#home-board-state");
-  const retry = document.querySelector("#home-board-retry");
   const boardPreview = document.querySelector("#stage-boards");
   const boardPreviewStatus = document.querySelector("#stage-board-state");
-  const mobileBoards = document.querySelector("#mobile-boards");
-  const mobileBoardStatus = document.querySelector("#mobile-board-state");
-  let boards = [];
+  const boardPreviewCopy = document.querySelector("#stage-board-copy");
   let catalogState = "loading";
-  let loading = false;
   const element = (tag, className, text) => {
     const node = document.createElement(tag);
     node.className = className;
@@ -79,19 +70,19 @@
       return "";
     }
   }
-  function boardImage(board, eager = false) {
+  function boardImage(board) {
     const art = element("div", "product-art");
     const fallback = element(
       "span",
       "board-image-fallback",
       board.chip || board.model || "BOARD",
     );
+    art.setAttribute("aria-hidden", "true");
     art.append(fallback);
     const imageURL = boardImageURL(board.image_url);
     if (imageURL) {
       const image = element("img", "");
-      image.alt = t("boards.productImage", { name: board.name });
-      image.loading = eager ? "eager" : "lazy";
+      image.alt = "";
       image.addEventListener("load", () => { fallback.hidden = true; }, { once: true });
       image.addEventListener("error", () => image.remove(), { once: true });
       image.src = imageURL;
@@ -101,65 +92,34 @@
   }
 
   function previewTile(board) {
-    const tile = element("div", "stage-board-tile");
-    tile.append(boardImage(board, true), element("strong", "", board.name));
+    const tile = element("a", "stage-board-tile");
+    tile.href = board.detail_slug ? `/boards/${encodeURIComponent(board.detail_slug)}` : "/boards";
+    tile.append(boardImage(board), element("strong", "", board.name));
     if (board.chip) tile.append(element("small", "", board.chip));
     return tile;
   }
 
-  function boardCard(board) {
-    const card = element("article", "catalog-card");
-    const art = boardImage(board);
-    const heading = element("h3", "", board.name);
-    if (board.detail_slug) {
-      const link = element("a", "", board.name);
-      link.href = `/boards/${encodeURIComponent(board.detail_slug)}`;
-      heading.replaceChildren(link);
-    }
-    const info = element("div", "catalog-info");
-    info.append(heading);
-    if (board.chip) info.append(element("small", "", board.chip));
-    window.BoardResources.enableVideo(art, board.effect_video_url, board.name);
-    const video = art.querySelector(".board-video-play");
-    if (video) video.textContent = t("landing.effectVideo");
-    const actions = window.BoardResources.actions(board, t);
-    if (!actions.childElementCount)
-      actions.append(
-        element("span", "board-pending", t("landing.pendingLinks")),
-      );
-    info.append(actions);
-    card.append(art, info);
-    return card;
-  }
-  function featuredBoards(items) {
-    return items.filter((board) => typeof board?.name === "string").slice(0, 3);
-  }
-
-  function renderCatalog() {
-    grid.replaceChildren(...boards.map(boardCard));
-    boardPreview.replaceChildren(...boards.map(previewTile));
-    mobileBoards.replaceChildren(...boards.map((board) => boardImage(board)));
-    grid.setAttribute("aria-busy", String(catalogState === "loading"));
-    status.hidden = catalogState === "ready";
-    mobileBoardStatus.hidden = status.hidden;
-    mobileBoards.hidden = !status.hidden;
-    const key = {
-      ready: "landing.stageBoards",
+  function renderCatalogStatus() {
+    const ready = catalogState === "ready";
+    boardPreview.setAttribute("aria-busy", String(catalogState === "loading"));
+    boardPreview.hidden = !ready;
+    boardPreviewCopy.hidden = !ready;
+    boardPreviewStatus.hidden = ready;
+    if (!ready) boardPreviewStatus.textContent = t({
       loading: "landing.loading",
       empty: "landing.empty",
       error: "landing.failed",
-    }[catalogState];
-    status.textContent = t(key);
-    boardPreviewStatus.textContent = t(key);
-    mobileBoardStatus.textContent = t(key);
-    retry.hidden = catalogState !== "error";
+    }[catalogState]);
+  }
+
+  function showCatalog(items, status) {
+    const boards = items.filter((board) => typeof board?.name === "string").slice(0, 3);
+    catalogState = status === "error" ? "error" : boards.length ? "ready" : "empty";
+    boardPreview.replaceChildren(...boards.map(previewTile));
+    renderCatalogStatus();
   }
 
   async function loadCatalog() {
-    if (loading) return;
-    loading = true;
-    catalogState = "loading";
-    renderCatalog();
     try {
       const response = await fetch("/v1/boards", {
         headers: { Accept: "application/json" },
@@ -167,106 +127,122 @@
         signal: AbortSignal.timeout(8000),
       });
       const body = await response.json();
-      if (
-        !response.ok ||
-        body.code !== 200 ||
-        !Array.isArray(body.data?.boards)
-      )
+      if (!response.ok || body.code !== 200 || !Array.isArray(body.data?.boards))
         throw new Error("Invalid catalog");
-      boards = featuredBoards(body.data.boards);
-      catalogState = boards.length ? "ready" : "empty";
+      showCatalog(body.data.boards, "ready");
     } catch {
-      boards = [];
-      catalogState = "error";
-    } finally {
-      loading = false;
-      renderCatalog();
+      showCatalog([], "error");
     }
   }
-  retry.addEventListener("click", loadCatalog);
 
-  const stage = document.querySelector("#hero-stage");
-  const slides = [...stage.querySelectorAll("[data-stage]")];
-  const videoButton = document.querySelector("#btn-hero-video");
-  const closeVideoButton = document.querySelector("#close-stage-video");
+  const tabs = [...document.querySelectorAll("[data-stage-tab]")];
+  const slides = [...document.querySelectorAll("#hero-stage [data-stage]")];
   const videoFrame = document.querySelector("#stage-video-frame");
+  const playVideoButton = document.querySelector("#play-stage-video");
+  const closeVideoButton = document.querySelector("#close-stage-video");
   const hoverMedia = matchMedia("(hover: hover) and (width > 680px)");
-  const previews = [...document.querySelectorAll("[data-hover-preview]")];
-  let hovered;
+  let currentStage = "sim";
   let previewTimer;
-  let videoOpen = false;
+  let player;
+
+  function playVideo() {
+    player = document.createElement("iframe");
+    player.src = "https://player.bilibili.com/player.html?bvid=BV1JpsP63EhY&autoplay=1";
+    player.title = t("landing.videoTitle");
+    player.allow = "autoplay; fullscreen; picture-in-picture";
+    player.allowFullscreen = true;
+    playVideoButton.hidden = true;
+    videoFrame.append(player);
+  }
 
   function showStage(name) {
-    stage.classList.toggle("playing-video", name === "video");
+    clearTimeout(previewTimer);
+    if (name === currentStage) return;
+    currentStage = name;
+    if (name !== "video" && player) {
+      player.remove();
+      player = undefined;
+      playVideoButton.hidden = false;
+    }
+    for (const tab of tabs) {
+      const active = tab.dataset.stageTab === name;
+      tab.setAttribute("aria-selected", String(active));
+      tab.tabIndex = active ? 0 : -1;
+    }
     for (const slide of slides) {
       const active = slide.dataset.stage === name;
+      slide.classList.toggle("leaving", !active && slide.classList.contains("active"));
       slide.classList.toggle("active", active);
-      slide.classList.toggle("exit-up", !active && slide.dataset.stage === "default");
       slide.setAttribute("aria-hidden", String(!active));
       slide.inert = !active;
     }
   }
 
-  function showPreview(focused = document.activeElement) {
-    clearTimeout(previewTimer);
-    if (videoOpen) return;
-    const keyboardPreview = previews.includes(focused) && focused.matches(":focus-visible");
-    const target = hoverMedia.matches && (hovered || (keyboardPreview && focused));
-    if (target) {
-      previewTimer = setTimeout(() => showStage(target.dataset.hoverPreview), 200);
-    } else {
-      showStage("default");
-    }
+  function closeVideo() {
+    showStage("sim");
+    tabs[0].focus({ preventScroll: true });
   }
 
-  for (const trigger of previews) {
-    trigger.addEventListener("pointerenter", (event) => {
-      if (event.pointerType === "touch" || !hoverMedia.matches) return;
-      hovered = trigger;
-      showPreview();
-    });
-    trigger.addEventListener("pointerleave", () => {
-      if (hovered === trigger) hovered = undefined;
-      showPreview();
-    });
-    trigger.addEventListener("focus", () => showPreview(trigger));
-    trigger.addEventListener("focusout", (event) => showPreview(event.relatedTarget));
+  function schedulePreview(name) {
+    clearTimeout(previewTimer);
+    if (hoverMedia.matches)
+      previewTimer = setTimeout(() => showStage(name), 200);
   }
-  hoverMedia.addEventListener("change", () => {
-    hovered = undefined;
-    showPreview();
+
+  tabs.forEach((tab, index) => {
+    tab.addEventListener("pointerenter", (event) => {
+      if (event.pointerType !== "touch") schedulePreview(tab.dataset.stageTab);
+    });
+    tab.addEventListener("pointerleave", () => clearTimeout(previewTimer));
+    tab.addEventListener("click", () => {
+      const name = tab.dataset.stageTab;
+      if (name === "video" && player) {
+        closeVideo();
+        return;
+      }
+      showStage(name);
+      if (name === "video") playVideo();
+    });
+    tab.addEventListener("keydown", (event) => {
+      const target = {
+        ArrowLeft: (index + tabs.length - 1) % tabs.length,
+        ArrowRight: (index + 1) % tabs.length,
+        Home: 0,
+        End: tabs.length - 1,
+      }[event.key];
+      if (target === undefined) return;
+      event.preventDefault();
+      tab.tabIndex = -1;
+      tabs[target].tabIndex = 0;
+      tabs[target].focus();
+    });
+  });
+  tabs[0].parentElement.addEventListener("focusout", (event) => {
+    if (tabs.includes(event.relatedTarget)) return;
+    for (const tab of tabs) tab.tabIndex = tab.dataset.stageTab === currentStage ? 0 : -1;
   });
 
-  function closeVideo() {
-    videoOpen = false;
-    hovered = undefined;
-    videoButton.setAttribute("aria-expanded", "false");
-    if (stage.contains(document.activeElement)) videoButton.focus({ preventScroll: true });
-    videoFrame.replaceChildren();
-    showStage("default");
+  for (const trigger of document.querySelectorAll("[data-hover-preview]")) {
+    const previewFromAction = () => {
+      if (!player) schedulePreview(trigger.dataset.hoverPreview);
+    };
+    trigger.addEventListener("pointerenter", (event) => {
+      if (event.pointerType !== "touch") previewFromAction();
+    });
+    trigger.addEventListener("pointerleave", () => clearTimeout(previewTimer));
+    trigger.addEventListener("focus", () => {
+      if (trigger.matches(":focus-visible")) previewFromAction();
+    });
+    trigger.addEventListener("blur", () => clearTimeout(previewTimer));
   }
-
-  videoButton.addEventListener("click", () => {
-    if (videoOpen) {
-      closeVideo();
-      return;
-    }
-    videoOpen = true;
-    clearTimeout(previewTimer);
-    const frame = document.createElement("iframe");
-    frame.src = "https://player.bilibili.com/player.html?bvid=BV1uGbZ6HE2i&autoplay=1";
-    frame.title = t("landing.videoTitle");
-    frame.allow = "autoplay; fullscreen; picture-in-picture";
-    frame.allowFullscreen = true;
-    videoFrame.append(frame);
-    showStage("video");
-    videoButton.setAttribute("aria-expanded", "true");
+  hoverMedia.addEventListener("change", () => clearTimeout(previewTimer));
+  playVideoButton.addEventListener("click", () => {
+    playVideo();
     closeVideoButton.focus({ preventScroll: true });
-    stage.scrollIntoView({ block: "start" });
   });
   closeVideoButton.addEventListener("click", closeVideo);
   document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && videoOpen && !document.querySelector("dialog[open]") && !event.defaultPrevented) {
+    if (event.key === "Escape" && currentStage === "video" && !document.querySelector("dialog[open]") && !event.defaultPrevented) {
       event.preventDefault();
       closeVideo();
     }
@@ -318,6 +294,7 @@ make WERROR=1 && ./device-sim --mac AA:BB:CC:DD:EE:FF`,
   };
 
   const download = document.querySelector("#hero-dl-btn");
+  const previewDownload = document.querySelector("#sim-preview-download");
   const platformButtons = [...document.querySelectorAll("[data-os]")];
   const sourceToggle = document.querySelector("#toggle-source");
   const drawer = document.querySelector("#source-drawer");
@@ -328,11 +305,15 @@ make WERROR=1 && ./device-sim --mac AA:BB:CC:DD:EE:FF`,
   const mobileVisitor = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent)
     || (/Mac/i.test(os) && navigator.maxTouchPoints > 1);
   let platform = mobileVisitor ? "win" : /Mac/i.test(os) ? "mac" : /Linux/i.test(os) ? "linux" : "win";
+  const simImage = document.querySelector(".stage-sim-image");
+  const simPreview = document.querySelector("#sim-preview");
+  const previewImage = document.querySelector("#sim-preview-image");
+  document.querySelector("#sim-preview-mobile-hint").hidden = !mobileVisitor;
   let mode = "git";
   let copyResult = "";
 
   // These elements carry fallback copy in the template and switch with the selected state.
-  for (const id of ["hero-dl-label", "os-hint", "sim-caption", "toggle-source", "drawer-alt", "rtc-title", "rtc-desc", "home-board-state", "stage-board-state", "mobile-board-state"]) {
+  for (const id of ["hero-dl-label", "os-hint", "toggle-source", "drawer-alt", "stage-board-state"]) {
     document.getElementById(id).removeAttribute("data-i18n");
   }
 
@@ -350,11 +331,13 @@ make WERROR=1 && ./device-sim --mac AA:BB:CC:DD:EE:FF`,
   function renderCommands() {
     const linux = platform === "linux";
     const config = platforms[platform];
+    const label = t(config.label);
     download.href = config.href;
+    previewDownload.href = config.href;
+    previewDownload.textContent = label;
     document.querySelector("#hero-dl-icon").innerHTML = `<svg viewBox="0 0 24 24" focusable="false">${config.icon}</svg>`;
-    document.querySelector("#hero-dl-label").textContent = t(config.label);
+    document.querySelector("#hero-dl-label").textContent = label;
     document.querySelector("#os-hint").textContent = t(mobileVisitor ? "landing.hintMobile" : config.hint);
-    document.querySelector("#sim-caption").textContent = t(linux ? "landing.simCaptionLinux" : "landing.simCaption");
     document.querySelector("#drawer-alt").textContent = t(linux ? "landing.linuxCRun" : "landing.zipRun");
     document.querySelector("#drawer-note").textContent = t(mode === "git"
       ? { win: "landing.sourceWinNote", mac: "landing.sourceMacNote", linux: "landing.sourceLinuxNote" }[platform]
@@ -382,7 +365,24 @@ make WERROR=1 && ./device-sim --mac AA:BB:CC:DD:EE:FF`,
       renderCommands();
     });
   }
-  sourceToggle.addEventListener("click", () => setDrawerOpen(drawer.hidden));
+  sourceToggle.addEventListener("click", () => {
+    setDrawerOpen(drawer.hidden);
+    if (!drawer.hidden) {
+      drawer.querySelector("[data-run-mode]").focus({ preventScroll: true });
+      drawer.scrollIntoView({ block: "nearest", behavior: "instant" });
+    }
+  });
+  document.addEventListener("click", (event) => {
+    if (!drawer.hidden && !drawer.contains(event.target) && !event.target.closest("a, button, dialog"))
+      setDrawerOpen(false);
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && !drawer.hidden && !event.defaultPrevented && !document.querySelector("dialog[open]")) {
+      event.preventDefault();
+      setDrawerOpen(false);
+      sourceToggle.focus();
+    }
+  });
   document.querySelector("#copy-drawer-code").addEventListener("click", async () => {
     const text = command.textContent;
     try {
@@ -398,57 +398,16 @@ make WERROR=1 && ./device-sim --mac AA:BB:CC:DD:EE:FF`,
       updateCopyStatus("landing.copyFallback");
     }
   });
-  function openSimulatorHash() {
-    if (location.hash === "#simulator") setDrawerOpen(true);
+  function applyHomeHash() {
+    if (location.hash === "#boards") showStage("boards");
+    if (location.hash === "#simulator") {
+      showStage("sim");
+      setDrawerOpen(true);
+    }
   }
-  window.addEventListener("hashchange", openSimulatorHash);
+  window.addEventListener("hashchange", applyHomeHash);
   setDrawerOpen(platform === "linux");
-  openSimulatorHash();
-
-  const strip = document.querySelector("#rtc-strip");
-  const capabilityButtons = [...strip.querySelectorAll("[data-cap]")];
-  const capabilityIcon = document.querySelector("#rtc-icon-stage");
-  const capabilityIcons = [
-    '<div class="anim-wave"><span></span><span></span><span></span><span></span><span></span></div>',
-    '<div class="anim-pulse"></div>',
-    '<div class="anim-intercom"><span></span><span></span><span></span></div>',
-    '<div class="anim-live"></div>',
-  ];
-  let capability = 0;
-  let manualCapability = false;
-  let cycle;
-
-  function renderCapabilityCopy() {
-    const key = capabilityButtons[capability].dataset.cap;
-    document.querySelector("#rtc-title").textContent = t(`landing.${key}Title`);
-    document.querySelector("#rtc-desc").textContent = t(`landing.${key}Copy`);
-  }
-
-  function showCapability(index) {
-    capability = index;
-    capabilityIcon.innerHTML = capabilityIcons[index];
-    renderCapabilityCopy();
-    capabilityButtons.forEach((button, i) => button.setAttribute("aria-pressed", String(i === index)));
-  }
-
-  function updateCycle() {
-    clearInterval(cycle);
-    if (manualCapability || reducedMotion.matches || document.hidden || strip.matches(":hover, :focus-within")) return;
-    cycle = setInterval(() => showCapability((capability + 1) % capabilityButtons.length), 3800);
-  }
-
-  capabilityButtons.forEach((button, index) => button.addEventListener("click", () => {
-    manualCapability = true;
-    showCapability(index);
-    updateCycle();
-  }));
-  for (const event of ["mouseenter", "mouseleave", "focusin"])
-    strip.addEventListener(event, updateCycle);
-  strip.addEventListener("focusout", () => queueMicrotask(updateCycle));
-  reducedMotion.addEventListener("change", updateCycle);
-  document.addEventListener("visibilitychange", updateCycle);
-  showCapability(0);
-  updateCycle();
+  applyHomeHash();
 
   const help = document.querySelector("#help-modal");
   const helpTabs = [...help.querySelectorAll("[data-help-tab]")];
@@ -476,16 +435,30 @@ make WERROR=1 && ./device-sim --mac AA:BB:CC:DD:EE:FF`,
     });
   }
 
-  i18n.onChange(() => {
+  document.querySelector("#open-sim-preview").addEventListener("click", () => {
+    previewImage.src = simImage.src;
+    simPreview.showModal();
+  });
+
+  function updateScreenshot(language) {
+    simImage.src = language === "en"
+      ? "/site-assets/images/simulator-desktop-en.png"
+      : "/site-assets/images/simulator-desktop.png?v=2";
+    if (simPreview.open) previewImage.src = simImage.src;
+  }
+
+  i18n.onChange((language) => {
     menu.setAttribute("aria-label", t(nav.classList.contains("menu-open") ? "site.menuClose" : "site.menuOpen"));
     setDrawerOpen(!drawer.hidden);
     renderCommands();
     updateCopyStatus(copyResult);
-    renderCapabilityCopy();
-    if (videoOpen) videoFrame.firstElementChild.title = t("landing.videoTitle");
-    renderCatalog();
+    if (player) player.title = t("landing.videoTitle");
+    updateScreenshot(language);
+    renderCatalogStatus();
   });
   renderCommands();
+  updateScreenshot(i18n.getLanguage());
+  renderCatalogStatus();
 
   const initial = document.getElementById("public-catalog-data");
   if (initial) {
@@ -493,9 +466,7 @@ make WERROR=1 && ./device-sim --mac AA:BB:CC:DD:EE:FF`,
       const value = JSON.parse(initial.textContent);
       if (!Array.isArray(value.boards) || !["ready", "empty", "error"].includes(value.status))
         throw new Error("Invalid catalog");
-      boards = featuredBoards(value.boards);
-      catalogState = value.status === "error" ? "error" : boards.length ? "ready" : "empty";
-      renderCatalog();
+      showCatalog(value.boards, value.status);
       return;
     } catch {
       /* Fetch fallback for invalid bootstrap data. */

@@ -28,8 +28,8 @@ The server consists of seven Go services, an Admin backend/web UI, and the user-
 
 You can try the full flow with the hosted console without deploying your own server.
 
-- **No development board?** Choose **Download simulator** on the [homepage](https://xiaotai.chat/). The Windows and macOS packages bundle Python. Launch the simulator and enter its six-digit binding code to get started.
-- **Have a development board?** Visit the [boards section](https://xiaotai.chat/#boards) to find your model, watch a demo, or flash the firmware in your browser. Then follow the binding steps below.
+- **No development board?** Choose **Download simulator** on the [homepage](https://xiaotai.chat/). The Windows and macOS packages require no Python setup. Download the simulator and try all features in 3 minutes.
+- **Have a development board?** Visit the [board catalog](https://xiaotai.chat/boards) to find your model, watch a demo, and follow its flashing instructions. Then follow the binding steps below.
 
 ### 1. Run the desktop simulator (without hardware)
 
@@ -39,7 +39,7 @@ The homepage selects a download for your operating system. On Windows or macOS, 
 - **macOS (Apple Silicon)**: [Download macOS ZIP](https://github.com/tangeai/xiaotai-sim/releases/latest/download/XiaoTai-Sim-macOS-arm64.zip), extract it, and open `XiaoTai-Sim.app`.
 - **Linux / WSL**: Follow the [xiaotai-sim source setup guide](https://github.com/tangeai/xiaotai-sim/blob/main/README.en.md).
 
-If GitHub downloads are slow, choose **Slow download? Run from source** on the homepage to copy the clone and Python virtual environment commands for your OS. See the [xiaotai-sim quick start](https://github.com/tangeai/xiaotai-sim/blob/main/README.en.md) for prerequisites.
+Choose **Run from the command line** on the homepage to copy the source setup commands for your OS. On Windows and macOS, you can also copy commands to download and launch the ZIP package. To run from source, install the prerequisites in the [xiaotai-sim quick start](https://github.com/tangeai/xiaotai-sim/blob/main/README.en.md).
 
 <details>
 <summary>Download and launch from the command line</summary>
@@ -63,8 +63,6 @@ curl -fL "https://github.com/tangeai/xiaotai-sim/releases/latest/download/XiaoTa
 
 <details>
 <summary>Troubleshoot simulator startup</summary>
-
-Download the ZIP from the official release and verify its SHA-256 checksum against the matching `.sha256` file.
 
 - **Windows**. Extract the entire ZIP, then run `XiaoTai-Sim.exe` from the extracted folder. If you see “Windows protected your PC,” choose **More info**, then **Run anyway**. If you confirm an antivirus false positive, trust only the extracted folder and try again.
 - **macOS**. The package requires Apple silicon. If macOS can’t verify the developer, select **Open Anyway** in **System Settings → Privacy & Security**. If the app still won’t open, run `xattr -dr com.apple.quarantine XiaoTai-Sim.app` from its folder in Terminal and try again.

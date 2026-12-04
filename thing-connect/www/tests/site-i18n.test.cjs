@@ -82,7 +82,6 @@ test('homepage interactive copy is available in both languages', () => {
   const keys = new Set([
     ...Array.from(html.matchAll(/"(landing\.[\w.]+)"/g), match => match[1]),
     ...Array.from(script.matchAll(/"(landing\.[\w.]+)"/g), match => match[1]),
-    ...['ai', 'wechat', 'intercom', 'live'].flatMap(cap => ['Title', 'Copy'].map(suffix => 'landing.' + cap + suffix)),
     'home.description',
   ]);
   for (const key of keys) {
@@ -90,6 +89,11 @@ test('homepage interactive copy is available in both languages', () => {
     assert.notEqual(english.t(key), key, key + ' English');
     assert.doesNotMatch(english.t(key), /[\u3400-\u9fff]/, key + ' English');
   }
+  assert.equal(chinese.t('landing.boardCTA'), '已有开发板 · 选型烧录 →');
+  assert.equal(chinese.t('landing.hintDesktop'), '桌面模拟器免装 Python，下载后约 3 分钟即可体验全部功能。');
+  assert.equal(chinese.t('landing.openSourceDrawer'), '命令行运行 ▾');
+  assert.equal(english.t('landing.openSourceDrawer'), 'Run from the command line ▾');
+  assert.equal(chinese.t('landing.simCaption'), '模拟器调用电脑摄像头和麦克风，启动后显示 6 位绑定码。');
   assert.equal([...keys].filter(key => key.startsWith('landing.chip.')).length, 16);
   assert.equal(chinese.t('landing.chip.espressif'), '乐鑫 ESP32 全系');
   assert.equal(english.t('landing.chip.espressif'), 'Espressif ESP32 family');

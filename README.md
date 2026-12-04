@@ -28,8 +28,8 @@
 
 无需自建服务即可使用官方在线控制台体验完整流程。
 
-- **没有开发板**：在[官网首页](https://xiaotai.chat/)选择「下载桌面模拟器」。Windows 和 macOS 桌面包免装 Python，启动后输入 6 位绑定码即可开始体验。
-- **已有开发板**：在[开发板区](https://xiaotai.chat/#boards)选型号、看实机演示或网页烧录，再执行下方的绑定步骤。
+- **没有开发板**：在[官网首页](https://xiaotai.chat/)选择「下载桌面模拟器」。Windows 和 macOS 桌面包免装 Python，下载后 3 分钟即可体验全部功能。
+- **已有开发板**：在[开发板目录](https://xiaotai.chat/boards)选型号、看实机演示，再按对应指南烧录和绑定。
 
 ### 1. 启动桌面模拟器（无开发板）
 
@@ -39,7 +39,7 @@
 - **macOS（Apple 芯片）**：[下载 macOS ZIP](https://github.com/tangeai/xiaotai-sim/releases/latest/download/XiaoTai-Sim-macOS-arm64.zip)，解压后打开 `XiaoTai-Sim.app`。
 - **Linux / WSL**：参考 [xiaotai-sim 源码启动说明](https://github.com/tangeai/xiaotai-sim#快速开始)。
 
-GitHub 下载慢时，可展开首页的「下载慢？拉代码运行」，按系统复制 `git clone` 和 Python 虚拟环境命令。运行前先按 [xiaotai-sim 快速开始](https://github.com/tangeai/xiaotai-sim#快速开始)安装对应系统的依赖。
+在首页展开「命令行运行」，可按系统复制源码启动命令，或在 Windows 和 macOS 上复制 ZIP 下载与启动命令。运行源码前，请按 [xiaotai-sim 快速开始](https://github.com/tangeai/xiaotai-sim#快速开始)安装对应依赖。
 
 <details>
 <summary>使用命令行一键下载并启动模拟器</summary>
@@ -63,8 +63,6 @@ curl -fL "https://github.com/tangeai/xiaotai-sim/releases/latest/download/XiaoTa
 
 <details>
 <summary>模拟器打不开怎么办</summary>
-
-请确认 ZIP 来自官方 Release，并用同版本的 `.sha256` 文件核对 SHA-256。
 
 - **Windows**：完整解压后，从解压目录打开 `XiaoTai-Sim.exe`。若出现「Windows 已保护你的电脑」，点击「更多信息 → 仍要运行」。确认杀毒软件误报后，仅将解压目录加入信任，再重新运行。
 - **macOS**：桌面包仅支持 Apple 芯片。若提示「无法验证开发者」，在「系统设置 → 隐私与安全性」点击「仍要打开」。若仍无法打开，在 App 所在目录执行 `xattr -dr com.apple.quarantine XiaoTai-Sim.app`，然后重试。

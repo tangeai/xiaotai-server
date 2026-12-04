@@ -50,13 +50,14 @@ const sampleBoard = {
 const featured = Array.from({ length: 4 }, (_, i) => ({
   ...sampleBoard,
   name: sampleBoard.name + ' ' + (i + 1),
-  detail_slug: 'sample-' + i,
+  detail_slug: i === 2 ? '' : 'sample-' + i,
   effect_video_url: i === 0 ? sampleBoard.effect_video_url : '',
   image_url: i === 1 ? missingImage : boardImage,
 }));
 const releaseBase = 'https://github.com/tangeai/xiaotai-sim/releases/latest/download/';
 const windowsZip = releaseBase + 'XiaoTai-Sim-Windows-x64.zip';
 const macZip = releaseBase + 'XiaoTai-Sim-macOS-arm64.zip';
+const netdiskURL = 'https://drive.weixin.qq.com/s?k=ALUApweEAAcE1VXEAt';
 
 async function assertNoOverflow(page, description) {
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), description);
@@ -67,7 +68,8 @@ async function assertStage(page, name) {
   assert.equal(await active.count(), 1);
   assert.equal(await active.getAttribute('data-stage'), name);
   assert.equal(await active.getAttribute('aria-hidden'), 'false');
-  assert.equal(await page.locator('#hero-stage [inert]').count(), 3);
+  assert.equal(await page.locator('#hero-stage [inert]').count(), 2);
+  assert.equal(await page.locator('[role="tab"][aria-selected="true"]').getAttribute('data-stage-tab'), name);
 }
 
 async function testLayouts(page, base) {
@@ -75,19 +77,21 @@ async function testLayouts(page, base) {
     await page.setViewportSize({ width, height: 900 });
     for (const url of ['/', '/boards']) {
       await page.goto(base + url);
-      const card = page.locator(url === '/' ? '.catalog-card' : '.featured-card').first();
-      await card.waitFor();
+      const card = page.locator('.featured-card').first();
+      if (url === '/boards') await card.waitFor();
       for (const language of ['zh-CN', 'en']) {
         if (await page.locator('html').getAttribute('lang') !== language)
           await page.locator('[data-site-language-toggle]').click();
         await assertNoOverflow(page, url + ' overflow at ' + width + ' ' + language);
         if (url === '/') {
-          const links = page.locator('#nav-links a:not([hidden])');
+          const links = page.locator('#nav-links .nav-item:not([hidden])');
           assert.deepEqual(await links.evaluateAll(items => items.map(link => link.getAttribute('href'))),
             ['https://community.tangeai.cn', 'https://github.com/tangeai/xiaotai', '/login', '/register']);
           assert.equal(await links.locator('svg[aria-hidden="true"]').count(), 4);
           const languageButton = page.locator('[data-site-language-toggle]');
           assert(await languageButton.evaluate(button => getComputedStyle(button, '::before').maskImage !== 'none'));
+          assert.equal(await page.locator('.site-header a[href="/getting-started"]').count(), 0);
+          assert(await page.locator('.site-footer a[href="/getting-started"]').isVisible());
           if (width > 1080) assert(await links.last().isVisible());
           if (width === 320) {
             assert(await page.locator('#site-name').evaluate(brand => brand.scrollWidth <= brand.clientWidth));
@@ -109,43 +113,29 @@ async function testLayouts(page, base) {
           await page.mouse.click(2, 850);
           assert.equal(await menu.getAttribute('aria-expanded'), 'false');
         }
-        assert.deepEqual(await card.locator('.catalog-actions a').evaluateAll(links => links.map(a => a.href)), [
-          sampleBoard.web_flasher_url, sampleBoard.flashing_guide_url, sampleBoard.firmware_url, sampleBoard.repository_url,
-        ]);
-
-        if (width === 390) {
-          await card.locator('.board-video-play').click();
-          const player = new URL(await page.locator('.board-video-dialog iframe').getAttribute('src'));
-          assert.equal(player.searchParams.get('bvid'), 'BV1qrJ166EEv');
-          await page.keyboard.press('Escape');
-          await page.locator('.board-video-dialog').waitFor({ state: 'detached' });
-        }
         if (url === '/') {
-          assert.equal(await page.locator('.catalog-card').count(), 3);
-          assert.equal(await page.locator('.catalog-card .board-status,.catalog-card .board-capabilities').count(), 0);
-          assert.equal(await card.locator('h3 a').getAttribute('href'), '/boards/sample-0');
-          assert.equal(await page.locator('.chip-tags span').count(), 16);
-          assert.equal(await page.locator('.proto-bar').count(), 0);
-          const github = page.locator('.hero-github');
-          assert.equal(await github.getAttribute('href'), 'https://github.com/tangeai/xiaotai');
-          assert.equal(await github.getAttribute('aria-label'), language === 'zh-CN'
-            ? '在 GitHub 查看 xiaotai 仓库'
-            : 'View the xiaotai repository on GitHub');
-          assert(await github.locator('svg use').evaluate(mark => mark.getBBox().width > 0));
-          const title = await page.locator('#hero-title-line').boundingBox();
-          const icon = await github.boundingBox();
-          const accent = await page.locator('#hero-accent-line').boundingBox();
-          assert(icon.y >= title.y + title.height && icon.y + icon.height <= accent.y);
-          assert.equal(await page.locator('.mobile-previews').isVisible(), width <= 680);
-          if (width === 390) {
-            await page.locator('.product-art').filter({ hasNot: page.locator('.board-video-play') }).last().click();
-            assert.equal(await page.locator('.board-video-dialog').count(), 0);
-          }
+          assert.equal(await page.locator('#home-boards, .hero-github, .proto-bar').count(), 0);
+          const chips = page.locator('.chip-list');
+          assert.equal(await chips.getByRole('listitem').count(), 16);
+          assert.equal(await chips.locator('a, button, [tabindex]').count(), 0);
+          const title = await page.locator('#hero-title').boundingBox();
+          const visual = await page.locator('#boards').boundingBox();
+          assert(width > 860 ? title.x + title.width < visual.x : title.y + title.height < visual.y);
           if (language === 'zh-CN' && [320, 390, 1440].includes(width)) {
-            await page.evaluate(() => scrollTo(0, 0));
+            await page.evaluate(() => scrollTo({ top: 0, behavior: 'instant' }));
             await page.screenshot({ path: path.join(output, 'home-full-' + width + '.png'), fullPage: true });
           }
         } else {
+          assert.deepEqual(await card.locator('.catalog-actions a').evaluateAll(links => links.map(a => a.href)), [
+            sampleBoard.web_flasher_url, sampleBoard.flashing_guide_url, sampleBoard.firmware_url, sampleBoard.repository_url,
+          ]);
+          if (width === 390) {
+            await card.locator('.board-video-play').click();
+            const player = new URL(await page.locator('.board-video-dialog iframe').getAttribute('src'));
+            assert.equal(player.searchParams.get('bvid'), 'BV1qrJ166EEv');
+            await page.keyboard.press('Escape');
+            await page.locator('.board-video-dialog').waitFor({ state: 'detached' });
+          }
           assert.match(await page.locator('.board-capabilities').innerText(), /实时音视频/);
           await card.locator('.detail').click();
           await page.getByRole('dialog', { name: sampleBoard.name }).waitFor();
@@ -166,90 +156,135 @@ async function testLayouts(page, base) {
 async function testHero(page, base) {
   await page.setViewportSize({ width: 1366, height: 768 });
   await page.goto(base + '/');
-  await page.locator('.catalog-card').first().waitFor();
+  const title = page.locator('#hero-title');
+  const guide = page.locator('.hero-copy .binding-guide');
+  assert.equal(await page.locator('#rtc-strip, .steps-line').count(), 0);
   for (const language of ['zh-CN', 'en']) {
     await page.evaluate(value => SiteI18n.setLanguage(value), language);
-    const bottom = await page.locator('#rtc-strip').evaluate(el => el.getBoundingClientRect().bottom);
-    assert.equal(await page.locator('.steps-line').count(), 0);
-    assert(bottom <= 768, `the feature strip ends at ${bottom}px in the 768px first screen (${language})`);
+    for (const selector of ['.kicker', '#hero-title', '.hero-sub', '.hero-cta', '.binding-guide', '.cta-meta', '#boards']) {
+      const box = await page.locator(selector).boundingBox();
+      assert(box && box.y >= 0 && box.y + box.height <= 768, `${selector} must fit the first screen (${language})`);
+    }
+    const project = page.locator('.kicker').getByRole('link', {
+      name: language === 'zh-CN' ? '小钛开源项目' : 'Open-source Xiaotai project',
+    });
+    assert.equal(await project.getAttribute('href'), 'https://github.com/tangeai/xiaotai');
+    const actions = await page.locator('.hero-cta').boundingBox();
+    const hint = page.locator('#os-hint');
+    assert((await hint.boundingBox()).y >= actions.y + actions.height);
+    assert((await guide.boundingBox()).y > (await hint.boundingBox()).y);
+    assert.equal(await page.locator('#hero-dl-btn').getAttribute('aria-describedby'), 'os-hint');
+    const picker = page.getByRole('group', { name: language === 'zh-CN' ? '选择系统' : 'Choose your OS' });
+    assert.deepEqual(await picker.getByRole('button').allTextContents(), ['Windows', 'macOS', 'Linux']);
+    const netdisk = page.locator('.download-help .netdisk-download');
+    assert.equal(await netdisk.getAttribute('href'), netdiskURL);
+    assert.equal(await netdisk.isVisible(), language === 'zh-CN');
+    assert.deepEqual(await title.locator('span').allTextContents(), language === 'zh-CN'
+      ? ['给你的硬件接入', 'AI 对话与实时音视频']
+      : ['Add AI conversations', 'and live AV to your hardware']);
+    assert((await guide.boundingBox()).y >= actions.y + actions.height);
+    assert.equal(await guide.locator('a').getAttribute('href'), '/devices');
+    assert.equal(await guide.innerText(), language === 'zh-CN'
+      ? '启动模拟器或烧录开发板后，进入控制台输入 6 位绑定码。'
+      : 'After launching the simulator or flashing a board, open the console and enter the 6-digit binding code.');
   }
 
   const download = page.locator('#hero-dl-btn');
   const board = page.locator('[data-hover-preview="boards"]');
-  const video = page.locator('#btn-hero-video');
+  const boardTab = page.locator('#tab-boards');
+  const simTab = page.locator('#tab-sim');
+  const video = page.locator('#tab-video');
   const player = page.locator('#stage-video-frame iframe');
-  const initialHeight = (await page.locator('#hero-stage').boundingBox()).height;
-  const assertFixedHeight = async () => assert.equal((await page.locator('#hero-stage').boundingBox()).height, initialHeight);
-  await assertStage(page, 'default');
-  await download.hover();
+  const titleBox = await title.boundingBox();
+  const titleText = await title.innerText();
+  await assertStage(page, 'sim');
+  const screenshot = page.locator('.stage-sim-image');
+  assert(await screenshot.evaluate(img => img.decode().then(() => img.naturalWidth > 0)));
+  const screenshotWidth = (await screenshot.boundingBox()).width;
+  await screenshot.click();
+  const preview = page.getByRole('dialog', { name: 'Xiaotai desktop simulator window' });
+  const enlarged = preview.locator('img');
+  assert(await enlarged.evaluate(img => img.decode().then(() => img.naturalWidth > 0)));
+  assert((await enlarged.boundingBox()).width > screenshotWidth);
+  assert.equal(await enlarged.getAttribute('src'), await screenshot.evaluate(img => img.src));
+  assert.equal(await preview.locator('#sim-preview-download').getAttribute('href'), windowsZip);
+  assert(await preview.locator('.netdisk-download').isHidden());
+  await page.keyboard.press('Escape');
+  assert(await preview.isHidden());
+  assert(await page.locator('#open-sim-preview').evaluate(el => el === document.activeElement));
+  await assertStage(page, 'sim');
+  assert.equal(await board.getAttribute('href'), '/boards');
+  await board.hover();
   await page.mouse.move(10, 10);
   await page.waitForTimeout(220);
-  await assertStage(page, 'default');
+  await assertStage(page, 'sim');
+  await board.hover();
+  await assertStage(page, 'sim');
+  await page.locator('[data-stage="boards"].active').waitFor();
+  await assertStage(page, 'boards');
+  await page.waitForFunction(() => document.querySelectorAll('#stage-boards img').length === 2
+    && [...document.querySelectorAll('#stage-boards img')].every(img => img.complete && img.naturalWidth));
+  assert.deepEqual(await page.locator('#stage-boards strong').allTextContents(), featured.slice(0, 3).map(b => b.name));
+  assert.deepEqual(await page.locator('#stage-boards img').evaluateAll(images => images.map(i => i.getAttribute('src'))), [boardImage, boardImage]);
+  assert(await page.locator('.stage-board-tile').nth(1).locator('.board-image-fallback').isVisible());
+  assert.deepEqual(await page.locator('.stage-board-tile').evaluateAll(tiles => tiles.map(tile => tile.getAttribute('href'))),
+    ['/boards/sample-0', '/boards/sample-1', '/boards']);
+  assert.equal(await page.locator('#stage-boards-panel .stage-caption a').getAttribute('href'), '/boards');
+
   await download.hover();
   await page.locator('[data-stage="sim"].active').waitFor();
+  await page.mouse.move(10, 10);
+  await simTab.focus();
+  await page.keyboard.press('ArrowRight');
+  assert(await boardTab.evaluate(el => el === document.activeElement));
+  await page.keyboard.press('Enter');
+  await assertStage(page, 'boards');
+  await simTab.click();
   await assertStage(page, 'sim');
-  await assertFixedHeight();
-  assert(await page.locator('.stage-sim-image').evaluate(img => img.decode().then(() => img.naturalWidth > 0)));
-  await board.hover();
+
+  await boardTab.hover();
+  await page.mouse.move(10, 10);
+  await page.waitForTimeout(220);
+  await assertStage(page, 'sim');
+  await boardTab.hover();
   await page.locator('[data-stage="boards"].active').waitFor();
   await assertStage(page, 'boards');
-  await assertFixedHeight();
-  assert.deepEqual(await page.locator('#stage-boards strong').allTextContents(), featured.slice(0, 3).map(b => b.name));
-  assert.deepEqual(await page.locator('#stage-boards img').evaluateAll(images => images.filter(i => i.complete && i.naturalWidth).map(i => i.getAttribute('src'))), [boardImage, boardImage]);
-  assert(await page.locator('.stage-board-tile').nth(1).locator('.board-image-fallback').isVisible());
-
-  await page.mouse.move(10, 10);
-  await assertStage(page, 'default');
-  await page.keyboard.press('Tab');
-  await download.focus();
+  await simTab.hover();
   await page.locator('[data-stage="sim"].active').waitFor();
   await assertStage(page, 'sim');
-  await page.keyboard.press('Tab');
-  assert(await board.evaluate(el => el === document.activeElement));
+  await video.hover();
+  const play = page.getByRole('button', { name: 'Play demo video' });
+  await play.waitFor();
+  await assertStage(page, 'video');
+  assert.equal(await player.count(), 0);
+  await play.click();
+  assert.equal(await player.count(), 1);
+  await boardTab.hover();
   await page.locator('[data-stage="boards"].active').waitFor();
   await assertStage(page, 'boards');
-  await page.keyboard.press('Tab');
-  await assertStage(page, 'default');
+  assert.equal(await player.count(), 0);
 
-  for (const close of [
-    () => page.keyboard.press('Escape'),
-    () => page.locator('#close-stage-video').click(),
-    () => video.click(),
+  for (const [close, expected] of [
+    [() => page.keyboard.press('Escape'), 'sim'],
+    [() => page.locator('#close-stage-video').click(), 'sim'],
+    [() => video.click(), 'sim'],
+    [() => boardTab.click(), 'boards'],
   ]) {
     await video.click();
     await assertStage(page, 'video');
-    assert((await page.locator('#hero-stage').boundingBox()).height > initialHeight);
-    assert.equal(await video.getAttribute('aria-expanded'), 'true');
     const playerURL = new URL(await player.getAttribute('src'));
     assert.equal(playerURL.origin, 'https://player.bilibili.com');
-    assert.equal(playerURL.searchParams.get('bvid'), 'BV1uGbZ6HE2i');
+    assert.equal(playerURL.searchParams.get('bvid'), 'BV1JpsP63EhY');
     assert.equal(playerURL.searchParams.get('autoplay'), '1');
-    await download.hover();
+    await board.hover();
+    await page.waitForTimeout(220);
     await assertStage(page, 'video');
+    assert.deepEqual(await title.boundingBox(), titleBox);
+    assert.equal(await title.innerText(), titleText);
     await close();
-    await assertStage(page, 'default');
-    assert.equal(await video.getAttribute('aria-expanded'), 'false');
+    await assertStage(page, expected);
     assert.equal(await player.count(), 0);
   }
-
-  await page.locator('[data-cap="live"]').click();
-  assert.equal(await page.locator('[data-cap="live"]').getAttribute('aria-pressed'), 'true');
-  assert.equal(await page.locator('#rtc-icon-stage .anim-live').count(), 1);
-  assert.equal(await page.locator('.anim-live').evaluate(el => getComputedStyle(el, '::after').animationName), 'none');
-  await page.emulateMedia({ reducedMotion: 'no-preference' });
-  await page.clock.install();
-  await page.reload();
-  await page.mouse.move(10, 10);
-  await page.clock.runFor(3800);
-  assert.equal(await page.locator('[data-cap="wechat"]').getAttribute('aria-pressed'), 'true');
-  await page.locator('#rtc-strip').hover();
-  await page.clock.runFor(7600);
-  assert.equal(await page.locator('[data-cap="wechat"]').getAttribute('aria-pressed'), 'true');
-  await page.locator('[data-cap="intercom"]').click();
-  await page.mouse.move(10, 10);
-  await page.clock.runFor(7600);
-  assert.equal(await page.locator('[data-cap="intercom"]').getAttribute('aria-pressed'), 'true');
-  await page.emulateMedia({ reducedMotion: 'reduce' });
 }
 
 async function testDownloadsAndDialogs(browser, base) {
@@ -271,8 +306,17 @@ async function testDownloadsAndDialogs(browser, base) {
       const download = page.locator('#hero-dl-btn');
       assert.equal(decodeURI(await download.getAttribute('href')), expected);
       assert.match(await download.innerText(), new RegExp(os));
+      await page.locator('#open-sim-preview').tap();
+      const preview = page.getByRole('dialog', { name: '小钛桌面模拟器界面' });
+      const previewDownload = preview.locator('#sim-preview-download');
+      assert.equal(decodeURI(await previewDownload.getAttribute('href')), expected);
+      assert.equal(await previewDownload.innerText(), await download.locator('#hero-dl-label').innerText());
+      assert.equal(await preview.getByRole('link', { name: '网盘下载' }).getAttribute('href'), netdiskURL);
+      await preview.getByRole('button', { name: '关闭' }).tap();
+      assert(await preview.isHidden());
       await page.locator('#open-help').click();
       const help = page.getByRole('dialog', { name: '模拟器打不开怎么办' });
+      assert.doesNotMatch(await help.innerText(), /SHA-256/);
       const helpTab = help.getByRole('button', { name: os === 'macOS' ? 'macOS' : 'Windows' });
       assert.equal(await helpTab.getAttribute('aria-pressed'), 'true');
       await help.getByRole('button', { name: 'macOS' }).click();
@@ -281,7 +325,7 @@ async function testDownloadsAndDialogs(browser, base) {
       await page.keyboard.press('Escape');
       assert(await help.isHidden());
       await download.focus();
-      await assertStage(page, 'default');
+      await assertStage(page, 'sim');
       const sourceToggle = page.locator('#toggle-source');
       const source = page.locator('#source-drawer');
       if (os === 'Linux') assert(await source.isVisible());
@@ -300,16 +344,27 @@ async function testDownloadsAndDialogs(browser, base) {
 
       await page.locator('[data-os="mac"]').click();
       assert.equal(await download.getAttribute('href'), macZip);
+      assert(await source.isVisible());
+      await page.locator('#drawer-code').click();
+      assert(await source.isVisible());
+      await page.mouse.click(2, 90);
+      assert(await source.isHidden());
+      assert.equal(await sourceToggle.innerText(), '命令行运行 ▾');
+      await sourceToggle.click();
+      assert(await source.isVisible());
+      await page.keyboard.press('Escape');
+      assert(await source.isHidden());
+      assert(await sourceToggle.evaluate(button => button === document.activeElement));
       await page.locator('[data-os="linux"]').click();
       assert(await source.isVisible());
       await page.goto(base + '/#simulator');
       assert(await source.isVisible());
       await page.setViewportSize({ width: 320, height: 844 });
-      await page.locator('#btn-hero-video').click();
+      await page.locator('#tab-video').click();
       await assertStage(page, 'video');
       await assertNoOverflow(page, '320px video overflows');
       await page.locator('#close-stage-video').click();
-      await assertStage(page, 'default');
+      await assertStage(page, 'sim');
       await page.locator('[data-open-qr="miniprogram"]').click();
       let dialog = page.getByRole('dialog', { name: '在微信里体验小钛' });
       assert(await dialog.isVisible());
@@ -343,9 +398,22 @@ async function testDownloadsAndDialogs(browser, base) {
     await phone.goto(base + '/');
     assert.equal(await phone.locator('#hero-dl-btn').getAttribute('href'), windowsZip);
     assert.match(await phone.locator('#os-hint').innerText(), /请在电脑上打开本页/);
-    assert(await phone.locator('.mobile-sim-image').evaluate(img => img.decode().then(() => img.naturalWidth > 0)));
-    assert.equal(await phone.locator('#mobile-boards .product-art').count(), 3);
-    await assertNoOverflow(phone, 'iPhone thumbnails overflow');
+    assert(await phone.locator('.stage-sim-image').evaluate(img => img.decode().then(() => img.naturalWidth > 0)));
+    for (const width of [320, 390]) {
+      await phone.setViewportSize({ width, height: 844 });
+      await phone.locator('#open-sim-preview').tap();
+      const preview = phone.locator('#sim-preview');
+      assert(await preview.locator('#sim-preview-mobile-hint').isVisible());
+      const box = await preview.boundingBox();
+      assert(box.x >= 0 && box.x + box.width <= width);
+      await assertNoOverflow(phone, `${width}px simulator dialog overflows`);
+      await preview.getByRole('button', { name: '关闭' }).tap();
+    }
+    await phone.locator('#tab-boards').tap();
+    await assertStage(phone, 'boards');
+    await phone.locator('.stage-board-tile').first().waitFor();
+    assert.equal(await phone.locator('.stage-board-tile').count(), 3);
+    await assertNoOverflow(phone, 'iPhone board preview overflows');
   } finally {
     await phone.close();
   }
@@ -392,6 +460,8 @@ async function testDownloadsAndDialogs(browser, base) {
     await page.goto(base + '/#boards');
     await page.waitForFunction(() => document.querySelector('#boards').getBoundingClientRect().top < innerHeight / 2);
 
+    await assertStage(page, 'boards');
+
     const requestCount = catalogRequests.length;
     await page.route(base + '/', async route => {
       const response = await route.fetch();
@@ -401,10 +471,9 @@ async function testDownloadsAndDialogs(browser, base) {
       await route.fulfill({ response, body });
     });
     await page.goto(base + '/');
-    await page.locator('.catalog-card').first().waitFor();
-    assert.equal(await page.locator('.catalog-card h3').innerText(), 'SSR board');
-    assert.equal(await page.locator('.catalog-card h3 a').getAttribute('href'), '/boards/ssr-board');
-    assert.equal(await page.locator('#stage-boards strong').textContent(), 'SSR board');
+    await page.locator('#tab-boards').click();
+    assert.equal(await page.locator('#stage-boards strong').innerText(), 'SSR board');
+    assert.equal(await page.locator('.stage-board-tile').getAttribute('href'), '/boards/ssr-board');
     assert.match(await page.locator('.brand [data-i18n="site.brand"]').innerText(), /SSR site|服务端站点/);
     assert.equal(catalogRequests.length, requestCount);
     await page.unroute(base + '/');
@@ -412,25 +481,23 @@ async function testDownloadsAndDialogs(browser, base) {
     let completeLoading;
     loadingGate = new Promise(resolve => { completeLoading = resolve; });
     state = 'loading';
-    await page.goto(base + '/');
-    assert.equal(await page.locator('#home-boards').getAttribute('aria-busy'), 'true');
-    assert.match(await page.locator('#home-board-state').innerText(), /Loading boards|正在加载开发板/);
+    await page.goto(base + '/?catalog-test=1#boards');
+    assert.equal(await page.locator('#stage-boards').getAttribute('aria-busy'), 'true');
+    assert.match(await page.locator('#stage-board-state').innerText(), /Loading boards|正在加载开发板/);
     state = 'ready';
     completeLoading();
-    await page.locator('.catalog-card').first().waitFor();
-    state = 'empty';
-    await page.goto(base + '/');
-    await page.locator('#home-board-state').waitFor();
-    await page.waitForFunction(() => document.querySelector('#home-boards').getAttribute('aria-busy') === 'false');
-    assert.match(await page.locator('#home-board-state').innerText(), /No boards|暂无已上架开发板/);
-    assert(await page.locator('#home-board-retry').isHidden());
-    state = 'error';
-    await page.goto(base + '/');
-    await page.locator('#home-board-retry').waitFor();
-    state = 'ready';
-    await page.locator('#home-board-retry').click();
-    await page.locator('.catalog-card').first().waitFor();
-    state = 'error';
+    await page.locator('.stage-board-tile').first().waitFor();
+    for (const [catalogState, message] of [
+      ['empty', /No boards|暂无已上架开发板/],
+      ['error', /Could not load the board preview|开发板预览加载失败/],
+    ]) {
+      state = catalogState;
+      await page.reload();
+      await assertStage(page, 'boards');
+      await page.waitForFunction(() => document.querySelector('#stage-boards').getAttribute('aria-busy') === 'false');
+      assert.match(await page.locator('#stage-board-state').innerText(), message);
+      assert.equal(await page.locator('#stage-boards-panel .stage-caption a').getAttribute('href'), '/boards');
+    }
     await page.goto(base + '/boards');
     await page.locator('#catalog-error').waitFor();
     state = 'ready';
@@ -449,7 +516,7 @@ async function testDownloadsAndDialogs(browser, base) {
       await assertNoOverflow(page, 'long configured brand overflows on ' + url);
     }
     assert.deepEqual(errors, []);
-    console.log('PASS public pages: responsive layout, bilingual controls, stage previews and video, download drawer, QR dialogs, RTC rotation, catalog hydration and retry');
+    console.log('PASS public pages: responsive layout, bilingual controls, stage previews and video, download drawer, QR dialogs, binding guidance, catalog hydration and retry');
   } finally {
     await browser.close();
     await new Promise(resolve => server.close(resolve));
