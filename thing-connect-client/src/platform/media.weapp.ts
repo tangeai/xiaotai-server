@@ -137,46 +137,60 @@ export function cacheDeviceMedia(devices: Device[]) { updateDeviceVideoProfileCa
 export function mediaCapabilities(): PlatformCapabilities {
   return { platform: 'weapp', playback: true, authorization: typeof wx.getDeviceVoIPList === 'function' && typeof wx.requestDeviceVoIP === 'function', wechatCall: !!plugin?.callDevice && !!plugin.CALL_PAGE_PATH };
 }
-async function wechatLogin() {
+function requireSession(session: string) {
+  if (session !== token()) throw new ApiError(-1, '登录状态已变更，请重试');
+}
+
+async function wechatLogin(session: string) {
+  requireSession(session);
   const login = await Taro.login({ timeout: 10000 });
+  requireSession(session);
   if (!login.code) throw new ApiError(-1, '微信登录失败，请重试');
   const result = await request<{ wx_user_openid: string }>('/v1/voip/user/wechat-mini-login', 'POST', { code: login.code, wx_app_id: appId() });
   if (!result?.wx_user_openid) throw new ApiError(-1, '微信身份获取失败，请重试');
   return result.wx_user_openid;
 }
-export async function refreshAuthorizations(devices: Device[]): Promise<Record<string, DeviceAuthorization>> {
+export async function refreshAuthorizations(devices: Device[], session = token()): Promise<Record<string, DeviceAuthorization>> {
+  requireSession(session);
   const result: Record<string, DeviceAuthorization> = Object.fromEntries(devices.map(d => [d.device_id, { state: 'unknown', serverSynced: false }]));
   if (!mediaCapabilities().authorization) return result;
   try {
     const native = await withDeadline<{ list: { sn: string; status: number }[] }>((resolve, reject) => wx.getDeviceVoIPList({ success: resolve, fail: reject }), 10000, '微信授权状态读取超时，请重试');
     const list = new Map((native.list || []).map(item => [item.sn, item.status]));
     for (const device of devices) result[device.device_id].state = list.has(device.device_id) ? list.get(device.device_id) === 1 ? 'authorized' : 'disabled' : 'missing';
-  } catch { return result; }
+  } catch { requireSession(session); return result; }
   try {
-    await wechatLogin();
+    await wechatLogin(session);
+    requireSession(session);
     const server = await request<{ list: { device_id: string; authorized_device_name?: string }[] }>('/v1/voip/user/auth-list', 'GET', { wx_app_id: appId() });
     for (const item of server.list || []) if (result[item.device_id]) { result[item.device_id].serverSynced = true; result[item.device_id].authorizedName = item.authorized_device_name; }
   } catch { /* Read failure must never be interpreted as revocation. */ }
+  requireSession(session);
   return result;
 }
-async function authorize(device: Device) {
+async function authorize(device: Device, session: string) {
+  requireSession(session);
   if (!device.device_name.trim()) throw new ApiError(-1, '请先在更多菜单中设置设备名称');
   const ticket = await request<{ sn_ticket: string; device_name: string }>('/v1/voip/user/sn-ticket', 'POST', { device_id: device.device_id, wx_app_id: appId() });
+  requireSession(session);
   if (!ticket.sn_ticket || !ticket.device_name?.trim()) throw new ApiError(-1, '授权票据不可用，请刷新设备后重试');
   let created = true;
   await withDeadline<void>((resolve, reject) => wx.requestDeviceVoIP({
     sn: device.device_id, snTicket: ticket.sn_ticket, modelId: WX_MODEL_ID, deviceName: ticket.device_name,
     success: resolve, fail: error => { if (error.errCode === 10001) { created = false; resolve(); } else reject(new ApiError(-1, '微信授权未完成，请重试')); },
   }), 120000, '微信授权等待超时，请重新操作');
-  const openId = await wechatLogin();
+  const openId = await wechatLogin(session);
+  requireSession(session);
   await request('/v1/voip/user/report-auth', 'POST', { device_id: device.device_id, wx_app_id: appId(), wx_model_id: WX_MODEL_ID, wx_open_id: openId, device_name: ticket.device_name, authorization_created: created });
 }
 export async function performMedia(intent: MediaIntent, device: Device, authorization: DeviceAuthorization): Promise<void> {
   if (intent === 'wechat-call' && Taro.getDeviceInfo().platform === 'devtools') throw new ApiError(-1, '开发者工具不支持微信通话，请在手机微信中测试');
+  const session = token();
   let auth = authorization;
   let decision = decideMedia(intent, device, auth.state, mediaCapabilities());
   if (decision.action === 'refresh-authorization') {
-    auth = (await refreshAuthorizations([device]))[device.device_id];
+    auth = (await refreshAuthorizations([device], session))[device.device_id];
+    requireSession(session);
     decision = decideMedia(intent, device, auth.state, mediaCapabilities());
   }
   if (decision.action === 'refresh-authorization') throw new ApiError(-1, '无法确认微信授权状态，请稍后重试');
@@ -184,24 +198,23 @@ export async function performMedia(intent: MediaIntent, device: Device, authoriz
   if (decision.action === 'playback') { await Taro.navigateTo({ url: '/pages/playback/index?device_id=' + encodeURIComponent(device.device_id) }); return; }
   if (decision.action === 'open-settings') { await Taro.openSetting(); return; }
   if (decision.action === 'authorize') {
-    await authorize(device);
+    await authorize(device, session);
     if (intent !== 'wechat-call') return;
-    auth = (await refreshAuthorizations([device]))[device.device_id];
+    auth = (await refreshAuthorizations([device], session))[device.device_id];
     decision = decideMedia(intent, device, auth.state, mediaCapabilities());
   }
   if (decision.action !== 'wechat-call') throw new ApiError(-1, '请完成微信授权后重试');
   if (calling || currentCall) throw new ApiError(-1, '已有通话正在进行');
-  const session = token();
   calling = true;
   try {
-    await wechatLogin();
-    if (session !== token()) throw new ApiError(-1, '登录状态已变更，请重试');
+    await wechatLogin(session);
+    requireSession(session);
     if (!auth.serverSynced) {
-      await authorize(device);
-      auth = (await refreshAuthorizations([device]))[device.device_id];
+      await authorize(device, session);
+      auth = (await refreshAuthorizations([device], session))[device.device_id];
       if (!auth.serverSynced || auth.state !== 'authorized') throw new ApiError(-1, '微信授权尚未同步，请刷新后重试');
     }
-    if (session !== token()) throw new ApiError(-1, '登录状态已变更，请重试');
+    requireSession(session);
     if (!plugin) throw new ApiError(-1, '微信通话插件尚未就绪');
     if (decision.roomType === 'video') {
       const ui = buildVideoUIConfig(decision.profile, undefined);
