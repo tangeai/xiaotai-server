@@ -7,13 +7,13 @@
   <title>设备音视频接入指南</title>
   <link rel="icon" href="/site-assets/favicon.svg?v=20261110" type="image/svg+xml">
   <link rel="stylesheet" href="/site-assets/css/site-header.css?v=5">
-  <link rel="stylesheet" href="/site-assets/css/site-chrome.css?v=1">
+  <link rel="stylesheet" href="/site-assets/css/site-chrome.css?v=2">
   <link rel="stylesheet" href="/site-assets/css/brand.css?v=4">
-  <link rel="stylesheet" href="/site-assets/css/public-guide.css?v=5">
+  <link rel="stylesheet" href="/site-assets/css/public-guide.css?v=6">
   <script src="/v1/config/language.js"></script>
-  <script src="/site-assets/public-guide-i18n.js?v=4"></script>
+  <script src="/site-assets/public-guide-i18n.js?v=5"></script>
   <!-- public:metadata -->
-  <link rel="stylesheet" href="/site-assets/css/board-resources.css?v=1">
+  <link rel="stylesheet" href="/site-assets/css/board-resources.css?v=2">
 </head>
 <body>
   {{template "site-header" .}}
@@ -28,20 +28,18 @@
         <span class="status {{.AdaptationStatus}}"><i></i>{{if eq .AdaptationStatus "ready"}}已适配{{else if eq .AdaptationStatus "adapting"}}适配中{{else}}计划中{{end}}</span>
         {{if .Capabilities}}<ul class="capability-tags" aria-label="核心能力">{{range .Capabilities}}<li data-user-content>{{.}}</li>{{end}}</ul>{{end}}
         <dl class="product-specs"><div><dt>完整型号</dt><dd data-user-content>{{.Model}}</dd></div><div><dt>芯片平台</dt><dd data-user-content>{{.Chip}}</dd></div><div><dt>厂商</dt><dd data-user-content>{{.Vendor}}</dd></div></dl>
-        <div class="product-actions">{{if .WebFlasherURL}}<a class="button primary" href="{{.WebFlasherURL}}" target="_blank" rel="noopener noreferrer">立即烧录 <span aria-hidden="true">↗</span></a>{{end}}{{if .FlashingGuideURL}}<a class="button secondary" href="{{.FlashingGuideURL}}" target="_blank" rel="noopener noreferrer">烧录指南 <span aria-hidden="true">↗</span></a>{{end}}{{if or .FirmwareURL .RepositoryURL}}<span class="board-resource-links">{{if .FirmwareURL}}<a class="repo-link" href="{{.FirmwareURL}}" target="_blank" rel="noopener noreferrer">获取最新固件 ↗</a>{{end}}{{if .RepositoryURL}}<a class="repo-link" href="{{.RepositoryURL}}" target="_blank" rel="noopener noreferrer">GitHub 仓库 ↗</a>{{end}}</span>{{end}}</div>
+        {{if or .WebFlasherURL .RepositoryURL .PurchaseURL}}
+        <div class="product-actions">
+          {{if .WebFlasherURL}}<a class="button primary" href="{{.WebFlasherURL}}" target="_blank" rel="noopener noreferrer">立即烧录 <span aria-hidden="true">↗</span></a>{{end}}
+          {{if .RepositoryURL}}<a class="button secondary" href="{{.RepositoryURL}}" target="_blank" rel="noopener noreferrer">GitHub 源码 <span aria-hidden="true">↗</span></a>{{end}}
+          {{if .PurchaseURL}}<a class="button secondary" href="{{.PurchaseURL}}" target="_blank" rel="noopener noreferrer nofollow" aria-describedby="merchant-note">购买地址 <span aria-hidden="true">↗</span></a>{{end}}
+        </div>
+        {{end}}
+        {{if .PurchaseURL}}<p id="merchant-note" class="fine-print">购买链接仅供核对开发板型号。小钛与商家无利益往来，商品、订单及售后请联系商家。</p>{{end}}
         <p class="fine-print">请核对完整型号后烧录，实际能力以固件与服务配置为准。</p>
         {{if $.BoardUpdated}}<p class="fine-print">资料更新：<time datetime="{{$.BoardUpdated}}">{{.UpdatedAt.UTC.Format "2006-01-02"}} UTC</time> · 该时间表示目录资料更新，不代表硬件测试日期。</p>{{end}}
       </div>
     </article>
-    <section class="board-resources" aria-labelledby="resources-title">
-      <div class="section-heading"><div><span class="eyebrow">下一步</span><h2 id="resources-title">让设备真正跑起来</h2></div><p>从接入资料，到你的第一个应用。</p></div>
-      <div class="resource-grid">
-        <a class="resource-card" href="/getting-started"><span class="resource-icon" aria-hidden="true">01</span><h3>接入与验证</h3><p>了解联网、绑定与音视频验证流程。</p><span class="text-link">阅读接入指南 →</span></a>
-        {{if .RepositoryURL}}<a class="resource-card" href="{{.RepositoryURL}}"><span class="resource-icon" aria-hidden="true">02</span><h3>从源码开始</h3><p>查看设备实现，按你的硬件与业务需求继续开发。</p><span class="text-link">查看设备源码 ↗</span></a>{{else}}<a class="resource-card" href="/faq"><span class="resource-icon" aria-hidden="true">02</span><h3>先解答几个问题</h3><p>核对固件选择、能力前提与产品适配边界。</p><span class="text-link">查看常见问题 →</span></a>{{end}}
-        {{if .EffectVideoURL}}<a class="resource-card" href="{{.EffectVideoURL}}"><span class="resource-icon" aria-hidden="true">03</span><h3>看看实际效果</h3><p>通过演示视频了解设备的使用方式。</p><span class="text-link">观看效果视频 ↗</span></a>{{else}}<a class="resource-card" href="https://community.tangeai.cn"><span class="resource-icon" aria-hidden="true">03</span><h3>和开发者交流</h3><p>补充完整型号与使用场景，交流接入问题。</p><span class="text-link">前往开放社区 ↗</span></a>{{end}}
-      </div>
-      {{if .PurchaseURL}}<p class="merchant-note"><a href="{{.PurchaseURL}}" rel="nofollow">查看第三方购买信息 ↗</a><span>商品、订单及售后请联系商家，小钛仅提供信息指引。</span></p>{{end}}
-    </section>
     {{end}}{{else if .Tutorial}}
     {{with .Tutorial}}
     <section class="tutorial-hero"><span class="eyebrow"><i></i> 实践教程</span><h1>{{.Title}}</h1><p class="lead">{{.Description}}</p><p class="tutorial-audience"><span>适合：</span>{{.Audience}}</p></section>
@@ -71,14 +69,14 @@
     <div class="journey-heading"><span class="eyebrow">接入路径</span><p>选择适合你的起点，按自己的节奏继续。</p></div>
     <div class="journey-grid">{{range .Sections}}<section class="journey-card" id="{{.ID}}"><div class="journey-copy"><h2>{{.Heading}}</h2><p>{{.Text}}</p><a class="text-link" href="{{.Link}}">{{.LinkText}} <span aria-hidden="true">→</span></a></div></section>{{end}}</div>
     {{end}}{{end}}
-    <section class="help-banner"><div><span class="eyebrow">一起把设备接起来</span><h2>下一步，从你的开发板开始。</h2><p>查看适配型号、固件和烧录资料，找到适合你的起点。</p></div><a class="button primary" href="/boards">浏览开发板 <span aria-hidden="true">↗</span></a></section>
+    {{if not .Board}}<section class="help-banner"><div><span class="eyebrow">一起把设备接起来</span><h2>下一步，从你的开发板开始。</h2><p>查看适配型号、固件和烧录资料，找到适合你的起点。</p></div><a class="button primary" href="/boards">浏览开发板 <span aria-hidden="true">↗</span></a></section>{{end}}
   </main>
   {{template "site-footer" .}}
   <!-- public:bootstrap -->
-  <script src="/site-assets/site-i18n.js?v=27"></script>
+  <script src="/site-assets/site-i18n.js?v=28"></script>
   <script src="/site-assets/site-brand.js?v=2"></script>
   <script src="/site-assets/site-chrome.js?v=1"></script>
-  <script src="/site-assets/board-resources.js?v=2"></script>
+  <script src="/site-assets/board-resources.js?v=3"></script>
   <script src="/site-assets/public-guide.js?v=4" defer></script>
 </body>
 </html>

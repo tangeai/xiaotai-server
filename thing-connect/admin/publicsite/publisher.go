@@ -208,7 +208,7 @@ func ServePublished(r *gin.Engine, root string) {
 			}
 			c.Header("Cache-Control", "no-cache")
 			if policy := c.Writer.Header().Get("Content-Security-Policy"); policy != "" {
-				c.Header("Content-Security-Policy", policy+"; frame-src https://player.bilibili.com")
+				c.Header("Content-Security-Policy", policy+publicVideoFramePolicy)
 			}
 			c.File(filepath.Join(root, file))
 		}

@@ -1,4 +1,4 @@
-// Shared by the home page, board catalog and product detail pages.
+// Shared by the board catalog and product detail pages.
 (() => {
   function playerURL(raw) {
     let url;
@@ -53,8 +53,6 @@
     group.className = 'catalog-actions';
     for (const [field, label, style] of [
       ['web_flasher_url', 'landing.flashNow', 'primary'],
-      ['flashing_guide_url', 'landing.flashGuide', 'guide-link'],
-      ['firmware_url', 'landing.latestFirmware', 'repo-link'],
       ['repository_url', 'landing.repository', 'repo-link'],
     ]) {
       if (!board[field]) continue;
@@ -67,15 +65,7 @@
       link.target = '_blank';
       link.rel = 'noopener noreferrer';
       link.textContent = t(label);
-      if (style === 'repo-link') {
-        let row = group.querySelector('.board-resource-links');
-        if (!row) {
-          row = document.createElement('span');
-          row.className = 'board-resource-links';
-          group.append(row);
-        }
-        row.append(link);
-      } else group.append(link);
+      group.append(link);
     }
     return group;
   }

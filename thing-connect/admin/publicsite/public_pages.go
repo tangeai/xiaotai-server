@@ -39,9 +39,18 @@ const publicMetadata = `
 <meta name="twitter:image" content="{{.Image}}">{{end}}
 <script type="application/ld+json">{{.Structured}}</script>`
 
-const homeBoardPreview = `{{range .Boards}}<a class="stage-board-tile" href="/boards{{if .DetailSlug}}/{{.DetailSlug}}{{end}}"><strong>{{.Name}}</strong>{{if .Chip}}<small>{{.Chip}}</small>{{end}}</a>{{end}}`
+const homeBoardPreview = `{{range .Boards}}<a class="stage-board-tile" href="/boards{{if .DetailSlug}}/{{.DetailSlug}}{{end}}"><div class="product-art" aria-hidden="true">{{if .ImageURL}}<img src="{{.ImageURL}}" alt="" loading="lazy">{{else}}<span class="board-image-fallback">{{.Chip}}</span>{{end}}</div><strong>{{.Name}}</strong>{{if .Chip}}<small>{{.Chip}}</small>{{end}}</a>{{end}}`
 
-const staticCatalogCards = `{{range .Boards}}<article class="catalog-card"><div class="product-art">{{if .ImageURL}}<img src="{{.ImageURL}}" alt="{{.Name}} 产品图" loading="lazy">{{else}}<span class="board-image-fallback">{{.Chip}}</span>{{end}}</div><div class="catalog-info"><small>{{.Vendor}} · {{.Chip}}</small><h3>{{if .DetailSlug}}<a href="/boards/{{.DetailSlug}}">{{.Name}}</a>{{else}}{{.Name}}{{end}}</h3><div class="catalog-actions">{{if .WebFlasherURL}}<a class="primary" href="{{.WebFlasherURL}}" target="_blank" rel="noopener noreferrer">立即烧录 ↗</a>{{end}}{{if .FlashingGuideURL}}<a class="guide-link" href="{{.FlashingGuideURL}}" target="_blank" rel="noopener noreferrer">烧录指南 ↗</a>{{end}}{{if or .FirmwareURL .RepositoryURL}}<span class="board-resource-links">{{if .FirmwareURL}}<a class="repo-link" href="{{.FirmwareURL}}" target="_blank" rel="noopener noreferrer">获取最新固件 ↗</a>{{end}}{{if .RepositoryURL}}<a class="repo-link" href="{{.RepositoryURL}}" target="_blank" rel="noopener noreferrer">GitHub 仓库 ↗</a>{{end}}</span>{{end}}</div></div></article>{{end}}`
+// Bilibili redirects the embedded player to its mobile player on touch devices.
+const publicVideoFramePolicy = "; frame-src https://player.bilibili.com https://www.bilibili.com/blackboard/webplayer/mbplayer.html"
+
+const staticCatalogCards = `{{range .Boards}}<article class="catalog-card">
+<div class="product-art">{{if .DetailSlug}}<a href="/boards/{{.DetailSlug}}" aria-label="{{.Name}}">{{end}}{{if .ImageURL}}<img src="{{.ImageURL}}" alt="{{.Name}} 产品图" loading="lazy">{{else}}<span class="board-image-fallback">{{.Chip}}</span>{{end}}{{if .DetailSlug}}</a>{{end}}</div>
+<div class="catalog-info"><small>{{.Vendor}} · {{.Chip}}</small><h3>{{if .DetailSlug}}<a href="/boards/{{.DetailSlug}}">{{.Name}}</a>{{else}}{{.Name}}{{end}}</h3>
+{{if or .WebFlasherURL .RepositoryURL}}<div class="catalog-actions">
+{{if .WebFlasherURL}}<a class="primary" href="{{.WebFlasherURL}}" target="_blank" rel="noopener noreferrer">立即烧录 ↗</a>{{end}}
+{{if .RepositoryURL}}<a class="repo-link" href="{{.RepositoryURL}}" target="_blank" rel="noopener noreferrer">GitHub 源码 ↗</a>{{end}}
+</div>{{end}}</div></article>{{end}}`
 
 // RegisterPublicPages renders the same catalog to people and crawlers. Only presentation
 // belongs here; publication/filtering stays in the catalog business module.
@@ -100,7 +109,7 @@ func RegisterPublicPages(r *gin.Engine, staticDir string, site *sitebrand.State,
 		r.Match([]string{http.MethodGet, http.MethodHead}, route, func(c *gin.Context) {
 			// Public demo videos use the Bilibili player.
 			if policy := c.Writer.Header().Get("Content-Security-Policy"); policy != "" {
-				c.Header("Content-Security-Policy", policy+"; frame-src https://player.bilibili.com")
+				c.Header("Content-Security-Policy", policy+publicVideoFramePolicy)
 			}
 			current := site.Current()
 			ctx, cancel := context.WithTimeout(c.Request.Context(), 2*time.Second)
@@ -134,15 +143,12 @@ func RegisterPublicPages(r *gin.Engine, staticDir string, site *sitebrand.State,
 			if boards == nil {
 				boards = []boardcatalog.Board{}
 			}
-			if route == "/" && len(boards) > 3 {
-				boards = boards[:3]
-			}
 			title := "TiRTC 实时音视频平台 · 全链路开源 | " + current.Name
 			description := "下载" + current.Name + "桌面模拟器或烧录已适配的开发板，体验 AI 对话、微信通话、设备对讲与实时音视频。"
 			websiteDescription := description
 			if route == "/boards" {
 				title = "开发板与固件 | " + current.Name
-				description = "查看" + current.Name + "已上架开发板的型号、适配状态、固件下载与烧录指南。"
+				description = "查看" + current.Name + "已上架开发板的型号、适配状态、烧录入口与源码。"
 			}
 			heading := ""
 			var sections []publicSection

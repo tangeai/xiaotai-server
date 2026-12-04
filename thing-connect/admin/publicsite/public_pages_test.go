@@ -25,6 +25,9 @@ func TestPublicPagesRenderCatalogAndMetadata(t *testing.T) {
 		t.Fatal(err)
 	}
 	router := gin.New()
+	router.Use(func(c *gin.Context) {
+		c.Header("Content-Security-Policy", "default-src 'self'")
+	})
 	flashURL := "https://flash.example/first"
 	boards := []boardcatalog.Board{{WebFlasherURL: &flashURL, RepositoryURL: "https://github.com/example/first", Name: "第一块开发板", DetailSlug: "first-board", Summary: "真实开发板介绍", Chip: "ESP32", Capabilities: []string{"实时音视频"}, FirmwareURL: "https://files.example/firmware", FlashingGuideURL: "https://docs.example/flash"}, {Name: "第二块"}, {Name: "第三块"}, {Name: "第四块"}}
 	if err := RegisterPublicPages(router, "../../www/templates", state, boardcatalog.New(&publicCatalogStub{boards: boards})); err != nil {
@@ -48,11 +51,20 @@ func TestPublicPagesRenderCatalogAndMetadata(t *testing.T) {
 		if response.Code != 200 {
 			t.Fatalf("%s: %d %s", path, response.Code, html)
 		}
+		const wantPolicy = "default-src 'self'; frame-src https://player.bilibili.com https://www.bilibili.com/blackboard/webplayer/mbplayer.html"
+		if policy := response.Header().Get("Content-Security-Policy"); policy != wantPolicy {
+			t.Errorf("%s frame policy = %q, want %q", path, policy, wantPolicy)
+		}
 		expectedContent := []string{"自定义 &lt;站点&gt;", "第一块开发板", `rel="canonical" href="https://public.example` + path + `"`}
 		if path == "/" {
 			expectedContent = append(expectedContent, `id="public-catalog-data"`, `class="stage-board-tile" href="/boards/first-board"`)
 		} else {
-			expectedContent = append(expectedContent, `href="https://flash.example/first"`, `href="https://github.com/example/first"`, `href="https://docs.example/flash"`)
+			expectedContent = append(expectedContent, `href="https://flash.example/first"`, `href="https://github.com/example/first"`)
+			for _, removed := range []string{`href="https://docs.example/flash"`, `href="https://files.example/firmware"`, `id="detail-dialog"`} {
+				if strings.Contains(html, removed) {
+					t.Errorf("catalog still contains %s", removed)
+				}
+			}
 		}
 		for _, expected := range expectedContent {
 			if !strings.Contains(html, expected) {
@@ -70,8 +82,8 @@ func TestPublicPagesRenderCatalogAndMetadata(t *testing.T) {
 		if path == "/" && strings.Contains(html, `class="catalog-card"`) {
 			t.Fatal("homepage must render development boards only in the preview")
 		}
-		if path == "/" && strings.Contains(html, "第四块") {
-			t.Fatal("homepage exceeds three boards")
+		if path == "/" && strings.Count(html, `class="stage-board-tile"`) != len(boards) {
+			t.Fatal("homepage preview must include all catalog boards for scrolling")
 		}
 		if path == "/boards" && !strings.Contains(html, "第四块") {
 			t.Fatal("catalog absent from HTML")
@@ -127,7 +139,7 @@ func TestPublicContentDiscoveryAndStructuredAnswers(t *testing.T) {
 		t.Fatal(err)
 	}
 	flashURL := "https://flash.example/test-board"
-	reader := &publicCatalogStub{boards: []boardcatalog.Board{{WebFlasherURL: &flashURL, Name: "测试开发板", DetailSlug: "test-board", Model: "Test-1", Chip: "ESP32-S3", Vendor: "测试厂商", Summary: "开发板的真实说明", ImageURL: "/v1/board-images/" + strings.Repeat("a", 64) + ".png", UpdatedAt: time.Date(2026, 10, 1, 12, 0, 0, 0, time.UTC), AdaptationStatus: "adapting", Capabilities: []string{"音视频"}, FirmwareURL: "https://files.example/test.bin"}}}
+	reader := &publicCatalogStub{boards: []boardcatalog.Board{{WebFlasherURL: &flashURL, Name: "测试开发板", DetailSlug: "test-board", Model: "Test-1", Chip: "ESP32-S3", Vendor: "测试厂商", Summary: "开发板的真实说明", ImageURL: "/v1/board-images/" + strings.Repeat("a", 64) + ".png", UpdatedAt: time.Date(2026, 10, 1, 12, 0, 0, 0, time.UTC), AdaptationStatus: "adapting", Capabilities: []string{"音视频"}, FirmwareURL: "https://files.example/test.bin", FlashingGuideURL: "https://docs.example/test", RepositoryURL: "https://github.com/example/test", PurchaseURL: "https://shop.example/test"}}}
 	router := gin.New()
 	if err := RegisterPublicPages(router, "../../www/templates", state, boardcatalog.New(reader)); err != nil {
 		t.Fatal(err)
@@ -203,10 +215,13 @@ func TestPublicContentDiscoveryAndStructuredAnswers(t *testing.T) {
 			}
 		}
 		if path == "/boards/test-board" {
-			for _, expected := range []string{"Test-1", "ESP32-S3", "适配中", "开发板的真实说明", `datetime="2026-10-01T12:00:00Z"`, `content="https://public.example/v1/board-images/` + strings.Repeat("a", 64) + `.png"`, `href="https://flash.example/test-board"`} {
+			for _, expected := range []string{"Test-1", "ESP32-S3", "适配中", "开发板的真实说明", `datetime="2026-10-01T12:00:00Z"`, `content="https://public.example/v1/board-images/` + strings.Repeat("a", 64) + `.png"`, `href="https://flash.example/test-board"`, `href="https://github.com/example/test"`, `href="https://shop.example/test"`, `aria-describedby="merchant-note"`, "购买链接仅供核对开发板型号"} {
 				if !strings.Contains(html, expected) {
 					t.Errorf("detail missing %s", expected)
 				}
+			}
+			if strings.Contains(html, `href="https://files.example/test.bin"`) || strings.Contains(html, `href="https://docs.example/test"`) {
+				t.Fatal("detail still links to firmware or flashing guide")
 			}
 		}
 		head := httptest.NewRecorder()

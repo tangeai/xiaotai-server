@@ -907,6 +907,8 @@ Nginx 从部署根目录的 `www` 提供官网。安装包中的 `admin-server/s
 1. 在 Admin 的用户服务配置中把 `web.site.public_url` 设为正式 HTTPS 根地址，并填写站点名称。
 2. 使用仓库的 Nginx 模板。自定义部署目录时同步修改 `root /opt/thing-connect/www`。Admin 运行账号需要能在部署根目录创建目录和切换 `www` 符号链接，Nginx 账号需要能遍历该目录。分机部署时让网关只读挂载生成目录及其链接目标。
 
+   自行维护 Nginx 配置时，参考模板中的 `frame-src`。哔哩哔哩嵌入播放器在手机浏览器上会跳转到 `https://www.bilibili.com/blackboard/webplayer/mbplayer.html`，官网页面的 CSP 需要允许该地址。
+
 | 页面 | 内容与行为 |
 |---|---|
 | `/` | 核心能力、体验步骤和前三块已上架开发板 |
