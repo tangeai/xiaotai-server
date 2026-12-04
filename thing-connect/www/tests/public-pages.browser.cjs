@@ -166,7 +166,7 @@ async function testHero(page, base) {
       assert(box && box.y >= 0 && box.y + box.height <= 768, `${selector} must fit the first screen (${language})`);
     }
     const project = page.locator('.kicker').getByRole('link', {
-      name: language === 'zh-CN' ? '小钛开源项目' : 'Open-source Xiaotai project',
+      name: language === 'zh-CN' ? 'GitHub 源码' : 'Source on GitHub',
     });
     assert.equal(await project.getAttribute('href'), 'https://github.com/tangeai/xiaotai');
     const actions = await page.locator('.hero-cta').boundingBox();

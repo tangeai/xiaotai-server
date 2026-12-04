@@ -442,8 +442,8 @@ make WERROR=1 && ./device-sim --mac AA:BB:CC:DD:EE:FF`,
 
   function updateScreenshot(language) {
     simImage.src = language === "en"
-      ? "/site-assets/images/simulator-desktop-en.png"
-      : "/site-assets/images/simulator-desktop.png?v=2";
+      ? "/site-assets/images/simulator-desktop-en.png?v=3"
+      : "/site-assets/images/simulator-desktop.png?v=3";
     if (simPreview.open) previewImage.src = simImage.src;
   }
 
