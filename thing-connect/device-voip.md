@@ -102,7 +102,6 @@ Content-Type: application/json
       "down_video_mt": "mjpeg",
       "video_res_mode": "fit_screen",
       "down_audio_mt": "alaw",
-      "no_video": false,
       "calling_timeout_sec": 30
     }
   }
@@ -119,10 +118,11 @@ JSON 代码块保持可直接复制，因此不在其中写注释。示例里的
 | `up_video_mt` | 设备发给小程序的上行视频编码；没有摄像头时留空或传 `none` |
 | `down_video_mt` | 小程序发给设备的下行视频编码；没有屏幕或解码能力时留空或传 `none` |
 | `down_audio_mt` | 设备接收的下行音频编码；`alaw` 表示 G.711 A-law |
-| `no_video` | 是否明确禁用双向视频；设为 `true` 时按纯音频设备处理 |
 | `calling_timeout_sec` | 小程序呼叫设备时的振铃超时秒数；省略时平台默认 30 秒 |
 
 示例设备的屏幕为 640 × 480。微信下行使用 MJPEG，完整画面会等比缩小到屏幕范围内。
+VoIP 设备的视频能力按上下行编码判断。纯音频设备可将两项视频编码设为 `none`。
+旧固件上报的 VoIP `no_video` 会被忽略。
 
 `video_res_mode` 只影响小程序发送给设备的下行视频：
 
@@ -336,6 +336,13 @@ sequenceDiagram
 ```
 
 ### 1. 收到 `call_incoming`
+
+服务端为每通微信 VoIP 呼叫申请 TiRTC 凭证时，根据微信回调的 `Payload.room_type`
+设置请求中的 `no_video`。`video` 对应 `false`，`voice`、缺少类型和未知类型均使用 `true`。
+下发给设备的 `call_incoming.payload.wx_room_type` 使用相同的房型。
+视频呼叫要求设备在 `up_video_mt` 或 `down_video_mt` 中至少上报一项有效的视频编码。
+只支持一个方向的设备可以进行单向视频通话。两项均缺失、为 `none` 或无效时，请发起语音通话。
+该设置只用于本次通话。自定义呼叫 payload 时，请携带与建房参数一致的 `room_type`。
 
 `call_incoming` payload 中的字段来源和用途如下：
 
@@ -586,6 +593,7 @@ Content-Type: application/json
 | 场景 | 返回或行为 | 设备动作 |
 |------|------------|----------|
 | 设备未绑定 | HTTP 200，业务码 `6006` | 重新完成设备绑定 |
+| 请求视频但设备未上报可用的视频编码 | HTTP 200，业务码 `40000` | 改用语音，或上报设备实际支持的视频编码后重试 |
 | 联系人授权无效，或微信返回错误码 `9` | 业务码 `40205` | 刷新联系人列表 |
 | 设备 JWT 缺失、无效或过期 | HTTP 401，业务码 `401` | 重新获取 `mqtt_token` |
 | 同一设备或联系人 30 秒内重复发起 | 业务码 `40900` | 等待当前呼叫结束或限制解除 |

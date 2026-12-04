@@ -8,6 +8,11 @@ import { buildVoipUIConfig, CALL_DIRECTION, phoneDisplaySnapshot } from './voip/
 import { parseIncomingQuery } from './voip/voip-incoming-query';
 export type { DeviceAuthorization } from './media';
 
+type CallDirection = 'incoming' | 'outgoing';
+type Call = { deviceId: string; roomId: string; session: string; direction: CallDirection };
+type VoipEvent = { eventName: string; roomId?: string; deviceId?: string; sn?: string; callerId?: string; isCaller?: unknown };
+type IncomingUpdate = { call: Call; config: object };
+
 interface VoipPlugin {
   CALL_PAGE_PATH: string;
   callDevice(options: object): Promise<{ roomId: string }>;
@@ -15,7 +20,7 @@ interface VoipPlugin {
   forceHangUpVoip(roomId: string): void;
   getPluginEnterOptions?(): object;
   getPluginOnloadOptions?(): object;
-  onVoipEvent(callback: (event: { eventName: string; roomId?: string }) => void): void;
+  onVoipEvent(callback: (event: VoipEvent) => void): void;
 }
 declare function requirePlugin(name: string): { default: VoipPlugin };
 declare const wx: {
@@ -23,18 +28,64 @@ declare const wx: {
   requestDeviceVoIP(options: { sn: string; snTicket: string; modelId: string; deviceName: string; success(): void; fail(error: { errCode?: number }): void }): void;
 };
 let plugin: VoipPlugin | undefined;
-let currentCall: { deviceId: string; roomId: string; session: string } | undefined;
+let currentCall: Call | undefined;
 let incomingTimer: ReturnType<typeof setTimeout> | undefined;
 let calling = false;
+const endedRooms = new Set<string>();
 const appId = () => Taro.getAccountInfoSync().miniProgram.appId;
-function incoming(options?: object) {
-  if (!plugin || !options) return;
-  const query = parseIncomingQuery(options, 'taro', () => {});
-  const ui = buildVideoUIConfig(query, cachedProfile(incomingDeviceID(query)));
-  if (!Object.keys(ui).length) return;
-  plugin.setUIConfig(buildVoipUIConfig(CALL_DIRECTION.DEVICE_TO_MINI_PROGRAM, ui, phoneDisplaySnapshot(undefined).recommendedContainAspectRatio));
+
+function direction(isCaller: unknown): CallDirection | undefined {
+  if (isCaller === true || isCaller === 1 || isCaller === 'true' || isCaller === '1') return 'outgoing';
+  if (isCaller === false || isCaller === 0 || isCaller === 'false' || isCaller === '0') return 'incoming';
 }
-export function refreshIncomingMedia() { try { incoming(plugin?.getPluginEnterOptions?.()); } catch { /* Keep plugin defaults if no incoming profile is available. */ } }
+
+function optionRoomId(options: Record<string, unknown>) {
+  const value = options.roomId ?? options.room_id ?? options.wx_room_id;
+  return typeof value === 'string' ? value.trim() : '';
+}
+
+function readIncomingUpdate(options?: object, event?: VoipEvent): IncomingUpdate | undefined {
+  if (!options || calling || currentCall?.direction === 'outgoing') return;
+  const query = parseIncomingQuery(options, 'taro', () => {}) as Record<string, unknown>;
+  const envelope = options as Record<string, unknown>;
+  const directions = [query.isCaller, envelope.isCaller, event?.isCaller].map(direction);
+  if (directions.includes('outgoing')) return;
+  const roomId = optionRoomId(query) || optionRoomId(envelope);
+  const deviceId = incomingDeviceID(query) || incomingDeviceID(envelope);
+  // The plugin getters expose shared options. A page event may only corroborate
+  // their identity, never supply the missing identity of those options.
+  if (!roomId || !deviceId || endedRooms.has(roomId)) return;
+  const deviceIsCaller = [query.callerId, query.caller_id, envelope.callerId, envelope.caller_id, event?.callerId].includes(deviceId);
+  if (!directions.includes('incoming') && !deviceIsCaller) return;
+  if ([optionRoomId(query), optionRoomId(envelope), event?.roomId].some(id => id && id !== roomId)) return;
+  if ([incomingDeviceID(query), incomingDeviceID(envelope), event?.deviceId, event?.sn, event?.callerId].some(id => id && id !== deviceId)) return;
+  const session = token();
+  if (currentCall && (currentCall.roomId !== roomId || currentCall.deviceId !== deviceId || currentCall.session !== session)) return;
+  const call = currentCall ??= { roomId, deviceId, session, direction: 'incoming' };
+  const ui = buildVideoUIConfig(query, cachedProfile(deviceId));
+  const config = buildVoipUIConfig(CALL_DIRECTION.DEVICE_TO_MINI_PROGRAM, ui, phoneDisplaySnapshot(undefined).recommendedContainAspectRatio);
+  return { call, config };
+}
+
+function applyIncomingUpdate(update: IncomingUpdate) {
+  if (calling || currentCall !== update.call || token() !== update.call.session) return;
+  plugin?.setUIConfig(update.config);
+}
+
+function retireRoom(roomId: string) {
+  endedRooms.add(roomId);
+  if (endedRooms.size > 64) {
+    const oldest = endedRooms.values().next().value;
+    if (oldest !== undefined) endedRooms.delete(oldest);
+  }
+}
+
+export function refreshIncomingMedia() {
+  try {
+    const update = readIncomingUpdate(plugin?.getPluginEnterOptions?.());
+    if (update) applyIncomingUpdate(update);
+  } catch { /* Keep plugin defaults if no incoming profile is available. */ }
+}
 export function initializeMedia() {
   if (plugin || Taro.getDeviceInfo().platform === 'devtools') return;
   try {
@@ -42,16 +93,36 @@ export function initializeMedia() {
     refreshIncomingMedia();
     plugin.onVoipEvent(event => {
       if (event.eventName === 'callPageOnShow') {
-        try { incoming(plugin?.getPluginOnloadOptions?.()); } catch { /* Keep defaults. */ }
-        clearTimeout(incomingTimer);
-        incomingTimer = setTimeout(() => { try { incoming(plugin?.getPluginOnloadOptions?.()); } catch { /* Keep defaults. */ } }, 0);
+        try {
+          const update = readIncomingUpdate(plugin?.getPluginOnloadOptions?.(), event);
+          if (!update) return;
+          clearTimeout(incomingTimer);
+          const timer = setTimeout(() => {
+            if (incomingTimer !== timer) return;
+            incomingTimer = undefined;
+            try { applyIncomingUpdate(update); } catch { /* Keep defaults. */ }
+          }, 0);
+          incomingTimer = timer;
+          applyIncomingUpdate(update);
+        } catch { /* Keep defaults. */ }
         return;
       }
       const localEnd = ['cancelVoip', 'abortVoip', 'hangUpVoip', 'joinFailCaller'].includes(event.eventName);
       if (!localEnd && !['rejectVoip', 'busy', 'timeout', 'endVoip', 'finishVoip'].includes(event.eventName)) return;
+      if (!event.roomId) return;
+      if (!currentCall || event.roomId !== currentCall.roomId) {
+        retireRoom(event.roomId);
+        return;
+      }
+      const call = currentCall;
+      const eventDirection = direction(event.isCaller);
+      if (eventDirection && eventDirection !== call.direction) return;
+      if ([event.deviceId, event.sn, call.direction === 'incoming' ? event.callerId : undefined].some(id => id && id !== call.deviceId)) return;
       clearTimeout(incomingTimer);
-      if (!currentCall || event.roomId !== currentCall.roomId) return;
-      const call = currentCall; currentCall = undefined;
+      incomingTimer = undefined;
+      currentCall = undefined;
+      retireRoom(call.roomId);
+      if (call.direction === 'incoming') return;
       if (call.session === token() && ['busy', 'timeout'].includes(event.eventName)) {
         void Taro.showToast({ title: event.eventName === 'busy' ? '设备正在通话，请稍后重试' : '设备无人接听，请稍后重试', icon: 'none' });
       }
@@ -120,34 +191,50 @@ export async function performMedia(intent: MediaIntent, device: Device, authoriz
   }
   if (decision.action !== 'wechat-call') throw new ApiError(-1, '请完成微信授权后重试');
   if (calling || currentCall) throw new ApiError(-1, '已有通话正在进行');
+  const session = token();
   calling = true;
   try {
     await wechatLogin();
+    if (session !== token()) throw new ApiError(-1, '登录状态已变更，请重试');
     if (!auth.serverSynced) {
       await authorize(device);
       auth = (await refreshAuthorizations([device]))[device.device_id];
       if (!auth.serverSynced || auth.state !== 'authorized') throw new ApiError(-1, '微信授权尚未同步，请刷新后重试');
     }
+    if (session !== token()) throw new ApiError(-1, '登录状态已变更，请重试');
     if (!plugin) throw new ApiError(-1, '微信通话插件尚未就绪');
     if (decision.roomType === 'video') {
       const ui = buildVideoUIConfig(decision.profile, undefined);
       plugin.setUIConfig(buildVoipUIConfig(CALL_DIRECTION.MINI_PROGRAM_TO_DEVICE, ui, phoneDisplaySnapshot(undefined).recommendedContainAspectRatio));
     }
-    const session = token();
     const { roomId } = await plugin.callDevice({ sn: device.device_id, modelId: WX_MODEL_ID, roomType: decision.roomType,
       enableCallerCamera: decision.callerCamera, enableListenerCamera: decision.listenerCamera, nickName: '微信用户',
-      deviceName: auth.authorizedName || device.device_name, isCloud: true, payload: `${Date.now()}-${Math.random().toString(16).slice(2)}`,
+      deviceName: auth.authorizedName || device.device_name, isCloud: true,
+      payload: JSON.stringify({
+        room_type: decision.roomType,
+        nonce: `${Date.now()}-${Math.random().toString(16).slice(2)}`,
+      }),
       ...downVideoRotationOption(decision.profile.down_video_rotation),
     });
     if (!roomId) throw new ApiError(-1, '创建通话失败，请重试');
-    currentCall = { deviceId: device.device_id, roomId, session };
+    if (endedRooms.has(roomId)) throw new ApiError(-1, '通话已结束，请重试');
+    if (session !== token()) {
+      retireRoom(roomId);
+      try { plugin.forceHangUpVoip(roomId); }
+      catch { throw new ApiError(-1, '登录状态已变更，结束旧通话未完全确认，请检查设备状态'); }
+      throw new ApiError(-1, '登录状态已变更，请重试');
+    }
+    const call: Call = { deviceId: device.device_id, roomId, session, direction: 'outgoing' };
+    currentCall = call;
     try { await Taro.navigateTo({ url: plugin.CALL_PAGE_PATH }); }
     catch {
       // Clear first: forceHangUpVoip may synchronously emit a terminal event.
+      if (currentCall !== call) throw new ApiError(-1, '通话页面打开失败，请重试');
       currentCall = undefined;
+      retireRoom(roomId);
       let cleanupFailed = false;
       try { plugin.forceHangUpVoip(roomId); } catch { cleanupFailed = true; }
-      try { await request('/v1/voip/user/cancel', 'POST', { device_id: device.device_id, wx_room_id: roomId }); }
+      try { if (session === token()) await request('/v1/voip/user/cancel', 'POST', { device_id: device.device_id, wx_room_id: roomId }); }
       catch { cleanupFailed = true; }
       throw new ApiError(-1, cleanupFailed ? '通话页面打开失败，结束通话未完全确认，请检查设备状态' : '通话页面打开失败，请重试');
     }

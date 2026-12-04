@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"math"
 	"regexp"
 	"strings"
@@ -16,8 +17,9 @@ import (
 )
 
 var (
-	ErrInvalid = errors.New("设备能力参数不合法")
-	ErrUnbound = errors.New("设备未绑定")
+	ErrInvalid              = errors.New("设备能力参数不合法")
+	ErrUnbound              = errors.New("设备未绑定")
+	ErrVoIPVideoUnsupported = errors.New("设备未上报可用的上行或下行视频编码，请改用语音通话")
 )
 
 type Store interface {
@@ -69,6 +71,14 @@ func (s *Service) ReportDevice(ctx context.Context, deviceID string, report Repo
 	if err := Validate(report.Profiles); err != nil {
 		return err
 	}
+	if voip, ok := report.Profiles["voip"]; ok {
+		clean, err := withoutVoIPNoVideo(voip)
+		if err != nil {
+			return err
+		}
+		report.Profiles = maps.Clone(report.Profiles)
+		report.Profiles["voip"] = clean
+	}
 	if report.FirmwareVersion != nil && !firmwareVersionPattern.MatchString(*report.FirmwareVersion) {
 		report.FirmwareVersion = nil
 	}
@@ -85,11 +95,23 @@ func (s *Service) ReportDevice(ctx context.Context, deviceID string, report Repo
 // ReportLegacyVoIP stores a VoIP scene already normalized by the deprecated
 // endpoint. That endpoint keeps its historical validation boundary.
 func (s *Service) ReportLegacyVoIP(ctx context.Context, deviceID string, voip json.RawMessage) error {
-	var fields map[string]json.RawMessage
-	if json.Unmarshal(voip, &fields) != nil || fields == nil {
-		return ErrInvalid
+	clean, err := withoutVoIPNoVideo(voip)
+	if err != nil {
+		return err
 	}
-	return s.replace(ctx, deviceID, ReportInput{Profiles: map[string]json.RawMessage{"voip": voip}})
+	return s.replace(ctx, deviceID, ReportInput{Profiles: map[string]json.RawMessage{"voip": clean}})
+}
+
+func withoutVoIPNoVideo(raw json.RawMessage) (json.RawMessage, error) {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(raw, &fields) != nil || fields == nil {
+		return nil, ErrInvalid
+	}
+	if _, ok := fields["no_video"]; !ok {
+		return raw, nil
+	}
+	delete(fields, "no_video")
+	return json.Marshal(fields)
 }
 
 func (s *Service) replace(ctx context.Context, deviceID string, report ReportInput) error {
@@ -149,6 +171,9 @@ func Validate(profiles map[string]json.RawMessage) error {
 			return ErrInvalid
 		}
 		for key, value := range fields {
+			if scene == "voip" && key == "no_video" {
+				continue
+			}
 			if !validField(scene, key, value) {
 				return fmt.Errorf("%w：请检查 %s 场景内的字段名称、类型和取值", ErrInvalid, scene)
 			}
@@ -214,7 +239,7 @@ func validField(scene, key string, raw json.RawMessage) bool {
 		}
 	case "hor_mirror", "vert_mirror", "no_video":
 		var b bool
-		return json.Unmarshal(raw, &b) == nil
+		return (scene != "voip" || key != "no_video") && json.Unmarshal(raw, &b) == nil
 	case "aspect_ratio", "object_fit", "video_res_mode":
 		if key == "aspect_ratio" {
 			var number float64
@@ -250,6 +275,11 @@ func Scene(profile json.RawMessage, name string) json.RawMessage {
 	raw := scenes[name]
 	if len(raw) == 0 || string(raw) == "null" {
 		return nil
+	}
+	if name == "voip" {
+		if clean, err := withoutVoIPNoVideo(raw); err == nil {
+			return clean
+		}
 	}
 	return raw
 }
@@ -323,11 +353,6 @@ func publicLegacyVoIP(input map[string]json.RawMessage) map[string]json.RawMessa
 }
 
 func DerivedVoIP(fields map[string]json.RawMessage) (bool, bool, string) {
-	var noVideo bool
-	_ = json.Unmarshal(fields["no_video"], &noVideo)
-	if noVideo {
-		return false, false, "voice"
-	}
 	codec := func(key string) string {
 		var value string
 		_ = json.Unmarshal(fields[key], &value)
@@ -343,4 +368,17 @@ func DerivedVoIP(fields map[string]json.RawMessage) (bool, bool, string) {
 		return camera, screen, "video"
 	}
 	return false, false, "voice"
+}
+
+// RequireVoIPVideo checks the published codec rules for an explicit video call.
+// A single supported direction is enough, including legacy unified codecs.
+func RequireVoIPVideo(profile json.RawMessage) error {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(profile, &fields); err == nil {
+		camera, screen, _ := DerivedVoIP(publicLegacyVoIP(fields))
+		if camera || screen {
+			return nil
+		}
+	}
+	return ErrVoIPVideoUnsupported
 }

@@ -163,7 +163,7 @@ MFA 用于登录及首次绑定确认。登录后的管理写操作和恢复码�
 
 列表默认按授权记录 ID 倒序排列。筛选条件同时作用于 `items` 和 `total`，Admin Web 使用 `page_size=20` 分页查询，不会一次加载全部授权记录。
 
-`GET /voip/devices/:device_id/profile` 保留原有 `profile` 和 `attributes` VoIP 属性，并在设备已经上报时增加可选的 `hardware`、`firmware_family`、`firmware_version` 与 `build_number`。
+`GET /voip/devices/:device_id/profile` 通过 `profile` 和 `attributes` 返回 VoIP 属性，过滤旧固件上报的 `no_video`。设备已经上报时还可返回 `hardware`、`firmware_family`、`firmware_version` 与 `build_number`。
 
 登录日志和操作日志保留稳定的英文动作码用于筛选与二次开发。`GET /login-logs` 的每条记录包含登录时提交的 `email`；`GET /audit-logs` 的每条记录包含 `admin_user_id` 和当前可查询到的 `email`，账号不存在或已离线清理时 `email` 为空。
 

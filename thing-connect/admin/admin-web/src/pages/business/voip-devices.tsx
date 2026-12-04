@@ -91,7 +91,6 @@ export function VoIPDevicesPage() {
     'up_video_mt',
     'down_video_mt',
     'down_audio_mt',
-    'no_video',
     'calling_timeout_sec',
   ];
   return (

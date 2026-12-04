@@ -4,10 +4,13 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"thing-connect/internal/deviceprofile"
 	"thing-connect/voip-server/tirtcapi"
 
 	"github.com/gin-gonic/gin"
@@ -225,6 +228,72 @@ func TestBuildVoipRotationTrace_UsesFinalTokenBodyAndCallDirection(t *testing.T)
 			}
 			if trace.DownVideoMT != "mjpeg" || trace.VideoResMode != "fit_screen" {
 				t.Errorf("unexpected media trace: %+v", trace)
+			}
+		})
+	}
+}
+
+func TestPushJoinToDevice_UsesRoomTypeForNoVideo(t *testing.T) {
+	tests := []struct {
+		name    string
+		profile string
+		payload string
+		want    string
+	}{
+		{"voice call from device with video", `{"up_video_mt":"h264","no_video":false}`, `{"id":"call-1","from":"dev1","room_type":"voice"}`, "true"},
+		{"video call with uplink only", `{"up_video_mt":"h264","no_video":true}`, `{"nonce":"call-2","room_type":"video"}`, "false"},
+		{"video call with downlink only", `{"up_video_mt":"none","down_video_mt":"mjpeg"}`, `{"room_type":"video"}`, "false"},
+		{"video call without reported codecs", `{"no_video":false}`, `{"room_type":"video"}`, ""},
+		{"video call without supported codecs", `{"up_video_mt":"none","down_video_mt":"invalid"}`, `{"room_type":"video"}`, ""},
+		{"legacy opaque payload is audio", `{"no_video":false}`, "opaque-payload", "true"},
+		{"unknown room type is audio", `{"no_video":false}`, `{"room_type":"unknown"}`, "true"},
+		{"missing room type and legacy flag is audio", `{}`, "", "true"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			requests := make(chan map[string]json.RawMessage, 1)
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var body map[string]json.RawMessage
+				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+					http.Error(w, "invalid token request", http.StatusBadRequest)
+					return
+				}
+				requests <- body
+				_, _ = io.WriteString(w, `{"code":0,"data":{"peer_id":"whips://x","token":"tok"}}`)
+			}))
+			defer srv.Close()
+
+			msg := &voipMessage{Payload: base64.StdEncoding.EncodeToString([]byte(tt.payload))}
+			if err := parsePayload(msg); err != nil {
+				t.Fatal(err)
+			}
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest(http.MethodPost, "/", nil)
+			cfg := TirtcServerCfg{BaseURL: srv.URL, AccessID: "id", AppID: "app", SecretKey: "secret"}
+			var publisher stubPublisher
+			err := pushJoinToDevice(c, WxAppCfg{ModelID: "model"}, cfg, "wxapp", "dev1", msg, &publisher, stubProfiler{profile: tt.profile})
+			if tt.want == "" {
+				if !errors.Is(err, deviceprofile.ErrVoIPVideoUnsupported) || len(requests) != 0 || publisher.called {
+					t.Fatalf("unsupported video call proceeded: err=%v requests=%d published=%t", err, len(requests), publisher.called)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := string((<-requests)["no_video"]); got != tt.want {
+				t.Errorf("token request no_video = %q, want %q", got, tt.want)
+			}
+			roomType := "voice"
+			if tt.want == "false" {
+				roomType = "video"
+			}
+			if !publisher.called {
+				t.Fatal("expected an incoming call to be published")
+			}
+			push := publisher.payload.(map[string]any)["payload"].(map[string]any)
+			if got := push["wx_room_type"]; got != roomType {
+				t.Errorf("incoming call room type = %v, want %s", got, roomType)
 			}
 		})
 	}

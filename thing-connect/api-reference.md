@@ -572,14 +572,13 @@ int device_sign(const char *device_id, const char *device_key,
       "vert_mirror": false, // 可选，是否垂直镜像
       "object_fit": "contain", // 可选，画面缩放方式；voip 为 fill/contain，其他场景另支持 cover
       "video_res_mode": "fit_screen", // 可选，下行视频尺寸模式：auto/fit_screen/fill_screen
-      "calling_timeout_sec": 30, // 可选，呼叫超时，1–300 秒
-      "no_video": false // 可选，是否明确声明无视频
+      "calling_timeout_sec": 30 // 可选，呼叫超时，1–300 秒
     }
   }
 }
 ```
 
-`profiles` 必须包含至少一个场景：`stream`（实时查看）、`call`（设备通话）、`voip`（微信 VoIP）。正文最大 16 KiB。每个场景的字段均可省略，未知字段和 `null` 被拒绝。`hardware.hw_rev`、`hardware.chip_model`、`hardware.board_model` 都是可选的硬件标识字符串。固件版本使用三段十进制数字 `x.y.z`，每段除 0 本身外不能以 0 开头。构建号单独放在 `build_number`。
+`profiles` 必须包含至少一个场景：`stream`（实时查看）、`call`（设备通话）、`voip`（微信 VoIP）。正文最大 16 KiB。每个场景的字段均可省略，未知字段和 `null` 被拒绝。兼容旧设备时，服务端忽略 `profiles.voip.no_video` 的上报值。`hardware.hw_rev`、`hardware.chip_model`、`hardware.board_model` 都是可选的硬件标识字符串。固件版本使用三段十进制数字 `x.y.z`，每段除 0 本身外不能以 0 开头。构建号单独放在 `build_number`。
 
 | 字段 | 类型 | 适用场景 | 必填 | 说明 |
 |---|---|---|:---:|---|
@@ -600,7 +599,7 @@ int device_sign(const char *device_id, const char *device_key,
 | `down_video_rotation` | integer | `voip` | 否 | 微信下行视频编码方向：`0` 使用默认行为，`1` 输出正向画面，`2` 保留旋转画面；默认 `0`，可省略 |
 | `hor_mirror` | boolean | 全部 | 否 | 是否水平镜像 |
 | `vert_mirror` | boolean | 全部 | 否 | 是否垂直镜像 |
-| `no_video` | boolean | 全部 | 否 | 是否明确声明该场景无视频 |
+| `no_video` | boolean | `stream`、`call` | 否 | 是否明确声明该场景无视频 |
 | `aspect_ratio` | number 或 string | 全部 | 否 | 正数比例，或 `宽:高` 字符串；字符串中的宽、高为 1–9999 |
 | `object_fit` | string | 全部 | 否 | `stream`、`call` 支持 `fill`、`contain`、`cover`；`voip` 支持 `fill`、`contain` |
 | `screen_width` | integer | `voip` | 否 | 设备显示区域像素宽度，范围 1–16384 |
@@ -1225,7 +1224,6 @@ Authorization: Bearer <user_jwt>
           "object_fit": "contain", // 画面缩放方式；voip 为 fill/contain，其他场景另支持 cover
           "video_res_mode": "fit_screen", // 下行视频尺寸模式：auto/fit_screen/fill_screen
           "calling_timeout_sec": 30, // 呼叫超时，1–300 秒
-          "no_video": false, // 是否明确声明无视频
           "has_camera": true, // 只读，服务端派生的设备上行视频能力
           "has_screen": true, // 只读，服务端派生的设备下行视频能力
           "voip_room_type": "video" // 只读，有任一方向视频能力为 video，否则为 voice
@@ -1271,8 +1269,8 @@ Authorization: Bearer <user_jwt>
 | `data[].profiles.stream` | object | 可选，实时查看能力 |
 | `data[].profiles.call` | object | 可选，设备通话能力 |
 | `data[].profiles.voip` | object | 可选，微信 VoIP 工作配置 |
-| `data[].profiles.voip.has_camera` | boolean | 服务端根据 `no_video` 和 `up_video_mt` 派生，表示设备能否向小程序发送视频 |
-| `data[].profiles.voip.has_screen` | boolean | 服务端根据 `no_video` 和 `down_video_mt` 派生，表示设备能否接收小程序视频 |
+| `data[].profiles.voip.has_camera` | boolean | 服务端根据 `up_video_mt` 派生，表示设备能否向小程序发送视频 |
+| `data[].profiles.voip.has_screen` | boolean | 服务端根据 `down_video_mt` 派生，表示设备能否接收小程序视频 |
 | `data[].profiles.voip.voip_room_type` | string | 服务端派生；有任一方向视频能力时为 `video`，否则为 `voice` |
 
 由 `/v1/device/profile` 上报的场景，其完整字段、类型与枚举见 [`POST /v1/device/profile`](#post-v1deviceprofile)。`has_camera`、`has_screen` 和 `voip_room_type` 仅在 `profiles.voip` 中由服务端补充，设备不能上报。`bind_time` 在没有绑定时间时可为 `null`；镜像、旋转、宽高比和缩放方式未上报时可能省略。
@@ -1645,7 +1643,6 @@ Authorization: Bearer <user_jwt>
         "object_fit": "contain", // 画面缩放方式；voip 为 fill/contain，其他场景另支持 cover
         "video_res_mode": "fit_screen", // 下行视频尺寸模式：auto/fit_screen/fill_screen
         "calling_timeout_sec": 30, // 呼叫超时，1–300 秒
-        "no_video": false, // 是否明确声明无视频
         "has_camera": true, // 只读，服务端派生的设备上行视频能力
         "has_screen": true, // 只读，服务端派生的设备下行视频能力
         "voip_room_type": "video" // 只读，有任一方向视频能力为 video，否则为 voice
@@ -2047,7 +2044,7 @@ Authorization: Bearer <user_jwt>
 
 1. 校验签名
 2. AES 解密（若加密）
-3. 若 `action=join_voip_room`：调 TiRTC Token 服务获取 peer_id + token
+3. 若 `action=join_voip_room`，检查视频呼叫所需的设备视频能力，再调用 TiRTC Token 服务获取 peer_id 和 token
 4. 通过 MQTT 向设备推送 `call_incoming`
 
 **成功响应**（HTTP 200）
@@ -2069,7 +2066,7 @@ Authorization: Bearer <user_jwt>
 | 4 | 意外的 action（非 `join_voip_room`） |
 | 5 | 查询参数 signature 校验失败 |
 | 9 | 请求体为空、解析失败、AES 消息签名 msg_signature 无效或解密失败 |
-| 10 | 向设备推送 `call_incoming` 失败，或同一房间 10 分钟内重复回调仍在处理中 |
+| 10 | 视频呼叫缺少可用视频编码、向设备推送 `call_incoming` 失败，或同一房间 10 分钟内重复回调仍在处理中 |
 
 > **去重 / 重试**：以 `voip:notify:{wx_app_id}:{room_id}` 为键做 10 分钟去重。微信重试时，若上一笔仍在处理中 → `errcode 10`；若已完成 → `errcode 0`（幂等返回成功，不再建立第二次 TiRTC 会话、不再向设备推第二次 `call_incoming`）。
 
@@ -2091,7 +2088,7 @@ Authorization: Bearer <user_jwt>
     "wx_session_key": "<实际返回的 wx_session_key>", // 微信会话密钥
     "wx_call_id": "<实际返回的 wx_call_id>", // Payload.id（Payload 可解析时携带）；服务端自动生成 Payload 时等于 /voip/device/call 返回的 call_id
     "wx_from": "<实际返回的 wx_from>", // 主叫标识（Payload 可解析时携带）
-    "wx_room_type": "video", // 房间类型 voice/video（Payload 可解析时携带）
+    "wx_room_type": "video", // 房间类型 voice/video
     "wx_payload": "eyJpZCI6Ii4uLiJ9" // 微信原始 Payload 字符串（通常是 Base64 文本），始终携带；服务端不改写该值
   }
 }
@@ -2113,7 +2110,7 @@ Authorization: Bearer <user_jwt>
 | payload.wx_payload | 微信原始 `Payload` 字符串（通常是 Base64 文本），始终携带；服务端不改写该值 |
 | payload.wx_call_id | `Payload.id`（Payload 可解析时携带）；服务端自动生成 Payload 时等于 `/voip/device/call` 返回的 call_id |
 | payload.wx_from | 主叫标识（Payload 可解析时携带） |
-| payload.wx_room_type | 房间类型 `voice`/`video`（Payload 可解析时携带） |
+| payload.wx_room_type | 房间类型 `voice` 或 `video`，与 TiRTC 凭证一致。回调 Payload 无法解析、缺少类型或类型未知时为 `voice` |
 
 **路径参数**
 
@@ -2218,10 +2215,9 @@ Authorization: Bearer <user_jwt>
 | `down_video_mt` | string | 否 | 设备接收小程序视频的编码 |
 | `down_audio_mt` | string | 否 | 设备接收小程序音频的编码 |
 | `video_res_mode` | string | 否 | `auto`、`fit_screen` 或 `fill_screen` |
-| `no_video` | boolean | 否 | 是否为纯语音设备 |
 | `calling_timeout_sec` | integer | 否 | 呼叫超时秒数，范围 1–300 |
 
-兼容接口保留旧请求中的扩展媒体字段。`device_id`、微信 Session、Room、Token、AppID、
+兼容接口保留旧请求中的扩展媒体字段，并忽略 `no_video`。`device_id`、微信 Session、Room、Token、AppID、
 ModelID 和 Payload 等会话身份字段不会写入；它们始终由服务端按当前呼叫生成。方向字段
 与 `video_mt` 同时存在时，方向字段优先。用户设备列表只返回统一接口定义的公开字段，
 不会把旧扩展字段透传给 Web 或小程序。
@@ -2245,7 +2241,6 @@ ModelID 和 Payload 等会话身份字段不会写入；它们始终由服务端
   "object_fit": "contain", // 可选，fill 或 contain
   "video_res_mode": "fit_screen", // 可选，auto、fit_screen 或 fill_screen
   "calling_timeout_sec": 30, // 可选，呼叫超时秒数，范围 1–300
-  "no_video": false, // 可选，是否为纯语音设备
   "video_mt": "h264" // 可选，旧版统一视频编码；缺少方向字段时同时转换为 up_video_mt 和 down_video_mt
 }
 ```
@@ -2440,6 +2435,7 @@ ModelID 和 Payload 等会话身份字段不会写入；它们始终由服务端
 | 检查项 | 规则 |
 |--------|------|
 | 设备状态 | 设备必须仍处于绑定状态 |
+| 视频能力 | `wx_room_type=video` 时，上行或下行至少上报一种有效的视频编码；`none` 不表示视频能力 |
 | 联系人授权 | 授权必须为 `active`；`wx_model_id` 取自授权记录 |
 | 小程序 | `wx_app_id` 用于选择小程序并匹配授权；省略时使用默认 AppID |
 | 重复呼叫 | 同一设备或联系人 30 秒内不能重复发起；微信房间通知成功下发到在线设备后解除限制 |
@@ -2478,7 +2474,7 @@ ModelID 和 Payload 等会话身份字段不会写入；它们始终由服务端
 | code | HTTP | 含义 |
 |------|------|------|
 | 401 | 401 | JWT 缺失、无效、过期或缺少 `device_id` claim |
-| 40000 | 200 | JSON 解析失败、必填字段缺失、wx_room_type 非法或 device_id 与 JWT 不一致 |
+| 40000 | 200 | JSON 解析失败、必填字段缺失、wx_room_type 非法、device_id 与 JWT 不一致，或视频呼叫缺少可用视频编码 |
 | 40205 | 200 | 微信 VoIP 授权不存在或已失效 |
 | 40900 | 200 | 同一设备或联系人短时间内重复发起 |
 | 50001 | 200 | 微信 App 未配置 |

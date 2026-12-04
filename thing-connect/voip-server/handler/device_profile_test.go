@@ -80,4 +80,7 @@ func TestDeprecatedProfileEndpointWritesUnifiedScene(t *testing.T) {
 	if err := json.Unmarshal(store.scenes["voip"], &scene); err != nil || string(scene["down_video_rotation"]) != "2" {
 		t.Fatalf("down_video_rotation was not stored: %s, err=%v", store.scenes["voip"], err)
 	}
+	if _, ok := scene["no_video"]; ok {
+		t.Fatal("legacy report persisted no_video")
+	}
 }

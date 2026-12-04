@@ -68,7 +68,7 @@ func TestDeviceProfileReportToUserDeviceList(t *testing.T) {
 			"stream": map[string]any{"up_audio_mt": []string{"pcm"}, "up_video_mt": []string{}, "camera_rotation": 0, "hor_mirror": false,
 				"up_audio_streamid": 0, "up_video_streamid": 2, "down_audio_streamid": 3, "down_video_streamid": 15},
 			"call": map[string]any{"down_audio_mt": []string{"opus", "amr"}, "audio_rate": 16000},
-			"voip": map[string]any{"down_audio_mt": "amr", "up_video_mt": "none", "down_video_mt": "none", "audio_rate": 8000, "audio_channels": 1, "camera_rotation": 90, "no_video": true},
+			"voip": map[string]any{"down_audio_mt": "amr", "up_video_mt": "h264", "down_video_mt": "none", "audio_rate": 8000, "audio_channels": 1, "camera_rotation": 90, "no_video": true},
 		}}
 	if r := post(map[string]any{"firmware_version": "unknown", "profiles": map[string]any{"stream": map[string]any{}}}); r.Code != 200 {
 		t.Fatalf("initial report with unknown version: %+v", r)
@@ -82,6 +82,10 @@ func TestDeviceProfileReportToUserDeviceList(t *testing.T) {
 		if r.HTTPStatus != 200 || r.Code != 200 {
 			t.Fatalf("report attempt %d: %+v", i, r)
 		}
+	}
+	var storedNoVideo bool
+	if err := s.sqlDB.Get(&storedNoVideo, `SELECT JSON_CONTAINS_PATH(profile,'one','$.voip.no_video') FROM device_profile WHERE device_id=?`, device); err != nil || storedNoVideo {
+		t.Fatalf("VoIP no_video persisted: present=%v err=%v", storedNoVideo, err)
 	}
 	// With no Device consumer in this suite a missing projection is unknown.
 	unknown := s.usrGET(t, "/v1/user/device/list", ownerToken)
@@ -114,7 +118,7 @@ func TestDeviceProfileReportToUserDeviceList(t *testing.T) {
 	if string(profiles["stream"]["hor_mirror"]) != "false" || string(profiles["stream"]["camera_rotation"]) != "0" {
 		t.Fatal("explicit values lost", profiles)
 	}
-	if string(profiles["voip"]["down_audio_mt"]) != `"amr"` || string(profiles["voip"]["voip_room_type"]) != `"voice"` {
+	if string(profiles["voip"]["down_audio_mt"]) != `"amr"` || string(profiles["voip"]["voip_room_type"]) != `"video"` || profiles["voip"]["no_video"] != nil {
 		t.Fatal("VoIP profile projection invalid", profiles)
 	}
 	var formats []string

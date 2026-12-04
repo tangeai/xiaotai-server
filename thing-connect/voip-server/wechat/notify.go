@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"thing-connect/internal/deviceprofile"
 	"thing-connect/voip-server/tirtcapi"
 
 	"github.com/gin-gonic/gin"
@@ -457,9 +458,17 @@ func pushJoinToDevice(c *gin.Context, appCfg WxAppCfg, tirtcCfg TirtcServerCfg, 
 	if err != nil || profileJSON == "" {
 		return fmt.Errorf("device %s has no media profile — call POST /v1/device/profile first", deviceID)
 	}
-
+	profile := json.RawMessage(profileJSON)
+	roomType := "voice"
+	if m.PayloadData != nil && m.PayloadData.RoomType == "video" {
+		if err := deviceprofile.RequireVoIPVideo(profile); err != nil {
+			return err
+		}
+		roomType = "video"
+	}
 	voipReq := tirtcapi.TokenWxvoipRequest{
-		Profile:        json.RawMessage(profileJSON),
+		Profile:        profile,
+		VideoCall:      roomType == "video",
 		WxSessionKey:   m.SessionKey,
 		WxRoomID:       m.RoomID,
 		WxSessionToken: m.ServerToken,
@@ -501,6 +510,7 @@ func pushJoinToDevice(c *gin.Context, appCfg WxAppCfg, tirtcCfg TirtcServerCfg, 
 		"wx_app_id":        wxAppID,
 		"wx_model_id":      modelID,
 		"wx_room_id":       m.RoomID,
+		"wx_room_type":     roomType,
 		"wx_user_openid":   m.OpenID,
 		"wx_user_remark":   remark,
 		"wx_user_nickname": remark,
@@ -513,7 +523,6 @@ func pushJoinToDevice(c *gin.Context, appCfg WxAppCfg, tirtcCfg TirtcServerCfg, 
 	if p := m.PayloadData; p != nil {
 		push["wx_call_id"] = p.ID
 		push["wx_from"] = p.From
-		push["wx_room_type"] = p.RoomType
 	}
 	pushJSON, _ := json.Marshal(push)
 	slog.DebugContext(ctx, "voip notify sending call_incoming", "device_id", deviceID, "payload", string(pushJSON))

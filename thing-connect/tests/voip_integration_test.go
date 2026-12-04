@@ -35,39 +35,22 @@ func TestVoipDeviceCallSeparatesJWTAndBusinessErrors(t *testing.T) {
 	wxOpenID := "openid-call-error-test-" + suffix
 	t.Cleanup(func() {
 		_, _ = s.sqlDB.Exec(`DELETE FROM voip_device_auth WHERE device_id=?`, deviceID)
+		_, _ = s.sqlDB.Exec(`DELETE FROM device_profile WHERE device_id=?`, deviceID)
 		_, _ = s.sqlDB.Exec(`DELETE FROM device_bind WHERE device_id=?`, deviceID)
 	})
 
-	body, err := json.Marshal(map[string]any{
-		"device_id":       deviceID,
-		"wx_app_id":       wxAppID,
-		"wx_user_openid":  wxOpenID,
-		"wx_room_type":    "voice",
-		"wx_version_type": 0,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	call := func(token string) *apiResp {
+	call := func(token, roomType string) *apiResp {
 		t.Helper()
-		req, err := http.NewRequest(
-			http.MethodPost,
-			server.URL+"/v1/voip/device/call",
-			bytes.NewReader(body),
-		)
-		if err != nil {
-			t.Fatal(err)
-		}
-		req.Header.Set("Authorization", "Bearer "+token)
-		req.Header.Set("Content-Type", "application/json")
-		resp, err := http.DefaultClient.Do(req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return parseResp(t, resp)
+		return doPost(t, server.URL+"/v1/voip/device/call", token, map[string]any{
+			"device_id":       deviceID,
+			"wx_app_id":       wxAppID,
+			"wx_user_openid":  wxOpenID,
+			"wx_room_type":    roomType,
+			"wx_version_type": 0,
+		})
 	}
 
-	jwtFailure := call("invalid.jwt.token")
+	jwtFailure := call("invalid.jwt.token", "voice")
 	if jwtFailure.HTTPStatus != http.StatusUnauthorized ||
 		jwtFailure.Code != voipapiresp.ErrAuth {
 		t.Fatalf(
@@ -78,7 +61,7 @@ func TestVoipDeviceCallSeparatesJWTAndBusinessErrors(t *testing.T) {
 	}
 
 	token := deviceJWT(t, cfg.JWTSecret, deviceID)
-	unbound := call(token)
+	unbound := call(token, "video")
 	if unbound.HTTPStatus != http.StatusOK ||
 		unbound.Code != voipapiresp.ErrDeviceUnbound {
 		t.Fatalf(
@@ -103,7 +86,7 @@ func TestVoipDeviceCallSeparatesJWTAndBusinessErrors(t *testing.T) {
 		t.Fatalf("seed bound device: %v", err)
 	}
 
-	missingVoipAuth := call(token)
+	missingVoipAuth := call(token, "voice")
 	if missingVoipAuth.HTTPStatus != http.StatusOK ||
 		missingVoipAuth.Code != voipapiresp.ErrVoipAuthInvalid {
 		t.Fatalf(
@@ -112,6 +95,25 @@ func TestVoipDeviceCallSeparatesJWTAndBusinessErrors(t *testing.T) {
 			missingVoipAuth.Code,
 			voipapiresp.ErrVoipAuthInvalid,
 		)
+	}
+	if got := call(token, "video"); got.HTTPStatus != http.StatusOK || got.Code != voipapiresp.ErrBadParam {
+		t.Fatalf("video call without profile: %+v", got)
+	}
+	for _, tt := range []struct {
+		profile string
+		code    int
+	}{
+		{`{"voip":{"up_video_mt":"none","down_video_mt":"none"}}`, voipapiresp.ErrBadParam},
+		{`{"voip":{"up_video_mt":"h264"}}`, voipapiresp.ErrVoipAuthInvalid},
+		{`{"voip":{"down_video_mt":"mjpeg"}}`, voipapiresp.ErrVoipAuthInvalid},
+		{`{"voip":{"video_mt":"h264"}}`, voipapiresp.ErrVoipAuthInvalid},
+	} {
+		if _, err := s.sqlDB.Exec(`INSERT INTO device_profile(device_id,profile) VALUES(?,?) ON DUPLICATE KEY UPDATE profile=VALUES(profile)`, deviceID, tt.profile); err != nil {
+			t.Fatal(err)
+		}
+		if got := call(token, "video"); got.HTTPStatus != http.StatusOK || got.Code != tt.code {
+			t.Fatalf("video call for %s: %+v, want code %d", tt.profile, got, tt.code)
+		}
 	}
 }
 

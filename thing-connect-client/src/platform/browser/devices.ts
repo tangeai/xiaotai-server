@@ -49,7 +49,7 @@ function codecs(value: unknown) {
 export function mediaRows(device: Device, scene: string): [string, string][] | undefined {
   const p = device.profiles?.[scene]; if (!p || !Object.keys(p).length) return;
   const display = (key: string, format: (value: unknown) => string = String) => p[key] == null ? t('未上报') : withRaw(p[key], format(p[key]));
-  const video = (key: string) => p.no_video === true ? withRaw(p[key], t('无') + ' (no_video=true)') : codecs(p[key]);
+  const video = (key: string) => scene !== 'voip' && p.no_video === true ? withRaw(p[key], t('无') + ' (no_video=true)') : codecs(p[key]);
   return [['上行音频', codecs(p.up_audio_mt)], ['上行视频', video('up_video_mt')], ['下行音频（首选顺序）', codecs(p.down_audio_mt)], ['下行视频（首选顺序）', video('down_video_mt')],
     ...(scene === 'stream' ? [['上行音频 Stream ID', display('up_audio_streamid')], ['上行视频 Stream ID', display('up_video_streamid')], ['下行音频 Stream ID', display('down_audio_streamid')], ['下行视频 Stream ID', display('down_video_streamid')]] : []),
     ['音频采样率', display('audio_rate', v => `${v} Hz`)], ['音频声道数', display('audio_channels')], ['摄像头旋转', display('camera_rotation', v => t('{p0}°（顺时针）', { p0: String(v) }))],

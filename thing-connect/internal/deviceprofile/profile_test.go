@@ -96,12 +96,18 @@ func TestValidateAspectRatioForms(t *testing.T) {
 func TestServiceUsesOneStoreBoundary(t *testing.T) {
 	store := &storeStub{bound: true}
 	service := NewService(store)
-	scenes := map[string]json.RawMessage{"voip": json.RawMessage(`{"no_video":true,"up_video_mt":"none","down_video_mt":"none"}`)}
+	scenes := map[string]json.RawMessage{
+		"voip": json.RawMessage(`{"no_video":true,"up_video_mt":"none","down_video_mt":"none"}`),
+		"call": json.RawMessage(`{"no_video":true}`),
+	}
 	if err := service.Report(context.Background(), "device-1", scenes); err != nil {
 		t.Fatal(err)
 	}
-	if string(store.written["voip"]) != string(scenes["voip"]) {
+	if string(store.written["voip"]) != `{"down_video_mt":"none","up_video_mt":"none"}` || string(store.written["call"]) != string(scenes["call"]) {
 		t.Fatalf("written=%s", store.written["voip"])
+	}
+	if string(scenes["voip"]) != `{"no_video":true,"up_video_mt":"none","down_video_mt":"none"}` {
+		t.Fatal("report modified its input")
 	}
 	store.bound = false
 	if err := service.Report(context.Background(), "device-1", scenes); !errors.Is(err, ErrUnbound) {
@@ -109,8 +115,21 @@ func TestServiceUsesOneStoreBoundary(t *testing.T) {
 	}
 }
 
+func TestVoIPReportIgnoresHistoricalNoVideoValues(t *testing.T) {
+	for _, value := range []string{"true", "false", "null", `"obsolete"`} {
+		store := &storeStub{bound: true}
+		voip := json.RawMessage(fmt.Sprintf(`{"up_video_mt":"h264","no_video":%s}`, value))
+		if err := NewService(store).Report(context.Background(), "device-1", map[string]json.RawMessage{"voip": voip}); err != nil {
+			t.Fatal(err)
+		}
+		if got := string(store.written["voip"]); got != `{"up_video_mt":"h264"}` {
+			t.Fatalf("no_video=%s stored scene=%s", value, got)
+		}
+	}
+}
+
 func TestPublicAddsDerivedVoIPFieldsInsideScene(t *testing.T) {
-	profile := `{"stream":{"up_video_mt":["h264"]},"voip":{"up_video_mt":"none","down_video_mt":"mjpeg","no_video":false}}`
+	profile := `{"stream":{"up_video_mt":["h264"],"no_video":true},"voip":{"up_video_mt":"none","down_video_mt":"mjpeg","no_video":true}}`
 	public := Public(&profile)
 	voip := public["voip"]
 	if string(voip["has_camera"]) != "false" || string(voip["has_screen"]) != "true" ||
@@ -119,6 +138,9 @@ func TestPublicAddsDerivedVoIPFieldsInsideScene(t *testing.T) {
 	}
 	if _, ok := public["stream"]["has_camera"]; ok {
 		t.Fatal("derived VoIP field leaked into stream")
+	}
+	if _, ok := voip["no_video"]; ok || string(public["stream"]["no_video"]) != "true" {
+		t.Fatalf("no_video projected for wrong scene: %v", public)
 	}
 }
 
@@ -162,7 +184,7 @@ func TestPublicProjectsMigratedLegacyVoIP(t *testing.T) {
 }
 
 func TestVoIPReadsOnlyVoIPScene(t *testing.T) {
-	store := &storeStub{profile: json.RawMessage(`{"stream":{"audio_rate":8000},"voip":{"down_audio_mt":"amr"}}`)}
+	store := &storeStub{profile: json.RawMessage(`{"stream":{"audio_rate":8000},"voip":{"down_audio_mt":"amr","no_video":false}}`)}
 	raw, err := NewService(store).VoIP(context.Background(), "device-1")
 	if err != nil || string(raw) != `{"down_audio_mt":"amr"}` {
 		t.Fatalf("raw=%s err=%v", raw, err)

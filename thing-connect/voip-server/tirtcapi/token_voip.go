@@ -37,6 +37,7 @@ const tokenWxvoipPath = "/v1/token/wxvoip"
 // override values supplied by a device profile.
 type TokenWxvoipRequest struct {
 	Profile        json.RawMessage `json:"-"`
+	VideoCall      bool            `json:"-"`
 	WxSessionKey   string          `json:"wx_session_key"`
 	WxRoomID       string          `json:"wx_room_id"`
 	WxSessionToken string          `json:"wx_session_token"`
@@ -65,6 +66,7 @@ var serverOwnedTokenFields = [...]string{
 }
 
 type tokenWxvoipServerFields struct {
+	NoVideo        bool   `json:"no_video"`
 	WxSessionKey   string `json:"wx_session_key"`
 	WxRoomID       string `json:"wx_room_id"`
 	WxSessionToken string `json:"wx_session_token"`
@@ -99,6 +101,7 @@ func (r TokenWxvoipRequest) MarshalJSON() ([]byte, error) {
 	}
 
 	serverBody, err := json.Marshal(tokenWxvoipServerFields{
+		NoVideo:        !r.VideoCall,
 		WxSessionKey:   r.WxSessionKey,
 		WxRoomID:       r.WxRoomID,
 		WxSessionToken: r.WxSessionToken,
