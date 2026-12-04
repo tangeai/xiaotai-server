@@ -169,6 +169,8 @@ async function testHero(page, base) {
       name: language === 'zh-CN' ? 'GitHub 源码' : 'Source on GitHub',
     });
     assert.equal(await project.getAttribute('href'), 'https://github.com/tangeai/xiaotai');
+    const previewTabs = page.getByRole('tablist', { name: language === 'zh-CN' ? '预览内容' : 'Preview content' });
+    assert.equal(await previewTabs.getByRole('tab').count(), 3);
     const actions = await page.locator('.hero-cta').boundingBox();
     const hint = page.locator('#os-hint');
     assert((await hint.boundingBox()).y >= actions.y + actions.height);
