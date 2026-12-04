@@ -92,6 +92,14 @@ func (r TokenWxvoipRequest) MarshalJSON() ([]byte, error) {
 		}
 	}
 	normalizeLegacyVideoFields(params)
+	// Spell out inactive directions for TiRTC without mixing both video formats.
+	if _, legacy := params["video_mt"]; !legacy {
+		for _, field := range []string{"up_video_mt", "down_video_mt"} {
+			if _, present := params[field]; !present {
+				params[field] = json.RawMessage(`"none"`)
+			}
+		}
+	}
 	omitDefaultDownVideoRotation(params)
 
 	for _, name := range localProfileFields {
