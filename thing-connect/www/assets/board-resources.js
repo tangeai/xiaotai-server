@@ -1,24 +1,28 @@
 // Shared by the board catalog and product detail pages.
 (() => {
-  function playerURL(raw) {
+  function videoLinks(raw) {
     let url;
-    try { url = new URL(raw); } catch { return ''; }
-    if (url.protocol !== 'https:' || !['www.bilibili.com', 'm.bilibili.com', 'bilibili.com'].includes(url.host)) return '';
+    try { url = new URL(raw); } catch { return; }
+    if (url.protocol !== 'https:' || !['www.bilibili.com', 'm.bilibili.com', 'bilibili.com'].includes(url.host)) return;
     const video = /^\/video\/(BV[0-9A-Za-z]{10}|av\d+)\/?$/.exec(url.pathname)?.[1];
-    if (!video) return '';
+    if (!video) return;
     const player = new URL('https://player.bilibili.com/player.html');
+    const watch = new URL(`https://www.bilibili.com/video/${video}/`);
     if (video.startsWith('BV')) player.searchParams.set('bvid', video);
     else player.searchParams.set('aid', video.slice(2));
     const page = url.searchParams.get('p');
-    if (/^[1-9]\d*$/.test(page)) player.searchParams.set('page', page);
+    if (/^[1-9]\d*$/.test(page)) {
+      player.searchParams.set('page', page);
+      watch.searchParams.set('p', page);
+    }
     player.searchParams.set('autoplay', '1');
-    return player.href;
+    return { player: player.href, watch: watch.href };
   }
 
   function enableVideo(container, raw, name) {
     container.querySelector('.board-video-play')?.remove();
-    const src = playerURL(raw);
-    if (!src) return;
+    const links = videoLinks(raw);
+    if (!links) return;
     container.classList.add('board-video-art');
     const play = document.createElement('button');
     play.type = 'button';
@@ -29,8 +33,16 @@
       const dialog = document.createElement('dialog');
       dialog.className = 'board-video-dialog';
       dialog.setAttribute('aria-label', label());
+      const controls = document.createElement('div');
+      controls.className = 'board-video-controls';
+      const watch = document.createElement('a');
+      watch.href = links.watch;
+      watch.target = '_blank';
+      watch.rel = 'noopener noreferrer';
+      watch.textContent = window.SiteI18n.t('landing.openBilibili');
       const close = document.createElement('button');
       close.type = 'button';
+      close.autofocus = true;
       close.textContent = '×';
       close.setAttribute('aria-label', document.documentElement.lang === 'en' ? 'Close' : '关闭');
       close.addEventListener('click', () => dialog.close());
@@ -38,8 +50,9 @@
       frame.title = label();
       frame.allow = 'autoplay; fullscreen; picture-in-picture';
       frame.allowFullscreen = true;
-      frame.src = src;
-      dialog.append(close, frame);
+      frame.src = links.player;
+      controls.append(watch, close);
+      dialog.append(controls, frame);
       dialog.addEventListener('click', event => { if (event.target === dialog) dialog.close(); });
       dialog.addEventListener('close', () => dialog.remove(), { once: true });
       document.body.append(dialog);
