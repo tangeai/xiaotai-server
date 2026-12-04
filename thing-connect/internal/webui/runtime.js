@@ -127,6 +127,9 @@
   root.document.documentElement.lang = language;
   root.document.addEventListener('DOMContentLoaded', () => {
     const doc = root.document;
+    const body = doc.body;
+    // A language redirect in the head can leave WebKit with a detached document.
+    if (!body) return;
     doc.querySelectorAll('[data-language-toggle], [data-site-language-toggle]').forEach(button => {
       button.addEventListener('click', () => setLanguage(language === 'en' ? 'zh-CN' : 'en'));
     });
@@ -136,7 +139,7 @@
       records.forEach(record => record.addedNodes.forEach(node => translate(node)));
       bindings.forEach((_, element) => { if (element !== root.document && !element.isConnected) bindings.delete(element); });
     });
-    observer.observe(doc.body, {childList:true, subtree:true});
+    observer.observe(body, {childList:true, subtree:true});
   });
   root.addEventListener('languagechange', updateLanguage);
   root.addEventListener('storage', event => {

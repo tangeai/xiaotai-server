@@ -41,6 +41,9 @@ const publicMetadata = `
 
 const homeBoardPreview = `{{range .Boards}}<a class="stage-board-tile" href="/boards{{if .DetailSlug}}/{{.DetailSlug}}{{end}}"><div class="product-art" aria-hidden="true">{{if .ImageURL}}<img src="{{.ImageURL}}" alt="" loading="lazy">{{else}}<span class="board-image-fallback">{{.Chip}}</span>{{end}}</div><strong>{{.Name}}</strong>{{if .Chip}}<small>{{.Chip}}</small>{{end}}</a>{{end}}`
 
+// Bilibili redirects the embedded player to its mobile player on touch devices.
+const publicVideoFramePolicy = "; frame-src https://player.bilibili.com https://www.bilibili.com/blackboard/webplayer/mbplayer.html"
+
 const staticCatalogCards = `{{range .Boards}}<article class="catalog-card">
 <div class="product-art">{{if .DetailSlug}}<a href="/boards/{{.DetailSlug}}" aria-label="{{.Name}}">{{end}}{{if .ImageURL}}<img src="{{.ImageURL}}" alt="{{.Name}} 产品图" loading="lazy">{{else}}<span class="board-image-fallback">{{.Chip}}</span>{{end}}{{if .DetailSlug}}</a>{{end}}</div>
 <div class="catalog-info"><small>{{.Vendor}} · {{.Chip}}</small><h3>{{if .DetailSlug}}<a href="/boards/{{.DetailSlug}}">{{.Name}}</a>{{else}}{{.Name}}{{end}}</h3>
@@ -106,7 +109,7 @@ func RegisterPublicPages(r *gin.Engine, staticDir string, site *sitebrand.State,
 		r.Match([]string{http.MethodGet, http.MethodHead}, route, func(c *gin.Context) {
 			// Public demo videos use the Bilibili player.
 			if policy := c.Writer.Header().Get("Content-Security-Policy"); policy != "" {
-				c.Header("Content-Security-Policy", policy+"; frame-src https://player.bilibili.com")
+				c.Header("Content-Security-Policy", policy+publicVideoFramePolicy)
 			}
 			current := site.Current()
 			ctx, cancel := context.WithTimeout(c.Request.Context(), 2*time.Second)

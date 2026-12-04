@@ -377,9 +377,16 @@ h1 .grad {
 
 .stage-video-caption {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: baseline;
   gap: 8px;
+}
+
+.stage-video-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
 }
 
 .stage-video-caption button {

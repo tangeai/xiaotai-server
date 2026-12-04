@@ -25,6 +25,9 @@ func TestPublicPagesRenderCatalogAndMetadata(t *testing.T) {
 		t.Fatal(err)
 	}
 	router := gin.New()
+	router.Use(func(c *gin.Context) {
+		c.Header("Content-Security-Policy", "default-src 'self'")
+	})
 	flashURL := "https://flash.example/first"
 	boards := []boardcatalog.Board{{WebFlasherURL: &flashURL, RepositoryURL: "https://github.com/example/first", Name: "第一块开发板", DetailSlug: "first-board", Summary: "真实开发板介绍", Chip: "ESP32", Capabilities: []string{"实时音视频"}, FirmwareURL: "https://files.example/firmware", FlashingGuideURL: "https://docs.example/flash"}, {Name: "第二块"}, {Name: "第三块"}, {Name: "第四块"}}
 	if err := RegisterPublicPages(router, "../../www/templates", state, boardcatalog.New(&publicCatalogStub{boards: boards})); err != nil {
@@ -47,6 +50,10 @@ func TestPublicPagesRenderCatalogAndMetadata(t *testing.T) {
 		}
 		if response.Code != 200 {
 			t.Fatalf("%s: %d %s", path, response.Code, html)
+		}
+		const wantPolicy = "default-src 'self'; frame-src https://player.bilibili.com https://www.bilibili.com/blackboard/webplayer/mbplayer.html"
+		if policy := response.Header().Get("Content-Security-Policy"); policy != wantPolicy {
+			t.Errorf("%s frame policy = %q, want %q", path, policy, wantPolicy)
 		}
 		expectedContent := []string{"自定义 &lt;站点&gt;", "第一块开发板", `rel="canonical" href="https://public.example` + path + `"`}
 		if path == "/" {

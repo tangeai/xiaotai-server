@@ -1,5 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
 const runtime = require('../../tests/helpers/web-i18n.cjs');
 
 test('overseas default overrides browser language, explicit preference wins only when allowed', () => {
@@ -49,4 +51,21 @@ test('session cleanup tolerates inaccessible storage', () => {
   Object.defineProperty(storage, 'size', { get() { throw new Error('storage disabled'); } });
   const ui = runtime({ default: 'auto', allow_switch: true }, null, storage);
   assert.doesNotThrow(() => ui.clearLocalSession());
+});
+
+test('a document detached by a language redirect does not start observing its body', () => {
+  let onReady;
+  const document = {
+    documentElement: {},
+    body: null,
+    addEventListener(event, listener) {
+      assert.equal(event, 'DOMContentLoaded');
+      onReady = listener;
+    },
+    querySelectorAll: () => [],
+  };
+  const window = { document, WebLanguageConfig: { default: 'en' }, addEventListener() {} };
+  const MutationObserver = class { observe(target) { assert.ok(target); } };
+  vm.runInNewContext(fs.readFileSync(require.resolve('./runtime.js'), 'utf8'), { window, MutationObserver });
+  assert.doesNotThrow(onReady);
 });

@@ -18,6 +18,10 @@ const languageScript = 'window.WebLanguageConfig={default:"zh-CN",allow_switch:t
   + fs.readFileSync(root + '/internal/webui/runtime.js', 'utf8')
   + ';WebI18n.addMessages(' + fs.readFileSync(root + '/internal/webui/common.json', 'utf8') + ');';
 const contentTypes = { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/html', '.png': 'image/png', '.svg': 'image/svg+xml' };
+const nginx = fs.readFileSync(root + '/deploy/nginx/thing-connect.nginx.conf', 'utf8');
+const homePolicy = nginx.match(/location = \/ \{[^}]*add_header Content-Security-Policy "([^"]+)"/)[1];
+const videoURL = 'https://www.bilibili.com/video/BV1JpsP63EhY/';
+const mobilePlayerURL = 'https://www.bilibili.com/blackboard/webplayer/mbplayer.html';
 const server = http.createServer((req, res) => {
   const { pathname } = new URL(req.url, 'http://localhost');
   if (pathname === '/v1/config/language.js') {
@@ -26,6 +30,7 @@ const server = http.createServer((req, res) => {
   }
   if (pathname === '/' || pathname === '/boards') {
     res.setHeader('Content-Type', 'text/html');
+    if (pathname === '/') res.setHeader('Content-Security-Policy', homePolicy);
     // Use the published shell while the individual scenarios control catalog responses.
     return res.end(pages[pathname].replace(bootstrap, '<!-- public:bootstrap -->'));
   }
@@ -453,6 +458,27 @@ async function testDownloadsAndDialogs(browser, base) {
   }
 }
 
+async function testMobileVideoRedirect(browser, base) {
+  const phone = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, reducedMotion: 'reduce' });
+  try {
+    await phone.route('https://player.bilibili.com/**', route => route.fulfill({
+      contentType: 'text/html',
+      body: `<meta http-equiv="refresh" content="0;url=${mobilePlayerURL}">`,
+    }));
+    await phone.route(mobilePlayerURL, route => route.fulfill({ contentType: 'text/html', body: '<p>Mobile player fixture</p>' }));
+    await phone.goto(base + '/');
+    await phone.locator('#tab-video').tap();
+    await phone.frameLocator('#stage-video-frame iframe').getByText('Mobile player fixture').waitFor({ timeout: 5000 });
+    const fallback = phone.locator('#stage-video-link');
+    assert(await fallback.isVisible());
+    assert.equal(await fallback.getAttribute('href'), videoURL);
+    await phone.locator('#close-stage-video').tap();
+    assert.equal(await phone.locator('#stage-video-frame iframe').count(), 0);
+  } finally {
+    await phone.close();
+  }
+}
+
 (async () => {
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const base = 'http://127.0.0.1:' + server.address().port;
@@ -481,6 +507,7 @@ async function testDownloadsAndDialogs(browser, base) {
       Object.defineProperty(navigator, 'userAgentData', { get: () => undefined });
     });
 
+    await testMobileVideoRedirect(browser, base);
     await testLayouts(page, base);
     await testHero(page, base);
     await testDownloadsAndDialogs(browser, base);

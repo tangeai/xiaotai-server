@@ -4,10 +4,14 @@ import (
 	"context"
 	"errors"
 	"image/png"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/gin-gonic/gin"
 
 	"thing-connect/internal/boardcatalog"
 	"thing-connect/internal/sitebrand"
@@ -38,6 +42,17 @@ func TestPublishUnlistsAndPreservesLastCompleteSite(t *testing.T) {
 	}
 	publish()
 	contains("index.html", "归档板", true)
+	router := gin.New()
+	router.Use(func(c *gin.Context) {
+		c.Header("Content-Security-Policy", "default-src 'self'")
+	})
+	ServePublished(router, filepath.Join(p.Root, "www"))
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/", nil))
+	const wantPolicy = "default-src 'self'; frame-src https://player.bilibili.com https://www.bilibili.com/blackboard/webplayer/mbplayer.html"
+	if policy := response.Header().Get("Content-Security-Policy"); response.Code != http.StatusOK || policy != wantPolicy {
+		t.Fatalf("published homepage response = %d, frame policy = %q", response.Code, policy)
+	}
 	for _, asset := range []string{"simulator-desktop.png", "simulator-desktop-en.png"} {
 		file, err := os.Open(filepath.Join(p.Root, "www", "site-assets", "images", asset))
 		if err != nil {
