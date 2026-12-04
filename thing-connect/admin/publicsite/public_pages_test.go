@@ -48,7 +48,13 @@ func TestPublicPagesRenderCatalogAndMetadata(t *testing.T) {
 		if response.Code != 200 {
 			t.Fatalf("%s: %d %s", path, response.Code, html)
 		}
-		for _, expected := range []string{"自定义 &lt;站点&gt;", "第一块开发板", `href="https://flash.example/first"`, `href="https://github.com/example/first"`, `href="https://docs.example/flash"`, `rel="canonical" href="https://public.example` + path + `"`} {
+		expectedContent := []string{"自定义 &lt;站点&gt;", "第一块开发板", `rel="canonical" href="https://public.example` + path + `"`}
+		if path == "/" {
+			expectedContent = append(expectedContent, `id="public-catalog-data"`, `class="stage-board-tile" href="/boards/first-board"`)
+		} else {
+			expectedContent = append(expectedContent, `href="https://flash.example/first"`, `href="https://github.com/example/first"`, `href="https://docs.example/flash"`)
+		}
+		for _, expected := range expectedContent {
 			if !strings.Contains(html, expected) {
 				t.Errorf("%s missing %s", path, expected)
 			}
@@ -61,8 +67,8 @@ func TestPublicPagesRenderCatalogAndMetadata(t *testing.T) {
 				t.Errorf("invalid JSON script: %s", script[1])
 			}
 		}
-		if path == "/" && strings.Contains(html, `class="board-capabilities"`) {
-			t.Fatal("homepage cards must omit repeated capabilities")
+		if path == "/" && strings.Contains(html, `class="catalog-card"`) {
+			t.Fatal("homepage must render development boards only in the preview")
 		}
 		if path == "/" && strings.Contains(html, "第四块") {
 			t.Fatal("homepage exceeds three boards")
@@ -110,7 +116,7 @@ func TestPublicPageEmptyCatalogIsReadyForHydration(t *testing.T) {
 	response := httptest.NewRecorder()
 	router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/", nil))
 	html := response.Body.String()
-	if response.Code != 200 || !strings.Contains(html, `"boards":[]`) || !strings.Contains(html, `"status":"empty"`) || strings.Contains(html, `id="home-boards" aria-busy="true"`) {
+	if response.Code != 200 || !strings.Contains(html, `"boards":[]`) || !strings.Contains(html, `"status":"empty"`) || !strings.Contains(html, `id="stage-boards" aria-busy="false"`) {
 		t.Fatal("empty catalog must render a completed empty array")
 	}
 }

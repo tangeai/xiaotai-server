@@ -39,7 +39,9 @@ const publicMetadata = `
 <meta name="twitter:image" content="{{.Image}}">{{end}}
 <script type="application/ld+json">{{.Structured}}</script>`
 
-const homeBoardCards = `{{range .Boards}}<article class="catalog-card"><div class="product-art">{{if .ImageURL}}<img src="{{.ImageURL}}" alt="{{.Name}} 产品图" loading="lazy">{{else}}<span class="board-image-fallback">{{.Chip}}</span>{{end}}</div><div class="catalog-info"><small>{{.Vendor}} · {{.Chip}}</small><h3>{{if .DetailSlug}}<a href="/boards/{{.DetailSlug}}">{{.Name}}</a>{{else}}{{.Name}}{{end}}</h3><div class="catalog-actions">{{if .WebFlasherURL}}<a class="primary" href="{{.WebFlasherURL}}" target="_blank" rel="noopener noreferrer">立即烧录 ↗</a>{{end}}{{if .FlashingGuideURL}}<a class="guide-link" href="{{.FlashingGuideURL}}" target="_blank" rel="noopener noreferrer">烧录指南 ↗</a>{{end}}{{if or .FirmwareURL .RepositoryURL}}<span class="board-resource-links">{{if .FirmwareURL}}<a class="repo-link" href="{{.FirmwareURL}}" target="_blank" rel="noopener noreferrer">获取最新固件 ↗</a>{{end}}{{if .RepositoryURL}}<a class="repo-link" href="{{.RepositoryURL}}" target="_blank" rel="noopener noreferrer">GitHub 仓库 ↗</a>{{end}}</span>{{end}}</div></div></article>{{end}}`
+const homeBoardPreview = `{{range .Boards}}<a class="stage-board-tile" href="/boards{{if .DetailSlug}}/{{.DetailSlug}}{{end}}"><strong>{{.Name}}</strong>{{if .Chip}}<small>{{.Chip}}</small>{{end}}</a>{{end}}`
+
+const staticCatalogCards = `{{range .Boards}}<article class="catalog-card"><div class="product-art">{{if .ImageURL}}<img src="{{.ImageURL}}" alt="{{.Name}} 产品图" loading="lazy">{{else}}<span class="board-image-fallback">{{.Chip}}</span>{{end}}</div><div class="catalog-info"><small>{{.Vendor}} · {{.Chip}}</small><h3>{{if .DetailSlug}}<a href="/boards/{{.DetailSlug}}">{{.Name}}</a>{{else}}{{.Name}}{{end}}</h3><div class="catalog-actions">{{if .WebFlasherURL}}<a class="primary" href="{{.WebFlasherURL}}" target="_blank" rel="noopener noreferrer">立即烧录 ↗</a>{{end}}{{if .FlashingGuideURL}}<a class="guide-link" href="{{.FlashingGuideURL}}" target="_blank" rel="noopener noreferrer">烧录指南 ↗</a>{{end}}{{if or .FirmwareURL .RepositoryURL}}<span class="board-resource-links">{{if .FirmwareURL}}<a class="repo-link" href="{{.FirmwareURL}}" target="_blank" rel="noopener noreferrer">获取最新固件 ↗</a>{{end}}{{if .RepositoryURL}}<a class="repo-link" href="{{.RepositoryURL}}" target="_blank" rel="noopener noreferrer">GitHub 仓库 ↗</a>{{end}}</span>{{end}}</div></div></article>{{end}}`
 
 // RegisterPublicPages renders the same catalog to people and crawlers. Only presentation
 // belongs here; publication/filtering stays in the catalog business module.
@@ -48,7 +50,6 @@ func RegisterPublicPages(r *gin.Engine, staticDir string, site *sitebrand.State,
 	titleRE := regexp.MustCompile(`(?s)<title[^>]*>.*?</title>`)
 	descriptionRE := regexp.MustCompile(`(?s)<meta\s+name="description"[^>]*>`)
 	brandRE := regexp.MustCompile(`(?s)(<span[^>]*data-i18n="site.brand"[^>]*>).*?(</span>)`)
-	homeGridRE := regexp.MustCompile(`(?s)(<div[^>]*id="home-boards"[^>]*>).*?(</div>)`)
 	routes := map[string]string{"/": "index.html", "/boards": "boards.html", "/getting-started": "public-guide.html", "/faq": "public-guide.html", "/boards/:slug": "public-guide.html"}
 	tutorials := make(map[string]*publicTutorial, len(publicTutorials))
 	for i := range publicTutorials {
@@ -63,22 +64,21 @@ func RegisterPublicPages(r *gin.Engine, staticDir string, site *sitebrand.State,
 		}
 		text := string(raw)
 		text = titleRE.ReplaceAllString(text, `<title data-site-page="`+file+`">{{.Title}}</title>`)
-		text = descriptionRE.ReplaceAllString(text, `<meta name="description" content="{{.Description}}">`)
+		descriptionTag := `<meta name="description" content="{{.Description}}">`
+		if route == "/" {
+			descriptionTag = `<meta name="description" content="{{.Description}}" data-i18n-content="home.description">`
+		}
+		text = descriptionRE.ReplaceAllString(text, descriptionTag)
 		text = brandRE.ReplaceAllString(text, `${1}{{.Site.Name}}${2}`)
 		text = strings.Replace(text, "<!-- public:metadata -->", publicMetadata, 1)
 		text = strings.Replace(text, "<!-- public:bootstrap -->", `<script id="site-brand-data" type="application/json">{{.SiteJSON}}</script><script id="public-catalog-data" type="application/json">{{.CatalogJSON}}</script>`, 1)
 		switch route {
 		case "/":
-			text = homeGridRE.ReplaceAllStringFunc(text, func(match string) string {
-				parts := homeGridRE.FindStringSubmatch(match)
-				return strings.Replace(parts[1], `aria-busy="true"`, `aria-busy="false"`, 1) + homeBoardCards + parts[2]
-			})
-			// Static preview fallback must not say "loading" after server-side rendering.
-			stateRE := regexp.MustCompile(`(?s)<p id="home-board-state"[^>]*>.*?</p>`)
-			text = stateRE.ReplaceAllString(text, `<p id="home-board-state" role="status" {{if .Boards}}hidden{{end}}>{{if .CatalogError}}开发板加载失败，请重试。{{else}}暂无已上架开发板{{end}}</p>`)
+			text = strings.Replace(text, `id="stage-boards" aria-busy="true"`, `id="stage-boards" aria-busy="false"`, 1)
+			text = strings.Replace(text, "<!-- public:board-preview -->", homeBoardPreview, 1)
 		case "/boards":
 			// The catalog remains useful without JavaScript, including resource links.
-			text = strings.Replace(text, `<section id="featured-list" class="featured-list" aria-label="开发板" data-i18n-aria-label="site.boards"></section>`, `<section id="featured-list" class="featured-list" aria-label="开发板" data-i18n-aria-label="site.boards"></section><noscript><div class="catalog-static">`+homeBoardCards+`</div></noscript>`, 1)
+			text = strings.Replace(text, `<section id="featured-list" class="featured-list" aria-label="开发板" data-i18n-aria-label="site.boards"></section>`, `<section id="featured-list" class="featured-list" aria-label="开发板" data-i18n-aria-label="site.boards"></section><noscript><div class="catalog-static">`+staticCatalogCards+`</div></noscript>`, 1)
 		}
 		parsed, err := template.New(file).Parse(text)
 		if err != nil {
@@ -89,7 +89,7 @@ func RegisterPublicPages(r *gin.Engine, staticDir string, site *sitebrand.State,
 	for path, tpl := range templates {
 		route, view := path, tpl
 		r.Match([]string{http.MethodGet, http.MethodHead}, route, func(c *gin.Context) {
-			// Only public board videos may embed the configured Bilibili player.
+			// Public demo videos use the Bilibili player.
 			if policy := c.Writer.Header().Get("Content-Security-Policy"); policy != "" {
 				c.Header("Content-Security-Policy", policy+"; frame-src https://player.bilibili.com")
 			}
@@ -128,8 +128,8 @@ func RegisterPublicPages(r *gin.Engine, staticDir string, site *sitebrand.State,
 			if route == "/" && len(boards) > 3 {
 				boards = boards[:3]
 			}
-			title := "开源 AI 音视频方案 | " + current.Name
-			description := current.Name + "提供 AI 语音对话、设备与微信通话、设备互呼及多人对讲、远程实时音视频。选择开发板下载固件，联网绑定即可体验；提供服务端、Web 与微信小程序源码。"
+			title := "TiRTC 实时音视频平台 · 全链路开源 | " + current.Name
+			description := "下载" + current.Name + "桌面模拟器或烧录已适配的开发板，体验 AI 对话、微信通话、设备对讲与实时音视频。"
 			websiteDescription := description
 			if route == "/boards" {
 				title = "开发板与固件 | " + current.Name
@@ -242,9 +242,8 @@ func RegisterPublicPages(r *gin.Engine, staticDir string, site *sitebrand.State,
 				Sections                              []publicSection
 				Board                                 *boardcatalog.Board
 				Boards                                []boardcatalog.Board
-				CatalogError                          bool
 				Structured, SiteJSON, CatalogJSON     template.JS
-			}{Site: current, Title: title, Description: description, Canonical: canonical, Image: image, Heading: heading, Kind: route, ImageAlt: imageAlt, BoardUpdated: boardUpdated, Tutorial: tutorial, Tutorials: publicTutorials, Sections: sections, Board: board, Boards: boards, CatalogError: err != nil, Structured: template.JS(structured), SiteJSON: template.JS(siteJSON), CatalogJSON: template.JS(catalogJSON)} // #nosec: json.Marshal escapes HTML/script delimiters; never raw input.
+			}{Site: current, Title: title, Description: description, Canonical: canonical, Image: image, Heading: heading, Kind: route, ImageAlt: imageAlt, BoardUpdated: boardUpdated, Tutorial: tutorial, Tutorials: publicTutorials, Sections: sections, Board: board, Boards: boards, Structured: template.JS(structured), SiteJSON: template.JS(siteJSON), CatalogJSON: template.JS(catalogJSON)} // #nosec: json.Marshal escapes HTML/script delimiters; never raw input.
 			var out bytes.Buffer
 			if err := view.Execute(&out, data); err != nil {
 				c.Status(http.StatusInternalServerError)

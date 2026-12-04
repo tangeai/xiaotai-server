@@ -3,6 +3,7 @@ package publicsite
 import (
 	"context"
 	"errors"
+	"image/png"
 	"os"
 	"path/filepath"
 	"strings"
@@ -37,6 +38,17 @@ func TestPublishUnlistsAndPreservesLastCompleteSite(t *testing.T) {
 	}
 	publish()
 	contains("index.html", "归档板", true)
+	for _, asset := range []string{"simulator-desktop.png", "simulator-desktop-en.png"} {
+		file, err := os.Open(filepath.Join(p.Root, "www", "site-assets", "images", asset))
+		if err != nil {
+			t.Fatal(err)
+		}
+		image, err := png.DecodeConfig(file)
+		_ = file.Close()
+		if err != nil || image.Width == 0 || image.Height == 0 {
+			t.Fatalf("invalid published screenshot %s: %v", asset, err)
+		}
+	}
 	view.Listed = nil
 	publish()
 	contains("index.html", "归档板", false)
