@@ -869,6 +869,7 @@ flowchart TD
 - 回滚恢复旧版本时直接启动各实例，跳过启动前的配置与依赖预检；失败原因是依赖故障时，旧版本仍能恢复运行，随后由 readiness 判定是否可用。
 - 手动服务管理模式需由运维启动已更新的 Admin。
 - `deploy-local.sh update` 使用相同流程；部署入口来自旧版本时，应确保它打包的本地源码包含此发布流程。
+- 本地 `deploy-local.sh update` 在服务通过 readiness 后返回。需要验收设备列表时，用 `WAIT_FOR_DEVICE_LIST=1 deploy-local.sh update` 等待列表可读。没有完成 Broker 在线连接核对时，设备服务全部冷启动后，含离线设备的列表可能要等约 150 秒才可读。
 
 <a id="deployment-recovery"></a>
 

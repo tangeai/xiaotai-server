@@ -28,6 +28,7 @@ local_usage() {
   GATEWAY_PORT      独立 Nginx 端口，默认 18080
   GATEWAY_PUBLIC_ONLY  设为 1 仅启动用户与 Admin 入口，沿用已有内网网关
   MIGRATION_CONFIG  独立 DDL 账号配置；未指定时先用 Admin 运行配置只读检查
+  WAIT_FOR_DEVICE_LIST  update 时设为 1，额外等待设备列表可读（默认 0）
 
 install --archive-existing 仅用于全新安装：要求旧服务全部停止，将旧目录
 整体移动到旁边的带时间戳目录，旧数据库保持原样。Web 安装必须填写新的空库。
@@ -291,6 +292,11 @@ local_start_updated() {
 
 local_update() (
     local check_config="${MIGRATION_CONFIG:-}"
+    local wait_for_device_list="${WAIT_FOR_DEVICE_LIST:-0}"
+    case "$wait_for_device_list" in
+        0|1) ;;
+        *) local_error 'WAIT_FOR_DEVICE_LIST 必须为 0 或 1'; return 2 ;;
+    esac
     if [ -z "$check_config" ]; then
         if [ -r "$LOCAL_DEPLOY_ROOT/admin-server/migration-config.yaml" ]; then
             check_config="$LOCAL_DEPLOY_ROOT/admin-server/migration-config.yaml"
@@ -345,10 +351,12 @@ local_update() (
     chmod 0755 "$LOCAL_DEPLOY_ROOT/.deploy-local.sh.new"
     mv -f "$LOCAL_DEPLOY_ROOT/.deploy-local.sh.new" "$LOCAL_DEPLOY_ROOT/deploy-local.sh"
     printf '%s\n' "$LOCAL_SOURCE_ROOT" >"$LOCAL_DEPLOY_ROOT/local-source-path"
-    local user_config
-    user_config="$(service_config_path user-server)" || return 1
-    local_log '等待设备列表可读（设备服务全部冷启动时约需 150 秒）'
-    (cd "$BUILD_DIR" && go run ./scripts/local-presence-ready -config "$user_config") || return 1
+    if [ "$wait_for_device_list" = 1 ]; then
+        local user_config
+        user_config="$(service_config_path user-server)" || return 1
+        local_log '等待设备列表可读（设备服务全部冷启动时约需 150 秒）'
+        (cd "$BUILD_DIR" && go run ./scripts/local-presence-ready -config "$user_config") || return 1
+    fi
     if [ "${LOCAL_RECOGNITION_PENDING:-0}" = 1 ]; then
         local_log '发布完成；recognition-server 待配置，发布 MQTT 后执行 deploy-local.sh start'
     else

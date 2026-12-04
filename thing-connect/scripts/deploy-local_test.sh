@@ -217,8 +217,8 @@ bash -c '
 '
 echo 'PASS: controller defers only recognition and normal start includes its readiness checks'
 
-# A healthy service process can still return 503 for lists with offline devices.
-# Drive the update entry point with successful deployment and a failing list probe.
+# The local update can return as soon as startup checks pass. A caller can opt in
+# to wait for device lists, which can return 503 after a cold start.
 bash -c '
     source "$SCRIPTS/deploy-local.sh"
     LOCAL_DEPLOY_ROOT="$TEST_ROOT/probe-deploy"
@@ -242,13 +242,21 @@ STUB
     supervisorctl() { :; }
     go() {
         test "$*" = "run ./scripts/local-presence-ready -config $LOCAL_DEPLOY_ROOT/user-server/config.yaml" || return 1
+        printf "probe\n" >>"$TEST_ROOT/list-probes"
         return "$probe_status"
     }
     probe_status=1
-    if local_update >"$TEST_ROOT/probe-failed.log"; then exit 1; fi
+    unset WAIT_FOR_DEVICE_LIST
+    local_update >"$TEST_ROOT/default-update.log"
+    grep -q "发布完成" "$TEST_ROOT/default-update.log"
+    test ! -e "$TEST_ROOT/list-probes"
+    if WAIT_FOR_DEVICE_LIST=1 local_update >"$TEST_ROOT/probe-failed.log"; then exit 1; fi
     if grep -q "发布完成" "$TEST_ROOT/probe-failed.log"; then exit 1; fi
+    grep -qx probe "$TEST_ROOT/list-probes"
     probe_status=0
-    local_update >"$TEST_ROOT/probe-ready.log"
+    WAIT_FOR_DEVICE_LIST=1 local_update >"$TEST_ROOT/probe-ready.log"
     grep -q "发布完成" "$TEST_ROOT/probe-ready.log"
+    if WAIT_FOR_DEVICE_LIST=invalid local_update >"$TEST_ROOT/invalid-wait.log" 2>&1; then exit 1; fi
+    grep -q "WAIT_FOR_DEVICE_LIST 必须为 0 或 1" "$TEST_ROOT/invalid-wait.log"
 '
-echo 'PASS: update reports success only after the device-list probe passes'
+echo 'PASS: local update waits for device lists only when explicitly requested'
