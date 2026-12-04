@@ -62,14 +62,7 @@ VoIP 场景下，设备作为 WHIP 客户端，通过
 字段、枚举值和错误码见
 [profile 接口说明](api-reference.md#post-v1deviceprofile)。
 
-至少应上报：
-
-- 音频采样率、声道数
-- 是否有视频能力
-- 上下行视频/音频编码能力
-- 呼叫超时
-
-视频设备还应上报屏幕宽高；需要适配微信下行画面时，再设置 `video_res_mode`。
+按 [分方向上报规则](api-reference.md#post-v1deviceprofile) 填写 `profiles.voip`。微信 VoIP 签发凭证要求 `audio_rate` 为 8000 或 16000，`audio_channels` 为 1 或 2。可用编码见 [探鸽云 Token 接口](https://docs.tange.ai/products/wxvoip/api-reference/server-api.html)。设备支持下行视频时可上报屏幕宽高，需要适配微信下行画面时再设置 `video_res_mode`。
 
 相关代码：
 
@@ -101,6 +94,7 @@ Content-Type: application/json
       "up_video_mt": "h264",
       "down_video_mt": "mjpeg",
       "video_res_mode": "fit_screen",
+      "up_audio_mt": "alaw",
       "down_audio_mt": "alaw",
       "calling_timeout_sec": 30
     }
@@ -115,14 +109,14 @@ JSON 代码块保持可直接复制，因此不在其中写注释。示例里的
 |------|------|
 | `screen_width`、`screen_height` | 设备显示区域的像素宽高；下行视频需要缩放或裁剪时必须填写真实值 |
 | `audio_rate`、`audio_channels` | 设备接收语音的采样率和声道数；示例为 8 kHz 单声道 |
-| `up_video_mt` | 设备发给小程序的上行视频编码；没有摄像头时留空或传 `none` |
-| `down_video_mt` | 小程序发给设备的下行视频编码；没有屏幕或解码能力时留空或传 `none` |
-| `down_audio_mt` | 设备接收的下行音频编码；`alaw` 表示 G.711 A-law |
+| `up_video_mt` | 设备发给小程序的上行视频编码；设备无法采集并发送视频时省略 |
+| `down_video_mt` | 小程序发给设备的下行视频编码；设备无法解码并显示视频时省略 |
+| `up_audio_mt` | 设备发送的上行音频编码，仅用于能力展示。设备无法采集并发送音频时省略 |
+| `down_audio_mt` | 设备接收的下行音频编码。设备无法播放接收的声音时省略 |
 | `calling_timeout_sec` | 小程序呼叫设备时的振铃超时秒数；省略时平台默认 30 秒 |
 
 示例设备的屏幕为 640 × 480。微信下行使用 MJPEG，完整画面会等比缩小到屏幕范围内。
-VoIP 设备的视频能力按上下行编码判断。纯音频设备可将两项视频编码设为 `none`。
-旧固件上报的 VoIP `no_video` 会被忽略。
+纯音频设备省略两项视频编码。
 
 `video_res_mode` 只影响小程序发送给设备的下行视频：
 
@@ -248,11 +242,10 @@ VoIP 相关下行消息有三类：
 
 - <a href="https://developers.weixin.qq.com/miniprogram/dev/framework/device/voip-plugin/api/callDevice.html" target="_blank" rel="noopener">`wmpfVoip.callDevice(...)`</a>
 
-插件调用参数根据设备 profile 确定：
+完成微信授权后，设备列表提供「语音通话」。设备在 `profiles.voip.up_video_mt` 上报有效编码时，列表同时提供「视频通话」。
 
-- 是否启用主叫摄像头
-- 是否启用被叫摄像头
-- 房间类型是 `voice` 还是 `video`
+- 「语音通话」使用 `roomType: "voice"`，关闭双方摄像头。
+- 「视频通话」使用 `roomType: "video"`，开启设备摄像头。设备在 `profiles.voip.down_video_mt` 上报有效编码时，同时开启手机摄像头。
 
 插件发起呼叫后，调用链如下：
 
@@ -338,11 +331,11 @@ sequenceDiagram
 ### 1. 收到 `call_incoming`
 
 服务端为每通微信 VoIP 呼叫申请 TiRTC 凭证时，根据微信回调的 `Payload.room_type`
-设置请求中的 `no_video`。`video` 对应 `false`，`voice`、缺少类型和未知类型均使用 `true`。
+设置请求中的 `no_video`。`video` 对应 `false`，`voice` 对应 `true`。透传 Payload 无法解析、缺少类型或类型未知时，服务端按旧版兼容规则处理为语音通话。
 下发给设备的 `call_incoming.payload.wx_room_type` 使用相同的房型。
 视频呼叫要求设备在 `up_video_mt` 或 `down_video_mt` 中至少上报一项有效的视频编码。
 只支持一个方向的设备可以进行单向视频通话。两项均缺失、为 `none` 或无效时，请发起语音通话。
-该设置只用于本次通话。自定义呼叫 payload 时，请携带与建房参数一致的 `room_type`。
+该设置只用于本次通话。设备外呼时，由服务端将请求的 `wx_room_type` 写入微信回调携带的 `payload.room_type`。
 
 `call_incoming` payload 中的字段来源和用途如下：
 
@@ -357,7 +350,8 @@ sequenceDiagram
 | `wx_payload` | 微信原始 `Payload` 字符串；拒接时原样回传 |
 | `wx_user_openid` | 主叫微信用户标识，也是设备联系人主键之一 |
 | `wx_user_remark`、`wx_user_nickname` | 当前设备独立保存的微信联系人备注；两个字段的值相同 |
-| `wx_call_id`、`wx_from`、`wx_room_type` | 可选的外呼关联字段；用于识别设备此前发起的呼叫及其音频/视频类型 |
+| `wx_room_type` | 本次通话类型。`voice` 只启用音频，`video` 按设备实际支持的方向启用视频 |
+| `wx_call_id`、`wx_from` | 外呼关联字段。使用 `wx_call_id` 匹配外呼响应中的 `call_id` |
 
 同一份字段定义也可在
 [API Reference 的微信通知接口](api-reference.md#post-v1voipnotificationwx_app_id)中查看。
@@ -382,6 +376,7 @@ payload:
     "wx_app_id": "wxXXX",
     "wx_model_id": "HRHY_xxx",
     "wx_room_id": "wxf...",
+    "wx_room_type": "voice",
     "wx_user_openid": "o4DLd5...",
     "wx_user_remark": "客厅联系人",
     "wx_user_nickname": "客厅联系人",
@@ -605,7 +600,7 @@ Content-Type: application/json
 |------|------|
 | 视频 UI | 使用 profile 中的旋转、比例和镜像值；小程序从 `query` 读取 |
 | 默认 payload | 自动包含 `id`、`from`、`to`、`room_type` |
-| 自定义 payload | 原值透传；必须自行包含 `id`、`from`、`to`、`room_type` |
+| 自定义 payload | JSON 对象中的自定义字段保留，其他文本存入 `custom_payload`。服务端写入 `id`、`from`、`to`、`room_type` |
 | MQTT 回铃 | 使用 `wx_call_id` 关联，不能只按 OpenID 判断 |
 
 `payload` 和 `wxa_payload` 用于加入房间和设备通知链路，不作为小程序 UI 配置来源。

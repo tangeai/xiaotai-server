@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -232,6 +233,10 @@ func HandleNotification(
 			deduper.ReleaseVoipNotification(c.Request.Context(), wxAppID, msg.RoomID)
 		}
 		slog.ErrorContext(c.Request.Context(), "voip notify push to device failed", "sn", uuid, "err", err)
+		if errors.Is(err, tirtcapi.ErrMediaProfile) || errors.Is(err, deviceprofile.ErrVoIPVideoUnsupported) {
+			c.JSON(200, gin.H{"errcode": ErrCodeWxaPushToDeviceFailed, "errmsg": err.Error()})
+			return
+		}
 		c.JSON(200, gin.H{"errcode": ErrCodeWxaPushToDeviceFailed, "errmsg": "向设备下发 VoIP 通知失败"})
 		return
 	}
@@ -460,11 +465,19 @@ func pushJoinToDevice(c *gin.Context, appCfg WxAppCfg, tirtcCfg TirtcServerCfg, 
 	}
 	profile := json.RawMessage(profileJSON)
 	roomType := "voice"
-	if m.PayloadData != nil && m.PayloadData.RoomType == "video" {
+	if m.PayloadData != nil && (m.PayloadData.RoomType == "voice" || m.PayloadData.RoomType == "video") {
+		roomType = m.PayloadData.RoomType
+	} else {
+		slog.InfoContext(ctx, "voip notify room type unknown, using legacy voice fallback",
+			"device_id", deviceID, "room_id", m.RoomID)
+	}
+	if roomType == "video" {
 		if err := deviceprofile.RequireVoIPVideo(profile); err != nil {
 			return err
 		}
-		roomType = "video"
+	}
+	if err := tirtcapi.ValidateMediaProfile(profile); err != nil {
+		return err
 	}
 	voipReq := tirtcapi.TokenWxvoipRequest{
 		Profile:        profile,

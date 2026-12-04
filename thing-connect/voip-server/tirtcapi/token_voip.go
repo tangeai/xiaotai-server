@@ -33,7 +33,7 @@ const tokenWxvoipPath = "/v1/token/wxvoip"
 //
 // Profile fields are forwarded without being enumerated here so TiRTC can add
 // media parameters without requiring a matching voip-server release. Fields
-// used only by the mini-program UI are removed, and server-owned fields always
+// used only for capability display are removed, and server-owned fields always
 // override values supplied by a device profile.
 type TokenWxvoipRequest struct {
 	Profile        json.RawMessage `json:"-"`
@@ -48,6 +48,7 @@ type TokenWxvoipRequest struct {
 }
 
 var localProfileFields = [...]string{
+	"up_audio_mt",
 	"camera_rotation",
 	"aspect_ratio",
 	"hor_mirror",
@@ -77,7 +78,7 @@ type tokenWxvoipServerFields struct {
 }
 
 // MarshalJSON performs a controlled top-level merge. Profile values retain
-// their original JSON types; only local UI fields are filtered and call-scoped
+// their original JSON types; display-only fields are filtered and call-scoped
 // server fields are authoritative.
 func (r TokenWxvoipRequest) MarshalJSON() ([]byte, error) {
 	params := make(map[string]json.RawMessage)

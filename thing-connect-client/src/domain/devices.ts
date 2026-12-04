@@ -3,7 +3,6 @@ export interface MediaProfile {
   down_audio_mt?: string[] | string;
   up_video_mt?: string[] | string;
   down_video_mt?: string[] | string;
-  no_video?: boolean;
   has_camera?: boolean;
   has_screen?: boolean;
   camera_rotation?: number;
@@ -25,7 +24,7 @@ export interface Device {
   profiles?: { stream?: MediaProfile; voip?: MediaProfile; call?: MediaProfile };
 }
 export type AuthorizationState = 'unknown' | 'missing' | 'disabled' | 'authorized';
-export type MediaIntent = 'playback' | 'authorize' | 'wechat-call';
+export type MediaIntent = 'playback' | 'authorize' | 'wechat-voice' | 'wechat-video';
 export interface PlatformCapabilities { platform: 'weapp' | 'h5'; playback: boolean; authorization: boolean; wechatCall: boolean }
 export type MediaDecision =
   | { action: 'blocked'; message: string }
@@ -35,6 +34,10 @@ export type MediaDecision =
 
 function video(value: string | string[] | undefined): boolean {
   return (Array.isArray(value) ? value : [value]).some(v => typeof v === 'string' && /^(h264|h265|mjpeg)$/i.test(v.trim()));
+}
+
+export function canCallWithVideo(device: Device): boolean {
+  return video(device.profiles?.voip?.up_video_mt);
 }
 
 // An explicit user intent is never converted from playback into a phone call.
@@ -48,7 +51,7 @@ export function decideMedia(intent: MediaIntent, device: Device, authorization: 
     return { action: 'playback', profile: device.profiles.stream };
   }
   if (platform.platform !== 'weapp' || !platform.authorization) return blocked('请在微信小程序中管理通话授权');
-  if (intent === 'wechat-call') {
+  if (intent !== 'authorize') {
     if (!platform.wechatCall) return blocked('当前微信版本或客户端不支持设备通话');
     if (!device.online) return blocked('设备离线，请检查电源和网络');
   }
@@ -57,7 +60,13 @@ export function decideMedia(intent: MediaIntent, device: Device, authorization: 
   if (authorization === 'missing') return { action: 'authorize' };
   const profile = device.profiles?.voip;
   if (!profile) return blocked('设备尚未上报微信通话能力，请刷新后重试');
-  const listenerCamera = profile.has_camera !== false && video(profile.up_video_mt);
-  const callerCamera = profile.has_screen !== false && video(profile.down_video_mt);
-  return { action: 'wechat-call', roomType: callerCamera || listenerCamera ? 'video' : 'voice', callerCamera, listenerCamera, profile };
+  const videoCall = intent === 'wechat-video';
+  if (videoCall && !canCallWithVideo(device)) return blocked('设备未上报微信通话上行视频能力，请使用语音通话');
+  return {
+    action: 'wechat-call',
+    roomType: videoCall ? 'video' : 'voice',
+    callerCamera: videoCall && video(profile.down_video_mt),
+    listenerCamera: videoCall,
+    profile,
+  };
 }

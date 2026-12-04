@@ -65,10 +65,10 @@ func TestDeviceProfileReportToUserDeviceList(t *testing.T) {
 		"firmware_version": "1.4.2",
 		"firmware_family":  "  Team/Repo  ", "build_number": 0,
 		"profiles": map[string]any{
-			"stream": map[string]any{"up_audio_mt": []string{"pcm"}, "up_video_mt": []string{}, "camera_rotation": 0, "hor_mirror": false,
+			"stream": map[string]any{"up_audio_mt": []string{"pcm"}, "up_video_mt": []string{}, "camera_rotation": 0, "hor_mirror": false, "no_video": true,
 				"up_audio_streamid": 0, "up_video_streamid": 2, "down_audio_streamid": 3, "down_video_streamid": 15},
-			"call": map[string]any{"down_audio_mt": []string{"opus", "amr"}, "audio_rate": 16000},
-			"voip": map[string]any{"down_audio_mt": "amr", "up_video_mt": "h264", "down_video_mt": "none", "audio_rate": 8000, "audio_channels": 1, "camera_rotation": 90, "no_video": true},
+			"call": map[string]any{"down_audio_mt": []string{"opus", "amr"}, "audio_rate": 16000, "no_video": true},
+			"voip": map[string]any{"up_audio_mt": "alaw", "down_audio_mt": "amr", "up_video_mt": "h264", "audio_rate": 8000, "audio_channels": 1, "camera_rotation": 90, "no_video": true},
 		}}
 	if r := post(map[string]any{"firmware_version": "unknown", "profiles": map[string]any{"stream": map[string]any{}}}); r.Code != 200 {
 		t.Fatalf("initial report with unknown version: %+v", r)
@@ -84,8 +84,8 @@ func TestDeviceProfileReportToUserDeviceList(t *testing.T) {
 		}
 	}
 	var storedNoVideo bool
-	if err := s.sqlDB.Get(&storedNoVideo, `SELECT JSON_CONTAINS_PATH(profile,'one','$.voip.no_video') FROM device_profile WHERE device_id=?`, device); err != nil || storedNoVideo {
-		t.Fatalf("VoIP no_video persisted: present=%v err=%v", storedNoVideo, err)
+	if err := s.sqlDB.Get(&storedNoVideo, `SELECT JSON_CONTAINS_PATH(profile,'one','$.stream.no_video','$.call.no_video','$.voip.no_video') FROM device_profile WHERE device_id=?`, device); err != nil || storedNoVideo {
+		t.Fatalf("no_video persisted: present=%v err=%v", storedNoVideo, err)
 	}
 	// With no Device consumer in this suite a missing projection is unknown.
 	unknown := s.usrGET(t, "/v1/user/device/list", ownerToken)
@@ -118,7 +118,8 @@ func TestDeviceProfileReportToUserDeviceList(t *testing.T) {
 	if string(profiles["stream"]["hor_mirror"]) != "false" || string(profiles["stream"]["camera_rotation"]) != "0" {
 		t.Fatal("explicit values lost", profiles)
 	}
-	if string(profiles["voip"]["down_audio_mt"]) != `"amr"` || string(profiles["voip"]["voip_room_type"]) != `"video"` || profiles["voip"]["no_video"] != nil {
+	if string(profiles["voip"]["up_audio_mt"]) != `"alaw"` || string(profiles["voip"]["down_audio_mt"]) != `"amr"` ||
+		string(profiles["voip"]["voip_room_type"]) != `"video"` || profiles["voip"]["down_video_mt"] != nil {
 		t.Fatal("VoIP profile projection invalid", profiles)
 	}
 	var formats []string

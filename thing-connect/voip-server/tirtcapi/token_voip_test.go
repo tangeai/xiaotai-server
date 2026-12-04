@@ -87,6 +87,7 @@ func TestTokenWxvoipRequest_MergesProfile(t *testing.T) {
 		Profile: json.RawMessage(`{
 			"video_res_mode":"fit_screen",
 			"down_video_rotation":1,
+			"up_audio_mt":"alaw",
 			"future_media_option":{"enabled":true},
 			"camera_rotation":90,
 			"aspect_ratio":1.3333333333,
@@ -132,7 +133,7 @@ func TestTokenWxvoipRequest_MergesProfile(t *testing.T) {
 	}
 	for _, key := range localProfileFields {
 		if _, ok := got[key]; ok {
-			t.Errorf("local UI field %s must not be forwarded", key)
+			t.Errorf("display-only profile field %s must not be forwarded", key)
 		}
 	}
 }

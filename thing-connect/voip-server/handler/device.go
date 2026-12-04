@@ -17,6 +17,7 @@ import (
 
 	"thing-connect/internal/deviceprofile"
 	"thing-connect/voip-server/apiresp"
+	"thing-connect/voip-server/tirtcapi"
 	"thing-connect/voip-server/wechat"
 )
 
@@ -296,8 +297,9 @@ func (s *Server) postDeviceCall(c *gin.Context) {
 		return
 	}
 	wxQuery := req.WxQuery
+	var profile string
 	if req.WxRoomType == "video" {
-		profile, err := s.GetDeviceProfile(c.Request.Context(), req.DeviceID)
+		profile, err = s.GetDeviceProfile(c.Request.Context(), req.DeviceID)
 		if err != nil {
 			apiresp.Fail(c, apiresp.ErrInternal, "query profile: "+err.Error())
 			return
@@ -329,9 +331,25 @@ func (s *Server) postDeviceCall(c *gin.Context) {
 		apiresp.Fail(c, apiresp.ErrWechatCfg, "未配置微信应用")
 		return
 	}
+	if req.WxRoomType == "voice" {
+		profile, err = s.GetDeviceProfile(c.Request.Context(), req.DeviceID)
+		if err != nil {
+			apiresp.Fail(c, apiresp.ErrInternal, "查询微信 VoIP 媒体参数失败")
+			return
+		}
+	}
+	if err := tirtcapi.ValidateMediaProfile(json.RawMessage(profile)); err != nil {
+		apiresp.Fail(c, apiresp.ErrBadParam, err.Error())
+		return
+	}
 	callID, err := newVoipCallID()
 	if err != nil {
 		apiresp.Fail(c, apiresp.ErrInternal, "generate call_id: "+err.Error())
+		return
+	}
+	wxPayload, err := wechat.OutgoingCallPayload(req.Payload, callID, req.DeviceID, req.WxUserOpenid, req.WxRoomType)
+	if err != nil {
+		apiresp.Fail(c, apiresp.ErrInternal, "生成微信 VoIP 呼叫数据失败")
 		return
 	}
 	guardKey := deviceCallGuardKey(req.DeviceID)
@@ -350,7 +368,7 @@ func (s *Server) postDeviceCall(c *gin.Context) {
 	guardKeys := []string{guardKey}
 	defer func() {
 		if releaseGuard {
-			_ = s.rdb.Del(context.Background(), guardKeys...).Err()
+			_ = s.rdb.Eval(context.Background(), releaseCallGuardScript, guardKeys, callID).Err()
 		}
 	}()
 	contactGuardKey := contactCallGuardKey(wxAppID, req.WxUserOpenid)
@@ -367,20 +385,6 @@ func (s *Server) postDeviceCall(c *gin.Context) {
 	}
 	guardKeys = append(guardKeys, contactGuardKey)
 
-	wxPayload := req.Payload
-	if strings.TrimSpace(wxPayload) == "" {
-		encoded, marshalErr := json.Marshal(map[string]string{
-			"id":        callID,
-			"from":      req.DeviceID,
-			"to":        req.WxUserOpenid,
-			"room_type": req.WxRoomType,
-		})
-		if marshalErr != nil {
-			apiresp.Fail(c, apiresp.ErrInternal, "marshal call payload: "+marshalErr.Error())
-			return
-		}
-		wxPayload = string(encoded)
-	}
 	listenerName := req.WxListenerName
 	if listenerName == "" {
 		listenerName = auth.Remark

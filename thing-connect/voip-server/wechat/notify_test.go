@@ -193,6 +193,8 @@ func TestHandleNotificationRoomTypeAndRetry(t *testing.T) {
 		retry    bool
 	}{
 		{name: "older payload without room type", payload: `{"id":"fixture-call"}`, roomType: "voice"},
+		{name: "older mini program nonce only", payload: "2026120501234-abcdef", roomType: "voice"},
+		{name: "explicit voice", payload: `{"room_type":"voice"}`, roomType: "voice"},
 		{name: "video retries after device reports a codec", payload: `{"room_type":"video"}`, roomType: "video", retry: true},
 	}
 	for _, tt := range tests {
@@ -216,7 +218,7 @@ func TestHandleNotificationRoomTypeAndRetry(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			prof := &notificationProfiler{stubProfiler: stubProfiler{profile: `{"down_video_mt":"none"}`}}
+			prof := &notificationProfiler{stubProfiler: stubProfiler{profile: `{"down_video_mt":"none","audio_rate":8000,"audio_channels":1}`}}
 			var publisher stubPublisher
 			router := gin.New()
 			router.POST("/notification", func(c *gin.Context) {
@@ -245,7 +247,7 @@ func TestHandleNotificationRoomTypeAndRetry(t *testing.T) {
 				if publisher.called || len(requests) != 0 || prof.state != "" {
 					t.Fatal("unsupported video should release the callback reservation without requesting a token or notifying the device")
 				}
-				prof.profile = `{"down_video_mt":"mjpeg"}`
+				prof.profile = `{"down_video_mt":"mjpeg","audio_rate":8000,"audio_channels":1}`
 			}
 			post(0)
 			post(0)
@@ -348,15 +350,17 @@ func TestPushJoinToDevice_UsesRoomTypeForNoVideo(t *testing.T) {
 		profile string
 		payload string
 		want    string
+		wantErr error
 	}{
-		{"voice call from device with video", `{"up_video_mt":"h264","no_video":false}`, `{"id":"call-1","from":"dev1","room_type":"voice"}`, "true"},
-		{"video call with uplink only", `{"up_video_mt":"h264","no_video":true}`, `{"nonce":"call-2","room_type":"video"}`, "false"},
-		{"video call with downlink only", `{"up_video_mt":"none","down_video_mt":"mjpeg"}`, `{"room_type":"video"}`, "false"},
-		{"video call without reported codecs", `{"no_video":false}`, `{"room_type":"video"}`, ""},
-		{"video call without supported codecs", `{"up_video_mt":"none","down_video_mt":"invalid"}`, `{"room_type":"video"}`, ""},
-		{"legacy opaque payload is audio", `{"no_video":false}`, "opaque-payload", "true"},
-		{"unknown room type is audio", `{"no_video":false}`, `{"room_type":"unknown"}`, "true"},
-		{"missing room type and legacy flag is audio", `{}`, "", "true"},
+		{"voice call from device with video", `{"up_video_mt":"h264","no_video":false,"audio_rate":8000,"audio_channels":1}`, `{"id":"call-1","from":"dev1","room_type":"voice"}`, "true", nil},
+		{"video call with uplink only", `{"up_video_mt":"h264","no_video":true,"audio_rate":16000,"audio_channels":2}`, `{"nonce":"call-2","room_type":"video"}`, "false", nil},
+		{"video call with downlink only", `{"up_video_mt":"none","down_video_mt":"mjpeg","audio_rate":8000,"audio_channels":1}`, `{"room_type":"video"}`, "false", nil},
+		{"video call without reported codecs", `{"no_video":false}`, `{"room_type":"video"}`, "", deviceprofile.ErrVoIPVideoUnsupported},
+		{"video call without supported codecs", `{"up_video_mt":"none","down_video_mt":"invalid"}`, `{"room_type":"video"}`, "", deviceprofile.ErrVoIPVideoUnsupported},
+		{"legacy opaque payload without type", `{"no_video":false,"audio_rate":8000,"audio_channels":1}`, "opaque-payload", "true", nil},
+		{"unknown room type", `{"up_video_mt":"h264","audio_rate":8000,"audio_channels":1}`, `{"room_type":"unknown"}`, "true", nil},
+		{"missing room type", `{"audio_rate":16000,"audio_channels":1}`, "", "true", nil},
+		{"unsupported audio rate", `{"audio_rate":48000,"audio_channels":1}`, `{"room_type":"voice"}`, "", tirtcapi.ErrMediaProfile},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -381,9 +385,9 @@ func TestPushJoinToDevice_UsesRoomTypeForNoVideo(t *testing.T) {
 			cfg := TirtcServerCfg{BaseURL: srv.URL, AccessID: "id", AppID: "app", SecretKey: "secret"}
 			var publisher stubPublisher
 			err := pushJoinToDevice(c, WxAppCfg{ModelID: "model"}, cfg, "wxapp", "dev1", msg, &publisher, stubProfiler{profile: tt.profile})
-			if tt.want == "" {
-				if !errors.Is(err, deviceprofile.ErrVoIPVideoUnsupported) || len(requests) != 0 || publisher.called {
-					t.Fatalf("unsupported video call proceeded: err=%v requests=%d published=%t", err, len(requests), publisher.called)
+			if tt.wantErr != nil {
+				if !errors.Is(err, tt.wantErr) || len(requests) != 0 || publisher.called {
+					t.Fatalf("invalid call proceeded: err=%v requests=%d published=%t", err, len(requests), publisher.called)
 				}
 				return
 			}
@@ -528,7 +532,7 @@ func TestPushJoinToDevice_LegacyVideoMt(t *testing.T) {
 
 	tirtcCfg := TirtcServerCfg{BaseURL: srv.URL, AccessID: "id", AppID: "app", SecretKey: "secret"}
 	appCfg := WxAppCfg{ModelID: "model"}
-	msg := &voipMessage{SessionKey: "sk", RoomID: "room", ServerToken: "st", OpenID: "openid"}
+	msg := &voipMessage{SessionKey: "sk", RoomID: "room", ServerToken: "st", OpenID: "openid", PayloadData: &voipCallPayload{RoomType: "video"}}
 
 	if err := pushJoinToDevice(c, appCfg, tirtcCfg, "wxapp", "dev2", msg, &pub, &prof); err != nil {
 		t.Fatalf("pushJoinToDevice: %v", err)

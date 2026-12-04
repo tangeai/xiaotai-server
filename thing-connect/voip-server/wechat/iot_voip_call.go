@@ -9,12 +9,37 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 )
 
 type iotVoipCallResp struct {
 	Errcode int    `json:"errcode"`
 	Errmsg  string `json:"errmsg"`
+}
+
+// OutgoingCallPayload attaches the server-owned correlation fields to the
+// exact call being sent to WeChat. Non-object custom content is kept as text.
+func OutgoingCallPayload(custom, callID, deviceID, openID, roomType string) (string, error) {
+	payload := make(map[string]json.RawMessage)
+	if strings.TrimSpace(custom) != "" {
+		if err := json.Unmarshal([]byte(custom), &payload); err != nil || payload == nil {
+			encoded, err := json.Marshal(custom)
+			if err != nil {
+				return "", err
+			}
+			payload = map[string]json.RawMessage{"custom_payload": encoded}
+		}
+	}
+	for key, value := range map[string]string{"id": callID, "from": deviceID, "to": openID, "room_type": roomType} {
+		encoded, err := json.Marshal(value)
+		if err != nil {
+			return "", err
+		}
+		payload[key] = encoded
+	}
+	encoded, err := json.Marshal(payload)
+	return string(encoded), err
 }
 
 func parseIotVoipCallResponse(statusCode int, body []byte) error {

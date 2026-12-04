@@ -71,13 +71,13 @@ func (s *Service) ReportDevice(ctx context.Context, deviceID string, report Repo
 	if err := Validate(report.Profiles); err != nil {
 		return err
 	}
-	if voip, ok := report.Profiles["voip"]; ok {
-		clean, err := withoutVoIPNoVideo(voip)
+	report.Profiles = maps.Clone(report.Profiles)
+	for scene, raw := range report.Profiles {
+		clean, err := withoutNoVideo(raw)
 		if err != nil {
 			return err
 		}
-		report.Profiles = maps.Clone(report.Profiles)
-		report.Profiles["voip"] = clean
+		report.Profiles[scene] = clean
 	}
 	if report.FirmwareVersion != nil && !firmwareVersionPattern.MatchString(*report.FirmwareVersion) {
 		report.FirmwareVersion = nil
@@ -95,14 +95,14 @@ func (s *Service) ReportDevice(ctx context.Context, deviceID string, report Repo
 // ReportLegacyVoIP stores a VoIP scene already normalized by the deprecated
 // endpoint. That endpoint keeps its historical validation boundary.
 func (s *Service) ReportLegacyVoIP(ctx context.Context, deviceID string, voip json.RawMessage) error {
-	clean, err := withoutVoIPNoVideo(voip)
+	clean, err := withoutNoVideo(voip)
 	if err != nil {
 		return err
 	}
 	return s.replace(ctx, deviceID, ReportInput{Profiles: map[string]json.RawMessage{"voip": clean}})
 }
 
-func withoutVoIPNoVideo(raw json.RawMessage) (json.RawMessage, error) {
+func withoutNoVideo(raw json.RawMessage) (json.RawMessage, error) {
 	var fields map[string]json.RawMessage
 	if json.Unmarshal(raw, &fields) != nil || fields == nil {
 		return nil, ErrInvalid
@@ -171,7 +171,7 @@ func Validate(profiles map[string]json.RawMessage) error {
 			return ErrInvalid
 		}
 		for key, value := range fields {
-			if scene == "voip" && key == "no_video" {
+			if key == "no_video" {
 				continue
 			}
 			if !validField(scene, key, value) {
@@ -191,9 +191,6 @@ func validField(scene, key string, raw json.RawMessage) bool {
 		var n int
 		return scene == "stream" && json.Unmarshal(raw, &n) == nil && n >= 0 && n <= 15
 	case "up_audio_mt", "down_audio_mt", "up_video_mt", "down_video_mt":
-		if scene == "voip" && key == "up_audio_mt" {
-			return false
-		}
 		var codecs []string
 		var single string
 		if json.Unmarshal(raw, &single) == nil {
@@ -237,9 +234,9 @@ func validField(scene, key string, raw json.RawMessage) bool {
 		default:
 			return scene == "voip" && n > 0 && n <= 300
 		}
-	case "hor_mirror", "vert_mirror", "no_video":
+	case "hor_mirror", "vert_mirror":
 		var b bool
-		return (scene != "voip" || key != "no_video") && json.Unmarshal(raw, &b) == nil
+		return json.Unmarshal(raw, &b) == nil
 	case "aspect_ratio", "object_fit", "video_res_mode":
 		if key == "aspect_ratio" {
 			var number float64
@@ -276,10 +273,8 @@ func Scene(profile json.RawMessage, name string) json.RawMessage {
 	if len(raw) == 0 || string(raw) == "null" {
 		return nil
 	}
-	if name == "voip" {
-		if clean, err := withoutVoIPNoVideo(raw); err == nil {
-			return clean
-		}
+	if clean, err := withoutNoVideo(raw); err == nil {
+		return clean
 	}
 	return raw
 }
@@ -303,6 +298,7 @@ func Public(profile *string) map[string]map[string]json.RawMessage {
 		} else if Validate(map[string]json.RawMessage{name: raw}) != nil {
 			continue
 		}
+		delete(fields, "no_video")
 		result[name] = fields
 	}
 	if voip, ok := result["voip"]; ok {

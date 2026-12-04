@@ -6,7 +6,7 @@ export function refreshIncomingMedia() {}
 export function cacheDeviceMedia(_devices: Device[]) {}
 export function mediaCapabilities(): PlatformCapabilities { return { platform: 'h5', playback: true, authorization: false, wechatCall: false }; }
 export async function refreshAuthorizations(_devices: Device[]): Promise<Record<string, DeviceAuthorization>> { return {}; }
-export async function performMedia(intent: MediaIntent, device: Device, _authorization: DeviceAuthorization): Promise<void> {
+export async function performMedia(intent: MediaIntent, device: Device, _authorization: DeviceAuthorization, _onAuthorization?: (auth: DeviceAuthorization) => void): Promise<void> {
   if (intent === 'playback') {
     location.assign('/player?device_id=' + encodeURIComponent(device.device_id));
     return;

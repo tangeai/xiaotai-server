@@ -182,6 +182,8 @@ page,.h5-body,body{margin:0;background:#f7f7f7;color:#191919;font-family:-apple-
 .device-symbol-status{display:block;font-size:20px;line-height:26px;white-space:nowrap}
 .page .field-input{padding:0 22px;height:88px;line-height:88px}
 .device-primary-actions{margin-top:22px}
+.device-action-video::before{content:'';position:absolute;inset:4px 8px 4px 0;border:2px solid currentColor;border-radius:4px}
+.device-action-video::after{content:'';position:absolute;right:0;top:6px;border-style:solid;border-width:7px 7px 7px 0;border-color:transparent currentColor transparent transparent}
 .page .action.secondary:not(.is-unavailable):not([disabled]),.page .action.secondary:not(.is-unavailable)[disabled="false"]{background:#ebf5ef;color:#216342}
 .page .action.secondary:not(.is-unavailable):active{background:#dceee3}
 .device-feature-links{display:flex;align-items:center;margin-top:14px;padding-top:6px;border-top:1px solid #e6ebe8}

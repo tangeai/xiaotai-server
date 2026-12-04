@@ -183,14 +183,20 @@ async function authorize(device: Device, session: string) {
   requireSession(session);
   await request('/v1/voip/user/report-auth', 'POST', { device_id: device.device_id, wx_app_id: appId(), wx_model_id: WX_MODEL_ID, wx_open_id: openId, device_name: ticket.device_name, authorization_created: created });
 }
-export async function performMedia(intent: MediaIntent, device: Device, authorization: DeviceAuthorization): Promise<void> {
-  if (intent === 'wechat-call' && Taro.getDeviceInfo().platform === 'devtools') throw new ApiError(-1, '开发者工具不支持微信通话，请在手机微信中测试');
+export async function performMedia(intent: MediaIntent, device: Device, authorization: DeviceAuthorization, onAuthorization?: (auth: DeviceAuthorization) => void): Promise<void> {
+  const isCall = intent === 'wechat-voice' || intent === 'wechat-video';
+  if (isCall && Taro.getDeviceInfo().platform === 'devtools') throw new ApiError(-1, '开发者工具不支持微信通话，请在手机微信中测试');
   const session = token();
+  async function refreshAuthorization() {
+    const next = (await refreshAuthorizations([device], session))[device.device_id];
+    requireSession(session);
+    onAuthorization?.(next);
+    return next;
+  }
   let auth = authorization;
   let decision = decideMedia(intent, device, auth.state, mediaCapabilities());
   if (decision.action === 'refresh-authorization') {
-    auth = (await refreshAuthorizations([device], session))[device.device_id];
-    requireSession(session);
+    auth = await refreshAuthorization();
     decision = decideMedia(intent, device, auth.state, mediaCapabilities());
   }
   if (decision.action === 'refresh-authorization') throw new ApiError(-1, '无法确认微信授权状态，请稍后重试');
@@ -199,8 +205,8 @@ export async function performMedia(intent: MediaIntent, device: Device, authoriz
   if (decision.action === 'open-settings') { await Taro.openSetting(); return; }
   if (decision.action === 'authorize') {
     await authorize(device, session);
-    if (intent !== 'wechat-call') return;
-    auth = (await refreshAuthorizations([device], session))[device.device_id];
+    if (!isCall) return;
+    auth = await refreshAuthorization();
     decision = decideMedia(intent, device, auth.state, mediaCapabilities());
   }
   if (decision.action !== 'wechat-call') throw new ApiError(-1, '请完成微信授权后重试');
@@ -211,7 +217,7 @@ export async function performMedia(intent: MediaIntent, device: Device, authoriz
     requireSession(session);
     if (!auth.serverSynced) {
       await authorize(device, session);
-      auth = (await refreshAuthorizations([device], session))[device.device_id];
+      auth = await refreshAuthorization();
       if (!auth.serverSynced || auth.state !== 'authorized') throw new ApiError(-1, '微信授权尚未同步，请刷新后重试');
     }
     requireSession(session);

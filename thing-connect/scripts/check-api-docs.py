@@ -14,6 +14,9 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 METHODS = r"GET|POST|PUT|DELETE|PATCH|HEAD|OPTIONS"
+# Existing firmware still uses this endpoint. New integrations use the unified
+# device profile endpoint, so the legacy route stays out of the API Reference.
+UNDOCUMENTED_COMPATIBILITY_ROUTES = {("POST", "/v1/voip/device/profile")}
 
 
 def registered_routes():
@@ -119,7 +122,7 @@ def check(document):
         for param in re.findall(r':(\w+)', key[1]):
             if not re.search(r'\|\s*`?' + re.escape(param) + r'`?\s*\|', body):
                 errors.append(f"Missing path parameter table: {key}: {param}")
-    code = registered_routes()
+    code = registered_routes() - UNDOCUMENTED_COMPATIBILITY_ROUTES
     for label, left, right in [('Code route without detail', code, details),
                                ('Documented route absent from code', details, code),
                                ('Index without detail', indexes, details),

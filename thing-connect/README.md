@@ -509,6 +509,7 @@ if (g_ai_conn && !g_ai_started && now_ms() - g_ai_connect_at >= 300) {
          "up_video_mt": "h264",
          "down_video_mt": "mjpeg",
          "video_res_mode": "fit_screen",
+         "up_audio_mt": "alaw",
          "down_audio_mt": "amr",
          "calling_timeout_sec": 30
        }
@@ -516,7 +517,7 @@ if (g_ai_conn && !g_ai_started && now_ms() - g_ai_connect_at >= 300) {
    }
    ```
 
-   > `fit_screen` 和 `fill_screen` 仅适用于 `down_video_mt=mjpeg`，并要求有效的屏幕宽高。上行音频编码由 `TiRtcSendAudioStream` 实际发送的帧格式决定，不在 profile 中上报。完整字段与取值见 [api-reference.md](api-reference.md#post-v1deviceprofile)。
+   > `fit_screen` 和 `fill_screen` 仅适用于 `down_video_mt=mjpeg`，并要求有效的屏幕宽高。支持上行音频的设备可通过 `up_audio_mt` 上报实际发送的编码，用于能力展示。`TiRtcSendAudioStream` 的媒体格式由固件发送的帧决定。完整字段与取值见 [api-reference.md](api-reference.md#post-v1deviceprofile)。
 
 2. 监听 MQTT `device/sn_{device_id}/cmd`，从 `call_incoming` 的 payload 中读取 `peer_id` 和 `token`；在 `device/sn_{device_id}/notify` 接收 `call_cancel` 和 `callers_update`。
 3. 设备主动呼叫小程序时，调用 [`POST /v1/voip/device/call`](api-reference.md#post-v1voipdevicecall)。微信回调后，设备仍按第 2 步接收 `call_incoming`。
