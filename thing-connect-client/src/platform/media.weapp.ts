@@ -10,7 +10,7 @@ export type { DeviceAuthorization } from './media';
 
 type CallDirection = 'incoming' | 'outgoing';
 type Call = { deviceId: string; roomId: string; session: string; direction: CallDirection };
-type VoipEvent = { eventName: string; roomId?: string; deviceId?: string; sn?: string; callerId?: string; isCaller?: unknown };
+type VoipEvent = { eventName: string; roomId?: string; groupId?: string; deviceId?: string; sn?: string; callerId?: string; isCaller?: unknown };
 type IncomingUpdate = { call: Call; config: object };
 
 interface VoipPlugin {
@@ -39,9 +39,10 @@ function direction(isCaller: unknown): CallDirection | undefined {
   if (isCaller === false || isCaller === 0 || isCaller === 'false' || isCaller === '0') return 'incoming';
 }
 
-function optionRoomId(options: Record<string, unknown>) {
-  const value = options.roomId ?? options.room_id ?? options.wx_room_id;
-  return typeof value === 'string' ? value.trim() : '';
+function optionRoomIDs(options?: Record<string, unknown>) {
+  return [options?.roomId, options?.groupId, options?.room_id, options?.wx_room_id]
+    .map(value => typeof value === 'string' ? value.trim() : '')
+    .filter(Boolean);
 }
 
 function readIncomingUpdate(options?: object, event?: VoipEvent): IncomingUpdate | undefined {
@@ -50,14 +51,15 @@ function readIncomingUpdate(options?: object, event?: VoipEvent): IncomingUpdate
   const envelope = options as Record<string, unknown>;
   const directions = [query.isCaller, envelope.isCaller, event?.isCaller].map(direction);
   if (directions.includes('outgoing')) return;
-  const roomId = optionRoomId(query) || optionRoomId(envelope);
+  const roomIDs = [...optionRoomIDs(query), ...optionRoomIDs(envelope)];
+  const [roomId] = roomIDs;
   const deviceId = incomingDeviceID(query) || incomingDeviceID(envelope);
   // The plugin getters expose shared options. A page event may only corroborate
   // their identity, never supply the missing identity of those options.
   if (!roomId || !deviceId || endedRooms.has(roomId)) return;
   const deviceIsCaller = [query.callerId, query.caller_id, envelope.callerId, envelope.caller_id, event?.callerId].includes(deviceId);
   if (!directions.includes('incoming') && !deviceIsCaller) return;
-  if ([optionRoomId(query), optionRoomId(envelope), event?.roomId].some(id => id && id !== roomId)) return;
+  if ([...roomIDs, ...optionRoomIDs(event)].some(id => id !== roomId)) return;
   if ([incomingDeviceID(query), incomingDeviceID(envelope), event?.deviceId, event?.sn, event?.callerId].some(id => id && id !== deviceId)) return;
   const session = token();
   if (currentCall && (currentCall.roomId !== roomId || currentCall.deviceId !== deviceId || currentCall.session !== session)) return;
@@ -109,9 +111,11 @@ export function initializeMedia() {
       }
       const localEnd = ['cancelVoip', 'abortVoip', 'hangUpVoip', 'joinFailCaller'].includes(event.eventName);
       if (!localEnd && !['rejectVoip', 'busy', 'timeout', 'endVoip', 'finishVoip'].includes(event.eventName)) return;
-      if (!event.roomId) return;
-      if (!currentCall || event.roomId !== currentCall.roomId) {
-        retireRoom(event.roomId);
+      const roomIDs = optionRoomIDs(event);
+      const [roomId] = roomIDs;
+      if (!roomId || roomIDs.some(id => id !== roomId)) return;
+      if (!currentCall || roomId !== currentCall.roomId) {
+        retireRoom(roomId);
         return;
       }
       const call = currentCall;

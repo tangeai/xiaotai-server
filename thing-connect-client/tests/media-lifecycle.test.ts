@@ -156,6 +156,24 @@ test('来电补设置绑定原房间，其他房间结束不会取消它，结�
   assert.equal(h.ui.at(-1).callerUI.objectFit, 'fill');
 });
 
+test('微信用 groupId 打开来电页时，应用服务端透传的设备画面旋转', () => {
+  const h = harness();
+  const query = { groupId: 'room-A', callerId: 'device-A', isCaller: '0', aspect_ratio: '0.75\\u0026camera_rotation=270' };
+  h.setEnter({ query });
+  h.api.refreshIncomingMedia();
+  assert.equal(h.ui.at(-1)?.callerUI.cameraRotation, 270, '小程序显示时应用旋转');
+
+  h.setOnload({ ...query, aspect_ratio: '0.75\\u0026camera_rotation=90' });
+  h.emit({ eventName: 'callPageOnShow' });
+  h.flushTimers();
+  assert.deepEqual(h.ui.map(config => config.callerUI.cameraRotation), [270, 90, 90]);
+  assert(h.ui.every(config => config.listenerUI.cameraRotation === 0));
+
+  h.emit({ eventName: 'endVoip', groupId: 'room-A' });
+  h.api.refreshIncomingMedia();
+  assert.equal(h.ui.length, 3);
+});
+
 test('建房结果返回前收到结束事件，迟到的建房结果不会恢复已结束通话', async () => {
   const h = harness();
   const release = h.holdCall();
@@ -199,6 +217,7 @@ test('同一房间的设备或方向不匹配，或者配置缺少房间标识�
   const event = { eventName: 'callPageOnShow', roomId: 'room-A', deviceId: 'device-A', isCaller: false };
   for (const options of [
     incoming('room-A', 'device-B', 270, 'fill'),
+    { query: { ...incomingA.query, groupId: 'room-B', camera_rotation: 270 } },
     { query: { ...incomingA.query, isCaller: true, camera_rotation: 270 } },
     { query: { callerId: 'device-A', isCaller: false, camera_rotation: 270 } },
   ]) {
