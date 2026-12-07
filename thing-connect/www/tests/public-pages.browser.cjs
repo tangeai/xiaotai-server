@@ -77,7 +77,7 @@ const featured = Array.from({ length: 7 }, (_, i) => ({
 const releaseBase = 'https://github.com/tangeai/xiaotai-sim/releases/latest/download/';
 const windowsZip = releaseBase + 'XiaoTai-Sim-Windows-x64.zip';
 const macZip = releaseBase + 'XiaoTai-Sim-macOS-arm64.zip';
-const netdiskURL = 'https://drive.weixin.qq.com/s?k=ALUApweEAAcE1VXEAt';
+const netdiskURL = 'https://pan.baidu.com/s/1U9H9IMiZuwt0r3oAG86dbA?pwd=2026';
 
 async function assertNoOverflow(page, description) {
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), description);
