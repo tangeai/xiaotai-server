@@ -22,12 +22,14 @@ export const dependencyNames: Record<string, string> = {
   database: '数据库',
   redis: '缓存服务',
   mqtt: 'MQTT 消息服务',
+  sms_queue: '短信验证码队列',
 };
 export const configGroupNames: Record<string, string> = {
   web: '网站设置',
   device: '设备策略',
   mqtt: 'MQTT 通信',
   email: '邮件服务',
+  sms: '短信服务',
   captcha: '人机验证',
   email_template: '邮件模板',
   email_policy: '邮件策略',

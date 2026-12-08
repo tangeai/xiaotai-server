@@ -99,6 +99,7 @@ func resourceError(c *gin.Context, err error, missing string) {
 	}
 }
 func (s *HTTPServer) listUsers(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
 	result, err := s.resources.Users(c.Request.Context(), resourceFilter(c))
 	if err != nil {
 		resourceError(c, err, "用户不存在")
@@ -107,6 +108,7 @@ func (s *HTTPServer) listUsers(c *gin.Context) {
 	apiresp.OK(c, result)
 }
 func (s *HTTPServer) getUser(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
 	id, err := positiveID(c.Param("id"))
 	if err != nil {
 		apiresp.BadParam(c, "用户 ID 无效")
@@ -216,7 +218,9 @@ func (s *HTTPServer) sendPasswordResetEmail(c *gin.Context) {
 	identity, _ := identityFromContext(c)
 	event := requestAudit(c, identity, "user.password_reset", "user", strconv.FormatInt(id, 10), request.Reason, "", "")
 	if err := s.store.QueuePasswordReset(ctx, id, event); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
+		if errors.Is(err, ErrPasswordResetEmailRequired) {
+			apiresp.BadParam(c, err.Error())
+		} else if errors.Is(err, sql.ErrNoRows) {
 			c.JSON(http.StatusNotFound, apiresp.JSON{Code: 404, Msg: "可用用户不存在"})
 		} else {
 			apiresp.Internal(c, "queue password reset")
@@ -256,8 +260,8 @@ func (s *HTTPServer) listDevicePool(c *gin.Context) {
 	state := strings.TrimSpace(c.Query("state"))
 	where, args := ` WHERE 1=1`, []any{}
 	if keyword != "" {
-		where += ` AND p.device_id LIKE ?`
-		args = append(args, "%"+keyword+"%")
+		where += ` AND (p.device_id LIKE ? OR CAST(NULLIF(b.user_id,0) AS CHAR)=?)`
+		args = append(args, "%"+keyword+"%", keyword)
 	}
 	switch state {
 	case "":

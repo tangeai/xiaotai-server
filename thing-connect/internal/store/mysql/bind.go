@@ -740,8 +740,36 @@ func (s *cacheStore) SetEmailCodeDelivery(ctx context.Context, email, code, deli
 	if ttl.Milliseconds() <= 0 || delivery == "" {
 		return fmt.Errorf("invalid email code delivery")
 	}
-	return s.rdb.Eval(ctx, `redis.call('SET',KEYS[1],ARGV[1],'PX',ARGV[3]);redis.call('SET',KEYS[2],ARGV[2],'PX',ARGV[3]);return 1`, []string{"email_code:" + email, "email_code_delivery:" + email}, code, delivery, ttl.Milliseconds()).Err()
+	return s.rdb.Eval(ctx, `
+		redis.call('SET', KEYS[1], ARGV[1], 'PX', ARGV[3])
+		redis.call('SET', KEYS[2], ARGV[2], 'PX', ARGV[3])
+		redis.call('DEL', KEYS[3])
+		return 1
+	`, []string{"email_code:" + email, "email_code_delivery:" + email, registrationEmailAttemptsKey(email)}, code, delivery, ttl.Milliseconds()).Err()
 }
 func (s *cacheStore) DiscardEmailCodeDelivery(ctx context.Context, email, delivery string) error {
 	return s.rdb.Eval(ctx, `if redis.call('GET',KEYS[2])==ARGV[1] then redis.call('DEL',KEYS[1],KEYS[2]) end;return 1`, []string{"email_code:" + email, "email_code_delivery:" + email}, delivery).Err()
+}
+
+func registrationEmailAttemptsKey(email string) string {
+	return "password_reset_attempt:registration:verify:email:" + email
+}
+
+func (s *cacheStore) ConsumeRegistrationEmailCode(ctx context.Context, email, code string, maxAttempts int) (bool, bool, error) {
+	result, err := s.rdb.Eval(ctx, `
+		local expected = redis.call('GET', KEYS[1])
+		if not expected then return 0 end
+		local count = tonumber(redis.call('GET', KEYS[2]) or '0')
+		if count >= tonumber(ARGV[2]) then return -1 end
+		if expected == ARGV[1] then
+			redis.call('DEL', KEYS[1], KEYS[2], KEYS[3])
+			return 1
+		end
+		if redis.call('INCR', KEYS[2]) == 1 then
+			local ttl = redis.call('PTTL', KEYS[1])
+			redis.call('PEXPIRE', KEYS[2], math.max(1, ttl))
+		end
+		return 0
+	`, []string{"email_code:" + email, registrationEmailAttemptsKey(email), "email_code_delivery:" + email}, code, maxAttempts).Int()
+	return result == 1, result == -1, err
 }

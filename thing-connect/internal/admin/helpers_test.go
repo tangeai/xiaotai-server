@@ -362,7 +362,7 @@ func TestVoIPAppDeviceFilter(t *testing.T) {
 		!strings.Contains(where, "p.device_id IS NOT NULL") {
 		t.Fatalf("unexpected VoIP device filter: %q", where)
 	}
-	if len(args) != 7 || args[0] != "wx-app" || args[1] != "%device%" || args[6] != "active" {
+	if len(args) != 8 || args[0] != "wx-app" || args[1] != "%device%" || args[6] != "device" || args[7] != "active" {
 		t.Fatalf("unexpected VoIP device filter args: %#v", args)
 	}
 

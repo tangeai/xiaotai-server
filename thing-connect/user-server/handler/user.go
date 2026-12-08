@@ -71,6 +71,7 @@ func (s *Server) Register(r *gin.Engine) {
 		})
 	})
 	v1.POST("/user/send-code", s.postSendCode)
+	v1.POST("/user/register/verify-code", s.postVerifyRegistrationCode)
 	v1.POST("/user/register", s.postRegister)
 	v1.POST("/user/login", s.postLogin)
 	v1.POST("/user/password-reset/send-code", s.postPasswordResetSendCode)
@@ -131,18 +132,52 @@ type registerReq struct {
 	Code     string `json:"code"     binding:"required"`
 }
 
-func (s *Server) postRegister(c *gin.Context) {
-	var req registerReq
+func (s *Server) postVerifyRegistrationCode(c *gin.Context) {
+	var req struct {
+		Email string `json:"email" binding:"required,email"`
+		Code  string `json:"code" binding:"required"`
+	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		apiresp.BadParamError(c, err)
 		return
 	}
-	tok, userID, err := s.userSvc.Register(c.Request.Context(), req.Email, req.Password, req.Code, c.ClientIP())
+	token, err := s.userSvc.VerifyRegistrationEmail(c.Request.Context(), req.Email, req.Code, c.ClientIP())
+	writeRegistrationGrant(c, token, err)
+}
+
+func writeRegistrationGrant(c *gin.Context, token string, err error) {
 	if err != nil {
 		apiresp.FromError(c, err)
 		return
 	}
-	apiresp.OK(c, gin.H{"token": tok, "user_id": userID})
+	c.Header("Cache-Control", "no-store")
+	apiresp.OK(c, gin.H{"registration_token": token})
+}
+
+func (s *Server) postRegister(c *gin.Context) {
+	var req struct {
+		Email             string `json:"email" binding:"required,email"`
+		Password          string `json:"password" binding:"required,min=6"`
+		Code              string `json:"code"`
+		RegistrationToken string `json:"registration_token"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		apiresp.BadParamError(c, err)
+		return
+	}
+	if (req.Code == "") == (req.RegistrationToken == "") {
+		apiresp.BadParam(c, "请提供验证码或注册凭证，两者仅填一项")
+		return
+	}
+	var tok string
+	var userID int64
+	var err error
+	if req.RegistrationToken != "" {
+		tok, userID, err = s.userSvc.RegisterVerified(c.Request.Context(), req.Email, req.Password, req.RegistrationToken, c.ClientIP())
+	} else {
+		tok, userID, err = s.userSvc.Register(c.Request.Context(), req.Email, req.Password, req.Code, c.ClientIP())
+	}
+	writeUserSession(c, tok, userID, err)
 }
 
 type loginReq struct {

@@ -24,7 +24,7 @@ if (target === 'h5') {
   assert.ok(bytes < 1536 * 1024, 'Weapp build exceeds the 1.5 MiB budget; leave headroom for WeChat preview packaging');
   console.log('Weapp build size: ' + Math.ceil(bytes / 1024) + ' KiB (preview packaging still needs WeChat validation)');
   const embeddedLogo = JSON.parse(fs.readFileSync(path.join(__dirname, '../src/generated/auth-logo.json'), 'utf8'));
-  assert.ok(read('pages/login/index.js').includes(embeddedLogo), 'Auth logo must be embedded in the login bundle');
+  assert.ok(read('common.js').includes(embeddedLogo), 'Auth logo must be embedded in the shared authentication bundle');
   const app = JSON.parse(read('app.json'));
   for (const tab of app.tabBar.list) {
     assert.ok(app.pages.includes(tab.pagePath), 'Tab page must be registered');

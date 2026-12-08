@@ -7,19 +7,26 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/go-sql-driver/mysql"
 	"github.com/jmoiron/sqlx"
 
 	"thing-connect/internal/model"
+	"thing-connect/internal/service"
 	"thing-connect/internal/store"
 )
 
 type userStore struct{ db *sqlx.DB }
 
-func NewUserStore(db *sqlx.DB) store.UserStore { return &userStore{db} }
+func NewUserStore(db *sqlx.DB) *userStore { return &userStore{db} }
+
+var (
+	_ store.UserStore        = (*userStore)(nil)
+	_ service.PhoneUserStore = (*userStore)(nil)
+)
 
 func (s *userStore) GetUserByEmail(ctx context.Context, email string) (*model.User, error) {
 	var u model.User
-	err := s.db.GetContext(ctx, &u, `SELECT u.*,COALESCE(c.registration_ip,'') registration_ip,COALESCE(c.last_login_ip,'') last_login_ip,c.last_login_at FROM users u LEFT JOIN user_connection c ON c.user_id=u.id WHERE u.email=?`, email)
+	err := s.db.GetContext(ctx, &u, `SELECT u.id,u.email,u.password,u.bind_quota,u.status,u.disabled_at,u.auth_revision,u.created_at,u.updated_at,COALESCE(c.registration_ip,'') registration_ip,COALESCE(c.last_login_ip,'') last_login_ip,c.last_login_at FROM users u LEFT JOIN user_connection c ON c.user_id=u.id WHERE u.email=?`, email)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil //nolint:nilnil // absence is the UserStore lookup contract
 	}
@@ -30,12 +37,33 @@ func (s *userStore) GetUserByEmail(ctx context.Context, email string) (*model.Us
 }
 
 func (s *userStore) CreateUser(ctx context.Context, email, passwordHash string, bindQuota int, registrationIP string) (int64, error) {
+	id, err := s.createUser(ctx, &email, nil, passwordHash, bindQuota, registrationIP)
+	var duplicate *mysql.MySQLError
+	if errors.As(err, &duplicate) && duplicate.Number == 1062 {
+		return 0, service.ErrUserExists
+	}
+	return id, err
+}
+
+func (s *userStore) CreatePhoneUser(ctx context.Context, phone, passwordHash string, bindQuota int, registrationIP string) (int64, error) {
+	id, err := s.createUser(ctx, nil, &phone, passwordHash, bindQuota, registrationIP)
+	var duplicate *mysql.MySQLError
+	if errors.As(err, &duplicate) && duplicate.Number == 1062 {
+		return 0, service.ErrPhoneExists
+	}
+	if err != nil {
+		return 0, errors.New("create phone user failed")
+	}
+	return id, nil
+}
+
+func (s *userStore) createUser(ctx context.Context, email, phone *string, passwordHash string, bindQuota int, registrationIP string) (int64, error) {
 	tx, err := s.db.BeginTxx(ctx, nil)
 	if err != nil {
 		return 0, fmt.Errorf("userStore.CreateUser begin: %w", err)
 	}
 	defer tx.Rollback() //nolint:errcheck // Commit or cancellation can already finish the transaction.
-	res, err := tx.ExecContext(ctx, `INSERT INTO users (email,password,bind_quota) VALUES (?,?,?)`, email, passwordHash, bindQuota)
+	res, err := tx.ExecContext(ctx, `INSERT INTO users (email,phone,password,bind_quota) VALUES (?,?,?,?)`, email, phone, passwordHash, bindQuota)
 	if err != nil {
 		return 0, fmt.Errorf("userStore.CreateUser: %w", err)
 	}
@@ -50,6 +78,27 @@ func (s *userStore) CreateUser(ctx context.Context, email, passwordHash string, 
 		return 0, fmt.Errorf("userStore.CreateUser commit: %w", err)
 	}
 	return id, nil
+}
+
+func (s *userStore) PhoneUser(ctx context.Context, phone string) (*service.PhoneUser, error) {
+	var user service.PhoneUser
+	err := s.db.GetContext(ctx, &user, `SELECT id,password,status,auth_revision FROM users WHERE phone=?`, phone)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil //nolint:nilnil // Lookup contract uses nil for an absent row.
+	}
+	if err != nil {
+		return nil, errors.New("read phone user failed")
+	}
+	return &user, nil
+}
+
+func (s *userStore) ResetPhoneUserPassword(ctx context.Context, id, revision int64, passwordHash string) (bool, error) {
+	result, err := s.db.ExecContext(ctx, `UPDATE users SET password=?,auth_revision=auth_revision+1 WHERE id=? AND auth_revision=? AND status=1 AND phone IS NOT NULL`, passwordHash, id, revision)
+	if err != nil {
+		return false, err
+	}
+	updated, err := result.RowsAffected()
+	return updated == 1, err
 }
 
 func (s *userStore) UpdatePassword(ctx context.Context, userID int64, passwordHash string) error {

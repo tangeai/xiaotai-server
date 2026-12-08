@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 
 	captchapkg "thing-connect/internal/captcha"
@@ -12,14 +13,25 @@ import (
 	mailerpkg "thing-connect/internal/mailer"
 	smtpmailer "thing-connect/internal/mailer/smtp"
 	"thing-connect/internal/service"
+	alisms "thing-connect/internal/sms/aliyun"
 	usrhandler "thing-connect/user-server/handler"
 )
 
-func userDynamicConfig(client *dynamicconfig.Client, fallbackTiRTC config.TirtcCfg, users *service.UserService, binds *service.BindService) (*dynamicconfig.Client, []dynamicconfig.Ref, error) {
+func userDynamicConfig(client *dynamicconfig.Client, fallbackTiRTC config.TirtcCfg, users *service.UserService, binds *service.BindService, phone *service.PhoneAuth) (*dynamicconfig.Client, []dynamicconfig.Ref, error) {
 	if client == nil {
 		return nil, nil, errors.New("dynamic config client is unavailable")
 	}
 	refs := []dynamicconfig.Ref{
+		{Namespace: "user-server", Key: alisms.ConfigKey, Fallback: json.RawMessage(alisms.DefaultConfig), Apply: func(snapshot dynamicconfig.Snapshot) error {
+			value, err := alisms.ParseConfig(snapshot.Value)
+			if err != nil || !value.Enabled {
+				phone.UpdateSender(nil)
+				return err
+			}
+			sender, err := alisms.NewSender(value, snapshot.Secrets)
+			phone.UpdateSender(sender)
+			return err
+		}},
 		{Namespace: "user-server", Key: "smtp", Apply: func(snapshot dynamicconfig.Snapshot) error {
 			var value struct {
 				Enabled  bool   `json:"enabled"`
@@ -56,19 +68,34 @@ func userDynamicConfig(client *dynamicconfig.Client, fallbackTiRTC config.TirtcC
 				AppSecretKey         string `json:"app_secret_key"`
 				MiniProgramSecretKey string `json:"mini_program_secret_key"`
 			}
+			// On an invalid publication the email flow keeps the last verifier and
+			// published widget configuration for compatibility. Phone auth requires
+			// a currently valid YiDun configuration and closes until it can apply one.
 			if err := json.Unmarshal(snapshot.Value, &value); err != nil {
+				phone.UpdateCaptcha(nil, "", "")
 				return err
 			}
-			_ = json.Unmarshal(snapshot.Secrets, &secrets)
+			if value.Enabled && len(snapshot.Secrets) > 0 {
+				if err := json.Unmarshal(snapshot.Secrets, &secrets); err != nil {
+					phone.UpdateCaptcha(nil, "", "")
+					return err
+				}
+			}
 			var verifier captchapkg.Verifier = captchapkg.DevVerifier{}
 			if value.Enabled {
 				created, err := registry.New(value.Provider, registry.Config{CaptchaID: value.CaptchaID, SecretID: secrets.SecretID, SecretKey: secrets.SecretKey, AppSecretKey: secrets.AppSecretKey, MiniProgramSecretKey: secrets.MiniProgramSecretKey, PublicConfig: value.PublicConfig})
 				if err != nil {
+					phone.UpdateCaptcha(nil, "", "")
 					return err
 				}
 				verifier = created
 			}
 			users.UpdateCaptcha(verifier)
+			if value.Enabled && strings.EqualFold(strings.TrimSpace(value.Provider), "yidun") {
+				phone.UpdateCaptcha(verifier, value.CaptchaID, value.PublicConfig["mini_program_captcha_id"])
+			} else {
+				phone.UpdateCaptcha(nil, "", "")
+			}
 			usrhandler.SetCaptchaConfig(usrhandler.CaptchaConfig{Provider: value.Provider, Enabled: value.Enabled, CaptchaID: value.CaptchaID, PublicConfig: value.PublicConfig})
 			return nil
 		}},

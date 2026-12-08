@@ -442,5 +442,16 @@
   "关闭声音": "Mute",
   "请重新登录": "Sign in again.",
   "会话已结束": "Session ended.",
-  "请求失败": "Request failed."
+  "请求失败": "Request failed.",
+  "手机号": "Mobile number",
+  "请输入中国大陆手机号": "Enter a mainland China mobile number",
+  "请输入中国大陆手机号，其他地区请使用邮箱": "Enter a mainland China mobile number or use email for other regions.",
+  "请输入 6 位短信验证码": "Enter the 6-digit SMS code",
+  "验证码请求已受理，请留意短信": "Code requested. Check your text messages.",
+  "新用户请查收短信验证码，已注册请直接登录": "Check your text messages for the sign-up code. If you already have an account, log in.",
+  "该账号已注册，请登录或找回密码": "This account is already registered. Log in or reset your password.",
+  "图形验证码服务暂不可用，请稍后重试": "Human verification is temporarily unavailable. Try again later.",
+  "手机号服务暂不可用，请稍后重试": "Mobile number authentication is temporarily unavailable. Try again later.",
+  "请输入至少 6 位且不超过 72 字节的密码": "Enter a password with at least 6 characters and at most 72 bytes.",
+  "账号或密码凭证无效": "Incorrect account or password."
 }

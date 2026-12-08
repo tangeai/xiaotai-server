@@ -25,7 +25,9 @@ test('switching updates bound output and retires superseded bindings', () => {
 test('English errors use codes and operation fallback, never Chinese upstream messages', () => {
   const ui=runtime({default:'en',allow_switch:true});
   assert.equal(ui.errorMessage({code:40012,msg:'任意服务端说明'}),'Verification failed. Try again.');
-  assert.equal(ui.errorMessage({code:4091,msg:'任意服务端说明'}),'Incorrect email or password');
+  assert.equal(ui.errorMessage({code:4091,msg:'任意服务端说明'}),'Incorrect account or password.');
+  assert.equal(ui.errorMessage({code: 40014, msg: '原始说明'}), 'Enter a mainland China mobile number or use email for other regions.');
+  assert.equal(ui.errorMessage({code: 503, msg: '原始说明'}), 'Service is temporarily unavailable. Try again later.');
   assert.equal(ui.errorMessage({code:4002,msg:'任意服务端说明'}),'The verification code is incorrect or has expired');
   assert.equal(ui.errorMessage({code:123456,msg:'不应原样显示'},'保存失败'),'Could not save');
   ui.setLanguage('zh-CN');assert.equal(ui.errorMessage({code:123456,msg:'具体中文说明'}),'具体中文说明');

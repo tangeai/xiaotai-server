@@ -112,6 +112,18 @@ async function testLayouts(page, base) {
           assert(await languageButton.evaluate(button => getComputedStyle(button, '::before').maskImage !== 'none'));
           assert.equal(await page.locator('.site-header a[href="/getting-started"]').count(), 0);
           assert(await page.locator('.site-footer a[href="/getting-started"]').isVisible());
+          const signup = page.locator('.mobile-signup-link');
+          assert.equal(await signup.isVisible(), width <= 768);
+          assert.equal(await page.locator('.mobile-demo-link').isVisible(), width <= 768);
+          if (width <= 768) {
+            assert.equal(await signup.getAttribute('href'), '/register');
+            assert.match(await signup.innerText(), language === 'en' ? /Try it now/ : /立即体验/);
+            const header = await page.locator('.site-header').boundingBox();
+            const target = await signup.boundingBox();
+            assert(target.height >= 44 && target.y >= header.y + header.height);
+            assert(await page.locator('.board-cta-mobile').isVisible());
+            assert.equal(await page.locator('#hero-dl-btn').evaluate(link => getComputedStyle(link).backgroundColor), 'rgba(0, 0, 0, 0)');
+          }
           if (width > 1080) assert(await links.last().isVisible());
           if (width === 320) {
             assert(await page.locator('#site-name').evaluate(brand => brand.scrollWidth <= brand.clientWidth));
@@ -467,7 +479,7 @@ async function testMobileVideoRedirect(browser, base) {
     }));
     await phone.route(mobilePlayerURL, route => route.fulfill({ contentType: 'text/html', body: '<p>Mobile player fixture</p>' }));
     await phone.goto(base + '/');
-    await phone.locator('#tab-video').tap();
+    await phone.locator('.mobile-demo-link').tap();
     await phone.frameLocator('#stage-video-frame iframe').getByText('Mobile player fixture').waitFor({ timeout: 5000 });
     const fallback = phone.locator('#stage-video-link');
     assert(await fallback.isVisible());

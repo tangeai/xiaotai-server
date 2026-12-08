@@ -8,6 +8,7 @@ import (
 type Account struct {
 	ID    int64  `json:"user_id" db:"id"`
 	Email string `json:"email" db:"email"`
+	Phone string `json:"phone,omitempty" db:"phone"`
 }
 type AccountReader interface {
 	ReadAccount(context.Context, int64) (Account, error)

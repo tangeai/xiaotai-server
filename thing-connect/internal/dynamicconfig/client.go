@@ -18,6 +18,8 @@ import (
 
 const eventChannel = "thingconnect:admin:config-events"
 
+var errConfigNotFound = errors.New("admin config not registered")
+
 type Snapshot struct {
 	Value    json.RawMessage `json:"value"`
 	Secrets  json.RawMessage `json:"secrets"`
@@ -34,6 +36,7 @@ type Ref struct {
 	Namespace string
 	Key       string
 	Reload    string
+	Fallback  json.RawMessage // Default when the current Admin version has no definition.
 	Apply     func(Snapshot) error
 }
 
@@ -78,6 +81,9 @@ func (c *Client) Load(ctx context.Context, namespace, key string) (Snapshot, err
 		return Snapshot{}, err
 	}
 	if response.StatusCode != http.StatusOK {
+		if response.StatusCode == http.StatusNotFound {
+			return Snapshot{}, errConfigNotFound
+		}
 		return Snapshot{}, fmt.Errorf("admin config returned HTTP %d", response.StatusCode)
 	}
 	var envelope apiResponse
@@ -143,6 +149,9 @@ func (c *Client) ApplyInitial(ctx context.Context, refs []Ref) error {
 
 func (c *Client) apply(ctx context.Context, ref Ref, initial bool) error {
 	snapshot, err := c.Load(ctx, ref.Namespace, ref.Key)
+	if errors.Is(err, errConfigNotFound) && len(ref.Fallback) > 0 {
+		snapshot, err = Snapshot{Value: ref.Fallback}, nil
+	}
 	if err != nil {
 		if !initial {
 			slog.WarnContext(ctx, "reload dynamic config failed", "namespace", ref.Namespace, "config_key", ref.Key, "err", err)

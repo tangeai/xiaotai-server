@@ -14,6 +14,7 @@ export function loadSource(file: string, mocks: Record<string, unknown>, globals
       if (name in mocks) return mocks[name];
       if (name.startsWith('.')) {
         const base = path.resolve(path.dirname(filename), name);
+        if (base.endsWith('.json')) return JSON.parse(fs.readFileSync(base, 'utf8'));
         const target = [base, base + '.weapp.ts', base + '.weapp.tsx', base + '.ts', base + '.tsx', base + '.js'].find(p => fs.existsSync(p) && fs.statSync(p).isFile());
         if (target) return load(target);
       }

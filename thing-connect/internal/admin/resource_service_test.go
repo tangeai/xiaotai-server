@@ -233,3 +233,18 @@ func TestResourceIPLocations(t *testing.T) {
 		t.Fatal("unknown IP must stay empty")
 	}
 }
+
+func TestAdminUserResponsesUseNoStore(t *testing.T) {
+	s := &HTTPServer{resources: NewResourceService(&ipHTTPStore{user: ManagedUser{ID: 7, Phone: "199****7888"}}, nil, nil)}
+	router := gin.New()
+	router.GET("/users", s.listUsers)
+	router.GET("/users/:id", s.getUser)
+	for _, path := range []string{"/users", "/users/7"} {
+		res := httptest.NewRecorder()
+		router.ServeHTTP(res, httptest.NewRequest(http.MethodGet, path, nil))
+		if res.Code != http.StatusOK || res.Header().Get("Cache-Control") != "no-store" ||
+			!strings.Contains(res.Body.String(), "199****7888") {
+			t.Fatalf("%s: HTTP %d, headers=%v, body=%s", path, res.Code, res.Header(), res.Body.String())
+		}
+	}
+}

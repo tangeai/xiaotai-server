@@ -9,7 +9,8 @@ test('登录页首次加载配置时显示等待，不显示失败重试入口',
   const code = ts.transpileModule(fs.readFileSync(new URL('../src/pages/login/index.tsx', import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true } }).outputText;
   const jsx = (type: unknown, props: unknown) => ({ type, props });
   vm.runInNewContext(code, { exports, process: { env: { TARO_ENV: 'weapp' } }, require(name: string) {
-    if (name === '../../platform/translate') return { usePageLanguage() {}, tr: (text: string) => text };
+    if (name === '../../platform/auth-language') return { useAuthLanguage: () => 'zh-CN', translateAuth: (text: string) => text };
+    if (name === '../../domain/language') return { isEnglish: () => false };
     if (name === 'react/jsx-runtime') return { jsx, jsxs: jsx };
     if (name === 'react') return { useState: (value: unknown) => [value, () => {}], useRef: (value: unknown) => ({ current: value }), useEffect() {} };
     if (name === '@tarojs/taro') return { __esModule: true, default: {}, useLoad() {} };
@@ -18,7 +19,7 @@ test('登录页首次加载配置时显示等待，不显示失败重试入口',
   } });
   const nodes: any[] = [];
   function walk(node: any) { if (!node || typeof node !== 'object') return; if (Array.isArray(node)) return node.forEach(walk); nodes.push(node); walk(node.props?.children); }
-  walk(exports.default());
+  walk(exports.AuthPage());
   assert.equal(nodes.some(n => n.props?.className === 'auth-retry'), false, '配置请求尚未失败，不能提示重新加载');
   const submit = nodes.find(n => n.props?.className === 'auth-submit');
   assert.equal(submit.props.disabled, true);

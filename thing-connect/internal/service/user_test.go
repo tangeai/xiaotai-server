@@ -119,6 +119,18 @@ func (f *fakeCacheStore) ConsumeEmailCode(_ context.Context, email, code string)
 	delete(f.emailCodes, email)
 	return true, nil
 }
+func (f *fakeCacheStore) ConsumeRegistrationEmailCode(ctx context.Context, email, code string, maxAttempts int) (bool, bool, error) {
+	key := "registration:verify:email:" + email
+	if f.passwordResetAttempts[key] >= int64(maxAttempts) {
+		return false, true, nil
+	}
+	ok, err := f.ConsumeEmailCode(ctx, email, code)
+	if !ok {
+		f.passwordResetAttempts[key]++
+	}
+	return ok, false, err
+}
+
 func (f *fakeCacheStore) IsDeviceOnline(_ context.Context, _ string) (bool, error) {
 	return false, nil
 }
@@ -194,6 +206,24 @@ func TestUserService_Register_DuplicateEmail(t *testing.T) {
 	_, _, err := svc.Register(context.Background(), "a@b.com", "pass1234", "123456", "192.0.2.1")
 	if !errors.Is(err, ErrUserExists) {
 		t.Errorf("want ErrUserExists, got %v", err)
+	}
+}
+
+func TestUserService_VerifyRegistrationEmail_RejectsDuplicateAfterProof(t *testing.T) {
+	ctx := context.Background()
+	cache := newFakeCache()
+	if err := cache.SetEmailCode(ctx, "a@b.com", "123456", time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	svc := newSvc(&fakeUserStore{user: &model.User{ID: 1, Email: "a@b.com"}}, cache, false)
+	if grant, err := svc.VerifyRegistrationEmail(ctx, "a@b.com", "000000", "192.0.2.1"); grant != "" || !errors.Is(err, ErrInvalidCode) {
+		t.Fatalf("invalid code: grant issued=%t, error=%v", grant != "", err)
+	}
+	if grant, err := svc.VerifyRegistrationEmail(ctx, " A@B.COM ", "123456", "192.0.2.1"); grant != "" || !errors.Is(err, ErrUserExists) {
+		t.Fatalf("verified duplicate: grant issued=%t, error=%v", grant != "", err)
+	}
+	if grant, err := svc.VerifyRegistrationEmail(ctx, "a@b.com", "123456", "192.0.2.1"); grant != "" || !errors.Is(err, ErrInvalidCode) {
+		t.Fatalf("used code: grant issued=%t, error=%v", grant != "", err)
 	}
 }
 
@@ -750,6 +780,7 @@ func TestOlderRegistrationMailFailurePreservesNewCode(t *testing.T) {
 
 func (f *fakeCacheStore) SetEmailCodeDelivery(ctx context.Context, email, code, delivery string, ttl time.Duration) error {
 	f.emailDeliveries[email] = delivery
+	delete(f.passwordResetAttempts, "registration:verify:email:"+email)
 	return f.SetEmailCode(ctx, email, code, ttl)
 }
 func (f *fakeCacheStore) DiscardEmailCodeDelivery(ctx context.Context, email, delivery string) error {
@@ -813,4 +844,12 @@ func TestPasswordResetQueueWaitsForDeliveryAndGateReleaseOnStop(t *testing.T) {
 	if gate.released != 1 {
 		t.Fatalf("queue exited with %d gate releases", gate.released)
 	}
+}
+
+func (f *fakeCacheStore) SetRegistrationGrant(ctx context.Context, digest string, ttl time.Duration) error {
+	return f.SetEmailCode(ctx, "fixture-grant:"+digest, "1", ttl)
+}
+
+func (f *fakeCacheStore) ConsumeRegistrationGrant(ctx context.Context, digest string) (bool, error) {
+	return f.ConsumeEmailCode(ctx, "fixture-grant:"+digest, "1")
 }

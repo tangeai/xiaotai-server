@@ -109,7 +109,7 @@ MFA 用于登录及首次绑定确认。登录后的管理写操作和恢复码�
 | 数据字典 | 字典类型、字典项增改查及 `GET /dictionaries/:code` |
 | 微信 VoIP | 应用列表、应用详情、应用设备及设备上报属性 |
 | 任务 | 设备池导入、任务列表、任务结果下载和失败任务重试 |
-| 日志 | `GET /login-logs`、`GET /audit-logs` |
+| 日志 | `GET /login-logs`、`GET /audit-logs`、`GET /sms-logs` |
 | AI 角色类型 | `GET/POST /ai-role-types`、`GET /ai-role-types/voices`、`PUT /ai-role-types/:id`、`PUT /ai-role-types/:id/status` |
 | 开发板目录 | `GET/POST /boards`、`POST /boards/images`、`PUT/DELETE /boards/:id`、`PUT /boards/:id/status` |
 
@@ -151,13 +151,17 @@ MFA 用于登录及首次绑定确认。登录后的管理写操作和恢复码�
 
 所有排序都会追加同方向的 ID，保证结果稳定。注册时间、账号状态与注册时间组合、首次活跃时间和绑定时间均有对应索引。
 
+用户列表和详情需要 `user.read`，响应带有 `Cache-Control: no-store`。用户对象包含 `email` 和可选的脱敏 `phone`。纯手机号账号的 `email` 是空字符串。`GET /users` 的 `keyword` 接受完整手机号。`POST /users/:id/password-reset-email` 对启用但没有邮箱的账号返回 HTTP 400、业务码 `40000`，用户可自行通过手机号找回密码。
+
+关联设备可通过 `GET /devices`、`GET /device-pool` 和 `GET /voip/apps/:app_id/devices` 按精确用户 ID 查询。设备的用户邮箱字段为空且绑定用户 ID 大于零时，Admin Web 显示用户 ID。
+
 页码分页使用 `OFFSET`。数据量较大时应限制深翻页，不要通过连续遍历高页码完成大批量导出或无限滚动。
 
-`GET /device-pool` 只返回设备池元数据，不返回 `device_key`。支持 `keyword` 和 `state=available|allocated|released`：`available` 表示从未绑定且可分配，`allocated` 表示已分配，`released` 表示已解绑但按设备身份保留、不会重新分配。返回对象包含 `ever_bound`、当前归属、导入任务编号和导入文件名；初始化或外部写入的数据没有导入任务编号。
+`GET /device-pool` 只返回设备池元数据，不返回 `device_key`。`keyword` 可按设备 ID 或精确用户 ID 查询。支持 `state=available|allocated|released`：`available` 表示从未绑定且可分配，`allocated` 表示已分配，`released` 表示已解绑但按设备身份保留、不会重新分配。返回对象包含 `ever_bound`、当前归属、导入任务编号和导入文件名；初始化或外部写入的数据没有导入任务编号。
 
 `GET /voip/apps/:app_id/devices` 分页返回指定微信小程序的授权设备，支持以下可选查询参数：
 
-- `keyword`：匹配设备 ID、授权设备名称、微信 OpenID、设备型号或所属用户邮箱。
+- `keyword`：匹配设备 ID、授权设备名称、微信 OpenID、设备型号、所属用户邮箱或精确用户 ID。
 - `auth_status=active|invalid`：按有效或失效状态筛选。
 - `profile_reported=true|false`：按设备是否上报 VoIP 属性筛选。
 
@@ -167,7 +171,31 @@ MFA 用于登录及首次绑定确认。登录后的管理写操作和恢复码�
 
 登录日志和操作日志保留稳定的英文动作码用于筛选与二次开发。`GET /login-logs` 的每条记录包含登录时提交的 `email`；`GET /audit-logs` 的每条记录包含 `admin_user_id` 和当前可查询到的 `email`，账号不存在或已离线清理时 `email` 为空。
 
+`GET /v1/admin/sms-logs` 需要 `sms_log.read` 权限。传入 `date=YYYY-MM-DD` 选择北京时间的查询日期，缺省为当天。支持 `page`、`page_size`，结果按请求时间和记录 ID 从新到旧排列。响应的 `items` 包含 `id`、Unix 毫秒时间 `requested_at_ms`、脱敏号码 `phone_mask`、用途 `purpose`（`registration` 或 `password_reset`）、`status` 和原因码 `reason`。非法日期返回 HTTP 400 + `40000`。
+
+| 状态 | 含义 |
+|---|---|
+| `not_sent` | 账号条件或内部处理未达到供应商提交条件 |
+| `rejected` | 阿里云明确拒绝提交 |
+| `accepted` | 阿里云确认受理，运营商送达情况请在阿里云查询 |
+| `unconfirmed` | 流程尚未完成，或提交结果无法确认 |
+
+| 常见原因码 | 含义 |
+|---|---|
+| `provider_permission_denied` | 阿里云明确拒绝发送权限 |
+| `provider_auth_invalid` | 阿里云拒绝凭据或请求签名 |
+| `queue_stopped` | 服务停机时任务仍在本机队列，未提交 |
+| `processing_expired` | 处理记录超时，无法确认是否提交 |
+| `submission_unconfirmed` | 请求已尝试，供应商提交结果未知 |
+| `code_unavailable` | 供应商确认受理，用户服务未能确认验证码写入 |
+
 ## 动态配置
+
+### 阿里云短信服务
+
+配置键为 `user-server/sms.aliyun`，使用全局作用域，运行时生效。`value` 包含 `enabled`、`sign_name`、`registration_template`、`reset_template` 和 `code_parameter`。发布时校验已启用的网易易盾配置，以及短信签名、模板和凭据的完整性。停用网易易盾或切换人机验证服务前，先发布停用短信的配置。
+
+写入或轮换凭据时，`secrets` 一并提供 `access_key_id` 和 `access_key_secret`，需要 `config.secret.write` 权限。省略 `secrets` 可保留已保存的凭据。管理端的列表、详情和保存响应只返回 `secret_configured`，凭据保存在加密字段中。
 
 ### 开发板目录
 

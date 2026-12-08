@@ -3,6 +3,7 @@ package yidun
 import (
 	"context"
 	"fmt"
+	"log/slog"
 
 	captchasdk "github.com/yidun/yidun-golang-sdk/yidun/service/captcha"
 
@@ -22,7 +23,7 @@ func New(secretID, secretKey string) captcha.Verifier {
 	}
 }
 
-func (v *verifier) Verify(_ context.Context, token captcha.CaptchaToken) error {
+func (v *verifier) Verify(ctx context.Context, token captcha.CaptchaToken) error {
 	validate := token.Validate
 	if token.Token != "" {
 		validate = token.Token
@@ -30,6 +31,9 @@ func (v *verifier) Verify(_ context.Context, token captcha.CaptchaToken) error {
 	captchaID := token.CaptchaID
 	if id := token.Metadata["captcha_id"]; id != "" {
 		captchaID = id
+	}
+	if captchaID == "" || validate == "" {
+		return captcha.ErrVerifyFailed
 	}
 	req := captchasdk.NewCaptchaVerifyRequest()
 	req.SetCaptchaId(captchaID).
@@ -40,7 +44,17 @@ func (v *verifier) Verify(_ context.Context, token captcha.CaptchaToken) error {
 	if err != nil {
 		return fmt.Errorf("yidun.Verify: %w", err)
 	}
-	if resp.Result == nil || !*resp.Result {
+	if resp == nil || resp.Error == nil {
+		return fmt.Errorf("yidun.Verify: missing response status")
+	}
+	if *resp.Error != 0 {
+		slog.WarnContext(ctx, "yidun verification request rejected", "provider_code", *resp.Error)
+		return fmt.Errorf("yidun.Verify: provider rejected verification request")
+	}
+	if resp.Result == nil {
+		return fmt.Errorf("yidun.Verify: missing verification result")
+	}
+	if !*resp.Result {
 		return captcha.ErrVerifyFailed
 	}
 	return nil

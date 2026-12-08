@@ -29,12 +29,14 @@ const (
 	CodeDeviceIDUntrusted   = 6014  // 设备ID不可信（情况3）
 	CodeMACDuplicateBinding = 6015  // 同MAC已绑定至本账号其它设备
 	CodeCleanupPending      = 6016  // 解绑清理尚未完成
-	CodeUserExists          = 4090  // 邮箱已注册
+	CodeUserExists          = 4090  // 账号已注册
 	CodeInvalidCreds        = 4091  // 用户名或密码错误
 	CodeDeviceNotFound      = 4040  // 设备不存在
 	CodeVerifyPending       = 40901 // 验证码已在进行中
 	CodeCaptchaFailed       = 40012 // captcha verification failed
 	CodeInvalidCode         = 40013 // invalid or expired verification code
+	CodeMainlandPhone       = 40014 // mobile number outside supported format or region
+	CodeEmailRequired       = 40015
 )
 
 type JSON struct {

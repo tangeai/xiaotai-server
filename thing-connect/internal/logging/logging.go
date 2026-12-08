@@ -288,11 +288,12 @@ func sensitiveBodyPath(path string) bool {
 	if strings.HasPrefix(path, "/v1/ai/device/") && strings.Contains(path, "/conversations") {
 		return true
 	}
-	if strings.HasPrefix(path, "/v1/internal/configs/") || strings.HasPrefix(path, "/v1/admin/configs/") {
+	if strings.HasPrefix(path, "/v1/internal/configs/") || strings.HasPrefix(path, "/v1/admin/configs/") || strings.HasPrefix(path, "/admin/v1/configs/") || strings.HasPrefix(path, "/v1/user/phone/") {
 		return true
 	}
 	switch path {
-	case "/v1/admin/auth/login",
+	case "/v1/user/register", "/v1/user/register/verify-code",
+		"/v1/admin/auth/login",
 		"/v1/admin/auth/mfa/verify",
 		"/v1/admin/auth/refresh",
 		"/v1/admin/auth/logout",
@@ -331,7 +332,7 @@ func isSensitiveKey(key string) bool {
 			return true
 		}
 	}
-	return normalized == "recovery_codes" || normalized == "access_key_id" || normalized == "secret_key_id"
+	return normalized == "recovery_codes" || normalized == "access_key_id" || normalized == "secret_key_id" || normalized == "phone"
 }
 
 func truncate(s string) string {

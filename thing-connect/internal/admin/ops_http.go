@@ -475,8 +475,8 @@ func voipAppDeviceFilter(c *gin.Context, appID string) (string, []any, error) {
 	where, args := ` WHERE a.wx_app_id=?`, []any{appID}
 	if keyword := strings.TrimSpace(c.Query("keyword")); keyword != "" {
 		pattern := "%" + keyword + "%"
-		where += ` AND (a.device_id LIKE ? OR a.authorized_device_name LIKE ? OR a.wx_open_id LIKE ? OR a.wx_model_id LIKE ? OR u.email LIKE ?)`
-		args = append(args, pattern, pattern, pattern, pattern, pattern)
+		where += ` AND (a.device_id LIKE ? OR a.authorized_device_name LIKE ? OR a.wx_open_id LIKE ? OR a.wx_model_id LIKE ? OR u.email LIKE ? OR CAST(NULLIF(d.user_id,0) AS CHAR)=?)`
+		args = append(args, pattern, pattern, pattern, pattern, pattern, keyword)
 	}
 	switch status := strings.TrimSpace(c.Query("auth_status")); status {
 	case "":

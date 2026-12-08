@@ -320,7 +320,11 @@ function UserDevicesPanel() {
           setBound('');
         }}
       >
-        <ProFormText name="keyword" label="设备 / 用户" placeholder="设备 ID、MAC 或用户邮箱" />
+        <ProFormText
+          name="keyword"
+          label="设备 / 用户"
+          placeholder="设备 ID、MAC、用户邮箱或用户 ID"
+        />
         <ProFormSelect
           width={112}
           name="bound"
@@ -412,7 +416,7 @@ function UserDevicesPanel() {
             width: 220,
             dataIndex: 'user_email',
             ellipsis: true,
-            render: (value) => value || '未绑定',
+            render: (value, row) => value || (row.user_id ? `用户 #${row.user_id}` : '未绑定'),
           },
           { title: '设备名称', dataIndex: 'device_name', render: (value) => value || '—' },
           { title: '设备来源', dataIndex: 'assign', render: assignmentName },
@@ -526,7 +530,9 @@ function UserDevicesPanel() {
                 {
                   key: 'owner',
                   label: '当前用户',
-                  children: detail.device.user_email || '未绑定',
+                  children:
+                    detail.device.user_email ||
+                    (detail.device.user_id ? `用户 #${detail.device.user_id}` : '未绑定'),
                 },
                 {
                   key: 'assign',
@@ -627,7 +633,7 @@ function DevicePoolPanel() {
           setState('');
         }}
       >
-        <ProFormText name="keyword" label="设备 ID" placeholder="输入设备 ID" />
+        <ProFormText name="keyword" label="设备 / 用户" placeholder="输入设备 ID 或用户 ID" />
         <ProFormSelect
           width={112}
           name="state"
@@ -658,7 +664,12 @@ function DevicePoolPanel() {
           {
             title: '当前归属',
             render: (_, row) =>
-              row.current_user_email || (row.ever_bound ? '当前未绑定' : '从未绑定'),
+              row.current_user_email ||
+              (row.current_user_id
+                ? `用户 #${row.current_user_id}`
+                : row.ever_bound
+                  ? '当前未绑定'
+                  : '从未绑定'),
           },
           { title: '分配方式', dataIndex: 'assign', render: assignmentName },
           {

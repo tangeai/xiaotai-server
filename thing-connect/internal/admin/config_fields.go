@@ -1,6 +1,10 @@
 package admin
 
-import "strings"
+import (
+	"strings"
+
+	alisms "thing-connect/internal/sms/aliyun"
+)
 
 func defaultConfigFields(namespace, key string) []ConfigFieldDefinition {
 	if key == "web.language" && (namespace == "user-server" || namespace == "ai-server" || namespace == "call-server") {
@@ -58,6 +62,15 @@ func defaultConfigFields(namespace, key string) []ConfigFieldDefinition {
 			requiredWhenEnabled(secretConfigField("password", "登录密码或授权码", "默认隐藏，点击眼睛查看原值")),
 		},
 		definitionID("user-server", "captcha"): captchaConfigFields(),
+		definitionID("user-server", alisms.ConfigKey): {
+			booleanConfigField("enabled", "启用短信验证码", "用户服务必须启用网易易盾人机验证。"),
+			requiredWhenEnabled(textConfigField("sign_name", "已审核的短信签名", "")),
+			requiredWhenEnabled(textConfigField("registration_template", "注册模板编号", "SMS_ 开头的模板编号")),
+			requiredWhenEnabled(textConfigField("reset_template", "找回密码模板编号", "两个用途可以配置同一已审核模板")),
+			requiredWhenEnabled(textConfigField("code_parameter", "验证码变量名", "例如 code")),
+			requiredWhenEnabled(secretConfigField("access_key_id", "AccessKey ID", "保存后仅可替换。轮换时请一并填写 AccessKey Secret。")),
+			requiredWhenEnabled(secretConfigField("access_key_secret", "AccessKey Secret", "保存后仅可替换。轮换时请一并填写 AccessKey ID。")),
+		},
 		definitionID("user-server", "email.code_ttl"): {
 			textConfigField("duration", "验证码有效期", "默认 5m，即 5 分钟"),
 		},

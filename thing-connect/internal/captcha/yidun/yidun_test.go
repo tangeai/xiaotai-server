@@ -12,13 +12,14 @@ import (
 
 type fakeClient struct {
 	request *captcha.CaptchaVerifyRequest
+	code    int
 	result  bool
 	err     error
 }
 
 func (f *fakeClient) Verify(request *captcha.CaptchaVerifyRequest) (*captcha.CaptchaVerifyResponse, error) {
 	f.request = request
-	return &captcha.CaptchaVerifyResponse{Result: &f.result}, f.err
+	return &captcha.CaptchaVerifyResponse{Error: &f.code, Result: &f.result}, f.err
 }
 
 func TestVerifierMapsTokenAndResult(t *testing.T) {
@@ -34,5 +35,9 @@ func TestVerifierMapsTokenAndResult(t *testing.T) {
 	client.result = false
 	if err := v.Verify(context.Background(), basecaptcha.CaptchaToken{CaptchaID: "web", Token: "ticket"}); !errors.Is(err, basecaptcha.ErrVerifyFailed) {
 		t.Fatalf("failure result returned %v", err)
+	}
+	client.code = captcha.SIGNATURE_ERROR
+	if err := v.Verify(context.Background(), basecaptcha.CaptchaToken{CaptchaID: "web", Token: "ticket"}); err == nil || errors.Is(err, basecaptcha.ErrVerifyFailed) {
+		t.Fatalf("provider error returned %v", err)
 	}
 }

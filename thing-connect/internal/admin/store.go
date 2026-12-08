@@ -480,6 +480,8 @@ func nullableText(value string) any {
 	return value
 }
 
+var ErrPasswordResetEmailRequired = errors.New("该用户没有邮箱，请引导用户通过手机号找回密码")
+
 // QueuePasswordReset commits the command and its operator audit together.
 func (s *Store) QueuePasswordReset(ctx context.Context, userID int64, event AuditEvent) error {
 	tx, err := s.db.BeginTxx(ctx, nil)
@@ -487,17 +489,16 @@ func (s *Store) QueuePasswordReset(ctx context.Context, userID int64, event Audi
 		return err
 	}
 	defer tx.Rollback()
-	result, err := tx.ExecContext(ctx, `INSERT INTO admin_reset_mail_outbox(user_id,email)
-		SELECT id,email FROM users WHERE id=? AND status=1`, userID)
-	if err != nil {
+	var email string
+	if err := tx.GetContext(ctx, &email, `SELECT COALESCE(email,'') FROM users WHERE id=? AND status=1 FOR UPDATE`, userID); err != nil {
 		return err
 	}
-	rows, err := result.RowsAffected()
+	if email == "" {
+		return ErrPasswordResetEmailRequired
+	}
+	result, err := tx.ExecContext(ctx, `INSERT INTO admin_reset_mail_outbox(user_id,email) VALUES (?,?)`, userID, email)
 	if err != nil {
 		return err
-	}
-	if rows == 0 {
-		return sql.ErrNoRows
 	}
 	id, err := result.LastInsertId()
 	if err != nil {

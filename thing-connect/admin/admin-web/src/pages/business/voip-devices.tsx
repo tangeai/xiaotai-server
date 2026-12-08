@@ -147,7 +147,7 @@ export function VoIPDevicesPage() {
           <ProFormText
             name="keyword"
             label="设备 / 用户"
-            placeholder="设备 ID、名称、用户邮箱或 OpenID"
+            placeholder="设备 ID、名称、用户邮箱、用户 ID 或 OpenID"
           />
           <ProFormSelect
             width={112}
@@ -205,7 +205,11 @@ export function VoIPDevicesPage() {
                 </>
               ),
             },
-            { title: '所属用户', render: (_, r) => r.owner_email || '未绑定' },
+            {
+              title: '所属用户',
+              render: (_, r) =>
+                r.owner_email || (r.owner_user_id ? `用户 #${r.owner_user_id}` : '未绑定'),
+            },
             { title: '微信用户标识', dataIndex: 'wx_open_id', ellipsis: true },
             {
               title: '授权状态',

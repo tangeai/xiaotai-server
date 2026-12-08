@@ -6,6 +6,9 @@ const path = require('node:path');
 const root = path.resolve(__dirname, '../..');
 const build = path.join(root, 'thing-connect-client/dist/h5');
 const site = 'http://console.test';
+const authFixture = process.env.PHONE_AUTH_FIXTURE_ORIGIN;
+const fixtureRun = Date.now().toString(36);
+const widths = [320, 390, 768, 1440, 1920];
 const device = { device_id: 'fixture', device_name: '客厅', status: 1, online: true };
 async function verify(browser, width) {
   const page = await browser.newPage({ viewport: { width, height: 860 }, locale: 'zh-CN' });
@@ -14,6 +17,16 @@ async function verify(browser, width) {
   let deletedRoles = 0, savedRoles = 0;
   let submitted;
   let registration;
+  const phoneRequests = new Map();
+  let phoneCaptcha = false;
+  let phonePassword;
+  const registrationLanguages = [];
+  async function toggleLanguage(label) {
+    await page.locator('.console-nav summary').click();
+    await page.locator('.console-language').getByText(label, { exact: true }).click();
+    const locale = label === 'English' ? 'en' : 'zh-CN';
+    await page.waitForFunction(language => document.documentElement.lang === language, locale);
+  }
   let assignment = { desired_state: 'left', state: 'left' };
   let failJoin = true;
   let recognitionEnabled = false;
@@ -25,6 +38,203 @@ async function verify(browser, width) {
   const savedIntervals = [];
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
+  async function verifyAuthentication() {
+    const digits = process.env.PHONE_AUTH_FIXTURE_NUMBER || '1990000012';
+    const local = digits + widths.indexOf(width);
+    const phone = '+86' + local;
+    const registrationEmail = authFixture ? `registration-${width}-${fixtureRun}@example.test` : 'registration@example.test';
+    async function readSMS(purpose, fallback) {
+      if (!authFixture) return fallback;
+      const url = new URL('/fixture/sms', authFixture);
+      url.searchParams.set('phone', phone);
+      url.searchParams.set('purpose', purpose);
+      for (let i = 0; i < 50; i++) {
+        const response = await fetch(url);
+        if (response.ok) return (await response.json()).code;
+        await new Promise(resolve => setTimeout(resolve, 50));
+      }
+      assert.fail('Go fixture did not deliver a code');
+    }
+    await page.goto(site + '/devices');
+    await page.evaluate(() => localStorage.removeItem('token'));
+    await page.goto(site + '/login');
+    const identifier = page.locator('input[name="identifier"]');
+    const code = page.locator('input[name="code"]');
+    const focused = name => page.waitForFunction(input => document.activeElement?.getAttribute('name') === input, name);
+    await identifier.waitFor();
+    await focused('identifier');
+    assert.equal(await page.locator('.auth-submit').count(), 1);
+    const authTabs = page.locator('.auth-tabs');
+    assert.equal(await authTabs.count(), 1);
+    assert.equal(await authTabs.locator('.is-active').textContent(), '登录');
+    const tabs = await authTabs.locator('.auth-tab').evaluateAll(buttons => buttons.map(button => button.getBoundingClientRect().height));
+    assert.equal(tabs.length, 2);
+    assert.ok(tabs.every(size => size >= 40) && Math.abs(tabs[0] - tabs[1]) < 1, `Auth tab heights at ${width}px: ${tabs}`);
+    assert.equal(await page.locator('.auth-label').first().textContent(), '账号');
+    assert.equal(await identifier.getAttribute('placeholder'), '邮箱或手机号');
+    await page.evaluate(() => { window.authDocumentMarker = true; });
+    await authTabs.getByText('注册', { exact: true }).click();
+    await authTabs.locator('.is-active').getByText('注册', { exact: true }).waitFor();
+    assert.equal(new URL(page.url()).pathname, '/login');
+    assert.equal(await page.evaluate(() => window.authDocumentMarker), true);
+    await authTabs.getByText('登录', { exact: true }).click();
+    await authTabs.locator('.is-active').getByText('登录', { exact: true }).waitFor();
+    await authTabs.getByText('注册', { exact: true }).click();
+    await authTabs.locator('.is-active').getByText('注册', { exact: true }).waitFor();
+    assert.equal(await page.locator('.auth-label').first().textContent(), '账号');
+    assert.equal(await identifier.getAttribute('placeholder'), '邮箱或手机号');
+    await focused('identifier');
+    await toggleLanguage('English');
+    await page.locator('input[name="identifier"][placeholder="Enter your email address"]').waitFor();
+    assert.equal(await page.locator('.auth-label').first().textContent(), 'Email');
+    assert.equal(await page.locator('.auth-registration-detail').count(), 0);
+    await identifier.fill(phone);
+    await page.locator('.auth-submit').click();
+    await page.locator('.auth-feedback').getByText('Enter a valid email address.').waitFor();
+    assert.equal(phoneRequests.size, 0);
+    assert.equal(await code.count(), 0);
+    await identifier.fill(registrationEmail);
+    assert.equal(await code.count(), 0);
+    assert.equal(await page.locator('input[name="password"]').count(), 0);
+    await page.locator('.auth-checkbox').click();
+    await page.locator('.auth-submit').click();
+    await code.waitFor();
+    await focused('code');
+    assert.equal(new URL(page.url()).pathname, '/login');
+    assert.equal(await page.evaluate(() => window.authDocumentMarker), true);
+    const emailCode = authFixture
+      ? (await (await fetch(new URL('/fixture/email?email=' + encodeURIComponent(registrationEmail), authFixture))).json()).code
+      : '012345';
+    await code.fill(emailCode);
+    assert.equal(await page.locator('.auth-label').first().textContent(), 'Code');
+    assert.equal(await code.getAttribute('placeholder'), '6 digits');
+    await page.locator('.auth-submit').click();
+    await focused('password');
+    await page.locator('input[name="password"]').fill('browser-fixture');
+    assert.equal(await page.evaluate(() => window.authDocumentMarker), true);
+    await page.locator('input[name="confirm"]').fill('browser-fixture');
+    await page.locator('.auth-submit').click();
+    await page.waitForURL('**/devices');
+    assert.ok(registration.registration_token);
+    assert.deepEqual(registration, { email: registrationEmail, password: 'browser-fixture', registration_token: registration.registration_token });
+    assert.deepEqual(registrationLanguages, ['en', 'en', 'en']);
+    await page.evaluate(() => localStorage.removeItem('token'));
+    await page.goto(site + '/login');
+    assert.equal(await page.locator('#auth-email, #auth-phone').count(), 0);
+    assert.equal(await identifier.inputValue(), registrationEmail);
+    await page.locator('input[name="identifier"][placeholder="Enter your account"]').waitFor();
+    await identifier.fill('fixture@example.test');
+    await page.locator('input[name="password"]').fill('browser-fixture');
+    await page.locator('.auth-checkbox').click();
+    await page.locator('.auth-submit').click();
+    await page.waitForURL('**/devices');
+    assert.deepEqual(submitted, { email: 'fixture@example.test', password: 'browser-fixture' });
+    phoneCaptcha = true;
+    await page.evaluate(() => localStorage.removeItem('token'));
+    await page.goto(site + '/register');
+    await toggleLanguage('中文');
+    const sendCode = page.locator('.auth-field').filter({ has: page.locator('input[name="code"]') }).locator('button, taro-button-core').first();
+    await page.locator('.auth-checkbox').click();
+    await identifier.fill('+12025550123');
+    await page.locator('.auth-submit').click();
+    await page.locator('.auth-feedback').getByText(/mainland China|中国大陆/).waitFor();
+    assert.equal(phoneRequests.size, 0);
+    await identifier.fill(`0086 ${local.slice(0, 3)}-${local.slice(3, 7)}-${local.slice(7)}`);
+    await page.locator('.auth-submit').click();
+    await page.locator('.auth-destination').getByText(phone.slice(3, 6) + '****' + phone.slice(-4), { exact: true }).waitFor();
+    assert.equal(await code.getAttribute('placeholder'), '6 位数字');
+    await page.locator('.auth-feedback').getByText('新用户请查收短信验证码，已注册请直接登录').waitFor();
+    const captcha = { provider: 'yidun', token: 'fixture-human-proof', metadata: { captcha_id: 'fixture-web-id' } };
+    assert.deepEqual(phoneRequests.get('/send-code'), { phone, captcha });
+    const registerCode = await readSMS('registration', '012345');
+    await code.fill(registerCode === '999999' ? '888888' : '999999');
+    await page.locator('.auth-submit').click();
+    await page.locator('.auth-feedback').getByText(/验证码错误或已过期/).waitFor();
+    assert.equal(await page.locator('input[name="password"]').count(), 0);
+    await code.fill(registerCode);
+    await page.locator('.auth-submit').click();
+    await page.locator('input[name="password"]').fill('phone-password');
+    await page.locator('input[name="confirm"]').fill('phone-password');
+    await page.locator('.auth-submit').click();
+    await page.waitForURL('**/devices');
+    assert.deepEqual(phoneRequests.get('/register/verify-code'), { phone, code: registerCode });
+    const registered = phoneRequests.get('/register');
+    assert.ok(registered.registration_token);
+    assert.deepEqual(registered, { phone, password: 'phone-password', registration_token: registered.registration_token });
+    await page.route(site + '/v1/user/me', route => route.fulfill({ json: { code: 200, data: { email: '', phone } } }));
+    await page.goto(site + '/account');
+    await page.locator('.account-email').getByText(local, { exact: true }).waitFor();
+    await page.unroute(site + '/v1/user/me');
+
+    await page.evaluate(() => localStorage.removeItem('token'));
+    await page.goto(site + '/login');
+    assert.equal(await page.locator('#auth-email, #auth-phone').count(), 0);
+    await page.locator('input[name="password"]').fill('phone-password');
+    await page.locator('.auth-checkbox').click();
+    await identifier.fill('+12025550123');
+    await page.locator('.auth-submit').click();
+    await page.locator('.auth-feedback').getByText(/mainland China|中国大陆/).waitFor();
+    assert.equal(phoneRequests.has('/login'), false);
+    await identifier.fill(local);
+    await page.locator('.auth-submit').click();
+    await page.waitForURL('**/devices');
+    assert.deepEqual(phoneRequests.get('/login'), { phone, password: 'phone-password', captcha });
+
+    await page.evaluate(() => localStorage.removeItem('token'));
+    await page.goto(site + '/forgot-password');
+    await focused('identifier');
+    assert.equal(await page.locator('.auth-label').first().textContent(), '账号');
+    assert.equal(await identifier.getAttribute('placeholder'), '请输入邮箱或手机号');
+    await identifier.fill(local);
+    await sendCode.click();
+    await page.locator('.auth-feedback').getByText(/Code requested|留意短信/).waitFor();
+    assert.deepEqual(phoneRequests.get('/password-reset/send-code'), { phone, captcha });
+    const resetCode = await readSMS('password_reset', '123456');
+    await code.fill(resetCode);
+    await page.locator('input[name="password"]').fill('updated-password');
+    await page.locator('input[name="confirm"]').fill('updated-password');
+    await page.locator('.auth-submit').click();
+    await page.locator('.auth-login').waitFor();
+    assert.deepEqual(phoneRequests.get('/password-reset'), { phone, password: 'updated-password', code: resetCode });
+    assert.equal(await identifier.inputValue(), local);
+    await page.locator('input[name="password"]').fill('phone-password');
+    await page.locator('.auth-checkbox').click();
+    await page.locator('.auth-submit').click();
+    await page.locator('.auth-feedback').getByText('账号或密码凭证无效').waitFor();
+    await page.locator('input[name="password"]').fill('updated-password');
+    await page.locator('.auth-submit').click();
+    await page.waitForURL('**/devices');
+    assert.deepEqual(phoneRequests.get('/login'), { phone, password: 'updated-password', captcha });
+
+    await page.evaluate(() => localStorage.removeItem('token'));
+    await page.goto(site + '/login');
+    await toggleLanguage('English');
+    await page.locator('input[name="identifier"][placeholder="Enter your account"]').waitFor();
+    assert.doesNotMatch(await page.locator('.auth-panel').innerText(), /mobile|phone|手机号/i);
+    await identifier.fill(phone);
+    await page.locator('input[name="password"]').fill('updated-password');
+    await page.locator('.auth-checkbox').click();
+    await page.locator('.auth-submit').click();
+    await page.waitForURL('**/devices');
+    assert.deepEqual(phoneRequests.get('/login'), { phone, password: 'updated-password', captcha });
+
+    if (!authFixture) {
+      await page.evaluate(() => localStorage.removeItem('token'));
+      await page.goto(site + '/register');
+      await toggleLanguage('中文');
+      await identifier.fill(phone);
+      await page.locator('.auth-checkbox').click();
+      await page.locator('.auth-submit').click();
+      await code.fill('012345');
+      await toggleLanguage('English');
+      await page.getByText('Enter a valid email address.', { exact: true }).waitFor();
+      assert.equal(await identifier.inputValue(), '');
+      assert.equal(await code.count(), 0);
+      await toggleLanguage('中文');
+      assert.equal(await code.count(), 0);
+    }
+    assert.deepEqual(errors, []);
+  }
   try {
     await page.addInitScript(() => {
       if (!sessionStorage.getItem('initialized')) {
@@ -32,16 +242,20 @@ async function verify(browser, width) {
         sessionStorage.setItem('initialized', '1');
       }
     });
+    await page.route('https://cstaticdun.126.net/load.min.js', route => route.fulfill({ contentType: 'application/javascript', body:
+      `window.initNECaptcha = (options, ready) => ready({ verify() { options.onVerify(null, { validate: 'fixture-human-proof' }); }, refresh() {} });` }));
     await page.route(site + '/**', async route => {
       const pathname = new URL(route.request().url()).pathname;
       if (pathname.startsWith('/static/console/')) return route.fulfill({ path: path.join(build, pathname.slice('/static/console/'.length)) });
       if (pathname === '/v1/config/language.js') return route.fulfill({ contentType: 'text/javascript', body:
-        'window.WebLanguageConfig={default:"zh-CN",allow_switch:true};' + fs.readFileSync(path.join(root, 'thing-connect/internal/webui/runtime.js'), 'utf8') });
+        'window.WebLanguageConfig={default:"zh-CN",allow_switch:true};' + fs.readFileSync(path.join(root, 'thing-connect/internal/webui/runtime.js'), 'utf8') +
+        'WebI18n.addMessages(' + fs.readFileSync(path.join(root, 'thing-connect/user-server/user-i18n.json'), 'utf8') + ');' });
       if (pathname.startsWith('/static/')) return route.fulfill({ path: path.join(root, 'thing-connect-client/src/assets/web', pathname.slice('/static/'.length)) });
       if (pathname.startsWith('/v1/')) {
         if (pathname === '/v1/user/device/list') {
           deviceReads++;
-          assert.equal(route.request().headers().authorization, 'Bearer fixture');
+          const authorization = route.request().headers().authorization;
+          assert.ok(authorization === 'Bearer fixture' || (authFixture && authorization?.startsWith('Bearer ey')));
           if (unavailable) return route.fulfill({ status: 503, json: { code: 503, msg: '设备在线状态暂不可用，请稍后刷新' } });
           return route.fulfill({ json: { code: 200, data: [width === 320 ? device : {...device, firmware_family:"Team/Repo",firmware_version:"2.0.0",build_number:0}] } });
         }
@@ -67,8 +281,39 @@ async function verify(browser, width) {
           }
           data = assignment;
         }
-        if (pathname === '/v1/config/captcha') data = { enabled: false, provider: 'yidun' };
+        if (pathname === '/v1/config/captcha') data = phoneCaptcha ? { enabled: true, provider: 'yidun', public_config: { captcha_id: 'fixture-web-id' } } : { enabled: false, provider: 'yidun' };
+        if (['/v1/user/send-code', '/v1/user/register/verify-code', '/v1/user/register'].includes(pathname)) {
+          registrationLanguages.push(route.request().headers()['accept-language']);
+          if (authFixture && process.env.AUTH_ONLY === '1') {
+            const body = route.request().postDataJSON();
+            if (pathname === '/v1/user/register') registration = body;
+            const response = await fetch(new URL(pathname, authFixture), {
+              method: 'POST', headers: { 'Content-Type': 'application/json', 'Accept-Language': route.request().headers()['accept-language'] }, body: JSON.stringify(body),
+            });
+            return route.fulfill({ status: response.status, json: await response.json() });
+          }
+        }
+        if (pathname.startsWith('/v1/user/phone/')) {
+          const action = pathname.slice('/v1/user/phone'.length);
+          const body = route.request().postDataJSON();
+          phoneRequests.set(action, body);
+          if (authFixture) {
+            const response = await fetch(new URL(pathname, authFixture), {
+              method: 'POST', headers: { 'Content-Type': 'application/json', 'Accept-Language': route.request().headers()['accept-language'] }, body: JSON.stringify(body),
+            });
+            return route.fulfill({ status: response.status, json: await response.json() });
+          }
+          if (action === '/register/verify-code') {
+            if (body.code !== '012345') return route.fulfill({ status: 400, json: { code: 40013, msg: '验证码错误或已过期' } });
+            return route.fulfill({ json: { code: 200, data: { registration_token: 'phone-fixture-grant' } } });
+          }
+          if (action === '/register' || action === '/password-reset') phonePassword = body.password;
+          if (action === '/login' && body.password !== phonePassword)
+            return route.fulfill({ status: 401, json: { code: 4091, msg: '账号或密码凭证无效' } });
+          data = { token: 'fixture' };
+        }
         if (pathname === '/v1/user/login') { submitted = route.request().postDataJSON(); data = { token: 'fixture' }; }
+        if (pathname === '/v1/user/register/verify-code') data = { registration_token: 'email-fixture-grant' };
         if (pathname === '/v1/user/register') { registration = route.request().postDataJSON(); data = { token: 'fixture' }; }
         if (pathname === '/v1/user/quota') data = { quota: 1 };
         if (pathname === '/v1/user/me') data = { email: 'fixture@example.test' };
@@ -102,6 +347,7 @@ async function verify(browser, width) {
       }
       return route.fulfill({ path: path.join(build, 'index.html') });
     });
+    if (process.env.AUTH_ONLY === '1') return await verifyAuthentication();
     await page.goto(site + '/devices');
     await page.getByText('设备在线状态暂不可用，请稍后刷新').waitFor();
     assert.equal(await page.locator('.device-count').count(), 0);
@@ -348,23 +594,26 @@ async function verify(browser, width) {
     await page.getByText('返回登录', { exact: true }).click();
     await page.waitForURL('**/login');
     await page.goto(site + '/register');
+    const registrationAccount = page.locator('input[name="identifier"]');
     const code = page.locator('input[name="code"]');
+    await registrationAccount.fill('registration@example.test');
+    await page.locator('.auth-checkbox').click();
+    await page.locator('.auth-submit').click();
     await code.fill('012345');
     assert.equal(await code.inputValue(), '012345');
     const codeBox = await code.boundingBox();
     const sendBox = await page.locator('.auth-field .auth-inline-button').first().boundingBox();
     assert.ok(codeBox && sendBox && codeBox.width >= 80 && codeBox.x + codeBox.width <= sendBox.x + 1);
-    await page.locator('input[name="email"]').fill('registration@example.test');
+    await page.locator('.auth-submit').click();
     await page.locator('input[name="password"]').fill('browser-fixture');
     await page.locator('input[name="confirm"]').fill('browser-fixture');
-    await page.locator('.auth-checkbox').click();
-    await page.locator('.auth-submit').filter({ hasText: '注册并登录' }).click();
+    await page.locator('.auth-submit').click();
     await page.waitForURL('**/devices');
-    assert.equal(registration.code, '012345');
+    assert.equal(registration.registration_token, 'email-fixture-grant');
     await page.evaluate(() => localStorage.removeItem('token'));
     await page.goto(site + '/agent?device_id=fixture');
     await page.waitForURL('**/login');
-    const emailInput = page.locator('input[name="email"]');
+    const emailInput = page.locator('input[name="identifier"]');
     await emailInput.focus();
     assert.equal(await emailInput.evaluate(el => getComputedStyle(el).outlineStyle), 'none');
     const field = page.locator('.auth-field .auth-input');
@@ -381,7 +630,7 @@ async function verify(browser, width) {
     const helpBox = await page.locator('.console-nav details a').first().boundingBox();
     assert.ok(languageBox && helpBox && languageBox.height === helpBox.height && languageBox.x === helpBox.x);
     await languageButton.click();
-    assert.equal(await page.locator('input[name="email"]').inputValue(), 'fixture@example.test');
+    assert.equal(await emailInput.inputValue(), 'fixture@example.test');
     assert.equal(await page.locator('.console-nav details').getAttribute('open'), null);
     await page.locator('.auth-checkbox').click();
     const login = page.locator('.auth-submit');
@@ -405,6 +654,7 @@ async function verify(browser, width) {
 (async () => {
   const browser = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_CHROMIUM || undefined, args: ['--no-sandbox'] });
   try {
-    for (const width of [320, 390, 768, 1440, 1920]) await verify(browser, width);
+    for (const width of widths) await verify(browser, width);
+    if (process.env.AUTH_ONLY === '1') console.log('H5 auth: email registration and login, phone code and registration, password login, SMS reset, old password rejected, new password accepted');
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

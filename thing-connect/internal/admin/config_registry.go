@@ -15,6 +15,7 @@ import (
 	"thing-connect/internal/recognition"
 	"thing-connect/internal/room"
 	"thing-connect/internal/sitebrand"
+	alisms "thing-connect/internal/sms/aliyun"
 	"thing-connect/internal/weblanguage"
 	"thing-connect/internal/webnav"
 	"time"
@@ -85,6 +86,7 @@ func DefaultConfigRegistry() *ConfigRegistry {
 		def("device-server", "mqtt.broker_api", "mqtt", "MQTT Broker 管理接口", brokerapi.DefaultConfigJSON, []string{"api_secret"}, []string{"device-server"}, validateBrokerAPI),
 		def("device-server", "mqtt.ack_policy", "mqtt", "MQTT ACK 策略", `{"timeout":"5s"}`, nil, []string{"device-server"}, validateDurationFields("timeout")),
 		def("user-server", "smtp", "email", "SMTP 邮件服务", `{"enabled":false,"host":"","port":465,"tls_mode":"implicit_tls","username":"","from":""}`, []string{"password"}, []string{"user-server"}, validateSMTP),
+		def("user-server", alisms.ConfigKey, "sms", "阿里云短信服务", alisms.DefaultConfig, []string{"access_key_id", "access_key_secret"}, []string{"user-server"}, func(raw json.RawMessage) error { _, err := alisms.ParseConfig(raw); return err }),
 		def("user-server", "captcha", "captcha", "人机验证", `{"enabled":false,"provider":"yidun","captcha_id":"","public_config":{"mini_program_captcha_id":""}}`, []string{"secret_id", "secret_key", "app_secret_key", "mini_program_secret_key"}, []string{"user-server"}, validateCaptcha),
 		def("user-server", "email.template.registration_code", "email_template", "注册验证码邮件", `{"enabled":true,"subject":"{{product_name}} 注册验证码","html_body":"<p>验证码：{{code}}</p><p>{{expires_in_minutes}} 分钟内有效</p>","text_body":"验证码：{{code}}"}`, nil, []string{"user-server"}, validateEmailTemplate),
 		def("user-server", "email.template.password_reset_code", "email_template", "找回密码验证码邮件", `{"enabled":true,"subject":"{{product_name}} 找回密码验证码","html_body":"<p>验证码：{{code}}</p><p>{{expires_in_minutes}} 分钟内有效</p>","text_body":"验证码：{{code}}"}`, nil, []string{"user-server"}, validateEmailTemplate),

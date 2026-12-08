@@ -89,6 +89,9 @@ const JobsPage = lazy(() =>
 const LogsPage = lazy(() =>
   import('./pages/operations/logs').then((module) => ({ default: module.LogsPage })),
 );
+const SMSLogsPage = lazy(() =>
+  import('./pages/operations/sms-logs').then((module) => ({ default: module.SMSLogsPage })),
+);
 type AuthResult = {
   stage: string;
   access_token?: string;
@@ -415,6 +418,7 @@ function Shell({ onLogout }: { onLogout: () => void }) {
   else if (path === '/jobs') page = <JobsPage />;
   else if (path === '/login-logs') page = <LogsPage key="login" kind="login" />;
   else if (path === '/audit-logs') page = <LogsPage key="audit" kind="audit" />;
+  else if (path === '/sms-logs') page = <SMSLogsPage />;
   else page = <Result status="404" title="页面未注册" subTitle="请检查后台菜单的组件路径。" />;
   return (
     <>

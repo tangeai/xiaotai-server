@@ -52,6 +52,12 @@ a:focus-visible {
   margin: 0 auto;
 }
 
+.mobile-signup,
+.board-cta-mobile,
+.hero-cta .mobile-demo-link {
+  display: none;
+}
+
 .hero {
   padding: 54px 0 36px;
   position: relative;
@@ -408,7 +414,8 @@ h1 .grad {
   font-size: 13px;
 }
 
-.btn-download {
+.btn-download,
+.mobile-signup-link {
   display: inline-flex;
   align-items: center;
   gap: 10px;
@@ -423,7 +430,8 @@ h1 .grad {
   transition: transform 0.16s, background 0.16s, box-shadow 0.16s;
 }
 
-.btn-download:hover {
+.btn-download:hover,
+.mobile-signup-link:hover {
   background: var(--accent-hover);
   transform: translateY(-1.5px);
   box-shadow: 0 14px 32px rgba(8, 125, 137, 0.3);
@@ -858,6 +866,58 @@ dialog.help-modal {
     width: 100%;
     justify-content: center;
     text-align: center;
+  }
+}
+
+@media (max-width: 768px) {
+  .mobile-signup {
+    display: block;
+    margin-top: 14px;
+  }
+
+  .mobile-signup-link {
+    display: flex;
+    justify-content: center;
+  }
+
+  .mobile-signup + .hero {
+    padding-top: 26px;
+  }
+
+  .board-cta-desktop {
+    display: none;
+  }
+
+  .board-cta-mobile {
+    display: inline;
+  }
+
+  .hero-cta .btn-board {
+    display: inline-flex;
+    flex: 1;
+    width: auto;
+    min-height: 44px;
+    justify-content: center;
+    padding: 8px 10px;
+    font-size: 14px;
+  }
+
+  .hero-cta .btn-download {
+    order: 1;
+    width: 100%;
+    min-height: 44px;
+    justify-content: center;
+    background: none;
+    color: var(--muted);
+    box-shadow: none;
+    font-size: 13px;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+
+  .hero-cta .btn-download:hover {
+    color: var(--accent);
+    transform: none;
   }
 }
 

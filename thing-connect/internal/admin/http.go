@@ -37,6 +37,7 @@ type HTTPServer struct {
 	jobs             *JobService
 	devices          *DeviceService
 	resources        ResourceQueries
+	smsLogs          SMSLogs
 	recognition      *RecognitionService
 	roleTypes        *RoleTypeService
 	boards           *BoardService
@@ -99,6 +100,7 @@ func (s *HTTPServer) Register(r *gin.Engine) {
 	protected.POST("/configs/:namespace/:config_key/test", s.RequireConfigWrite(), s.testConfig)
 	protected.PUT("/configs/:namespace/:config_key", s.RequireConfigWrite(), s.putConfig)
 	protected.GET("/users", s.Require("user.read"), s.listUsers)
+	protected.GET("/sms-logs", s.Require("sms_log.read"), s.listSMSLogs)
 	protected.GET("/users/:id", s.Require("user.read"), s.getUser)
 	protected.PUT("/users/:id/status", s.Require("user.status.write"), s.updateUserStatus)
 	protected.PUT("/users/:id/bind-quota", s.Require("user.quota.write"), s.updateUserQuota)
