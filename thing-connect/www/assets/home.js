@@ -176,6 +176,11 @@
       previewTimer = setTimeout(() => showStage(name), 200);
   }
 
+  document.querySelector(".mobile-demo-link")?.addEventListener("click", () => {
+    showStage("video");
+    if (!player) playVideo();
+  });
+
   tabs.forEach((tab, index) => {
     tab.addEventListener("pointerenter", (event) => {
       if (event.pointerType !== "touch") schedulePreview(tab.dataset.stageTab);

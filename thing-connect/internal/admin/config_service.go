@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"strings"
 	"thing-connect/internal/push"
+	alisms "thing-connect/internal/sms/aliyun"
 	"time"
 
 	"github.com/jmoiron/sqlx"
@@ -197,6 +198,9 @@ func (s *ConfigService) Validate(namespace, key string, value, secrets json.RawM
 	if err := validateSecretShape(namespace, key, object); err != nil {
 		return err
 	}
+	if namespace == "user-server" && key == alisms.ConfigKey {
+		return alisms.ValidateCredentials(secrets)
+	}
 	return nil
 }
 
@@ -224,6 +228,23 @@ func (s *ConfigService) Put(ctx context.Context, input ConfigWrite) (ConfigEntry
 	}
 	defer tx.Rollback()
 
+	smsCredential := input.Namespace == "user-server" && input.ConfigKey == alisms.ConfigKey
+	if smsCredential {
+		cfg, _ := alisms.ParseConfig(input.Value)
+		if cfg.Enabled {
+			var verification configRow
+			err := tx.GetContext(ctx, &verification, `SELECT value,secret_value FROM config_entries WHERE namespace='user-server' AND config_key='captcha' AND scope_type='global' AND scope_id='' AND status=1 FOR UPDATE`)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return ConfigEntry{}, err
+			}
+			value := json.RawMessage(verification.Value)
+			if !enabledYidun(value) ||
+				validateCaptcha(value) != nil || validateRequiredSecrets("user-server", "captcha", value, json.RawMessage(verification.SecretValue.String)) != nil {
+				return ConfigEntry{}, errors.New("启用短信前请先发布并启用完整的网易易盾人机验证配置")
+			}
+		}
+	}
+
 	var before configRow
 	err = tx.GetContext(ctx, &before, `SELECT id,namespace,config_key,scope_type,scope_id,value,secret_value,status,revision,updated_by,created_at,updated_at FROM config_entries WHERE namespace=? AND config_key=? AND scope_type=? AND scope_id=? FOR UPDATE`, input.Namespace, input.ConfigKey, input.ScopeType, input.ScopeID)
 	creating := errors.Is(err, sql.ErrNoRows)
@@ -233,6 +254,25 @@ func (s *ConfigService) Put(ctx context.Context, input ConfigWrite) (ConfigEntry
 	if creating && input.ExpectedRevision != 0 || !creating && input.ExpectedRevision != before.Revision {
 		return ConfigEntry{}, ErrConflict
 	}
+	// Both writes take the captcha lock first so a concurrent SMS enable
+	// cannot invalidate this check after a captcha change has been accepted.
+	if input.Namespace == "user-server" && input.ConfigKey == "captcha" && input.ScopeType == "global" && !enabledYidun(input.Value) {
+		var sms configRow
+		err := tx.GetContext(ctx, &sms, `SELECT value FROM config_entries WHERE namespace='user-server' AND config_key=? AND scope_type='global' AND scope_id='' AND status=1 FOR UPDATE`, alisms.ConfigKey)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return ConfigEntry{}, err
+		}
+		if err == nil {
+			cfg, err := alisms.ParseConfig(json.RawMessage(sms.Value))
+			if err != nil {
+				return ConfigEntry{}, err
+			}
+			if cfg.Enabled {
+				return ConfigEntry{}, errors.New("请先停用阿里云短信，再停用网易易盾或切换人机验证服务")
+			}
+		}
+	}
+
 	mfaPolicyChanged := false
 	if definitionID(input.Namespace, input.ConfigKey) == "system/mfa.policy" {
 		beforeValue := json.RawMessage(before.Value)
@@ -255,18 +295,21 @@ func (s *ConfigService) Put(ctx context.Context, input ConfigWrite) (ConfigEntry
 		providerChanged = old.App != next.App
 	}
 	storageCredential := definitionID(input.Namespace, input.ConfigKey) == "system/ota.storage"
+	protectedCredential := storageCredential || smsCredential
 	aad := configAAD(input.Namespace, input.ConfigKey, input.ScopeType, input.ScopeID)
-	if storageCredential && before.SecretValue.Valid {
+	if protectedCredential && before.SecretValue.Valid {
 		if s.legacyCipher == nil {
-			return ConfigEntry{}, errors.New("固件存储缺少加密密钥")
+			return ConfigEntry{}, errors.New("配置存储缺少加密密钥")
 		}
 		plain, err := s.legacyCipher.Decrypt(before.SecretValue.String, aad)
 		if err != nil {
 			return ConfigEntry{}, err
 		}
-		old, _ := parseOTAConfig(json.RawMessage(before.Value))
-		next, _ := parseOTAConfig(input.Value)
-		providerChanged = old.Endpoint != next.Endpoint || old.AccessID != next.AccessID
+		if storageCredential {
+			old, _ := parseOTAConfig(json.RawMessage(before.Value))
+			next, _ := parseOTAConfig(input.Value)
+			providerChanged = old.Endpoint != next.Endpoint || old.AccessID != next.AccessID
+		}
 		before.SecretValue.String = string(plain)
 	}
 	secretValue := before.SecretValue
@@ -296,9 +339,9 @@ func (s *ConfigService) Put(ctx context.Context, input ConfigWrite) (ConfigEntry
 		return ConfigEntry{}, err
 	}
 
-	if storageCredential && secretValue.Valid {
+	if protectedCredential && secretValue.Valid {
 		if s.legacyCipher == nil {
-			return ConfigEntry{}, errors.New("固件存储缺少加密密钥")
+			return ConfigEntry{}, errors.New("配置存储缺少加密密钥")
 		}
 		encrypted, err := s.legacyCipher.Encrypt([]byte(secretValue.String), aad)
 		if err != nil {
@@ -364,6 +407,14 @@ func mfaPolicyEnabled(raw json.RawMessage) (bool, bool) {
 	return policy.Enabled, true
 }
 
+func enabledYidun(raw json.RawMessage) bool {
+	var value struct {
+		Enabled  bool   `json:"enabled"`
+		Provider string `json:"provider"`
+	}
+	return json.Unmarshal(raw, &value) == nil && value.Enabled && strings.EqualFold(strings.TrimSpace(value.Provider), "yidun")
+}
+
 func captchaProvider(raw string) string {
 	var value struct {
 		Provider string `json:"provider"`
@@ -398,9 +449,9 @@ func (s *ConfigService) Resolved(ctx context.Context, namespace, key, scopeType,
 	if err != nil {
 		return nil, nil, 0, err
 	}
-	if stored.Valid && definitionID(namespace, key) == "system/ota.storage" {
+	if stored.Valid && privateConfigCredentials(namespace, key) {
 		if s.legacyCipher == nil {
-			return nil, nil, 0, errors.New("固件存储缺少解密密钥")
+			return nil, nil, 0, errors.New("配置存储缺少解密密钥")
 		}
 		plain, err := s.legacyCipher.Decrypt(stored.String, configAAD(namespace, key, scopeType, scopeID))
 		if err != nil {
@@ -421,7 +472,7 @@ func (s *ConfigService) Resolved(ctx context.Context, namespace, key, scopeType,
 // PopulateSecrets adds the stored plaintext secret object to an administrator
 // read model after the HTTP layer has authorized secret access.
 func (s *ConfigService) PopulateSecrets(ctx context.Context, entry *ConfigEntry) error {
-	if entry == nil || entry.ID == 0 || !entry.SecretConfigured || definitionID(entry.Namespace, entry.ConfigKey) == "system/ota.storage" {
+	if entry == nil || entry.ID == 0 || !entry.SecretConfigured || privateConfigCredentials(entry.Namespace, entry.ConfigKey) {
 		return nil
 	}
 	var stored sql.NullString
@@ -436,6 +487,10 @@ func (s *ConfigService) PopulateSecrets(ctx context.Context, entry *ConfigEntry)
 		entry.Secrets = json.RawMessage(stored.String)
 	}
 	return nil
+}
+
+func privateConfigCredentials(namespace, key string) bool {
+	return definitionID(namespace, key) == "system/ota.storage" || namespace == "user-server" && key == alisms.ConfigKey
 }
 
 // EffectiveSecrets returns the stored value merged with a candidate patch.
@@ -581,6 +636,8 @@ func validateSecretShape(namespace, key string, object map[string]any) error {
 		allowed["password"] = true
 	case "user-server/smtp":
 		allowed["password"] = true
+	case "user-server/" + alisms.ConfigKey:
+		allowed["access_key_id"], allowed["access_key_secret"] = true, true
 	case "user-server/captcha":
 		allowed["secret_id"], allowed["secret_key"], allowed["app_secret_key"], allowed["mini_program_secret_key"] = true, true, true, true
 	case "common/tirtc":
@@ -670,7 +727,7 @@ func validateExistingSecretRequirement(namespace, key string, value json.RawMess
 	if strings.HasSuffix(definitionID(namespace, key), "/mqtt.connection") && !configured {
 		return errors.New("MQTT 连接必须填写密码")
 	}
-	if enabled, _ := public["enabled"].(bool); enabled && !configured && (definitionID(namespace, key) == "user-server/smtp" || definitionID(namespace, key) == "user-server/captcha" || definitionID(namespace, key) == "system/ota.storage") {
+	if enabled, _ := public["enabled"].(bool); enabled && !configured && (definitionID(namespace, key) == "user-server/smtp" || definitionID(namespace, key) == "user-server/captcha" || privateConfigCredentials(namespace, key)) {
 		return errors.New("启用该服务前必须先配置所需密钥")
 	}
 	if definitionID(namespace, key) == "voip-server/wechat.apps" && !configured {
@@ -692,6 +749,14 @@ func validateRequiredSecrets(namespace, key string, value, secrets json.RawMessa
 	var secretObject map[string]any
 	_ = json.Unmarshal(secrets, &secretObject)
 	switch definitionID(namespace, key) {
+	case "user-server/" + alisms.ConfigKey:
+		cfg, err := alisms.ParseConfig(value)
+		if err != nil {
+			return err
+		}
+		if cfg.Enabled || len(secrets) != 0 {
+			return alisms.ValidateCredentials(secrets)
+		}
 	case "system/ota.storage":
 		c, err := resolveOTAConfig(value, secrets)
 		if err != nil {

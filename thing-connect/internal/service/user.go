@@ -49,6 +49,9 @@ type UserCache interface {
 	store.CacheStore
 	SetEmailCodeDelivery(context.Context, string, string, string, time.Duration) error
 	DiscardEmailCodeDelivery(context.Context, string, string) error
+	ConsumeRegistrationEmailCode(ctx context.Context, email, code string, maxAttempts int) (consumed, exhausted bool, err error)
+	SetRegistrationGrant(context.Context, string, time.Duration) error
+	ConsumeRegistrationGrant(context.Context, string) (bool, error)
 }
 
 // UserService handles user registration, login, and quota.
@@ -275,14 +278,28 @@ func (s *UserService) SetPasswordResetEmailQueue(queue PasswordResetEmailQueue) 
 	s.passwordResetEmailQueue = queue
 }
 
+func verifyCaptcha(ctx context.Context, verifier captcha.Verifier, token captcha.CaptchaToken) error {
+	err := verifier.Verify(ctx, token)
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, captcha.ErrVerifyFailed):
+		return ErrCaptchaFailed
+	default:
+		// Provider SDK errors can embed the signed request or response.
+		slog.WarnContext(ctx, "captcha verification service unavailable")
+		return ErrCaptchaUnavailable
+	}
+}
+
 // SendCode verifies the captcha token, applies the shared email/IP send limit,
 // then sends a 6-digit registration code.
 // The code is stored in Redis under key "email_code:{email}" with TTL = cfg.CodeTTL.
 func (s *UserService) SendCode(ctx context.Context, email, clientIP string, tok captcha.CaptchaToken) error {
 	email = normalizeEmail(email)
 	verifier, _, _, _, _, _, _ := s.runtimeSnapshot()
-	if err := verifier.Verify(ctx, tok); err != nil {
-		return ErrCaptchaFailed
+	if err := verifyCaptcha(ctx, verifier, tok); err != nil {
+		return err
 	}
 	if err := s.limitEmailCodeSend(ctx, email, clientIP); err != nil {
 		return err
@@ -297,8 +314,8 @@ func (s *UserService) SendCode(ctx context.Context, email, clientIP string, tok 
 func (s *UserService) SendPasswordResetCode(ctx context.Context, email, clientIP string, tok captcha.CaptchaToken) error {
 	email = normalizeEmail(email)
 	verifier, _, _, _, _, _, _ := s.runtimeSnapshot()
-	if err := verifier.Verify(ctx, tok); err != nil {
-		return ErrCaptchaFailed
+	if err := verifyCaptcha(ctx, verifier, tok); err != nil {
+		return err
 	}
 	if err := s.limitEmailCodeSend(ctx, email, clientIP); err != nil {
 		return err
@@ -474,24 +491,42 @@ func (s *UserService) limitEmailCodeSend(ctx context.Context, email, clientIP st
 
 // Register validates the email code, then creates the user.
 func (s *UserService) Register(ctx context.Context, email, password, code, clientIP string) (string, int64, error) {
+	if len(password) > 72 {
+		return "", 0, ErrPhonePassword
+	}
 	email = normalizeEmail(email)
-	// Validate email code first.
-	storedCode, err := s.cache.GetEmailCode(ctx, email)
-	if err != nil {
-		return "", 0, fmt.Errorf("service.Register GetEmailCode: %w", err)
+	if err := s.consumeRegistrationEmailCode(ctx, email, code, clientIP); err != nil {
+		return "", 0, err
 	}
-	if storedCode != code {
-		return "", 0, ErrInvalidCode
-	}
+	return s.createEmailAccount(ctx, email, password, clientIP)
+}
 
+func (s *UserService) RegisterVerified(ctx context.Context, email, password, registrationToken, clientIP string) (string, int64, error) {
+	if len(password) > 72 {
+		return "", 0, ErrPhonePassword
+	}
+	email = normalizeEmail(email)
+	if err := s.consumeRegistrationToken(ctx, "email", email, registrationToken); err != nil {
+		return "", 0, err
+	}
+	return s.createEmailAccount(ctx, email, password, clientIP)
+}
+
+func (s *UserService) ensureEmailAvailable(ctx context.Context, email string) error {
 	existing, err := s.user.GetUserByEmail(ctx, email)
 	if err != nil {
-		return "", 0, fmt.Errorf("service.Register GetUserByEmail: %w", err)
+		return fmt.Errorf("registration email availability: %w", err)
 	}
 	if existing != nil {
-		return "", 0, ErrUserExists
+		return ErrUserExists
 	}
+	return nil
+}
 
+func (s *UserService) createEmailAccount(ctx context.Context, email, password, clientIP string) (string, int64, error) {
+	if err := s.ensureEmailAvailable(ctx, email); err != nil {
+		return "", 0, err
+	}
 	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
 	if err != nil {
 		return "", 0, fmt.Errorf("service.Register bcrypt: %w", err)
@@ -505,9 +540,6 @@ func (s *UserService) Register(ctx context.Context, email, password, code, clien
 		return "", 0, fmt.Errorf("service.Register CreateUser: %w", err)
 	}
 
-	// Consume the code (best-effort; ignore error).
-	_ = s.cache.DelEmailCode(ctx, email)
-
 	tok, err := s.issueJWT(userID, 1)
 	if err != nil {
 		return "", 0, fmt.Errorf("service.Register issueJWT: %w", err)
@@ -519,8 +551,8 @@ func (s *UserService) Register(ctx context.Context, email, password, code, clien
 func (s *UserService) Login(ctx context.Context, email, password string, tok captcha.CaptchaToken) (string, int64, error) {
 	email = normalizeEmail(email)
 	verifier, _, _, _, _, _, _ := s.runtimeSnapshot()
-	if err := verifier.Verify(ctx, tok); err != nil {
-		return "", 0, ErrCaptchaFailed
+	if err := verifyCaptcha(ctx, verifier, tok); err != nil {
+		return "", 0, err
 	}
 
 	user, err := s.user.GetUserByEmail(ctx, email)
@@ -537,14 +569,18 @@ func (s *UserService) Login(ctx context.Context, email, password string, tok cap
 	if user.Status != 1 {
 		return "", 0, ErrInvalidCreds
 	}
-	jwtTok, err := s.issueJWT(user.ID, user.AuthRevision)
+	return s.finishLogin(ctx, user.ID, user.AuthRevision, tok.UserIP)
+}
+
+func (s *UserService) finishLogin(ctx context.Context, userID, revision int64, ip string) (string, int64, error) {
+	jwtTok, err := s.issueJWT(userID, revision)
 	if err != nil {
 		return "", 0, fmt.Errorf("service.Login issueJWT: %w", err)
 	}
-	if err := s.user.RecordLogin(ctx, user.ID, canonicalIP(tok.UserIP), time.Now().UTC()); err != nil {
+	if err := s.user.RecordLogin(ctx, userID, canonicalIP(ip), time.Now().UTC()); err != nil {
 		return "", 0, fmt.Errorf("service.Login RecordLogin: %w", err)
 	}
-	return jwtTok, user.ID, nil
+	return jwtTok, userID, nil
 }
 
 // ResetPassword verifies a password-reset code and replaces the stored bcrypt

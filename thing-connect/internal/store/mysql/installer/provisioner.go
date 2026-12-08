@@ -32,7 +32,7 @@ var managedTableNames = []string{
 	"ai_device_role", "ai_cloud_role_target", "ai_user_resource", "call_contact", "cleanup_outbox",
 	"call_rooms", "call_room_codes", "call_assignments", "call_leases", "call_outbox",
 	"board_resources", "board_detail_snapshots", "ai_role_types", "ota_firmware_releases", "device_ota_state",
-	"device_profile", "device_connection", "user_connection", "ai_recognition_policy", "ai_recognition_request",
+	"device_profile", "device_connection", "user_connection", "sms_delivery_log", "ai_recognition_policy", "ai_recognition_request",
 	"recognition_scheme", "recognition_scheme_version", "recognition_device",
 	"recognition_task", "recognition_audio", "recognition_call", "recognition_outbox", "recognition_user_event_outbox",
 	"push_event", "push_session", "push_recipient", "push_subscription", "push_window", "push_delivery", "push_channel_limit", "push_queue_bucket", "recognition_push_target",

@@ -28,6 +28,15 @@ test('旧账号响应不能回写新账号；旧 401 不能踢出新账号', asy
   h.pending[1].resolve({ statusCode: 401, data: { code: 401, msg: '登录已过期' } });
   await assert.rejects(stale401); assert.equal(h.session(), 'account-B'); assert.equal(h.redirects.length, 0);
 });
+test('手机号认证接口使用公开请求，密码错误不会清除已有会话', async () => {
+  const h = harness();
+  const tried = h.api.request('/v1/user/phone/login', 'POST', { phone: '+8619900000123' });
+  assert.equal(h.calls[0].header.Authorization, undefined);
+  h.pending[0].resolve({ statusCode: 401, data: { code: 4091, msg: '账号或密码凭证无效' } });
+  await assert.rejects(tried, (error: any) => error.code === 4091);
+  assert.equal(h.session(), 'account-A');
+  assert.equal(h.redirects.length, 0);
+});
 test('并发 JWT 过期只跳转一次，业务权限拒绝不清除登录', async () => {
   const h = harness(); const denied = h.api.request('/v1/user/me');
   h.pending[0].resolve({ statusCode: 403, data: { code: 40300, msg: '无权访问' } });
@@ -43,30 +52,31 @@ test('HTTP 200 的业务冲突保持失败，且不会自动重试写入', async
   await assert.rejects(result, (e: any) => e.code === 40923); assert.equal(h.calls.length, 1);
 });
 
-test('成功登录记住邮箱，退出仍保留；失败的登录请求不覆盖已记住的邮箱', async () => {
+test('成功登录记住账号，退出仍保留；失败的登录请求不覆盖已记住的账号', async () => {
   const h = harness();
-  assert.equal(h.api.rememberedEmail(), '');
+  assert.equal(h.api.rememberedAccount(), '');
   h.api.signIn('fixture-token', ' first@example.invalid ');
-  assert.equal(h.api.rememberedEmail(), 'first@example.invalid');
+  assert.equal(h.api.rememberedAccount(), 'first@example.invalid');
   h.api.signOut();
   assert.equal(h.session(), '');
-  assert.equal(h.api.rememberedEmail(), 'first@example.invalid');
+  assert.equal(h.api.rememberedAccount(), 'first@example.invalid');
+  assert.equal(h.api.hasSuccessfulLogin(), true);
   const failed = h.api.request('/v1/user/login', 'POST', { email: 'wrong@example.invalid', password: 'fixture-only' });
   h.pending[0].resolve({ statusCode: 401, data: { code: 401, msg: '账号或密码错误' } });
   await assert.rejects(failed);
-  assert.equal(h.api.rememberedEmail(), 'first@example.invalid');
-  h.api.signIn('next-token', 'second@example.invalid');
-  assert.equal(h.api.rememberedEmail(), 'second@example.invalid');
-  assert.deepEqual([...h.storage.keys()].sort(), ['last-successful-login-email', 'token']);
+  assert.equal(h.api.rememberedAccount(), 'first@example.invalid');
+  h.api.signIn('next-token', '19900000123');
+  assert.equal(h.api.rememberedAccount(), '19900000123');
+  assert.deepEqual([...h.storage.keys()].sort(), ['has-successful-login', 'last-successful-login-account', 'token']);
 });
 
-test('邮箱缓存读取失败时使用空值，写入失败不影响成功登录', () => {
+test('账号缓存读取失败时使用空值，写入失败不影响成功登录', () => {
   const h = harness();
   h.taro.getStorageSync = () => { throw new Error('storage unavailable'); };
-  assert.equal(h.api.rememberedEmail(), '');
+  assert.equal(h.api.rememberedAccount(), '');
   const set = h.taro.setStorageSync;
   h.taro.setStorageSync = (key: string, value: string) => {
-    if (key === 'last-successful-login-email') throw new Error('storage full');
+    if (key === 'last-successful-login-account') throw new Error('storage full');
     set(key, value);
   };
   assert.doesNotThrow(() => h.api.signIn('new-session', 'test@example.invalid'));

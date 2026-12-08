@@ -336,9 +336,11 @@ export function ConfigPage({
               type="info"
               showIcon
               message={
-                editing.entry.id
-                  ? `当前数据库配置版本 r${editing.entry.revision}。密钥默认隐藏，点击眼睛可查看原值。`
-                  : '当前使用系统默认值；发布后写入数据库。密钥默认隐藏，点击眼睛可查看原值。'
+                editing.definition.config_key === 'sms.aliyun'
+                  ? `当前配置版本 r${editing.entry.revision}。短信密钥保存后仅显示配置状态。`
+                  : editing.entry.id
+                    ? `当前数据库配置版本 r${editing.entry.revision}。密钥默认隐藏，点击眼睛可查看原值。`
+                    : '当前使用系统默认值；发布后写入数据库。密钥默认隐藏，点击眼睛可查看原值。'
               }
             />
             {editing.definition.fields?.length ? (

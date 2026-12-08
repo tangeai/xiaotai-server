@@ -94,6 +94,7 @@ func TestRBACSavedGrantsNavigationAndRevocation(t *testing.T) {
 	protected.PUT("/roles/:id/permissions", s.Require("role.manage"), s.updateRolePermissions)
 	// Exercise the same permission middleware used by the users endpoint.
 	protected.GET("/read-probe", s.Require("user.read"), func(c *gin.Context) { c.Status(200) })
+	protected.GET("/sms-logs", s.Require("sms_log.read"), s.listSMSLogs)
 
 	for _, id := range []int64{operatorID, memberID} {
 		execID(`INSERT INTO admin_mfa_factors(admin_user_id,factor_type,secret_enc,status) VALUES (?,'totp','unused-recovery-test',1)`, id)
@@ -131,6 +132,8 @@ func TestRBACSavedGrantsNavigationAndRevocation(t *testing.T) {
 		}
 		return response
 	}
+	request("GET", "/sms-logs", "", member.AccessToken, http.StatusForbidden)
+	request("GET", "/sms-logs?date=invalid", "", operator.AccessToken, http.StatusBadRequest)
 	navigation := func(want bool) {
 		t.Helper()
 		response := request("GET", "/me/navigation", "", member.AccessToken, 200)

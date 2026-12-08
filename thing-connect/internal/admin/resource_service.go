@@ -228,6 +228,7 @@ type ManagedUser struct {
 	LastLoginAt          *time.Time  `db:"last_login_at" json:"last_login_at,omitempty"`
 	ID                   int64       `db:"id" json:"id"`
 	Email                string      `db:"email" json:"email"`
+	Phone                string      `db:"phone" json:"phone,omitempty"`
 	BindQuota            int         `db:"bind_quota" json:"bind_quota"`
 	Status               int8        `db:"status" json:"status"`
 	DisabledAt           *time.Time  `db:"disabled_at" json:"disabled_at,omitempty"`

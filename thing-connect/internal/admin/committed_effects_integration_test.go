@@ -91,7 +91,8 @@ func TestPasswordResetCommandCommitsWithAudit(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	result, err := db.Exec(`INSERT INTO users (email,password,status) VALUES (?,?,1)`, fmt.Sprintf("reset-audit-%d@example.test", time.Now().UnixNano()), "unused")
+	email := fmt.Sprintf("reset-audit-%d@example.test", time.Now().UnixNano())
+	result, err := db.Exec(`INSERT INTO users (email,password,status) VALUES (?,?,1)`, email, "unused")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,6 +142,18 @@ func TestPasswordResetCommandCommitsWithAudit(t *testing.T) {
 	if _, err = db.Exec(`UPDATE users SET status=1 WHERE id=?`, userID); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := db.Exec(`UPDATE users SET email=NULL, phone='+8619900007888' WHERE id=?`, userID); err != nil {
+		t.Fatal(err)
+	}
+	noEmail := httptest.NewRecorder()
+	router.ServeHTTP(noEmail, httptest.NewRequest(http.MethodPost, "/users/"+resourceID+"/password-reset", strings.NewReader(`{"reason":"phone-only user"}`)))
+	if noEmail.Code != http.StatusBadRequest || !strings.Contains(noEmail.Body.String(), "通过手机号找回密码") {
+		t.Fatalf("phone-only reset = HTTP %d, %s", noEmail.Code, noEmail.Body.String())
+	}
+	if _, err := db.Exec(`UPDATE users SET email=?, phone=NULL WHERE id=?`, email, userID); err != nil {
+		t.Fatal(err)
+	}
+
 	// An audit write that cannot fit the schema must roll back the queued command.
 	if err := s.store.QueuePasswordReset(context.Background(), userID, AuditEvent{Action: strings.Repeat("a", 1000)}); err == nil {
 		t.Fatal("invalid audit accepted")

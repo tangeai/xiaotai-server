@@ -101,6 +101,14 @@ func main() {
 	cacheStore := mysqlstore.NewCacheStore(rdb)
 
 	userSvc := service.NewUserService(userStore, cacheStore, captchapkg.DevVerifier{}, mailerpkg.DisabledMailer{}, cfg.JWTSecret, svcCfg)
+	phoneCodes, err := service.NewPhoneCodes(cache.NewPhoneCodeStore(rdb), []byte(cfg.Internal.Key))
+	if err != nil {
+		log.Fatalf("phone codes: %v", err)
+	}
+	phoneAuth, err := service.NewPhoneAuth(userStore, userSvc, phoneCodes, mysqlstore.NewSMSDeliveryLog(sqlDB))
+	if err != nil {
+		log.Fatalf("phone auth: %v", err)
+	}
 	passwordResetMailQueue, err := service.NewInMemoryPasswordResetEmailQueue(userSvc.DeliverPasswordResetCode, cache.NewPasswordResetMailGate(rdb))
 	if err != nil {
 		log.Fatalf("password reset email queue: %v", err)
@@ -117,7 +125,7 @@ func main() {
 	}
 	bindSvc := service.NewBindService(bindStore, cacheStore, broker, bindAttempts, svcCfg)
 	profileSvc := deviceprofile.NewService(mysqlstore.NewDeviceProfileStore(sqlDB))
-	dynamicClient, dynamicRefs, err := userDynamicConfig(dynamicClient, cfg.Tirtc, userSvc, bindSvc)
+	dynamicClient, dynamicRefs, err := userDynamicConfig(dynamicClient, cfg.Tirtc, userSvc, bindSvc, phoneAuth)
 	if err != nil {
 		log.Fatalf("dynamic config: %v", err)
 	}
@@ -205,6 +213,7 @@ func main() {
 	statusProbes := maps.Clone(probes)
 	statusProbes["cleanup_outbox"] = outbox.Health
 	statusProbes["admin_user_commands"] = commandBacklog.Health
+	statusProbes["sms_queue"] = phoneAuth.QueueHealth
 	guard, guardErr := requestguard.New(cfg.Server.RequestLimits)
 	if guardErr != nil {
 		log.Fatal(guardErr)
@@ -213,10 +222,10 @@ func main() {
 	if err != nil {
 		log.Fatalf("service status: %v", err)
 	}
-	reporter.SetMetrics(servicestatus.MergeMetrics(broker.Metrics, outbox.Metrics, commandBacklog.Metrics, guard.Metrics, servicestatus.PoolMetrics(sqlDB, rdb)))
+	reporter.SetMetrics(servicestatus.MergeMetrics(broker.Metrics, outbox.Metrics, commandBacklog.Metrics, guard.Metrics, phoneAuth.Metrics, servicestatus.PoolMetrics(sqlDB, rdb)))
 	workerCtx, stopWorkers := context.WithCancel(context.Background())
 	var workers sync.WaitGroup
-	for _, run := range []func(context.Context){outbox.Run, passwordResetMailQueue.Run, commands.run, mailWorker.Run, commandBacklog.Run, reporter.Run, func(ctx context.Context) { dynamicClient.Run(ctx, dynamicRefs) }} {
+	for _, run := range []func(context.Context){outbox.Run, passwordResetMailQueue.Run, phoneAuth.Run, commands.run, mailWorker.Run, commandBacklog.Run, reporter.Run, func(ctx context.Context) { dynamicClient.Run(ctx, dynamicRefs) }} {
 		workers.Add(1)
 		go func(work func(context.Context)) {
 			defer workers.Done()
@@ -225,6 +234,7 @@ func main() {
 	}
 
 	usrhandler.NewServer(userSvc, bindSvc, profileSvc, redisview.DeviceList{Client: rdb}, usrhandler.JWTAuth(cfg.JWTSecret, rdb, sqlDB), cleanupoutbox.TargetNames(targets)).Register(r)
+	usrhandler.RegisterPhone(r, phoneAuth)
 
 	addr := fmt.Sprintf(":%d", cfg.Server.HTTPPort)
 	srv := &http.Server{

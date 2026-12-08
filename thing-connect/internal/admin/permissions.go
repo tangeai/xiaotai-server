@@ -64,6 +64,7 @@ var PermissionDefinitions = []PermissionDefinition{
 	{Code: "job.read", Name: "查看任务", Group: "任务与审计", Description: "查看导入任务、结果和相关队列"},
 	{Code: "job.retry", Name: "重试失败任务", Group: "任务与审计", Description: "重新执行失败或部分成功的任务"},
 	{Code: "audit.read", Name: "查看操作日志", Group: "任务与审计", Description: "查询管理员写操作审计记录"},
+	{Code: "sms_log.read", Name: "查看短信发送清单", Group: "任务与审计", Description: "按日查看验证码短信的脱敏提交结果"},
 	{Code: "login_log.read", Name: "查看登录日志", Group: "任务与审计", Description: "查询管理员登录和双重验证结果"},
 }
 
@@ -104,6 +105,7 @@ var defaultMenus = []menuSeed{
 	{Code: "jobs", Name: "任务中心", Path: "/jobs", Permission: "job.read", Sort: 10, ParentCode: "operations", MenuType: 2},
 	{Code: "login-logs", Name: "登录日志", Path: "/login-logs", Permission: "login_log.read", Sort: 20, ParentCode: "operations", MenuType: 2},
 	{Code: "audit-logs", Name: "操作日志", Path: "/audit-logs", Permission: "audit.read", Sort: 30, ParentCode: "operations", MenuType: 2},
+	{Code: "sms-logs", Name: "短信发送清单", Path: "/sms-logs", Permission: "sms_log.read", Sort: 40, ParentCode: "operations", MenuType: 2},
 }
 
 var defaultRoles = []roleSeed{

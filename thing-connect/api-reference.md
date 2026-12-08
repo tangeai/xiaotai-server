@@ -663,10 +663,17 @@ int device_sign(const char *device_id, const char *device_key,
 |---|---|---|---|---|
 | [获取人机验证配置](#get-v1configcaptcha) | Web、小程序 | GET | `/v1/config/captcha` | 无需登录鉴权 |
 | [发送注册验证码](#post-v1usersend-code) | Web、小程序 | POST | `/v1/user/send-code` | 无需登录鉴权 |
+| [验证注册邮箱验证码](#verify-registration-email-code) | Web、小程序 | POST | `/v1/user/register/verify-code` | 无需登录鉴权 |
+| [验证注册短信验证码](#verify-registration-phone-code) | Web、小程序 | POST | `/v1/user/phone/register/verify-code` | 无需登录鉴权 |
 | [注册账号](#post-v1userregister) | Web、小程序 | POST | `/v1/user/register` | 无需登录；邮箱验证码校验 |
 | [登录账号](#post-v1userlogin) | Web、小程序 | POST | `/v1/user/login` | 无需登录鉴权 |
 | [发送密码重置验证码](#post-v1userpassword-resetsend-code) | Web、小程序 | POST | `/v1/user/password-reset/send-code` | 无需登录鉴权 |
 | [重置密码](#post-v1userpassword-reset) | Web、小程序 | POST | `/v1/user/password-reset` | 无需登录；邮箱验证码校验 |
+| [获取注册短信验证码](#post-v1userphonesend-code) | Web、小程序 | POST | `/v1/user/phone/send-code` | 无需登录；人机验证 |
+| [注册手机号账号](#post-v1userphoneregister) | Web、小程序 | POST | `/v1/user/phone/register` | 无需登录；短信验证码校验 |
+| [手机号密码登录](#post-v1userphonelogin) | Web、小程序 | POST | `/v1/user/phone/login` | 无需登录；人机验证 |
+| [获取找回短信验证码](#post-v1userphonepassword-resetsend-code) | Web、小程序 | POST | `/v1/user/phone/password-reset/send-code` | 无需登录；人机验证 |
+| [重置手机号账号密码](#post-v1userphonepassword-reset) | Web、小程序 | POST | `/v1/user/phone/password-reset` | 无需登录；短信验证码校验 |
 | [查询设备绑定额度](#get-v1userquota) | Web、小程序 | GET | `/v1/user/quota` | 必需：用户 JWT（user_jwt） |
 | [查询我的设备](#get-v1userdevicelist) | Web、小程序 | GET | `/v1/user/device/list` | 必需：用户 JWT（user_jwt） |
 | [修改设备名称](#put-v1userdevicename) | Web、小程序 | PUT | `/v1/user/device/name` | 必需：用户 JWT（user_jwt） |
@@ -797,8 +804,31 @@ int device_sign(const char *device_id, const char *device_key,
 |------|------|------|
 | 40000 | 400 | 请求体 JSON 解析失败或 email 格式无效 |
 | 40012 | 400 | 人机验证失败 |
+| 503 | 503 | 图形验证码服务暂不可用，请稍后重试 |
 | 429 | 429 | 触发邮件验证码统一限频；注册和找回密码共用同一邮箱、IP 计数，默认 15 分钟内同一邮箱 5 次、同一 IP 20 次，后台配置可调整 |
 | 50000 | 500 | 邮件发送失败或服务器内部错误 |
+
+---
+
+<a id="verify-registration-email-code"></a>
+
+### 验证注册邮箱验证码
+
+**接口**：`POST /v1/user/register/verify-code`
+
+**调用方**：Web、小程序。
+
+请求体包含 `email` 和 6 位验证码字符串 `code`，保留前导零。成功返回 HTTP 200 + `200`，`data.registration_token` 为注册凭证字符串。
+
+验证码在验证成功后即作废。注册凭证从签发起有效 5 分钟，绑定当前邮箱，只可完成一次注册。凭证过期或已使用时，重新获取验证码。请勿记录或持久化注册凭证。
+
+| code | HTTP | 含义 |
+|---|---|---|
+| 40000 | 400 | JSON 格式或必填字段校验失败 |
+| 40013 | 400 | 验证码无效、过期或已使用 |
+| 4090 | 409 | 验证码已验证，但该邮箱已注册 |
+| 429 | 429 | 同一邮件验证码最多尝试 5 次，同一 IP 在验证码有效期内最多尝试 30 次，与直接使用验证码注册共享限制 |
+| 50000 | 500 | 服务器内部错误 |
 
 ---
 
@@ -810,7 +840,7 @@ int device_sign(const char *device_id, const char *device_key,
 
 **调用方**：Web、小程序。
 
-注册新用户。
+使用注册凭证或邮箱验证码注册新用户。
 
 **鉴权**： 无
 
@@ -826,7 +856,8 @@ int device_sign(const char *device_id, const char *device_key,
 |------|------|:--:|------|
 | email | string | ✅ | 邮箱地址 |
 | password | string | ✅ | 密码，最少 6 位 |
-| code | string | ✅ | 邮箱收到的 6 位验证码 |
+| code | string | 二选一 | 邮箱收到的 6 位验证码 |
+| registration_token | string | 二选一 | [独立验码](#verify-registration-email-code)返回的邮箱注册凭证 |
 
 **请求示例**
 
@@ -858,7 +889,8 @@ int device_sign(const char *device_id, const char *device_key,
 | code | HTTP | 含义 |
 |------|------|------|
 | 40000 | 400 | 请求体 JSON 解析失败或字段校验不通过 |
-| 40013 | 400 | 验证码无效或已过期 |
+| 40013 | 400 | 验证码或注册凭证无效、过期或已使用 |
+| 429 | 429 | 邮箱验证码校验达到次数限制，与独立验码接口共享账号及 IP 计数 |
 | 4090 | 409 | 该邮箱已注册 |
 | 50000 | 500 | 服务器内部错误 |
 
@@ -945,6 +977,7 @@ int device_sign(const char *device_id, const char *device_key,
 |------|------|------|
 | 40000 | 400 | 请求体 JSON 解析失败或字段校验不通过 |
 | 40012 | 400 | 人机验证失败 |
+| 503 | 503 | 图形验证码服务暂不可用，请稍后重试 |
 | 4091 | 401 | 邮箱或密码错误 |
 | 50000 | 500 | 服务器内部错误 |
 
@@ -1036,6 +1069,7 @@ int device_sign(const char *device_id, const char *device_key,
 |------|------|------|
 | 40000 | 400 | 请求体 JSON 解析失败或 email 格式无效 |
 | 40012 | 400 | 人机验证失败 |
+| 503 | 503 | 图形验证码服务暂不可用，请稍后重试 |
 | 429 | 429 | 邮件处理繁忙，或触发邮件验证码统一限频；注册和找回密码共用同一邮箱、IP 计数，默认 15 分钟内同一邮箱 5 次、同一 IP 20 次，后台配置可调整 |
 | 50000 | 500 | 服务器内部错误 |
 
@@ -1096,6 +1130,96 @@ int device_sign(const char *device_id, const char *device_key,
 | 50000 | 500 | 服务器内部错误 |
 
 ---
+
+<a id="phone-auth"></a>
+
+### 手机号认证
+
+`phone` 只接受中国大陆移动号码。可使用 11 位号码或带 `+86`、`0086`、`86` 前缀的号码，服务端统一保存为 `+86` 加 11 位号码。其他地区使用邮箱注册、登录和找回密码。手机号账号与邮箱账号独立。
+
+客户端在注册发码、验码和最终注册请求中通过 `Accept-Language` 声明当前应用语言。首选语言为 `en` 或 `en-*` 时，这三个手机号注册接口返回 HTTP 400、业务码 `40015`，客户端应引导用户使用邮箱。最终注册的 `code` 和 `registration_token` 两种方式均适用。使用标准 `Accept-Language`，按权重从高到低选取第一个可接受语言。格式无效时返回 HTTP 400、业务码 `40000`。中文、其他非英语首选语言及未声明语言的客户端可使用手机号注册。手机号登录与找回密码接受所有语言，继续使用各自的验证方式。
+
+`captcha` 使用[人机验证配置](#get-v1configcaptcha)给出的网易易盾组件，提交 `provider`（`yidun`）、`token` 和 `metadata.captcha_id`。验证码请求成功表示已受理，注册短信发给可注册号码，找回短信发给有效手机号账号。响应不区分号码是否已注册。
+
+`code` 为 6 位数字字符串，包含前导零。验证码按用途和号码分别校验，有效期 5 分钟，最多允许 5 次错误尝试，成功后立即作废。注册和找回共用短信频率限制，每个号码至少间隔 60 秒，每 15 分钟最多请求 5 次，同一 IP 最多请求 20 次。密码至少 6 个字符，编码后最多 72 字节。重置密码会使旧登录凭证失效。
+
+| code | HTTP | 含义 |
+|---|---|---|
+| `40000` | 400 | JSON 格式或密码长度不符合要求 |
+| `40012` | 400 | 人机凭证无效，请重新验证 |
+| `40013` | 400 | 验证码错误、过期或已使用 |
+| `40014` | 400 | 请输入中国大陆手机号，其他地区请使用邮箱 |
+| `40015` | 400 | 英语注册须使用邮箱 |
+| `4091` | 401 | 账号或密码凭证无效 |
+| `429` | 429 | 发送或验证请求过多，请稍后重试 |
+| `503` | 503 | 人机验证或短信服务未就绪 |
+| `50000` | 500 | 服务器内部错误 |
+
+<a id="post-v1userphonesend-code"></a>
+
+#### 获取注册短信验证码
+
+**接口**：`POST /v1/user/phone/send-code`
+
+**调用方**：Web、小程序。
+
+请求提交 `phone`、`captcha`。成功返回 HTTP 200 + `200`，省略 `data`。
+
+<a id="verify-registration-phone-code"></a>
+
+#### 验证注册短信验证码
+
+**接口**：`POST /v1/user/phone/register/verify-code`
+
+**调用方**：Web、小程序。
+
+请求提交 `phone` 和 6 位验证码字符串 `code`，保留前导零。同一 IP 在 5 分钟内最多验证 30 次。成功返回 HTTP 200 + `200`，`data.registration_token` 为注册凭证字符串。
+
+验证码验证成功后，若该手机号已注册，返回 HTTP 409 + `4090`。
+
+验证码在验证成功后即作废。注册凭证从签发起有效 5 分钟，绑定当前手机号，只可完成一次注册。凭证过期或已使用时，重新获取验证码。请勿记录或持久化注册凭证。
+
+<a id="post-v1userphoneregister"></a>
+
+#### 注册手机号账号
+
+**接口**：`POST /v1/user/phone/register`
+
+**调用方**：Web、小程序。
+
+请求提交 `phone`、`password`，并在注册短信 `code` 和[独立验码](#verify-registration-phone-code)返回的 `registration_token` 中任选一项。凭证无效、过期或已使用时返回 `40013`。成功返回 HTTP 200 + `200`，`data` 包含用户 JWT `token` 和数字 `user_id`。
+
+凭证验证通过但手机号已注册时返回 HTTP 409 + `4090`。
+
+<a id="post-v1userphonelogin"></a>
+
+#### 手机号密码登录
+
+**接口**：`POST /v1/user/phone/login`
+
+**调用方**：Web、小程序。
+
+请求提交 `phone`、`password`、`captcha`。成功返回 HTTP 200 + `200`，`data` 包含用户 JWT `token` 和数字 `user_id`。
+
+<a id="post-v1userphonepassword-resetsend-code"></a>
+
+#### 获取找回短信验证码
+
+**接口**：`POST /v1/user/phone/password-reset/send-code`
+
+**调用方**：Web、小程序。
+
+请求提交 `phone`、`captcha`。成功返回 HTTP 200 + `200`，省略 `data`。
+
+<a id="post-v1userphonepassword-reset"></a>
+
+#### 重置手机号账号密码
+
+**接口**：`POST /v1/user/phone/password-reset`
+
+**调用方**：Web、小程序。
+
+请求提交 `phone`、找回短信 `code`、新 `password`。成功返回 HTTP 200 + `200`，省略 `data`。
 
 ### 用户接口鉴权
 
@@ -1959,7 +2083,8 @@ Authorization: Bearer <user_jwt>
 | 字段 | 类型 | 说明 |
 |---|---|---|
 | `data.user_id` | integer | 当前账号 ID |
-| `data.email` | string | 当前账号邮箱 |
+| `data.email` | string | 当前账号邮箱，纯手机号账号为空字符串 |
+| `data.phone` | string | 已验证的大陆手机号，格式为 `+86` 加 11 位号码；邮箱账号省略此字段 |
 
 ---
 
@@ -6937,11 +7062,13 @@ DELETE /v1/call/device/contacts?peer_id=TIRZ00000002
 | 4002 | 400 | 验证码无效或已过期（含输错验证码、码不存在） |
 | 4003 | 422 | 设备配额已用完 |
 | 4040 | 404 | 设备不存在或不属于当前用户 |
-| 4090 | 409 | 邮箱已注册 |
+| 4090 | 409 | 账号已注册 |
 | 4091 | 401 | 邮箱或密码错误 |
 | 40000 | 400 | 请求参数错误（JSON 解析失败、必填字段缺失，或 AI 云服务拒绝提交的参数等） |
 | 40012 | 400 | 人机验证失败 |
 | 40013 | 400/404 | 用户注册验证码无效时为 HTTP 400；设备 TTS 验证码无效时为 HTTP 404 |
+| 40014 | 400 | 手机号格式不符合大陆移动号码要求，其他地区使用邮箱 |
+| 40015 | 400 | 英语注册须使用邮箱 |
 | 401 | 401 | 未登录或 token 无效（缺少 Authorization 头 / JWT 无效 / 过期） |
 | 40300 | 403 | 无权操作资源（rtc-token 的设备归属校验，以及 AI 角色、设备和资源归属校验） |
 | 40301 | 403 | AI 内部服务凭证无效 |
@@ -6952,6 +7079,7 @@ DELETE /v1/call/device/contacts?peer_id=TIRZ00000002
 | 50000 | 500 | 服务器内部错误 |
 | 5001 | 504 | MQTT 下发 auth_grant 超时 |
 | 50200 | 502 | AI 服务暂不可用（探鸽云 API 调用失败） |
+| 503 | 503 | 当前接口依赖暂不可用，例如图形验证码服务或设备在线状态。具体原因见 `msg`。 |
 | 6002 | 503 | 设备离线（bind-by-id 无主设备无临时 MQTT 连接） |
 | 6004 | 409 | 设备已被其他用户绑定 |
 | 6006 | 410 | 设备已解绑（user_id=0） |

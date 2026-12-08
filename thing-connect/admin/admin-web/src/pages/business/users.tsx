@@ -148,7 +148,7 @@ export function UsersPage() {
             setCreatedTo('');
           }}
         >
-          <ProFormText name="keyword" label="用户" placeholder="用户 ID 或邮箱" />
+          <ProFormText name="keyword" label="用户" placeholder="用户 ID、邮箱或手机号" />
           <ProFormSelect
             width={112}
             name="status"
@@ -181,8 +181,8 @@ export function UsersPage() {
               width: 240,
               render: (_, r) => (
                 <>
-                  <Typography.Text strong ellipsis={{ tooltip: r.email }}>
-                    {r.email}
+                  <Typography.Text strong ellipsis={{ tooltip: r.email || r.phone }}>
+                    {r.email || r.phone}
                   </Typography.Text>
                   <br />
                   <Typography.Text type="secondary">用户编号 #{r.id}</Typography.Text>
@@ -234,9 +234,11 @@ export function UsersPage() {
                   <Button icon={<SettingOutlined />} type="link" onClick={() => setQuota(r)}>
                     调整额度
                   </Button>
-                  <Button icon={<SendOutlined />} type="link" onClick={() => setResetUser(r)}>
-                    发送重置邮件
-                  </Button>
+                  {r.email && (
+                    <Button icon={<SendOutlined />} type="link" onClick={() => setResetUser(r)}>
+                      发送重置邮件
+                    </Button>
+                  )}
                   <Popconfirm
                     {...confirmationActions}
                     title={r.status === 1 ? '确认禁用用户？' : '确认启用用户？'}
@@ -311,7 +313,7 @@ export function UsersPage() {
       <Drawer
         width={screens.sm ? 860 : '100%'}
         open={!!detail}
-        title={`用户详情：${detail?.user?.email || ''}`}
+        title={`用户详情：${detail?.user?.email || detail?.user?.phone || ''}`}
         onClose={() => setDetail(undefined)}
       >
         {detail && (
@@ -321,7 +323,8 @@ export function UsersPage() {
               column={{ xs: 1, sm: 2 }}
               items={[
                 { key: 'id', label: '用户编号', children: `#${detail.user.id}` },
-                { key: 'email', label: '邮箱', children: detail.user.email },
+                { key: 'email', label: '邮箱', children: detail.user.email || '—' },
+                { key: 'phone', label: '手机号', children: detail.user.phone || '—' },
                 {
                   key: 'registration_ip',
                   label: '注册 IP',

@@ -81,6 +81,13 @@ func newSuite(t *testing.T) *suite {
 
 	// user-server (no MQTT for unit tests)
 	usrR := gin.New()
+	// Each fixture represents a different client. Its requests still share
+	// one IP so browser and legacy endpoint tests exercise the same quota.
+	sample := uint64(time.Now().UnixNano())
+	fixtureAddr := fmt.Sprintf("[2001:db8::%x:%x:%x:%x]:12345", uint16(sample>>48), uint16(sample>>32), uint16(sample>>16), uint16(sample))
+	usrR.Use(func(c *gin.Context) {
+		c.Request.RemoteAddr = fixtureAddr
+	})
 	service.RegisterErrors()
 	serviceCfg := service.DefaultServiceConfig()
 	cacheStore := mysqlstore.NewCacheStore(rdb)
@@ -1190,4 +1197,51 @@ func TestSignedReport_MAC_Lifetime_Check(t *testing.T) {
 		t.Errorf("signed report MAC drift: want 6013, got %d  msg=%s", rptB.Code, rptB.Msg)
 	}
 	t.Logf("第二次 report MAC=%s 期望被拒绝 (6013)", macB)
+}
+
+func TestEmailRegistrationVerification(t *testing.T) {
+	s := newSuite(t)
+	ctx := context.Background()
+	email := uniqueEmail()
+	const register = "/v1/user/register"
+	const verify = register + "/verify-code"
+	const code = "012345"
+	seedCode(t, s.rdb, email, code)
+	check := func(path string, body map[string]string, status, code int) *apiResp {
+		t.Helper()
+		response := s.usrPOST(t, path, "", body)
+		if response.HTTPStatus != status || response.Code != code {
+			t.Fatalf("%s = %d/%d, want %d/%d", path, response.HTTPStatus, response.Code, status, code)
+		}
+		return response
+	}
+	check(register, map[string]string{"email": email, "password": strings.Repeat("界", 25), "code": code}, 400, 40000)
+	check(verify, map[string]string{"email": email, "code": "999999"}, 400, apiresp.CodeInvalidCode)
+	grant := dataString(t, check(verify, map[string]string{"email": strings.ToUpper(email), "code": code}, 200, 200), "registration_token")
+	check(verify, map[string]string{"email": email, "code": code}, 400, apiresp.CodeInvalidCode)
+	check(register, map[string]string{"email": email, "password": "test-pass", "code": code}, 400, apiresp.CodeInvalidCode)
+	check(register, map[string]string{"email": uniqueEmail(), "password": "test-pass", "registration_token": grant}, 400, apiresp.CodeInvalidCode)
+
+	key := fmt.Sprintf("registration_grant:%x", sha256.Sum256([]byte("email\x00"+email+"\x00"+grant)))
+	if ttl := s.rdb.PTTL(ctx, key).Val(); ttl <= 4*time.Minute || ttl > 5*time.Minute {
+		t.Fatalf("registration grant TTL = %s, want 5 minutes", ttl)
+	}
+	if err := s.rdb.PExpireAt(ctx, key, time.Now().Add(-time.Second)).Err(); err != nil {
+		t.Fatal(err)
+	}
+	check(register, map[string]string{"email": email, "password": "test-pass", "registration_token": grant}, 400, apiresp.CodeInvalidCode)
+	seedCode(t, s.rdb, email, code)
+	grant = dataString(t, check(verify, map[string]string{"email": email, "code": code}, 200, 200), "registration_token")
+	payload := map[string]string{"email": email, "password": "test-pass", "registration_token": grant}
+	check(register, payload, 200, 200)
+	check(register, payload, 400, apiresp.CodeInvalidCode)
+	check("/v1/user/login", map[string]string{"email": email, "password": "test-pass"}, 200, 200)
+	// The legacy code path shares the IP window with independent verification,
+	// including attempts against different email addresses.
+	for i := 0; i < 25; i++ {
+		check(register, map[string]string{"email": uniqueEmail(), "password": "test-pass", "code": code}, 400, apiresp.CodeInvalidCode)
+	}
+	check(verify, map[string]string{"email": uniqueEmail(), "code": code}, 429, 429)
+	check(register, map[string]string{"email": uniqueEmail(), "password": "test-pass", "code": code}, 429, 429)
+
 }

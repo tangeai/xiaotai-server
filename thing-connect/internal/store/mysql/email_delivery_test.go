@@ -79,3 +79,30 @@ func TestEmailDeliveryConsumedGenerationCannotDeleteReplacement(t *testing.T) {
 		t.Fatalf("code reused: consume=%v err=%v", consumed, err)
 	}
 }
+
+func TestRegistrationEmailAttemptsResetOnReplacement(t *testing.T) {
+	cfg := testenv.LoadConfigOrSkip(t, "../../../tests/testdata/config.yaml")
+	rdb := testenv.OpenRedisOrSkip(t, cfg)
+	defer rdb.Close()
+	store := NewCacheStore(rdb)
+	ctx := context.Background()
+	email := uuid.NewString() + "@example.test"
+	defer rdb.Del(ctx, "email_code:"+email, "email_code_delivery:"+email, registrationEmailAttemptsKey(email))
+	if err := store.SetEmailCodeDelivery(ctx, email, "123456", "first", time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 5; i++ {
+		if ok, exhausted, err := store.ConsumeRegistrationEmailCode(ctx, email, "000000", 5); ok || exhausted || err != nil {
+			t.Fatalf("attempt %d = %v/%v, err=%v", i, ok, exhausted, err)
+		}
+	}
+	if ok, exhausted, err := store.ConsumeRegistrationEmailCode(ctx, email, "123456", 5); ok || !exhausted || err != nil {
+		t.Fatalf("exhausted code verification = %v/%v, err=%v", ok, exhausted, err)
+	}
+	if err := store.SetEmailCodeDelivery(ctx, email, "654321", "second", time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	if ok, exhausted, err := store.ConsumeRegistrationEmailCode(ctx, email, "654321", 5); !ok || exhausted || err != nil {
+		t.Fatalf("replacement code verification = %v/%v, err=%v", ok, exhausted, err)
+	}
+}

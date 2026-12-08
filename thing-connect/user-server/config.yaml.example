@@ -1,3 +1,5 @@
+# 短信服务由 Admin 发布 user-server/sms.aliyun；未发布时关闭。
+# 不在 YAML 中保存短信 AccessKey。
 server:
   # Per-instance request budgets; restart after changing. Omitted classes use these defaults.
   request_limits:

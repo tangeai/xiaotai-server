@@ -40,9 +40,22 @@ INSERT IGNORE INTO thingconnect_installation_state
 VALUES
     (1, 'thingconnect', UUID(), UUID(), 'migration_only', 'migration_claimed', 1);
 
+CREATE TABLE IF NOT EXISTS sms_delivery_log (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '请求记录 ID',
+    requested_at_ms BIGINT NOT NULL COMMENT '请求 Unix 时间（毫秒）',
+    phone_mask VARCHAR(11) NOT NULL COMMENT '仅保存脱敏号码',
+    purpose VARCHAR(20) NOT NULL COMMENT '验证码业务用途',
+    status VARCHAR(20) NOT NULL COMMENT '供应商提交状态',
+    reason VARCHAR(40) NOT NULL COMMENT '受控原因码，无失败详情时为空',
+    PRIMARY KEY (id),
+    KEY idx_sms_delivery_day (requested_at_ms, id),
+    KEY idx_sms_delivery_processing (status, reason, requested_at_ms, id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='手机号验证码提交记录';
+
 CREATE TABLE IF NOT EXISTS users (
     id         BIGINT AUTO_INCREMENT PRIMARY KEY,
-    email      VARCHAR(255) NOT NULL UNIQUE,
+    email      VARCHAR(255) NULL UNIQUE COMMENT '用户邮箱，纯手机号账号为空',
+    phone      VARCHAR(14) NULL COMMENT '已验证的中国大陆手机号，含 +86 前缀',
     password   VARCHAR(255) NOT NULL,
     bind_quota INT          NOT NULL DEFAULT 10 COMMENT '剩余可绑额度',
     status     TINYINT      NOT NULL DEFAULT 1 COMMENT '1=active 0=disabled',
@@ -50,6 +63,7 @@ CREATE TABLE IF NOT EXISTS users (
     auth_revision BIGINT    NOT NULL DEFAULT 1 COMMENT '密码或账号状态变更时递增',
     created_at DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    UNIQUE KEY uq_users_phone (phone),
     KEY idx_users_created (created_at, id),
     KEY idx_users_status_created (status, created_at, id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
@@ -569,7 +583,8 @@ INSERT IGNORE INTO schema_migrations (component, version) VALUES
     ('core', 7),
     ('core', 8),
     ('core', 9),
-    ('core', 10), ('core', 11), ('core', 12), ('core', 13), ('core', 14), ('core', 15), ('core', 16), ('core', 17), ('core', 18), ('core', 19), ('core', 20), ('core', 21), ('core', 22), ('core', 23), ('core', 24), ('core', 25), ('core', 26);
+    ('core', 10), ('core', 11), ('core', 12), ('core', 13), ('core', 14), ('core', 15), ('core', 16), ('core', 17), ('core', 18), ('core', 19), ('core', 20), ('core', 21), ('core', 22), ('core', 23), ('core', 24), ('core', 25), ('core', 26), ('core', 27), ('core', 28),
+('core', 29);
 CREATE TABLE IF NOT EXISTS ai_recognition_policy (
  device_id VARCHAR(64) NOT NULL COMMENT '设备标识',
  enabled BOOLEAN NOT NULL DEFAULT FALSE COMMENT '是否启用媒体识别',

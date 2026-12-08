@@ -49,6 +49,7 @@ var (
 	ErrPasswordResetMailQueueFull = errors.New("找回密码邮件队列繁忙")
 	ErrVerifyPending              = errors.New("已有验证流程正在进行中")
 	ErrCaptchaFailed              = errors.New("图形验证码校验失败")
+	ErrCaptchaUnavailable         = errors.New("图形验证码服务暂不可用，请稍后重试")
 	ErrInvalidCode                = errors.New("验证码错误或已过期")
 
 	ErrEmptyFingerprint = errors.New("设备指纹三字段全空，至少填一个")
