@@ -3,19 +3,30 @@ package mqttc
 import (
 	"context"
 	"encoding/json"
-	"thing-connect/internal/voip"
 	"time"
+
+	"thing-connect/internal/voip"
 )
 
 type voipAuthNotifier struct{ broker *Broker }
 
-func NewVoipAuthNotifier(broker *Broker) voip.AuthNotifier { return &voipAuthNotifier{broker: broker} }
+func NewVoipAuthNotifier(broker *Broker) *voipAuthNotifier { return &voipAuthNotifier{broker: broker} }
 
 func (n *voipAuthNotifier) AuthChanged(ctx context.Context, deviceID string) error {
+	return n.publish(ctx, deviceID, map[string]any{"type": "callers_update", "channel": "wx", "payload": map[string]any{}})
+}
+
+func (n *voipAuthNotifier) CancelSharedRoom(ctx context.Context, room voip.SharedRoom) error {
+	return n.publish(ctx, room.DeviceID, map[string]any{
+		"type": "call_cancel", "channel": "wx", "payload": map[string]any{"wx_room_id": room.RoomID, "wx_app_id": room.AppID},
+	})
+}
+
+func (n *voipAuthNotifier) publish(ctx context.Context, deviceID string, envelope map[string]any) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	body, err := json.Marshal(map[string]any{"type": "callers_update", "channel": "wx", "payload": map[string]any{}})
+	body, err := json.Marshal(envelope)
 	if err != nil {
 		return err
 	}

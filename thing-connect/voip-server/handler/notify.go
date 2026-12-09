@@ -85,6 +85,10 @@ func (s *Server) ReleaseOutgoingCallGuards(
 	).Err()
 }
 
+func (s *Server) AuthorizeVoipRoom(ctx context.Context, device, openid, app, room, callID, from string, shared bool) error {
+	return s.sharedCalls.AuthorizeRoom(ctx, device, openid, app, room, callID, from, shared)
+}
+
 func (s *Server) notification(c *gin.Context) {
 	wxAppID := c.Param("wx_app_id")
 	cfg := s.Config()

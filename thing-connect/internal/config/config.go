@@ -15,6 +15,7 @@ import (
 
 	"thing-connect/internal/bindlimit"
 	"thing-connect/internal/brokerapi"
+	"thing-connect/internal/deviceshare"
 	"thing-connect/internal/model"
 	"thing-connect/internal/push"
 	"thing-connect/internal/recognition"
@@ -215,6 +216,7 @@ type WebCfg struct {
 }
 
 type Config struct {
+	DeviceShare deviceshare.Policy `yaml:"device_share"`
 	Push        push.Config        `yaml:"push"`
 	Web         WebCfg             `yaml:"web"`
 	Recognition recognition.Config `yaml:"recognition"`
@@ -281,7 +283,7 @@ func LoadFile(path string) (*Config, error) {
 		return nil, fmt.Errorf("config: read %s: %w", path, err)
 	}
 	delivery := push.DefaultDeliveryPolicy()
-	cfg := Config{Push: push.Config{DeliveryPolicy: &delivery}, Web: WebCfg{Language: weblanguage.DefaultConfig(), Site: sitebrand.DefaultConfig()}, Room: room.DefaultConfig(), BindAttempt: bindlimit.DefaultConfig(), Recognition: recognition.DefaultConfig()}
+	cfg := Config{DeviceShare: deviceshare.Policy{InviteTTLMinutes: deviceshare.DefaultMinutes}, Push: push.Config{DeliveryPolicy: &delivery}, Web: WebCfg{Language: weblanguage.DefaultConfig(), Site: sitebrand.DefaultConfig()}, Room: room.DefaultConfig(), BindAttempt: bindlimit.DefaultConfig(), Recognition: recognition.DefaultConfig()}
 	decoder := yaml.NewDecoder(bytes.NewReader(data))
 	decoder.KnownFields(true)
 	if err := decoder.Decode(&cfg); err != nil {
@@ -307,6 +309,9 @@ func LoadFile(path string) (*Config, error) {
 	}
 	if _, err := cfg.BindAttempt.Policy(); err != nil {
 		return nil, fmt.Errorf("config: bind_attempt: %w", err)
+	}
+	if err := cfg.DeviceShare.Validate(); err != nil {
+		return nil, fmt.Errorf("config: device_share: %w", err)
 	}
 	if err := cfg.BrokerAPI.Validate(); err != nil {
 		return nil, fmt.Errorf("config: broker_api: %w", err)

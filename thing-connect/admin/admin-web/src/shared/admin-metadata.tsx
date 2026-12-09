@@ -117,6 +117,7 @@ export const configNames: Record<string, string> = {
   'email.code_ttl': '邮件验证码有效期',
   'email.send_rate_limit': '邮件发送限频',
   'user.default_bind_quota': '新用户默认绑定额度',
+  'user.device_share_policy': '设备分享邀请有效期',
   'user.bind_attempt_policy': '设备绑定失败限制',
   'user.token_policy': '用户登录有效期',
   'wechat.apps': '微信小程序',

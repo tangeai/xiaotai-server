@@ -15,7 +15,7 @@ func TestOutgoingCallPayloadCarriesServerCallIdentity(t *testing.T) {
 		{"null", "video", "custom_payload", "null"},
 		{"", "voice", "", ""},
 	} {
-		payload, err := OutgoingCallPayload(tt.custom, "call", "device", "user", tt.roomType)
+		payload, err := OutgoingCallPayload(tt.custom, "call", "device", "user", tt.roomType, false)
 		if err != nil {
 			t.Fatal(err)
 		}

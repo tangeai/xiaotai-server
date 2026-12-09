@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"thing-connect/internal/deviceprofile"
+	"thing-connect/internal/voip"
 	"thing-connect/voip-server/tirtcapi"
 
 	"github.com/gin-gonic/gin"
@@ -43,6 +44,23 @@ type MQTTPublisher interface {
 type DeviceProfileGetter interface {
 	GetDeviceProfile(ctx context.Context, deviceID string) (string, error)
 	GetDeviceVoipContactRemark(ctx context.Context, deviceID, wxOpenID, wxAppID string) (string, error)
+}
+
+type RoomAuthorizer interface {
+	AuthorizeVoipRoom(ctx context.Context, device, openid, app, room, callID, from string, shared bool) error
+}
+
+func authorizeRoom(ctx context.Context, profiler DeviceProfileGetter, app, device string, m *voipMessage) error {
+	authorizer, ok := profiler.(RoomAuthorizer)
+	if !ok {
+		return nil
+	}
+	var callID, from string
+	var shared bool
+	if m.PayloadData != nil {
+		callID, from, shared = m.PayloadData.ID, m.PayloadData.From, m.PayloadData.Shared
+	}
+	return authorizer.AuthorizeVoipRoom(ctx, device, m.OpenID, app, m.RoomID, callID, from, shared)
 }
 
 // DeviceOnlineChecker is optional. An offline device cannot receive a
@@ -88,6 +106,7 @@ type voipCallPayload struct {
 	From     string `json:"from"`
 	To       string `json:"to"`
 	RoomType string `json:"room_type"`
+	Shared   bool   `json:"device_share_call"`
 }
 
 type voipMessage struct {
@@ -162,8 +181,21 @@ func HandleNotification(
 		return
 	}
 	msg.OpenID = c.Query("openid")
-	if msg.OpenID == "" && msg.PayloadData != nil {
-		msg.OpenID = msg.PayloadData.To
+	if p := msg.PayloadData; p != nil {
+		if p.From == msg.Sn && p.To != "" {
+			if msg.OpenID != "" && msg.OpenID != p.To {
+				c.JSON(200, gin.H{"errcode": ErrCodeWxaUnexpectedAction, "errmsg": "呼叫接收身份不一致"})
+				return
+			}
+			msg.OpenID = p.To
+		} else if msg.OpenID == "" && p.To == msg.Sn {
+			msg.OpenID = p.From
+		} else if msg.OpenID == "" {
+			msg.OpenID = p.To
+		}
+	}
+	if msg.OpenID == "" {
+		msg.OpenID = msg.FromUserName
 	}
 	slog.InfoContext(c.Request.Context(), "voip notify parsed msg",
 		"wx_app_id", wxAppID, "msg_type", msg.MsgType, "event", msg.Event, "action", msg.Action,
@@ -180,12 +212,20 @@ func HandleNotification(
 		c.JSON(200, gin.H{"errcode": ErrCodeWxaUnexpectedAction, "errmsg": "微信回调 action 不正确，应为 join_voip_room"})
 		return
 	}
-	if proxyEndpointFor != nil {
+	if proxyEndpointFor != nil && (msg.PayloadData == nil || !msg.PayloadData.Shared) {
 		if endpoint := proxyEndpointFor(uuid); endpoint != "" {
 			slog.InfoContext(c.Request.Context(), "voip notify proxying", "sn", uuid, "endpoint", endpoint)
 			proxyNotification(c, endpoint, body)
 			return
 		}
+	}
+	if err := authorizeRoom(c.Request.Context(), profiler, wxAppID, uuid, msg); err != nil {
+		if errors.Is(err, voip.ErrSharedCallUnavailable) {
+			c.JSON(200, gin.H{"errcode": ErrCodeWxaUnexpectedAction, "errmsg": "微信通话授权已失效"})
+		} else {
+			c.JSON(200, gin.H{"errcode": ErrCodeWxaPushToDeviceFailed, "errmsg": "暂时无法确认微信通话授权"})
+		}
+		return
 	}
 	var deduper NotificationDeduper
 	if candidate, ok := profiler.(NotificationDeduper); ok && msg.RoomID != "" {
@@ -233,6 +273,10 @@ func HandleNotification(
 			deduper.ReleaseVoipNotification(c.Request.Context(), wxAppID, msg.RoomID)
 		}
 		slog.ErrorContext(c.Request.Context(), "voip notify push to device failed", "sn", uuid, "err", err)
+		if errors.Is(err, voip.ErrSharedCallUnavailable) {
+			c.JSON(200, gin.H{"errcode": ErrCodeWxaUnexpectedAction, "errmsg": "微信通话授权已失效"})
+			return
+		}
 		if errors.Is(err, tirtcapi.ErrMediaProfile) || errors.Is(err, deviceprofile.ErrVoIPVideoUnsupported) {
 			c.JSON(200, gin.H{"errcode": ErrCodeWxaPushToDeviceFailed, "errmsg": err.Error()})
 			return
@@ -381,7 +425,7 @@ func parsePayload(m *voipMessage) error {
 		if len(p) > 200 {
 			p = p[:200]
 		}
-		slog.Warn("voip notify payload not base64, raw json", "payload", p)
+		slog.Debug("voip notify payload is raw JSON", "payload_bytes", len(p))
 		raw = []byte(payload)
 	}
 	var p voipCallPayload
@@ -537,8 +581,9 @@ func pushJoinToDevice(c *gin.Context, appCfg WxAppCfg, tirtcCfg TirtcServerCfg, 
 		push["wx_call_id"] = p.ID
 		push["wx_from"] = p.From
 	}
-	pushJSON, _ := json.Marshal(push)
-	slog.DebugContext(ctx, "voip notify sending call_incoming", "device_id", deviceID, "payload", string(pushJSON))
+	if err := authorizeRoom(ctx, profiler, wxAppID, deviceID, m); err != nil {
+		return err
+	}
 
 	topic := "device/sn_" + deviceID + "/cmd"
 	envelope := map[string]any{"type": "call_incoming", "channel": "wx", "payload": push}
@@ -553,7 +598,7 @@ func proxyNotification(c *gin.Context, endpoint string, body []byte) {
 	reqURI := c.Request.URL.RequestURI()
 	reqURI = strings.TrimPrefix(reqURI, localVoipPrefix)
 	target := strings.TrimRight(endpoint, "/") + reqURI
-	slog.DebugContext(c.Request.Context(), "voip notify proxy req", "target", target, "body", string(body))
+	slog.DebugContext(c.Request.Context(), "voip notify proxy req", "body_bytes", len(body))
 	req, err := http.NewRequestWithContext(c.Request.Context(), http.MethodPost, target, bytes.NewReader(body))
 	if err != nil {
 		slog.ErrorContext(c.Request.Context(), "voip notify proxy build request failed", "err", err)

@@ -126,7 +126,7 @@ func (s *aiRoleLifecycleStore) SetLocal(ctx context.Context, user int64, device,
 	if role == "" {
 		_, err = tx.ExecContext(ctx, `DELETE FROM ai_device_role WHERE device_id=?`, device)
 	} else {
-		_, err = tx.ExecContext(ctx, `INSERT INTO ai_device_role(device_id,role_id,user_id,binding_revision) SELECT device_id,?,?,binding_revision FROM device_bind WHERE device_id=? ON DUPLICATE KEY UPDATE role_id=VALUES(role_id),user_id=VALUES(user_id),binding_revision=VALUES(binding_revision)`, role, user, device)
+		_, err = tx.ExecContext(ctx, `INSERT INTO ai_device_role(device_id,role_id,user_id,binding_revision) SELECT device_id,?,?,binding_revision FROM device_bind WHERE device_id=? ON DUPLICATE KEY UPDATE use_default=FALSE,role_id=VALUES(role_id),user_id=VALUES(user_id),binding_revision=VALUES(binding_revision)`, role, user, device)
 	}
 	if err != nil {
 		return err
@@ -323,6 +323,57 @@ func (s *aiRoleLifecycleStore) DelayCloud(ctx context.Context, target ai.CloudTa
 	}
 	_, err = tx.ExecContext(ctx, `UPDATE ai_cloud_role_target SET next_attempt_at=DATE_ADD(NOW(),INTERVAL (1+FLOOR(RAND()*LEAST(300,POW(2,LEAST(attempts,8))))) SECOND),attempts=LEAST(attempts+1,9) WHERE device_id=?`, target.DeviceID)
 	if err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (s DeviceAccess) DeviceRoleForViewer(ctx context.Context, device string, user int64) (ai.DeviceRoleSelection, error) {
+	var result ai.DeviceRoleSelection
+	err := s.db.GetContext(ctx, &result, `SELECT d.id AS binding_id,d.binding_revision,
+		IF(d.user_id=viewer.id,0,COALESCE(s.id,0)) AS share_id,COALESCE(r.role_id,'') AS role_id,COALESCE(r.use_default,FALSE) AS use_default
+		FROM device_bind d
+		JOIN users viewer ON viewer.id=? AND viewer.status=1
+		JOIN users owner ON owner.id=d.user_id AND owner.status=1
+		LEFT JOIN device_shares s ON `+currentShareBinding+` AND s.claimed_by=viewer.id
+		LEFT JOIN ai_device_role r ON r.device_id=d.device_id AND r.user_id=d.user_id
+			AND r.binding_revision=d.binding_revision
+		WHERE d.device_id=? AND (d.user_id=viewer.id OR s.id IS NOT NULL)`, user, device)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = ai.ErrRoleForbidden
+	}
+	return result, err
+}
+
+func (s DeviceAccess) SetDeviceRoleChoice(ctx context.Context, device string, user int64, selection ai.DeviceRoleSelection, useDefault bool) error {
+	tx, err := s.db.BeginTxx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	binding, err := readShareBinding(ctx, tx, device)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && (binding.ID != selection.BindingID || binding.Revision != selection.BindingRevision) {
+		return ai.ErrRoleForbidden
+	}
+	if err != nil {
+		return err
+	}
+	share, err := lockingDeviceShareID(ctx, tx, device, user)
+	if err != nil {
+		return err
+	}
+	if share == 0 || share != selection.ShareID {
+		return ai.ErrRoleForbidden
+	}
+	var current string
+	err = tx.GetContext(ctx, &current, `SELECT role_id FROM ai_device_role WHERE device_id=? AND user_id=? AND binding_revision=? FOR UPDATE`, device, binding.Owner, binding.Revision)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && current != selection.RoleID {
+		return ai.ErrRoleForbidden
+	}
+	if err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE ai_device_role SET use_default=? WHERE device_id=?`, useDefault, device); err != nil {
 		return err
 	}
 	return tx.Commit()

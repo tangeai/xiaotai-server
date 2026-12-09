@@ -47,7 +47,7 @@ H5 talkback 约定：
 - 采样率支持 `8000` 或 `16000`
 - 默认采样率为 `8000`
 
-H5 自己会调用 [`GET /v1/user/device/rtc-token?device_id=...`](api-reference.md#get-v1userdevicertc-token) 获取 token，然后 `connect({ deviceId, token })` 直连设备。设备侧**不需要**再额外调 `device/info` 之类的接口。
+H5 和小程序内相同的网页播放器调用 [创建实时查看会话](api-reference.md#post-v1userdevicewatch)，以 `connect({ deviceId, token })` 接入设备。仅旧设备的主人保留已有直连入口。支持共享查看的设备在连接建立后还须验证该条连接的观看租约。
 
 联调时检查以下结果：
 
@@ -55,6 +55,15 @@ H5 自己会调用 [`GET /v1/user/device/rtc-token?device_id=...`](api-reference
 - **对端（H5）**：页面 video/audio 元素有画面和声音，浏览器控制台无 stream 10/11 的 subscribe 错误。
 
 ---
+
+## 共享观看设备准入
+
+设备仅在能对实时端点的每个原生句柄关闭未经准入的媒体时上报 `profiles.stream.watch_lease_v1=true`。同端点的设备互呼使用[通话连接凭证](device-call.md#同端点连接校验)识别合法对端。混合固件环境须先验收原有互呼，不能用绕过准入的方法兼容旧客户端。
+
+1. 播放器收到 `watch_grant` 后，在已连接的命令通道发送命令字 `0x00018000`，正文为 UTF-8 JSON `{"watch_grant":"…"}`。
+2. 设备生成该原生句柄的随机连接编号，并用正式设备凭证调用[观看租约接口](api-reference.md#post-v1devicewatchlease)。设备需要等待成功响应，再在该句柄发送 `0x00018001`，正文为 `{"ok":true}`。随后才开放订阅、上下行音视频和适用控制。播放器收到回包才订阅。
+3. 设备以约 2 秒间隔续租。明确拒绝时立即封闭媒体并断开该句柄。网络故障时，当前租约的单调时钟截止时间为最晚关闭点。默认 6 秒。SDK 如果使用缓存重连，新句柄仍须重新取得并消费观看凭证。
+4. 该句柄实际断开后，用[结束确认接口](api-reference.md#post-v1devicewatchended)上报。首租应答丢失时，设备只提交连接编号也可确认结束。任何时候都不能通过 TCP、ACK 或 MQTT 发送成功来推定设备已结束媒体。
 
 ## 媒体格式与默认约定
 

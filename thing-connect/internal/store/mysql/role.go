@@ -18,7 +18,7 @@ func NewRoleBindingStore(db *sqlx.DB) store.RoleBindingStore { return &roleBindi
 func (s *roleBindingStore) GetDeviceRole(ctx context.Context, deviceID string) (string, error) {
 	var roleID string
 	err := s.db.GetContext(ctx, &roleID,
-		`SELECT role_id FROM ai_device_role WHERE device_id=?`, deviceID)
+		`SELECT role_id FROM ai_device_role WHERE device_id=? AND use_default=FALSE`, deviceID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}
@@ -32,7 +32,7 @@ func (s *roleBindingStore) SetDeviceRole(ctx context.Context, deviceID, roleID s
 	_, err := s.db.ExecContext(ctx, `
 		INSERT INTO ai_device_role (device_id, role_id, user_id)
 		VALUES (?, ?, ?)
-		ON DUPLICATE KEY UPDATE role_id=VALUES(role_id), user_id=VALUES(user_id)`,
+		ON DUPLICATE KEY UPDATE use_default=FALSE,role_id=VALUES(role_id), user_id=VALUES(user_id)`,
 		deviceID, roleID, userID)
 	if err != nil {
 		return fmt.Errorf("roleBindingStore.SetDeviceRole: %w", err)

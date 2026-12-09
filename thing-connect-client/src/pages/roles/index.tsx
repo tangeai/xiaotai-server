@@ -11,11 +11,15 @@ import { devicesChanged } from '../../services/device-events';
 import { draftOf, rolePayload, roleRegionLabel, type Role, type RoleDraft, type Voice } from '../../domain/roles';
 interface Entry extends Role { id: string; preset?: boolean; unavailable?: boolean }
 interface Binding { role_id: string; default_role_id: string }
-interface Workspace { roles: Entry[]; binding: Binding; voices: Voice[] }
+interface Choices { assigned_name?: string; default_name?: string; using_default: boolean }
+interface Workspace { roles: Entry[]; binding: Binding; voices: Voice[]; choices?: Choices }
 export default function Roles() {
   usePageLanguage();
   const [selected, setSelected] = useState<Entry>(), [draft, setDraft] = useState<RoleDraft>(), [search, setSearch] = useState('');
-  const w = useDeviceWorkspace<Workspace>(async id => {
+  const w = useDeviceWorkspace<Workspace>(async (id, device) => {
+    if (device.share_id) {
+      return {roles:[],binding:{role_id:'',default_role_id:''},voices:[],choices:await request<Choices>(url(id)+'/choices')};
+    }
     const [owned, binding, voices] = await Promise.all([request<{ items: Entry[] }>('/v1/ai/roles'), request<Binding>(url(id)), request<{ items: Voice[] }>('/v1/ai/voices')]);
     let roles = owned.items || [];
     if (binding.default_role_id) {
@@ -29,7 +33,7 @@ export default function Roles() {
       catch { roles.push({ id: active, name: '当前角色暂不可用', unavailable: true }); }
     }
     return { roles, binding, voices: voices.items || [] };
-  });
+  }, true);
   function url(id: string) { return '/v1/ai/device/' + encodeURIComponent(id) + '/role'; }
   const active = w.value?.binding.role_id || w.value?.binding.default_role_id;
   const filteredRoles = (w.value?.roles || [])
@@ -111,6 +115,38 @@ export default function Roles() {
     <Notice error>{w.error}</Notice>
     {w.busy && <Notice>{tr("正在处理…")}</Notice>}
     <Action disabled={w.busy} onClick={() => void edit(selected)}>{tr("重新加载角色详情")}</Action>
+  </View>;
+  const choices = w.value?.choices;
+  async function choose(mode: 'default' | 'assigned') {
+    if (!w.device || !w.value || !choices) return;
+    const name = mode === 'default' ? choices.default_name : choices.assigned_name;
+    if (!name) return;
+    const snapshot = w.value, device = w.device;
+    await w.run(async () => {
+      const answer = await Taro.showModal({ title: tr("切换 AI 角色"), content: `为此设备使用“${name}”？`, confirmText: tr("使用角色") });
+      if (!answer.confirm || !w.alive.current) return;
+      await request(url(device.device_id) + '/choices', 'PUT', { mode });
+      w.commit({ ...snapshot, choices: { ...choices, using_default: mode === 'default' } });
+      devicesChanged();
+    });
+  }
+  if (w.device?.share_id) return <View className='page content-page settings-page'>
+    <DevicePageHeading title='AI 角色' device={w.device} />
+    <Notice error>{w.error}</Notice>
+    {w.error && <Action disabled={w.busy} onClick={() => void w.refresh()}>{tr('重试加载')}</Action>}
+    {choices && <View className='card settings-list role-list'>
+      {choices.assigned_name && <View className='settings-row'>
+        <Text className='role-name'>{choices.assigned_name}</Text>
+        {choices.using_default ? <Action disabled={w.busy} onClick={() => void choose('assigned')}>{tr('使用角色')}</Action> :
+          <Text className='settings-current'>{tr('✓ 当前使用')}</Text>}
+      </View>}
+      {choices.default_name && <View className='settings-row'>
+        <Text className='role-name'>{choices.default_name}</Text>
+        {choices.using_default ? <Text className='settings-current'>{tr('✓ 当前使用')}</Text> :
+          <Action disabled={w.busy} onClick={() => void choose('default')}>{tr('使用角色')}</Action>}
+      </View>}
+      {!choices.assigned_name && !choices.default_name && <Notice>{tr('当前角色暂不可用')}</Notice>}
+    </View>}
   </View>;
   if (selected && draft) return <View className={'page content-page settings-page role-editor-page' + (selected.preset ? ' role-readonly' : '')}>
     <View className='role-editor-toolbar'>

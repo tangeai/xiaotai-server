@@ -13,7 +13,7 @@ const device = { device_id: 'fixture', device_name: '客厅', status: 1, online:
 async function verify(browser, width) {
   const page = await browser.newPage({ viewport: { width, height: 860 }, locale: 'zh-CN' });
   let unavailable = true;
-  let deviceReads = 0, contactReads = 0;
+  let deviceReads = 0, sharedReads = 0, contactReads = 0;
   let deletedRoles = 0, savedRoles = 0;
   let submitted;
   let registration;
@@ -259,6 +259,10 @@ async function verify(browser, width) {
           if (unavailable) return route.fulfill({ status: 503, json: { code: 503, msg: '设备在线状态暂不可用，请稍后刷新' } });
           return route.fulfill({ json: { code: 200, data: [width === 320 ? device : {...device, firmware_family:"Team/Repo",firmware_version:"2.0.0",build_number:0}] } });
         }
+        if (pathname === '/v1/user/device/shares') {
+          sharedReads++;
+          return route.fulfill({ json: { code: 200, data: [] } });
+        }
         let data = { items: [] };
         if (pathname === '/v1/call/user/contacts') { contactReads++; data = { contacts: [] }; }
         const roomPath = '/v1/call/group/web/device/fixture';
@@ -397,10 +401,12 @@ async function verify(browser, width) {
       await page.getByText('客厅', { exact:true }).waitFor();
       assert.equal(deviceReads, readsBeforeLeaving, route + ' back should restore the device list');
     }
+    const sharedReadsBeforeBack = sharedReads;
     await page.goto(site + '/account');
     await page.goBack();
     await page.getByText('客厅', { exact: true }).waitFor();
     assert.equal(deviceReads, readsBeforeLeaving, 'Back should restore the device list');
+    assert.equal(sharedReads, sharedReadsBeforeBack, 'Back should also restore the shared-device list');
     assert.equal(await page.locator('.devices-page .notice').count(), 0, 'Restoring the list should be silent');
     await states.locator('.device-head .action').click();
     await page.locator('.device-menu-item').filter({hasText:'设备信息'}).click();

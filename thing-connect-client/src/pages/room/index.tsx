@@ -10,7 +10,7 @@ import { leavePayload, roomPayload, roomStates, type Assignment } from '../../do
 export default function Room() {
   usePageLanguage();
   const [mode, setMode] = useState<'create' | 'join'>('create'), [code, setCode] = useState(''), [password, setPassword] = useState(''), [protectedRoom, setProtectedRoom] = useState(false), [notice, setNotice] = useState('');
-  const w = useDeviceWorkspace(async id => ({ assignment: await request<Assignment>(url(id)), verified: true }));
+  const w = useDeviceWorkspace(async id => ({ assignment: await request<Assignment>(url(id)), verified: true }), true);
   function url(id: string) { return '/v1/call/group/web/device/' + encodeURIComponent(id); }
   async function change(kind: 'create' | 'join' | 'leave') {
     if (!w.device || !w.value) return;

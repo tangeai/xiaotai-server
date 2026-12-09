@@ -247,6 +247,8 @@ VoIP 相关下行消息有三类：
 - 「语音通话」使用 `roomType: "voice"`，关闭双方摄像头。
 - 「视频通话」使用 `roomType: "video"`，开启设备摄像头。设备在 `profiles.voip.down_video_mt` 上报有效编码时，同时开启手机摄像头。
 
+访客使用本人微信授权，调用插件前先获取[共享设备通话票据](api-reference.md#post-shared-voip-call-ticket)并写入本次呼叫的透传参数。每张票据只对应一个微信房间。
+
 插件发起呼叫后，调用链如下：
 
 1. 小程序插件向微信侧发起设备 VoIP 呼叫
@@ -274,6 +276,7 @@ VoIP 相关下行消息有三类：
 - `voip-server` 再向设备推送 `call_cancel`
 
 设备最终会在 `device/sn_{device_id}/notify` 收到 `type=call_cancel` 的通知。
+访客提交本人的 `wx_app_id` 和 `wx_room_id`，服务端按房间重试通知，直到收到设备的结束确认。
 
 ### 6. 授权失效与取消授权
 
@@ -549,6 +552,11 @@ sequenceDiagram
 
 设备使用 `mqtt_token` 鉴权。旧设备仍可传入 `wx_app_id`、`wx_model_id`，接口以有效授权
 记录为准；新设备不需要保存型号 ID。
+
+设备按联系人列表选择一个人，从该项同时读取 `wx_open_id` 和 `wx_app_id`。
+主人的有效微信联系人排在访客前。每位访客用本人微信独立授权。
+设备仍按原有单通话规则拨号。主人撤销分享或访客退出时，相应联系人立即停止接受
+新呼叫，主人的联系人及其他访客继续可用。
 
 字段、枚举值和错误码见
 [设备外呼接口说明](api-reference.md#post-v1voipdevicecall)。
@@ -844,6 +852,13 @@ payload:
 3. 恢复空闲态或恢复实时推流态
 
 `call_cancel` 必须按 `wx_room_id` 与当前房间匹配；旧房间迟到的取消通知不能结束新房间。
+
+访客通话撤销时，通知同时携带 `wx_app_id`。设备应以应用和房间为键记录已取消状态，
+即使取消先于 `call_incoming` 到达，也要丢弃稍后收到的该房间加入指令。
+等待态和媒体连接确实关闭后，设备调用
+[通话结束确认](api-reference.md#post-v1voipdevicecall-ended)。
+正常挂断也可使用同一接口。服务端重试未确认的撤销通知，Broker 确认仅表示消息已接收。
+固件还须在进程重启或重连时阻止旧房间恢复，部署前使用微信真机和设备联合验收。
 
 ### 对端媒体层挂断（`0x2001`）
 

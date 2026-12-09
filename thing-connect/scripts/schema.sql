@@ -118,6 +118,26 @@ CREATE TABLE IF NOT EXISTS device_bind (
     UNIQUE KEY uq_mac_user (mac_user_key)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+CREATE TABLE IF NOT EXISTS device_shares (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY COMMENT '邀请或已领取的共享记录编号',
+    token_digest BINARY(32) NOT NULL COMMENT '邀请密钥的 SHA-256 摘要',
+    binding_id BIGINT NOT NULL COMMENT '设备绑定记录编号',
+    binding_revision BIGINT NOT NULL COMMENT '生成邀请时的设备绑定代次',
+    device_id VARCHAR(64) NOT NULL COMMENT '设备池中的设备 ID',
+    owner_id BIGINT NOT NULL COMMENT '创建邀请时的设备所有者',
+    expires_at BIGINT NOT NULL COMMENT '领取截止时间 Unix 秒',
+    claimed_by BIGINT NULL COMMENT '接收者账号 ID，空值表示待领取',
+    UNIQUE KEY uq_share_token_digest (token_digest),
+    UNIQUE KEY uq_share_recipient (binding_id, binding_revision, claimed_by),
+    KEY idx_share_recipient (claimed_by, id),
+    KEY idx_share_owner (owner_id, device_id, id),
+    KEY idx_share_device (device_id, id),
+    CONSTRAINT fk_share_bind FOREIGN KEY (binding_id) REFERENCES device_bind (id) ON DELETE CASCADE,
+    CONSTRAINT fk_share_pool FOREIGN KEY (device_id) REFERENCES device_pool (device_id) ON DELETE CASCADE,
+    CONSTRAINT fk_share_owner FOREIGN KEY (owner_id) REFERENCES users (id) ON DELETE CASCADE,
+    CONSTRAINT fk_share_recipient FOREIGN KEY (claimed_by) REFERENCES users (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='设备共享邀请及已领取的访问权限';
+
 CREATE TABLE IF NOT EXISTS device_bind_log (
     id          BIGINT       NOT NULL AUTO_INCREMENT,
     device_id   VARCHAR(64)  NOT NULL,
@@ -171,6 +191,8 @@ CREATE TABLE IF NOT EXISTS voip_device_auth (
     remark      VARCHAR(64) NOT NULL DEFAULT '' COMMENT '备注名',
     authorized_device_name VARCHAR(64) NOT NULL DEFAULT '' COMMENT '最近一次微信授权时的设备名称快照',
     auth_status VARCHAR(16) NOT NULL DEFAULT 'active' COMMENT 'active/invalid',
+    share_id BIGINT NOT NULL DEFAULT 0 COMMENT '0 为绑定主人授权，正数为授予访问的分享编号',
+    share_recipient BIGINT NOT NULL DEFAULT 0 COMMENT '访客授权所属账号 ID',
     invalid_reason VARCHAR(64) NOT NULL DEFAULT '',
     invalid_at DATETIME DEFAULT NULL,
     last_verified_at DATETIME DEFAULT NULL,
@@ -178,8 +200,25 @@ CREATE TABLE IF NOT EXISTS voip_device_auth (
     PRIMARY KEY (id),
     UNIQUE KEY uq_voip_device_auth (device_id, wx_open_id, wx_app_id),
     KEY idx_voip_identity_recent (wx_open_id, wx_app_id, created_at, id),
-    KEY idx_voip_device_status (device_id, auth_status)
+    KEY idx_voip_device_status (device_id, auth_status),
+    KEY idx_voip_share (share_id, share_recipient)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS voip_shared_rooms (
+    wx_app_id VARCHAR(64) NOT NULL COMMENT '微信小程序 AppID',
+    room_id VARCHAR(128) NOT NULL COMMENT '微信房间 ID',
+    device_id VARCHAR(64) NOT NULL COMMENT '通话设备 ID',
+    wx_open_id VARCHAR(64) NOT NULL COMMENT '被叫微信 OpenID',
+    share_id BIGINT NOT NULL COMMENT '通话建立时的分享编号',
+    created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) COMMENT '服务器首次确认此房间的时间',
+    next_cancel_at DATETIME(6) NOT NULL COMMENT '终止通知的最早发送时间或租约到期时间',
+    cancel_pending_since DATETIME(6) NULL COMMENT '首次观察到撤销的时间',
+    attempts INT NOT NULL DEFAULT 0 COMMENT '终止通知尝试次数',
+    ended_at DATETIME(6) NULL COMMENT '设备回报通话确实结束的时间',
+    PRIMARY KEY (wx_app_id, room_id),
+    KEY idx_voip_shared_room_due (ended_at, next_cancel_at),
+    KEY idx_voip_shared_room_device (device_id, room_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='访客微信通话房间及撤销终止状态';
 
 CREATE TABLE IF NOT EXISTS voip_user_profile (
     id         BIGINT       NOT NULL AUTO_INCREMENT,
@@ -207,6 +246,7 @@ CREATE TABLE IF NOT EXISTS ai_device_role (
     role_id    VARCHAR(64) NOT NULL COMMENT '探鸽云端角色ID',
     user_id    BIGINT      NOT NULL COMMENT '绑定操作人',
     binding_revision BIGINT NOT NULL DEFAULT 0 COMMENT '设备归属代次',
+    use_default BOOLEAN NOT NULL DEFAULT FALSE COMMENT '设备临时使用系统默认角色，保留设备已配置角色供切回',
     created_at DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     PRIMARY KEY (id),
@@ -584,7 +624,7 @@ INSERT IGNORE INTO schema_migrations (component, version) VALUES
     ('core', 8),
     ('core', 9),
     ('core', 10), ('core', 11), ('core', 12), ('core', 13), ('core', 14), ('core', 15), ('core', 16), ('core', 17), ('core', 18), ('core', 19), ('core', 20), ('core', 21), ('core', 22), ('core', 23), ('core', 24), ('core', 25), ('core', 26), ('core', 27), ('core', 28),
-('core', 29);
+    ('core', 29);
 CREATE TABLE IF NOT EXISTS ai_recognition_policy (
  device_id VARCHAR(64) NOT NULL COMMENT '设备标识',
  enabled BOOLEAN NOT NULL DEFAULT FALSE COMMENT '是否启用媒体识别',
@@ -1781,3 +1821,33 @@ CREATE TABLE IF NOT EXISTS push_queue_bucket (
  bucket INT NOT NULL COMMENT '分片编号',
  PRIMARY KEY (queue_name,bucket)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='事务内准入容量锁';
+
+CREATE TABLE IF NOT EXISTS device_watch_sessions (
+    session_id CHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL COMMENT '随机观看会话编号',
+    grant_digest BINARY(32) NOT NULL COMMENT '一次性观看凭证的 SHA-256 摘要',
+    device_id VARCHAR(64) NOT NULL COMMENT '目标设备 ID',
+    binding_id BIGINT NOT NULL COMMENT '签发时的设备绑定编号',
+    binding_revision BIGINT NOT NULL COMMENT '签发时的绑定代次',
+    viewer_id BIGINT NOT NULL COMMENT '观看账号 ID',
+    share_id BIGINT NOT NULL COMMENT '访客分享编号，主人为 0',
+    connection_id CHAR(32) CHARACTER SET ascii COLLATE ascii_bin NULL COMMENT '设备针对当前原生连接生成的随机编号',
+    open_until DATETIME(6) NOT NULL COMMENT '一次性凭证最迟消费时间',
+    lease_until DATETIME(6) NULL COMMENT '最后成功续租的截止时间',
+    ended_at DATETIME(6) NULL COMMENT '设备实际终止相同连接后的确认时间',
+    PRIMARY KEY (session_id),
+    UNIQUE KEY uq_watch_grant (grant_digest),
+    UNIQUE KEY uq_watch_connection (device_id, connection_id),
+    KEY idx_watch_expired (open_until, lease_until),
+    KEY idx_watch_device (device_id, session_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='设备实时查看的单连接准入与续租状态';
+
+CREATE TABLE IF NOT EXISTS device_watch_connections (
+    device_id VARCHAR(64) NOT NULL COMMENT '确认该连接的正式设备 ID',
+    connection_id CHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL COMMENT '设备生成的原生连接编号',
+    last_seen_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) COMMENT '连接上一次获得租约或发出结束确认的时间',
+    ended_at DATETIME(6) NULL COMMENT '设备已关闭连接的终止记录',
+    PRIMARY KEY (device_id, connection_id),
+    KEY idx_watch_connection_retention (last_seen_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='观看连接准入与设备终止之间的串行记录';
+
+INSERT IGNORE INTO schema_migrations (component, version) VALUES ('core', 30), ('core', 31), ('core', 32), ('core', 33), ('core', 34);

@@ -20,6 +20,7 @@ import (
 	"thing-connect/internal/dynamicconfig"
 	"thing-connect/internal/logging"
 	"thing-connect/internal/mqttc"
+	"thing-connect/internal/queuehealth"
 	"thing-connect/internal/requestguard"
 	"thing-connect/internal/servicestatus"
 	mysqlstore "thing-connect/internal/store/mysql"
@@ -78,7 +79,9 @@ func main() {
 	probes := map[string]servicestatus.DependencyProbe{"database": servicestatus.SQLProbe(sqlDB), "redis": servicestatus.RedisProbe(rdb), "mqtt": broker.Ping}
 	servicestatus.RegisterHealth(r, probes)
 
-	voipHTTP := handler.NewServer(cfg, sqlDB, rdb, broker, deviceprofile.NewService(mysqlstore.NewDeviceProfileStore(sqlDB)), voip.NewCleanup(mysqlstore.NewVoipCleanupStore(sqlDB), cache.NewVoipCallGuards(rdb), mqttc.NewVoipAuthNotifier(broker)), cache.WeChatRefreshGate(rdb))
+	notifier := mqttc.NewVoipAuthNotifier(broker)
+	roomStore := mysqlstore.NewVoipSharedRooms(sqlDB)
+	voipHTTP := handler.NewServer(cfg, sqlDB, rdb, broker, deviceprofile.NewService(mysqlstore.NewDeviceProfileStore(sqlDB)), voip.NewCleanup(mysqlstore.NewVoipCleanupStore(sqlDB), cache.NewVoipCallGuards(rdb), notifier), cache.WeChatRefreshGate(rdb), mysqlstore.NewVoipAuthorizations(sqlDB), roomStore, cache.NewVoipSharedCallAttempts(rdb))
 	voipHTTP.Register(r)
 	dynamicClient, dynamicRefs, err := voipDynamicConfig(dynamicClient, cfg.Tirtc, voipHTTP)
 	if err != nil {
@@ -99,13 +102,24 @@ func main() {
 		slog.Error("request limits invalid", "err", guardErr)
 		os.Exit(1)
 	}
-	reporter, err := servicestatus.NewReporter(rdb, "voip-server", probes, dynamicClient.Revisions)
+	recovery := voip.NewSharedRoomRecovery(roomStore, notifier)
+	backlog := queuehealth.NewWithMaxAge("voip_share_cancel", roomStore, 2*time.Minute)
+	statusProbes := make(map[string]servicestatus.DependencyProbe, len(probes)+1)
+	for name, probe := range probes {
+		statusProbes[name] = probe
+	}
+	statusProbes["share_call_cancel"] = backlog.Health
+	reporter, err := servicestatus.NewReporter(rdb, "voip-server", statusProbes, dynamicClient.Revisions)
 	if err != nil {
 		slog.Error("service status init failed", "err", err)
 		os.Exit(1)
 	}
-	reporter.SetMetrics(servicestatus.MergeMetrics(broker.Metrics, guard.Metrics, servicestatus.PoolMetrics(sqlDB, rdb)))
+	reporter.SetMetrics(servicestatus.MergeMetrics(broker.Metrics, guard.Metrics, backlog.Metrics, servicestatus.PoolMetrics(sqlDB, rdb)))
 	go reporter.Run(statusCtx)
+	recoveryDone := make(chan struct{})
+	go func() { defer close(recoveryDone); recovery.Run(statusCtx) }()
+	backlogDone := make(chan struct{})
+	go func() { defer close(backlogDone); backlog.Run(statusCtx) }()
 
 	addr := fmt.Sprintf(":%d", cfg.Server.HTTPPort)
 	srv := &http.Server{
@@ -135,6 +149,8 @@ func main() {
 		slog.Error("voip-server shutdown", "err", err)
 	}
 	statusCancel()
+	<-recoveryDone
+	<-backlogDone
 	broker.Close()
 	if err := rdb.Close(); err != nil {
 		slog.Error("voip-server close redis", "err", err)

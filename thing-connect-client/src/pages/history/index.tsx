@@ -13,7 +13,7 @@ const stamp = (time: string | null) => time && !Number.isNaN(Date.parse(time)) ?
 export default function History() {
   usePageLanguage();
   const [entry, setEntry] = useState<Entry>(), [messages, setMessages] = useState<Message[]>(), [notice, setNotice] = useState('');
-  const w = useDeviceWorkspace(id => request<HistoryPage>(base(id) + '?page=1&page_size=10'));
+  const w = useDeviceWorkspace(id => request<HistoryPage>(base(id) + '?page=1&page_size=10'), true);
   function base(id: string) { return '/v1/ai/device/' + encodeURIComponent(id) + '/conversations'; }
   async function page(number: number) {
     if (!w.device) return;

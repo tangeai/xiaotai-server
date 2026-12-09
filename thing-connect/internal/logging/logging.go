@@ -288,11 +288,15 @@ func sensitiveBodyPath(path string) bool {
 	if strings.HasPrefix(path, "/v1/ai/device/") && strings.Contains(path, "/conversations") {
 		return true
 	}
+	if path == "/v1/call/device/info" || path == "/v1/call/device/connection/claim" || path == "/v1/user/device/watch" || strings.HasPrefix(path, "/v1/device/watch/") || path == "/v1/user/device/shares" || strings.HasPrefix(path, "/v1/user/device/shares/") {
+		return true
+	}
 	if strings.HasPrefix(path, "/v1/internal/configs/") || strings.HasPrefix(path, "/v1/admin/configs/") || strings.HasPrefix(path, "/admin/v1/configs/") || strings.HasPrefix(path, "/v1/user/phone/") {
 		return true
 	}
 	switch path {
 	case "/v1/user/register", "/v1/user/register/verify-code",
+		"/v1/voip/user/shared-call-ticket",
 		"/v1/admin/auth/login",
 		"/v1/admin/auth/mfa/verify",
 		"/v1/admin/auth/refresh",

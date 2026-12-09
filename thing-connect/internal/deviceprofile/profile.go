@@ -187,6 +187,12 @@ func validField(scene, key string, raw json.RawMessage) bool {
 		return false
 	}
 	switch key {
+	case "connection_proof_v1":
+		var flag bool
+		return scene == "call" && json.Unmarshal(raw, &flag) == nil
+	case "watch_lease_v1":
+		var flag bool
+		return scene == "stream" && json.Unmarshal(raw, &flag) == nil
 	case "up_video_streamid", "up_audio_streamid", "down_video_streamid", "down_audio_streamid":
 		var n int
 		return scene == "stream" && json.Unmarshal(raw, &n) == nil && n >= 0 && n <= 15
@@ -277,6 +283,14 @@ func Scene(profile json.RawMessage, name string) json.RawMessage {
 		return clean
 	}
 	return raw
+}
+
+// HasWatchLease reports whether the device declares per-connection media admission.
+func HasWatchLease(profile json.RawMessage) bool {
+	var stream struct {
+		WatchLease bool `json:"watch_lease_v1"`
+	}
+	return json.Unmarshal(Scene(profile, "stream"), &stream) == nil && stream.WatchLease
 }
 
 func Public(profile *string) map[string]map[string]json.RawMessage {

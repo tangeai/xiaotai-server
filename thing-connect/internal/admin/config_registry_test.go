@@ -54,8 +54,8 @@ func TestBrokerAPIRegistration(t *testing.T) {
 func TestRegistryDefinitionsAndUsableInitialValues(t *testing.T) {
 	registry := DefaultConfigRegistry()
 	definitions := registry.List("")
-	if len(definitions) != 38 {
-		t.Fatalf("registered configuration count = %d, want 38", len(definitions))
+	if len(definitions) != 39 {
+		t.Fatalf("registered configuration count = %d, want 39", len(definitions))
 	}
 	for _, definition := range definitions {
 		value := definition.Default
@@ -301,6 +301,25 @@ func TestWebLanguageRegistrationIsIndependentAndRuntime(t *testing.T) {
 			if err := registry.Validate(namespace, "web.language", json.RawMessage(raw)); err == nil {
 				t.Fatalf("%s accepted %s", namespace, raw)
 			}
+		}
+	}
+}
+
+func TestDeviceSharePolicyIsOptionalAndStrict(t *testing.T) {
+	registry := DefaultConfigRegistry()
+	definition, ok := registry.Lookup("user-server", "user.device_share_policy")
+	if !ok || definition.Required || definition.Blocking || len(definition.SecretPaths) != 0 ||
+		string(definition.Default) != `{"invite_ttl_minutes":15}` || definition.Reload != "runtime" {
+		t.Fatalf("device share policy registration: %+v", definition)
+	}
+	for _, value := range []string{`{}`, `{"invite_ttl_minutes":0}`, `{"invite_ttl_minutes":1.5}`, `{"invite_ttl_minutes":1441}`, `{"invite_ttl_minutes":"15"}`, `{"invite_ttl_minutes":15,"extra":1}`} {
+		if err := registry.Validate("user-server", "user.device_share_policy", json.RawMessage(value)); err == nil {
+			t.Errorf("invalid share policy accepted: %s", value)
+		}
+	}
+	for _, value := range []string{`{"invite_ttl_minutes":1}`, `{"invite_ttl_minutes":1440}`} {
+		if err := registry.Validate("user-server", "user.device_share_policy", json.RawMessage(value)); err != nil {
+			t.Errorf("valid share policy %s rejected: %v", value, err)
 		}
 	}
 }

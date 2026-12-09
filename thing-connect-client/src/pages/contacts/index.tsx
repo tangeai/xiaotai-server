@@ -7,6 +7,7 @@ import { Action, DevicePageHeading, Field, Notice, SearchField, Sheet } from '..
 import { ApiError, errorText, request } from '../../services/api';
 import { readDevices } from '../../services/device-directory';
 import type { Device } from '../../domain/devices';
+import { shareApi, type SharedDevice } from '../../domain/device-sharing';
 import { canRemove, contactKey, contactName, defaultContactName, filterContacts, validateContactTarget, type Contact, type PendingContact } from '../../domain/contacts';
 
 export default function Contacts() {
@@ -33,20 +34,28 @@ export default function Contacts() {
     const current = () => alive.current && rev === revision.current;
     setLoading(true); setError(''); setPendingError('');
     try {
-      const list = (await readDevices(fresh)).filter(row => row.status === 1);
+      let list = (await readDevices(fresh)).filter(row => row.status === 1);
       if (!current()) return;
       if (process.env.TARO_ENV === 'h5' && !id) {
         if (!list.length) { setDevices([]); setRows([]); setPending([]); return; }
         id = list[0].device_id;
         currentId.current = id; setDeviceId(id);
       }
+      let shared = false;
+      if (id && !list.some(d => d.device_id === id)) {
+        const received = await request<SharedDevice[]>(shareApi);
+        const selected = received.find(d => d.device_id === id && d.status === 1);
+        if (selected) { shared = true; list = [...list, selected]; }
+        if (!current()) return;
+      }
       if (!id || !list.some(d => d.device_id === id)) throw new ApiError(40300, '设备不属于当前账号，请返回设备列表');
       setDevices(list);
+      if (shared) setPending([]);
       await Promise.all([
         request<{ contacts: Contact[] }>('/v1/call/user/contacts?device_id=' + encodeURIComponent(id))
           .then(result => { if (current()) setRows(result.contacts || []); })
           .catch(e => { if (current()) setError(errorText(e)); }),
-        request<{ pending: PendingContact[] }>('/v1/call/user/contacts/pending')
+        shared ? Promise.resolve() : request<{ pending: PendingContact[] }>('/v1/call/user/contacts/pending')
           .then(result => { if (current()) setPending(result.pending || []); })
           .catch(e => { if (current()) setPendingError(errorText(e)); }),
       ]);
@@ -82,7 +91,7 @@ export default function Contacts() {
     }, true);
   }
   async function remove(contact: Contact) {
-    if (busy || !canRemove(contact)) return;
+    if (busy || device?.share_id || !canRemove(contact)) return;
     const { confirm } = await Taro.showModal({ title: tr("删除联系人？"), content: tr("删除后双方都不再是好友，需要重新申请并同意后才能恢复联系。"), confirmText: tr("删除"), confirmColor: '#fa5151' });
     if (!confirm || !alive.current) return;
     await mutate(async () => { await request('/v1/call/user/contacts/' + contact.id, 'DELETE'); if (alive.current) { setRows(items => items.filter(c => contactKey(c) !== contactKey(contact))); setEditor(undefined); } }, true);
@@ -103,11 +112,11 @@ export default function Contacts() {
     <SearchField placeholder={tr("搜索名称或设备 ID")} value={search} onChange={setSearch} />
     <View className='tabs'>{Object.entries({ all: '全部', mine: '我的设备', manual: '手动添加', voip: '微信授权' }).map(([key, label]) => <Action key={key} primary={filter === key} onClick={() => setFilter(key)}>{tr(label)}</Action>)}</View>
     <View className='settings-section'>
-      <View className='row between settings-section-title'><Text>{tr("联系人")}{!loading && !error ? ' · ' + filtered.length : ''}</Text><Action disabled={busy || !device} onClick={() => openEditor('add')}>{tr("＋ 添加联系人")}</Action></View>
+      <View className='row between settings-section-title'><Text>{tr("联系人")}{!loading && !error ? ' · ' + filtered.length : ''}</Text>{!device?.share_id && <Action disabled={busy || !device} onClick={() => openEditor('add')}>{tr("＋ 添加联系人")}</Action>}</View>
       <View className='card settings-list'>
       {loading && <Notice>{tr("联系人加载中…")}</Notice>}
       {!loading && !error && !filtered.length && <View className='empty'>{rows.length ? tr("没有匹配的联系人") : tr("暂无联系人")}</View>}
-      {filtered.map(contact => <Button className='settings-link settings-row' key={contactKey(contact)} disabled={busy} onClick={() => openEditor(contact)}>
+      {filtered.map(contact => <Button className='settings-link settings-row' key={contactKey(contact)} disabled={busy || Boolean(device?.share_id && contact.type === 'voip')} onClick={() => openEditor(contact)}>
         <View className='settings-copy'><Text>{contactName(contact)}</Text>{contact.type === 'device' && <Text className='settings-detail'>{contact.device_id} · {contact.online ? tr("在线") : tr("离线")}</Text>}</View>
         <Text className='settings-detail'>{contact.type === 'voip' ? tr("微信授权") : contact.source === 'auto' ? tr("我的设备") : tr("手动添加")}</Text><View className='settings-chevron' ariaHidden />
       </Button>)}
@@ -115,6 +124,6 @@ export default function Contacts() {
       <Text className='settings-footnote'>{tr("同账号设备自动关联。添加其他设备需对方同意。")}</Text>
     </View>
     {(pending.length > 0 || pendingError) && <View className='card'><Text className='title'>{tr("待审批（")}{pending.length}）</Text><Notice error>{pendingError}</Notice>{pendingError && <Action disabled={busy || loading} onClick={() => void load()}>{tr("重新加载申请")}</Action>}{pending.map(item => <View className='pending' key={item.id}><Text className='muted'>{item.initiator_device} → {devices.find(d => d.device_id === item.target_device)?.device_name || item.target_device}</Text><View className='row'><Action disabled={busy} onClick={() => void respond(item, 'reject')}>{tr("拒绝")}</Action><Action primary disabled={busy} onClick={() => void respond(item, 'accept')}>{tr("同意")}</Action></View></View>)}</View>}
-    {editor && <Sheet title={editor === 'add' ? tr("添加联系人") : contactName(editor)} busy={busy} onClose={() => setEditor(undefined)}>{sent ? <Notice>{sent}</Notice> : <><Field label={editor === 'add' ? tr("对方设备 ID") : tr("联系人备注")} placeholder={editor === 'add' ? undefined : defaultContactName(editor)} value={value} disabled={busy} onChange={setValue} /><Text className='muted'>{editor === 'add' ? tr("同账号设备自动关联，无需申请。") : editor.type === 'device' ? tr("留空使用设备名称，设备未命名时显示设备 ID。") : tr("留空显示“微信用户”。")}{editor !== 'add' && tr("备注仅对当前设备生效，最多 64 个字符。")}</Text><Notice error>{editorError}</Notice><View className='wide'><Action primary disabled={busy} onClick={() => void save()}>{busy ? tr("提交中…") : editor === 'add' ? tr("发起申请") : tr("保存")}</Action></View>{editor !== 'add' && canRemove(editor) && <Action danger disabled={busy} onClick={() => void remove(editor)}>{tr("删除联系人")}</Action>}</>}</Sheet>}
+    {editor && <Sheet title={editor === 'add' ? tr("添加联系人") : contactName(editor)} busy={busy} onClose={() => setEditor(undefined)}>{sent ? <Notice>{sent}</Notice> : <><Field label={editor === 'add' ? tr("对方设备 ID") : tr("联系人备注")} placeholder={editor === 'add' ? undefined : defaultContactName(editor)} value={value} disabled={busy} onChange={setValue} /><Text className='muted'>{editor === 'add' ? tr("同账号设备自动关联，无需申请。") : editor.type === 'device' ? tr("留空使用设备名称，设备未命名时显示设备 ID。") : tr("留空显示“微信用户”。")}{editor !== 'add' && tr("备注仅对当前设备生效，最多 64 个字符。")}</Text><Notice error>{editorError}</Notice><View className='wide'><Action primary disabled={busy} onClick={() => void save()}>{busy ? tr("提交中…") : editor === 'add' ? tr("发起申请") : tr("保存")}</Action></View>{!device?.share_id && editor !== 'add' && canRemove(editor) && <Action danger disabled={busy} onClick={() => void remove(editor)}>{tr("删除联系人")}</Action>}</>}</Sheet>}
   </View>;
 }

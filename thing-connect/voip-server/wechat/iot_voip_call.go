@@ -20,7 +20,7 @@ type iotVoipCallResp struct {
 
 // OutgoingCallPayload attaches the server-owned correlation fields to the
 // exact call being sent to WeChat. Non-object custom content is kept as text.
-func OutgoingCallPayload(custom, callID, deviceID, openID, roomType string) (string, error) {
+func OutgoingCallPayload(custom, callID, deviceID, openID, roomType string, shared bool) (string, error) {
 	payload := make(map[string]json.RawMessage)
 	if strings.TrimSpace(custom) != "" {
 		if err := json.Unmarshal([]byte(custom), &payload); err != nil || payload == nil {
@@ -37,6 +37,10 @@ func OutgoingCallPayload(custom, callID, deviceID, openID, roomType string) (str
 			return "", err
 		}
 		payload[key] = encoded
+	}
+	delete(payload, "device_share_call")
+	if shared {
+		payload["device_share_call"] = json.RawMessage("true")
 	}
 	encoded, err := json.Marshal(payload)
 	return string(encoded), err
@@ -66,7 +70,7 @@ func IotVoipCall(ctx context.Context, accessToken string, payload map[string]any
 	if err != nil {
 		return err
 	}
-	slog.DebugContext(ctx, "wechat iot/voip/call req", "url", urlStr, "body", string(body))
+	slog.DebugContext(ctx, "wechat iot/voip/call req", "body_bytes", len(body))
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, urlStr, bytes.NewReader(body))
 	if err != nil {
 		return err
@@ -75,8 +79,7 @@ func IotVoipCall(ctx context.Context, accessToken string, payload map[string]any
 	client := &http.Client{Timeout: 10 * time.Second}
 	res, err := client.Do(req)
 	if err != nil {
-		slog.WarnContext(ctx, "wechat iot/voip/call network error", "err", err)
-		return err
+		return fmt.Errorf("wechat iot/voip/call transport (timeout=%t)", ctx.Err() != nil)
 	}
 	defer res.Body.Close()
 	respBody, err := io.ReadAll(res.Body)

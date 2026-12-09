@@ -239,6 +239,16 @@ Content-Type: application/json
 
 ---
 
+## 同端点连接校验
+
+支持安全区分共享观看的设备，在 `profiles.call` 上报 `connection_proof_v1=true`。主叫要求校验时，具备该能力的被叫接听请求同时传 `connection_proof:true`。服务端只向抢接成功的设备返回 `call_grant`。
+
+1. 被叫通过原有 `TiRtcConnect` 获得实际连接句柄，在同一命令通道发送 `0x00018002` 与 UTF-8 JSON `{"call_grant":"…","room_id":"…"}`。被叫等待确认期间不订阅，也不发送媒体。
+2. 主叫收到入站连接后维持待验证状态，使用该原生句柄的随机连接编号调用[核验设备通话连接](api-reference.md#post-v1calldeviceconnectionclaim)。主叫核对成功响应中的房间和已接听对端，通过后才赋予 CALL 权限并回送 `0x00018003`，正文为 `{"ok":true}`。
+3. 被叫在同句柄收到回包后才按原格式订阅及发送 `0x2000`。主叫收到 `0x2000` 后再订阅。仅持房间号、过期凭证或在新句柄重放已使用凭证的连接均不允许收发媒体。
+
+未启用该能力的设备使用原互呼流程。在任一端仍需与旧设备互呼时，须先验证两种连接入口能独立识别，再启用共享查看。共享观看的撤销仅针对观看租约。
+
 ## 被叫流程
 
 被叫先从 MQTT 收到来电，再换取 token，并主动调用 <a href="https://docs.tange.ai/products/tirtc/api-reference/c.html#tirtcconnect" target="_blank" rel="noopener">`TiRtcConnect`</a> 连接主叫。

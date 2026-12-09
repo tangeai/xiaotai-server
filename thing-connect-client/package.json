@@ -26,6 +26,7 @@
     "@tarojs/shared": "4.3.2",
     "@tarojs/taro": "4.3.2",
     "js-sha256": "0.11.1",
+    "qrcode-generator": "2.0.4",
     "react": "18.3.1",
     "react-dom": "18.3.1"
   },

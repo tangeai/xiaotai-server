@@ -241,6 +241,8 @@ voip-server、ai-server 和 call-server 使用相同的 `jwt_secret` 验证。�
 | [获取验证码语音](#get-v1devicetts) | 设备 | GET | `/v1/device/tts` | 必需：临时设备 JWT（temp_token） |
 | [获取设备登录凭证](#post-v1devicetoken) | 设备 | POST | `/v1/device/token` | 必需：设备 HMAC 签名 |
 | [上报设备能力](#post-v1deviceprofile) | 设备 | POST | `/v1/device/profile` | 必需：正式设备 JWT（mqtt_token） |
+| [申请或续期观看租约](#post-v1devicewatchlease) | 设备 | POST | `/v1/device/watch/lease` | 必需：正式设备 JWT（mqtt_token） |
+| [确认观看连接已结束](#post-v1devicewatchended) | 设备 | POST | `/v1/device/watch/ended` | 必需：正式设备 JWT（mqtt_token） |
 | [检查固件版本](#post-v1deviceotacheck) | 设备 | POST | `/v1/device/ota/check` | 正式设备 JWT（mqtt_token） |
 | [上报升级状态](#post-v1deviceotastatus) | 设备 | POST | `/v1/device/ota/status` | 正式设备 JWT（mqtt_token） |
 | [通知设备检查固件](#post-v1internalotanotifycheck) | 内部服务 | POST | `/v1/internal/ota/notify-check` | X-Internal-Key |
@@ -649,6 +651,65 @@ int device_sign(const char *device_id, const char *device_key,
 
 ---
 
+<a id="post-v1devicewatchlease"></a>
+
+### 申请或续期观看租约
+
+**接口**：`POST /v1/device/watch/lease`
+
+**调用方**：设备。
+
+**鉴权**：`Authorization: Bearer <mqtt_token>`
+
+设备通过实际连接的命令通道收到 `watch_grant` 后，用该原生连接独有的随机 128 位编号申请首租。租约有效时可续租，续租重查设备绑定代次、观看者账号和分享。设备把租约期限计算为发出成功请求时的本地单调时间加 `lease_ms`。没有有效租约时须禁止所有媒体和控制。
+
+| 字段 | 类型 | 必填 | 说明 |
+|------|------|:--:|------|
+| connection_id | string | 是 | 设备为原生连接生成的 32 位小写十六进制编号 |
+| watch_grant | string | 首租 | 播放器通过 TiRTC 应用命令通道传递的 43 字符 base64url 凭证 |
+| session_id | string | 续租 | 首租响应返回的会话编号，与 watch_grant 互斥 |
+
+**成功响应**（HTTP 200）
+
+```json
+{"code":200,"msg":"ok","data":{"session_id":"429e5e24a06c4dc88d45ca473cee52c92","lease_ms":6000,"role":"guest","talkback":true}}
+```
+
+`role` 由服务端判定为 `owner` 或 `guest`。设备应每 2 秒续租，明确拒绝时立即封闭媒体并断开，临时故障时以现有租约截止时间为限。
+
+| code | HTTP | 含义 |
+|------|------|------|
+| 401 | 401 | 设备登录凭证无效 |
+| 40300 | 403 | 分享、设备绑定、能力、会话或连接已失效 |
+| 50000 | 500 | 暂时无法核验观看权限 |
+
+---
+
+<a id="post-v1devicewatchended"></a>
+
+### 确认观看连接已结束
+
+**接口**：`POST /v1/device/watch/ended`
+
+**调用方**：设备。
+
+**鉴权**：`Authorization: Bearer <mqtt_token>`
+
+仅在媒体已封闭且原生连接实际断开后上报。重复确认幂等。首租应答丢失时可省略 `session_id`。终止确认先到时，同一连接的后续首租也会拒绝。
+
+| 字段 | 类型 | 必填 | 说明 |
+|------|------|:--:|------|
+| connection_id | string | 是 | 同一原生连接编号 |
+| session_id | string | | 首租返回的会话编号，若设备已知则传入 |
+
+**成功响应**（HTTP 200）
+
+```json
+{"code":200,"msg":"ok"}
+```
+
+---
+
 <a id="user-server"></a>
 
 ## 账号与设备管理
@@ -676,11 +737,20 @@ int device_sign(const char *device_id, const char *device_key,
 | [重置手机号账号密码](#post-v1userphonepassword-reset) | Web、小程序 | POST | `/v1/user/phone/password-reset` | 无需登录；短信验证码校验 |
 | [查询设备绑定额度](#get-v1userquota) | Web、小程序 | GET | `/v1/user/quota` | 必需：用户 JWT（user_jwt） |
 | [查询我的设备](#get-v1userdevicelist) | Web、小程序 | GET | `/v1/user/device/list` | 必需：用户 JWT（user_jwt） |
+| [查询收到的设备](#get-shared-devices) | Web、小程序 | GET | `/v1/user/device/shares` | 必需：用户 JWT（user_jwt） |
+| [查询设备分享记录](#get-device-share-management) | Web、小程序 | GET | `/v1/user/device/shares/manage` | 必需：用户 JWT（user_jwt） |
+| [创建分享邀请](#post-device-share-invite) | Web、小程序 | POST | `/v1/user/device/shares/invites` | 必需：用户 JWT（user_jwt） |
+| [预览分享邀请](#post-device-share-preview) | Web、小程序 | POST | `/v1/user/device/shares/preview` | 必需：用户 JWT（user_jwt） |
+| [领取共享设备](#post-device-share-claim) | Web、小程序 | POST | `/v1/user/device/shares/claim` | 必需：用户 JWT（user_jwt） |
+| [取消未领取邀请](#delete-device-share-invite) | Web、小程序 | DELETE | `/v1/user/device/shares/invites/:id` | 必需：用户 JWT（user_jwt） |
+| [撤销已授予访问](#delete-device-share-grant) | Web、小程序 | DELETE | `/v1/user/device/shares/grants/:id` | 必需：用户 JWT（user_jwt） |
+| [退出收到的分享](#delete-received-device-share) | Web、小程序 | DELETE | `/v1/user/device/shares/received/:id` | 必需：用户 JWT（user_jwt） |
 | [修改设备名称](#put-v1userdevicename) | Web、小程序 | PUT | `/v1/user/device/name` | 必需：用户 JWT（user_jwt） |
 | [通过验证码绑定设备](#post-v1userdevicebind) | Web、小程序 | POST | `/v1/user/device/bind` | 必需：用户 JWT（user_jwt） |
 | [通过设备 ID 绑定](#post-v1userdevicebind-by-id) | Web、小程序 | POST | `/v1/user/device/bind-by-id` | 必需：用户 JWT（user_jwt） |
 | [解绑设备](#delete-v1userdevicereset) | Web、小程序 | DELETE | `/v1/user/device/reset` | 必需：用户 JWT（user_jwt） |
 | [获取实时音视频凭证](#get-v1userdevicertc-token) | Web、小程序 | GET | `/v1/user/device/rtc-token` | 必需：用户 JWT（user_jwt） |
+| [创建实时查看会话](#post-v1userdevicewatch) | Web、小程序 | POST | `/v1/user/device/watch` | 必需：用户 JWT（user_jwt） |
 | [查询已上架开发板](#get-v1boards) | Web | GET | `/v1/boards` | 无需登录鉴权 |
 | [查询开发板详情](#get-v1boardsslug) | Web | GET | `/v1/boards/:slug` | 无需登录鉴权 |
 | [读取开发板图片](#get-v1board-imagesname) | Web | GET | `/v1/board-images/:name` | 无需登录鉴权 |
@@ -1410,6 +1480,117 @@ Authorization: Bearer <user_jwt>
 
 ---
 
+### 设备二维码分享
+
+默认领取窗口为 15 分钟，创建时确定截止时间。已领取的访问在撤销、退出、设备绑定失效或相关账号停用前有效。查看页面、预览或未登录扫码均保留邀请，领取由登录后的客户端发起。访客可查看和切换设备可用的 AI 角色、修改设备名称、管理 AI 识别、查看或删除该设备的 AI 对话记录，以及让设备创建、加入或退出多人对讲房间。访客使用本人微信授权发起和接听设备通话，实时查看要求设备上报按连接校验租约的能力。创建分享、管理分享和解绑设备由设备主人执行。
+
+下列分享接口均要求用户 JWT，成功返回 HTTP 200 和 `code=200`。常用错误如下。
+
+| HTTP / code | 含义与处理 |
+|---|---|
+| 400 / 40000 | 参数格式错误，检查设备 ID、凭证或共享编号 |
+| 401 / 401 | 用户 JWT 无效，登录后重新进入链接 |
+| 403 / 40300 | 当前账号没有分享管理权限，或设备主人尝试领取 |
+| 404 / 40401 | 邀请或共享不可用，刷新列表或请设备主人生成新码 |
+| 409 / 409 | 当前账号已获此设备的共享访问 |
+| 503 / 503 | 无法确认收到设备的在线状态，稍后刷新 |
+
+<a id="get-shared-devices"></a>
+
+#### 查询收到的设备
+
+**接口**：`GET /v1/user/device/shares`
+
+**调用方**：Web、小程序。
+
+**请求参数**：无。成功返回 `data` 数组，每项包含字符串 `share_id`、`device_id`、`device_name`、布尔值 `online` 和整数 `status=1`。设备已上报的公开媒体能力放在 `profiles`，另可返回 `watch_lease_v1`、`hardware`、`firmware_family`、`firmware_version` 和 `build_number`。无有效共享时返回空数组。
+`GET /v1/user/device/list` 为绑定设备列表，收到的分享在本接口读取。接收分享保留账号的原有绑定额度。
+
+<a id="get-device-share-management"></a>
+
+#### 查询设备分享记录
+
+**接口**：`GET /v1/user/device/shares/manage`
+
+**调用方**：Web、小程序。
+
+**请求参数**：查询参数 `device_id` 为主人绑定的设备 ID。成功返回 `data` 数组，每项包含字符串 `id` 和整数 `expires_at`。已领取项额外包含 `recipient_email`。仅展示仍可领取的邀请及当前有效的授权。
+
+<a id="post-device-share-invite"></a>
+
+#### 创建分享邀请
+
+**接口**：`POST /v1/user/device/shares/invites`
+
+**调用方**：Web、小程序。
+
+**请求体**：`{"device_id":"TIRZ00000001"}`。需为当前绑定设备的主人。成功返回 `data.id`（字符串）、`data.expires_at`（整数，Unix 秒）和 `data.token`（43 字符的 Base64URL 凭证，一次返回）。
+二维码的 URL 使用用户 H5 域名和 `/device-share#<token>`。将凭证置于 URL fragment，API 在 JSON 请求体内接收凭证。
+
+<a id="post-device-share-preview"></a>
+
+#### 预览分享邀请
+
+**接口**：`POST /v1/user/device/shares/preview`
+
+**调用方**：Web、小程序。
+
+**请求体**：`{"token":"<分享凭证>"}`。成功返回 `data.device_name` 和 `data.expires_at`（整数，Unix 秒）。预览不会兑现邀请。
+
+<a id="post-device-share-claim"></a>
+
+#### 领取共享设备
+
+**接口**：`POST /v1/user/device/shares/claim`
+
+**调用方**：Web、小程序。
+
+**请求体**：`{"token":"<分享凭证>"}`。首个完成鉴权且成功提交领取的其他账号获得访问。成功返回 `data.share_id`（字符串）。已领取账号在授权有效时重复提交得到相同结果。已有该设备的其他有效分享时返回 409，当前邀请仍可供另一个账号领取。
+
+<a id="delete-device-share-invite"></a>
+
+#### 取消未领取邀请
+
+**接口**：`DELETE /v1/user/device/shares/invites/:id`
+
+**调用方**：Web、小程序。
+
+| 路径参数 | 类型 | 说明 |
+|---|---|---|
+| `id` | string | 设备主人从管理列表获得的待领取邀请编号 |
+
+成功返回 `code=200`，无 `data`。同一邀请先被领取时，使用撤销访问接口。
+
+<a id="delete-device-share-grant"></a>
+
+#### 撤销已授予访问
+
+**接口**：`DELETE /v1/user/device/shares/grants/:id`
+
+**调用方**：Web、小程序。
+
+| 路径参数 | 类型 | 说明 |
+|---|---|---|
+| `id` | string | 设备主人从管理列表获得的已领取共享编号 |
+
+成功返回 `code=200`，无 `data`。
+
+<a id="delete-received-device-share"></a>
+
+#### 退出收到的分享
+
+**接口**：`DELETE /v1/user/device/shares/received/:id`
+
+**调用方**：Web、小程序。
+
+| 路径参数 | 类型 | 说明 |
+|---|---|---|
+| `id` | string | 接收账号从列表获得的分享编号 `share_id` |
+
+成功返回 `code=200`，无 `data`。
+
+---
+
 <a id="put-v1userdevicename"></a>
 
 ### 修改设备名称
@@ -1418,7 +1599,7 @@ Authorization: Bearer <user_jwt>
 
 **调用方**：Web、小程序。
 
-修改当前用户已绑定设备的名称。名称用于 `wx.requestDeviceVoIP.deviceName` 和
+修改当前用户绑定或已获共享访问的设备名称。名称用于 `wx.requestDeviceVoIP.deviceName` 和
 `wmpfVoip.callDevice.deviceName`；最多 13 个 Unicode 字符。修改接口只保存当前名称，
 不会修改微信已保存的授权名称。
 
@@ -1811,6 +1992,46 @@ Authorization: Bearer <user_jwt>
 
 ---
 
+<a id="post-v1userdevicewatch"></a>
+
+### 创建实时查看会话
+
+**接口**：`POST /v1/user/device/watch`
+
+**调用方**：Web、小程序。
+
+**鉴权**：`Authorization: Bearer <user_jwt>`
+
+请求体包含一个字符串字段 `device_id`。主人可查看现有设备。访客须持有效设备分享，且设备已启用按连接校验租约的能力。
+
+**成功响应**（HTTP 200）
+
+```json
+{
+  "code":200,
+  "msg":"ok",
+  "data":{
+    "token":"<短效 TiRTC 连接票据>",
+    "app_id":"<TiRTC app ID>",
+    "endpoint":"<TiRTC 地址>",
+    "in_call":false,
+    "device_name":"客厅小钛",
+    "profiles":{"stream":{"watch_lease_v1":true}},
+    "watch_grant":"<一次性观看凭证>"
+  }
+}
+```
+
+声明 `profiles.stream.watch_lease_v1=true` 的设备，其播放器还必须在实际 TiRTC 命令通道交付 `watch_grant`，设备确认后才能订阅。凭证领取窗口为 60 秒，成功消费绑定到一个设备连接。旧设备的主人成功响应省略 `watch_grant`，沿用原有直连。访客不得使用旧的 `GET /v1/user/device/rtc-token` 接口取得设备直连票据。
+
+| code | HTTP | 含义 |
+|------|------|------|
+| 401 | 401 | 用户登录凭证无效 |
+| 40300 | 403 | 当前账号无有效设备权限，或目标设备暂不支持共享查看 |
+| 50000 | 500 | 暂时无法创建观看会话 |
+
+---
+
 <a id="get-v1boards"></a>
 
 ### 查询已上架开发板
@@ -2112,6 +2333,7 @@ Authorization: Bearer <user_jwt>
 | [查询设备的微信联系人](#get-v1voipdevicecontacts) | 设备 | GET | `/v1/voip/device/contacts` | 必需：正式设备 JWT（mqtt_token） |
 | [查询微信联系人（兼容字段）](#get-v1voipdevicecallers) | 设备 | GET | `/v1/voip/device/callers` | 必需：正式设备 JWT（mqtt_token） |
 | [设备发起微信呼叫](#post-v1voipdevicecall) | 设备 | POST | `/v1/voip/device/call` | 必需：正式设备 JWT（mqtt_token） |
+| [确认设备微信通话结束](#post-v1voipdevicecall-ended) | 设备 | POST | `/v1/voip/device/call-ended` | 必需：正式设备 JWT（mqtt_token） |
 | [关联微信登录](#post-v1voipuserwechat-mini-login) | 小程序 | POST | `/v1/voip/user/wechat-mini-login` | 必需：用户 JWT（user_jwt） |
 | [查询指定设备的微信联系人](#get-v1voipusercontacts) | Web | GET | `/v1/voip/user/contacts` | 必需：用户 JWT（user_jwt） |
 | [查询微信授权设备](#get-v1voipuserauth-list) | 小程序 | GET | `/v1/voip/user/auth-list` | 必需：用户 JWT（user_jwt） |
@@ -2120,6 +2342,7 @@ Authorization: Bearer <user_jwt>
 | [保存微信设备授权](#post-v1voipuserreport-auth) | 小程序 | POST | `/v1/voip/user/report-auth` | 必需：用户 JWT（user_jwt） |
 | [移除微信设备授权](#post-v1voipuserdelete-auth) | 小程序 | POST | `/v1/voip/user/delete-auth` | 必需：用户 JWT（user_jwt） |
 | [获取微信设备授权票据](#post-v1voipusersn-ticket) | 小程序 | POST | `/v1/voip/user/sn-ticket` | 必需：用户 JWT（user_jwt） |
+| [获取共享设备通话票据](#post-shared-voip-call-ticket) | 小程序 | POST | `/v1/voip/user/shared-call-ticket` | 必需：用户 JWT（user_jwt） |
 | [取消微信呼叫](#post-v1voipusercancel) | 小程序 | POST | `/v1/voip/user/cancel` | 必需：用户 JWT（user_jwt） |
 | [清理设备业务关联（内部）](#post-v1voipinternalunbind) | 内部服务 | POST | `/v1/voip/internal/unbind` | 必需：内部密钥（X-Internal-Key） |
 
@@ -2174,8 +2397,9 @@ Authorization: Bearer <user_jwt>
 
 1. 校验签名
 2. AES 解密（若加密）
-3. 若 `action=join_voip_room`，检查视频呼叫所需的设备视频能力，再调用 TiRTC Token 服务获取 peer_id 和 token
-4. 通过 MQTT 向设备推送 `call_incoming`
+3. 若 `action=join_voip_room`，校验联系人微信授权。访客通话同时校验分享关系和呼叫凭证，小程序主动呼叫使用共享设备通话票据。
+4. 检查所需的设备音视频能力，调用 TiRTC Token 服务获取连接凭证。
+5. 再次检查授权，然后通过 MQTT 向设备推送 `call_incoming`。
 
 **成功响应**（HTTP 200）
 
@@ -2193,7 +2417,7 @@ Authorization: Bearer <user_jwt>
 | 0 | 成功 |
 | 2 | 意外的微信消息类型（非 `iot_voip_notify`） |
 | 3 | `wx_app_id` 对应的微信 App 未配置 |
-| 4 | 意外的 action（非 `join_voip_room`） |
+| 4 | 意外的 action、微信身份不一致或通话授权已失效 |
 | 5 | 查询参数 signature 校验失败 |
 | 9 | 请求体为空、解析失败、AES 消息签名 msg_signature 无效或解密失败 |
 | 10 | 视频呼叫缺少可用视频编码、向设备推送 `call_incoming` 失败，或同一房间 10 分钟内重复回调仍在处理中 |
@@ -2481,7 +2705,7 @@ Authorization: Bearer <user_jwt>
 | 设备状态 | 设备必须仍处于绑定状态 |
 | 视频能力 | `wx_room_type=video` 时，上行或下行至少上报一种有效的视频编码；`none` 不表示视频能力 |
 | VoIP 媒体参数 | `audio_rate` 为 8000 或 16000，`audio_channels` 为 1 或 2。已报的下行音频和上下行视频编码须符合 [探鸽云 Token 接口](https://docs.tange.ai/products/wxvoip/api-reference/server-api.html) |
-| 联系人授权 | 授权必须为 `active`；`wx_model_id` 取自授权记录 |
+| 联系人授权 | 指定 OpenID 对此设备的授权必须为 `active`。访客的分享关系还须有效。每次请求发给所选的一个微信账号，`wx_model_id` 取自授权记录。 |
 | 小程序 | `wx_app_id` 用于选择小程序并匹配授权；省略时使用默认 AppID |
 | 重复呼叫 | 同一设备或联系人 30 秒内不能重复发起；微信房间通知成功下发到在线设备后解除限制 |
 
@@ -2536,6 +2760,40 @@ Authorization: Bearer <user_jwt>
 | 字段 | 类型 | 说明 |
 |---|---|---|
 | `data.call_id` | string | 本次微信 VoIP 呼叫的关联 ID |
+
+---
+
+<a id="post-v1voipdevicecall-ended"></a>
+
+### 确认设备微信通话结束
+
+**接口**：`POST /v1/voip/device/call-ended`
+
+**调用方**：设备。
+
+设备在指定房间的等待态和媒体连接均已关闭后上报。设备 JWT 的 `device_id`
+须为该房间的设备，重复确认幂等。未知房间不改变任何记录。
+
+**鉴权**： ✅ `Authorization: Bearer <mqtt_token>`
+
+**请求体**
+
+| 字段 | 类型 | 必填 | 说明 |
+|------|------|:--:|------|
+| wx_app_id | string | ✅ | 微信 AppID，最多 64 字符 |
+| wx_room_id | string | ✅ | 微信房间 ID，最多 128 字符 |
+
+**成功响应**（HTTP 200）
+
+```json
+{"code":0,"msg":"ok"}
+```
+
+| code | HTTP | 含义 |
+|------|------|------|
+| 401 | 401 | 设备 JWT 无效 |
+| 40000 | 200 | 应用或房间字段无效 |
+| 50000 | 200 | 暂时无法保存结束确认 |
 
 ---
 
@@ -2679,7 +2937,7 @@ H5 查询指定设备的小程序 VoIP 联系人。此接口与设备接口分�
 
 **调用方**：小程序。
 
-查询当前微信用户在当前账号名下设备上的 VoIP 授权记录；每行 `remark` 为对应设备独立保存的备注。
+查询当前微信用户在自有设备和收到的共享设备上的 VoIP 授权。每行 `remark` 为设备独立保存的备注。
 
 **鉴权**： ✅ `Authorization: Bearer <user_jwt>`（JWT 需含 `user_id` claim）
 
@@ -2691,7 +2949,7 @@ H5 查询指定设备的小程序 VoIP 联系人。此接口与设备接口分�
 
 服务端根据最近一次 `wechat-mini-login` 获取当前微信 OpenID，只返回同时满足以下条件的有效记录：
 
-- 设备属于当前登录账号
+- 设备属于当前账号，或该授权关联当前账号仍有效的分享
 - 授权记录属于当前微信 OpenID
 - 授权记录属于指定小程序 AppID
 - `auth_status=active`
@@ -2703,7 +2961,7 @@ H5 查询指定设备的小程序 VoIP 联系人。此接口与设备接口分�
   "code": 0, // 业务码：本接口成功为 0
   "msg": "ok", // 结果说明，业务判断使用 code
   "data": { // 业务数据
-    "list": [ // 当前微信身份在当前账号名下设备上的有效授权记录；没有授权时为 []
+    "list": [ // 当前微信身份在可访问设备上的有效授权记录；没有授权时为 []
       {
         "device_id": "TIRZ00000001", // 已授权的设备 ID
         "remark": "小雨", // 当前设备对该 wx_open_id + wx_app_id 的独立备注；未设置时为空字符串
@@ -2717,7 +2975,7 @@ H5 查询指定设备的小程序 VoIP 联系人。此接口与设备接口分�
 
 | 字段 | 类型 | 说明 |
 |------|------|------|
-| data.list | object[] | 当前微信身份在当前账号名下设备上的有效授权记录；没有授权时为 `[]` |
+| data.list | object[] | 当前微信身份在可访问设备上的有效授权记录；没有授权时为 `[]` |
 | data.list[].device_id | string | 已授权的设备 ID |
 | data.list[].remark | string | 当前设备对该 `wx_open_id + wx_app_id` 的独立备注；未设置时为空字符串 |
 | data.list[].authorized_device_name | string | 创建该微信授权时使用的设备名称；不是设备当前绑定名称 |
@@ -2821,8 +3079,8 @@ JWT 无效返回 HTTP 401、`code=401`。本接口不影响授权关系、设备
 
 **鉴权**： ✅ `Authorization: Bearer <user_jwt>`（JWT 需含 `user_id` claim）
 
-目标设备必须属于当前用户，且 `wx_open_id` 必须与同一用户最近一次
-`wechat-mini-login` 的结果一致。
+当前用户须拥有目标设备或持有有效分享。填写本人最近一次
+`wechat-mini-login` 返回的 `wx_open_id`。同一设备可以分别保存多个微信联系人的授权。
 
 **请求头**
 
@@ -2878,7 +3136,7 @@ JWT 无效返回 HTTP 401、`code=401`。本接口不影响授权关系、设备
 | 401 | 401 | JWT 鉴权失败 |
 | 40000 | 200 | JSON/必填字段错误、名称超长，或新授权使用的设备名与当前绑定名称不一致 |
 | 40203 | 200 | 尚未完成微信登录，或 wx_open_id 与当前微信登录不一致 |
-| 40300 | 200 | 设备不属于当前用户 |
+| 40300 | 200 | 当前账号无设备授权权限，或微信身份已关联另一账号的同设备授权 |
 | 50000 | 200 | 数据库保存失败 |
 
 ---
@@ -2896,8 +3154,8 @@ JWT 无效返回 HTTP 401、`code=401`。本接口不影响授权关系、设备
 
 **鉴权**： ✅ `Authorization: Bearer <user_jwt>`（JWT 需含 `user_id` claim）
 
-目标设备必须属于当前用户，且 `wx_open_id` 必须与同一用户最近一次
-`wechat-mini-login` 的结果一致。
+当前用户须拥有目标设备或持有有效分享。填写本人最近一次
+`wechat-mini-login` 返回的 `wx_open_id`。只移除当前账号的授权。
 
 **请求头**
 
@@ -2942,7 +3200,7 @@ JWT 无效返回 HTTP 401、`code=401`。本接口不影响授权关系、设备
 | 401 | 401 | JWT 鉴权失败 |
 | 40000 | 200 | JSON 解析失败或 device_id / wx_open_id 缺失 |
 | 40203 | 200 | 尚未完成微信登录，或 wx_open_id 与当前微信登录不一致 |
-| 40300 | 200 | 设备不属于当前用户 |
+| 40300 | 200 | 当前账号无设备授权权限 |
 | 50000 | 200 | 数据库删除失败 |
 
 ---
@@ -2955,8 +3213,8 @@ JWT 无效返回 HTTP 401、`code=401`。本接口不影响授权关系、设备
 
 **调用方**：小程序。
 
-获取 SN ticket。`device_id` 必须属于当前用户。响应中的 `device_name` 为设备绑定名称；
-未设置名称时返回 `device_id`。
+获取 SN ticket。当前用户须拥有目标设备或持有有效分享。
+响应中的 `device_name` 为设备绑定名称，未设置名称时返回 `device_id`。
 
 **鉴权**： ✅ `Authorization: Bearer <user_jwt>`（JWT 需含 `user_id` claim）
 
@@ -3007,7 +3265,7 @@ JWT 无效返回 HTTP 401、`code=401`。本接口不影响授权关系、设备
 |------|------|------|
 | 401 | 401 | JWT 鉴权失败 |
 | 40000 | 200 | JSON 解析失败或 device_id 为空 |
-| 40300 | 200 | 设备不属于当前用户 |
+| 40300 | 200 | 当前账号无设备授权权限，或微信身份已关联另一账号的同设备授权 |
 | 50001 | 200 | 微信 App 未配置或缺少 model_id |
 | 50002 | 200 | 微信 API 调用失败 |
 | 50000 | 200 | 服务器内部错误（设备归属校验或名称查询失败） |
@@ -3021,6 +3279,27 @@ JWT 无效返回 HTTP 401、`code=401`。本接口不影响授权关系、设备
 
 ---
 
+<a id="post-shared-voip-call-ticket"></a>
+
+### 获取共享设备通话票据
+
+**接口**：`POST /v1/voip/user/shared-call-ticket`
+
+**调用方**：小程序。
+
+**鉴权**：用户 JWT。
+
+持有设备分享的账号完成微信登录和设备通话授权后，在呼叫设备前提交 `device_id` 和 `wx_app_id` 两个字符串。成功返回 `code=0`，数据包含 `call_id` 和当前微信身份 `wx_open_id`。在微信呼叫的 JSON `payload` 中设置 `id=call_id`、`from=wx_open_id`、`to=device_id` 和 `device_share_call=true`。票据三分钟内可用，首次成功校验时绑定一个微信房间，并允许该房间的回调重试。分享或该微信授权失效时票据随之失效。
+
+| 业务码 | 说明 |
+|---|---|
+| 40000 | 设备 ID 或微信应用 ID 为空或格式错误 |
+| 40300 | 当前账号的分享或微信通话授权不可用 |
+| 40203 | 微信登录无效，请重新登录微信 |
+| 50000 | 通话服务暂不可用 |
+
+---
+
 <a id="post-v1voipusercancel"></a>
 
 ### 取消微信呼叫
@@ -3029,7 +3308,7 @@ JWT 无效返回 HTTP 401、`code=401`。本接口不影响授权关系、设备
 
 **调用方**：小程序。
 
-取消呼叫（小程序挂断后调用）。推送 `call_cancel` 通知到设备。`device_id` 必须属于当前用户。
+取消呼叫（小程序挂断后调用）。主人可向自有设备推送 `call_cancel`。访客可取消本人微信身份在当前分享下的对应房间，服务端登记取消后向设备重试下发，直到收到房间结束确认。
 
 **鉴权**： ✅ `Authorization: Bearer <user_jwt>`（JWT 需含 `user_id` claim）
 
@@ -3045,7 +3324,8 @@ JWT 无效返回 HTTP 401、`code=401`。本接口不影响授权关系、设备
 | 字段 | 类型 | 必填 | 说明 |
 |------|------|:--:|------|
 | device_id | string | ✅ | 设备 ID |
-| wx_room_id | string | | 微信房间 ID |
+| wx_room_id | string | 访客必填 | 微信房间 ID |
+| wx_app_id | string | 访客必填 | 微信小程序 AppID |
 
 **请求示例**
 
@@ -3152,6 +3432,9 @@ H5 智能体管理页面由 user-server 的 `GET /agent?device_id=xxx` 提供。
 | [更新角色](#put-v1airolesid) | Web（含小程序内嵌页面） | PUT | `/v1/ai/roles/:id` | 必需：用户 JWT（user_jwt） |
 | [删除角色](#delete-v1airolesid) | Web（含小程序内嵌页面） | DELETE | `/v1/ai/roles/:id` | 必需：用户 JWT（user_jwt） |
 | [查询设备角色](#get-v1aidevicedevice_idrole) | Web（含小程序内嵌页面） | GET | `/v1/ai/device/:device_id/role` | 必需：用户 JWT（user_jwt） |
+| [读取设备当前角色名称](#get-device-role-summary) | Web、小程序 | GET | `/v1/ai/device/:device_id/role/summary` | 必需：用户 JWT（user_jwt） |
+| [查询共享设备的可选角色](#get-device-role-choices) | Web、小程序 | GET | `/v1/ai/device/:device_id/role/choices` | 必需：用户 JWT（user_jwt） |
+| [切换共享设备的角色](#put-device-role-choices) | Web、小程序 | PUT | `/v1/ai/device/:device_id/role/choices` | 必需：用户 JWT（user_jwt） |
 | [设置设备角色](#put-v1aidevicedevice_idrole) | Web（含小程序内嵌页面） | PUT | `/v1/ai/device/:device_id/role` | 必需：用户 JWT（user_jwt） |
 | [清除设备角色](#delete-v1aidevicedevice_idrole) | Web（含小程序内嵌页面） | DELETE | `/v1/ai/device/:device_id/role` | 必需：用户 JWT（user_jwt） |
 | [批量绑定角色](#post-v1aidevice-roles) | Web（含小程序内嵌页面） | POST | `/v1/ai/device-roles` | 必需：用户 JWT（user_jwt） |
@@ -3997,6 +4280,60 @@ H5 智能体管理页面由 user-server 的 `GET /agent?device_id=xxx` 提供。
 |---|---|---|---|
 | `device_id` | string | 是 | 当前用户绑定的设备 ID |
 
+<a id="get-device-role-summary"></a>
+
+##### 读取设备当前角色名称
+
+**接口**：`GET /v1/ai/device/:device_id/role/summary`
+
+**调用方**：Web、小程序。
+
+| 路径参数 | 类型 | 说明 |
+|---|---|---|
+| `device_id` | string | 当前用户绑定或获分享的设备 ID |
+
+成功返回 HTTP 200、业务码 200、`data.role_name`（字符串）。无可用角色名称时返回空字符串。此接口仅用于显示设备当前角色名，访问角色配置及变更角色仍使用各自接口的权限。无设备访问权限返回 HTTP 403、业务码 40300；AI 服务暂不可用返回 HTTP 502、业务码 50200。
+
+<a id="get-device-role-choices"></a>
+
+#### 查询共享设备的可选角色
+
+**接口**：`GET /v1/ai/device/:device_id/role/choices`
+
+**调用方**：Web、小程序。
+
+**鉴权**：用户 JWT。
+
+**路径参数**
+
+| 参数 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `device_id` | string | 是 | 当前账号获分享的设备 ID |
+
+HTTP 200、业务码 200 时返回 `data.using_default`（布尔值），以及可用的 `data.assigned_name`（设备已配置角色名称）和 `data.default_name`（系统默认角色名称）。接口不返回角色 ID 或所有者角色列表。访问已失效时返回 HTTP 403、业务码 40300。
+
+<a id="put-device-role-choices"></a>
+
+#### 切换共享设备的角色
+
+**接口**：`PUT /v1/ai/device/:device_id/role/choices`
+
+**调用方**：Web、小程序。
+
+**鉴权**：用户 JWT。
+
+**路径参数**
+
+| 参数 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `device_id` | string | 是 | 当前账号获分享的设备 ID |
+
+| 请求体字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `mode` | string | 是 | `default` 使用系统默认角色，`assigned` 恢复设备已配置角色 |
+
+HTTP 200、业务码 200 表示成功。两项可选角色必须同时存在且不同。无可选项或访问已失效时返回 HTTP 403、业务码 40300。设备所有者通过设置设备角色接口配置角色。
+
 <a id="put-v1aidevicedevice_idrole"></a>
 
 #### 设置设备角色
@@ -4191,11 +4528,11 @@ H5 智能体管理页面由 user-server 的 `GET /agent?device_id=xxx` 提供。
 
 **接口**：`GET /v1/ai/device/:device_id/conversations`
 
-**调用方**：Web（含小程序内嵌页面）。鉴权：用户 JWT；设备必须属于当前用户。响应包含 `Cache-Control: no-store`。
+**调用方**：Web（含小程序内嵌页面）。鉴权：用户 JWT；设备须由当前用户绑定或分享给当前用户。响应包含 `Cache-Control: no-store`。
 
 | 参数 | 位置 | 类型 | 说明 |
 |---|---|---|---|
-| device_id | 路径 | string | 本人绑定设备 ID |
+| device_id | 路径 | string | 本人绑定或已获共享访问的设备 ID |
 | page | 查询 | integer | 默认 1，范围 1–100000 |
 | page_size | 查询 | integer | 默认 10，范围 1–50 |
 
@@ -4228,11 +4565,11 @@ H5 智能体管理页面由 user-server 的 `GET /agent?device_id=xxx` 提供。
 
 **接口**：`GET /v1/ai/device/:device_id/conversations/:id`
 
-**调用方**：Web（含小程序内嵌页面）。携带用户 JWT 和列表中该会话的 `X-Conversation-Reference`，服务端重新校验设备当前归属。路径 `id` 为会话 ID。
+**调用方**：Web（含小程序内嵌页面）。携带用户 JWT 和列表中该会话的 `X-Conversation-Reference`，服务端重新校验当前的设备访问权限。路径 `id` 为会话 ID。
 
 | 路径参数 | 类型 | 说明 |
 |---|---|---|
-| device_id | string | 本人绑定设备 ID |
+| device_id | string | 本人绑定或已获共享访问的设备 ID |
 | id | string | 列表返回的会话 ID |
 
 成功响应（HTTP 200）：
@@ -4262,7 +4599,7 @@ H5 智能体管理页面由 user-server 的 `GET /agent?device_id=xxx` 提供。
 
 | 路径参数 | 类型 | 说明 |
 |---|---|---|
-| device_id | string | 本人绑定设备 ID |
+| device_id | string | 本人绑定或已获共享访问的设备 ID |
 | id | string | 列表返回的会话 ID |
 
 三个接口的错误处理：
@@ -4271,7 +4608,7 @@ H5 智能体管理页面由 user-server 的 `GET /agent?device_id=xxx` 提供。
 |---|---|
 | 400 / 40000 | 参数不正确，检查设备、分页参数 |
 | 401 / 401 | 用户 JWT 无效，重新登录 |
-| 403 / 40300 | 设备不属于当前用户，或会话凭证无效、过期；刷新列表，仍失败时停止访问 |
+| 403 / 40300 | 当前账号没有设备访问权限，或会话凭证无效、过期；刷新列表，仍失败时停止访问 |
 | 404 / 40400 | 会话不存在，刷新列表 |
 | 502 / 50200 | 上游服务失败或超时，稍后手动重试 |
 | 500 / 50000 | 内部错误，稍后重试 |
@@ -5573,6 +5910,7 @@ curl -X POST "$AI_SERVER/v1/ai/knowledge/files" \
 |---|---|---|---|---|
 | [发起设备呼叫](#post-v1callrequest) | 设备 | POST | `/v1/call/request` | 必需：正式设备 JWT（mqtt_token） |
 | [获取接听凭证](#post-v1calldeviceinfo) | 设备 | POST | `/v1/call/device/info` | 必需：正式设备 JWT（mqtt_token） |
+| [核验设备通话连接](#post-v1calldeviceconnectionclaim) | 设备 | POST | `/v1/call/device/connection/claim` | 必需：正式设备 JWT（mqtt_token） |
 | [拒绝呼叫](#post-v1callreject) | 设备 | POST | `/v1/call/reject` | 必需：正式设备 JWT（mqtt_token） |
 | [挂断通话](#post-v1callhangup) | 设备 | POST | `/v1/call/hangup` | 必需：正式设备 JWT（mqtt_token） |
 | [取消呼叫](#post-v1callcancel) | 设备 | POST | `/v1/call/cancel` | 必需：正式设备 JWT（mqtt_token） |
@@ -5662,7 +6000,7 @@ curl -X POST "$AI_SERVER/v1/ai/knowledge/files" \
 
 接听来电（`purpose=call`）。该操作会修改通话状态并安排 MQTT 通知，因此使用 POST。
 
-同一被叫对同一房间重复提交接听请求可再次获取连接凭证，适用于成功响应丢失后的重试。只有其他被叫抢先接听时返回 `40210`。凭证生成失败不会提交接听或切换原房间；重试时房间仍须存在。
+同一被叫可在连接凭证消费前重试接听请求。主叫要求连接校验时，重试生成新的一次性凭证并替代前一个。只有其他被叫抢先接听时返回 `40210`。凭证生成失败不会提交接听或切换原房间；重试时房间仍须存在。
 
 **鉴权**： ✅ `Authorization: Bearer <mqtt_token>`（设备 JWT）
 
@@ -5672,7 +6010,8 @@ curl -X POST "$AI_SERVER/v1/ai/knowledge/files" \
 |------|------|:--:|------|
 | device_id | string | ✅ | 主叫设备 ID（从 `call_incoming` 中获取） |
 | room_id | string | ✅ | 房间 ID（从 `call_incoming` 中获取） |
-| purpose | string | ✅ | 必须是 `"call"`（call-server 不实现 `live_preview`） |
+| purpose | string | ✅ | 必须为 `call` |
+| connection_proof | boolean | | 被叫能够在现有 TiRTC 命令通道完成带凭证的连接校验 |
 
 **请求示例**
 
@@ -5715,6 +6054,39 @@ curl -X POST "$AI_SERVER/v1/ai/knowledge/files" \
 |---|---|---|
 | `data.token` | string | 被叫连接主叫所需的 TiRTC token |
 | `data.device_id` | string | 主叫设备 ID |
+| `data.call_grant` | string | 主叫要求连接校验时返回，45 秒内用于一条 TiRTC 连接。仅胜出的被叫可获取。 |
+
+---
+
+<a id="post-v1calldeviceconnectionclaim"></a>
+
+#### 核验设备通话连接
+
+**接口**：`POST /v1/call/device/connection/claim`
+
+**调用方**：设备。
+
+**鉴权**：`Authorization: Bearer <mqtt_token>`
+
+主叫收到命令通道上的通话凭证后，使用正在核验的原生连接编号进行校验。服务端只接受当前已接听房间的正确主叫，以及该房间唯一已接听设备拿到的短时凭证。同一连接重试幂等。
+
+| 字段 | 类型 | 必填 | 说明 |
+|------|------|:--:|------|
+| room_id | string | 是 | 通话房间编号 |
+| call_grant | string | 是 | 已接听设备收到的 43 字符 base64url 凭证 |
+| connection_id | string | 是 | 主叫为原生连接生成的 32 位小写十六进制编号 |
+
+**成功响应**（HTTP 200）
+
+```json
+{"code":200,"msg":"ok","data":{"room_id":"d_roomid_example","peer_id":"TIRZ00000002"}}
+```
+
+| code | HTTP | 含义 |
+|------|------|------|
+| 401 | 401 | 缺少正式设备登录凭证 |
+| 40000 | 200 | 凭证、房间或连接字段格式无效 |
+| 40300 | 200 | 呼叫已失效，或凭证与目标设备、获胜被叫或连接不一致 |
 
 ---
 
@@ -6222,11 +6594,11 @@ DELETE /v1/call/device/contacts?peer_id=TIRZ00000002
 
 | 接口名称 | 调用方 | 方法 | 路径 | 鉴权要求与方式 |
 |---|---|---|---|---|
-| [查询设备联系人](#get-v1callusercontactsdevice_idxxx) | Web | GET | `/v1/call/user/contacts` | 必需：用户 JWT（user_jwt） |
+| [查询设备联系人](#get-v1callusercontactsdevice_idxxx) | Web、小程序 | GET | `/v1/call/user/contacts` | 必需：用户 JWT（user_jwt） |
 | [查询账号待审批申请](#get-v1callusercontactspending) | Web | GET | `/v1/call/user/contacts/pending` | 必需：用户 JWT（user_jwt） |
 | [为设备申请联系人](#post-v1callusercontactsrequest) | Web | POST | `/v1/call/user/contacts/request` | 必需：用户 JWT（user_jwt） |
 | [审批设备联系人申请](#post-v1callusercontactsrespond) | Web | POST | `/v1/call/user/contacts/respond` | 必需：用户 JWT（user_jwt） |
-| [修改设备联系人备注](#put-v1callusercontactsremark) | Web | PUT | `/v1/call/user/contacts/remark` | 必需：用户 JWT（user_jwt） |
+| [修改设备联系人备注](#put-v1callusercontactsremark) | Web、小程序 | PUT | `/v1/call/user/contacts/remark` | 必需：用户 JWT（user_jwt） |
 | [删除设备联系人](#delete-v1callusercontactsid) | Web | DELETE | `/v1/call/user/contacts/:id` | 必需：用户 JWT（user_jwt） |
 
 <a id="get-v1callusercontactsdevice_idxxx"></a>
@@ -6235,15 +6607,15 @@ DELETE /v1/call/device/contacts?peer_id=TIRZ00000002
 
 **接口**：`GET /v1/call/user/contacts?device_id=xxx`
 
-**调用方**：Web。
+**调用方**：Web、小程序。
 
-查询当前用户某台设备的完整联系人列表，同时返回设备联系人和 VoIP 联系人。
+查询当前账号有权访问的单台设备的联系人。共享访客可查看微信联系人的备注和不透明的设备联系人标识，微信 OpenID、AppID 和型号 ID 仅向所有者返回。
 
 **查询参数**
 
 | 参数 | 类型 | 必填 | 说明 |
 |---|---|---|---|
-| `device_id` | string | 是 | 当前用户绑定的设备 ID |
+| `device_id` | string | 是 | 当前账号绑定或获分享的设备 ID |
 
 **请求体**：无。
 
@@ -6283,14 +6655,14 @@ DELETE /v1/call/device/contacts?peer_id=TIRZ00000002
 |------|:--:|------|
 | data.contacts | — | 指定设备的联系人对象数组；没有联系人时为 `[]` |
 | data.contacts[].id | 全部 | 对应数据表的数字主键：device 来自 `call_contact`，voip 来自 `voip_device_auth` |
-| data.contacts[].device_id | 全部 | device 联系人为对方设备 ID；voip 联系人为 `wx_open_id` |
+| data.contacts[].device_id | 全部 | device 联系人为对方设备 ID；voip 联系人对所有者返回 `wx_open_id`，对访客返回不透明的联系人标识 |
 | data.contacts[].type | 全部 | `device` 或 `voip` |
 | data.contacts[].remark | 全部 | device 为指定设备对该联系人的备注；voip 为当前设备对该 `wx_open_id + wx_app_id` 的独立备注 |
 | data.contacts[].source | 全部 | `manual`、`auto` 或 `voip` |
 | data.contacts[].online | 仅 device | 对方设备当前是否在线 |
-| data.contacts[].wx_open_id | 仅 voip | 微信用户 OpenID；与该项的 `device_id` 相同 |
-| data.contacts[].wx_app_id | 仅 voip | 授权所属的微信小程序 AppID |
-| data.contacts[].wx_model_id | 仅 voip | 授权对应的微信设备型号 ID |
+| data.contacts[].wx_open_id | voip 的所有者 | 微信用户 OpenID；与该项的 `device_id` 相同 |
+| data.contacts[].wx_app_id | voip 的所有者 | 授权所属的微信小程序 AppID |
+| data.contacts[].wx_model_id | voip 的所有者 | 授权对应的微信设备型号 ID |
 
 **错误码**：`40000`（缺少 `device_id`）、`40300`（设备不属于当前用户）。
 
@@ -6432,15 +6804,15 @@ DELETE /v1/call/device/contacts?peer_id=TIRZ00000002
 
 **接口**：`PUT /v1/call/user/contacts/remark`
 
-**调用方**：Web。
+**调用方**：Web、小程序。
 
-**鉴权**：用户 JWT。
+**鉴权**：用户 JWT。共享访客仅可修改共享设备现有设备联系人的备注。微信联系人备注仅设备所有者可修改。
 
 **请求体**
 
 | 参数 | 类型 | 必填 | 说明 |
 |---|---|---|---|
-| `device_id` | string | 是 | 本账号的设备 ID |
+| `device_id` | string | 是 | 当前账号绑定或获分享的设备 ID |
 | `peer_id` | string | 是 | 对端设备 ID 或微信 OpenID |
 | `remark` | string | 否 | 最多 64 个 Unicode 字符；空字符串清除备注 |
 
@@ -6448,7 +6820,7 @@ DELETE /v1/call/device/contacts?peer_id=TIRZ00000002
 
 ```jsonc
 {
-  "device_id": "TIRZ00000001", // 必填，本账号的设备 ID
+  "device_id": "TIRZ00000001", // 必填，当前账号绑定或获分享的设备 ID
   "peer_id": "TIRZ00000002", // 必填，对端设备 ID 或微信 OpenID
   "remark": "门铃" // 可选，最多 64 个 Unicode 字符；空字符串清除备注
 }
@@ -6606,11 +6978,11 @@ DELETE /v1/call/device/contacts?peer_id=TIRZ00000002
 
 **调用方**：Web。
 
-**鉴权**：用户 JWT，只能操作自己绑定的设备。
+**鉴权**：用户 JWT，可操作自己绑定或已获共享访问的设备。
 
 | 路径参数 | 类型 | 必填 | 说明 |
 |---|---|---|---|
-| `device_id` | string | 是 | 当前账号绑定的设备 ID |
+| `device_id` | string | 是 | 当前账号绑定或已获共享访问的设备 ID |
 
 **查询参数**：无。
 
@@ -6628,11 +7000,11 @@ DELETE /v1/call/device/contacts?peer_id=TIRZ00000002
 
 **调用方**：Web。
 
-**鉴权**：用户 JWT，只能操作自己绑定的设备。
+**鉴权**：用户 JWT，可操作自己绑定或已获共享访问的设备。
 
 | 路径参数 | 类型 | 必填 | 说明 |
 |---|---|---|---|
-| `device_id` | string | 是 | 当前账号绑定的设备 ID |
+| `device_id` | string | 是 | 当前账号绑定或已获共享访问的设备 ID |
 
 **查询参数**：无。
 
@@ -6666,11 +7038,11 @@ DELETE /v1/call/device/contacts?peer_id=TIRZ00000002
 
 **调用方**：Web。
 
-**鉴权**：用户 JWT，只能操作自己绑定的设备。
+**鉴权**：用户 JWT，可操作自己绑定或已获共享访问的设备。
 
 | 路径参数 | 类型 | 必填 | 说明 |
 |---|---|---|---|
-| `device_id` | string | 是 | 当前账号绑定的设备 ID |
+| `device_id` | string | 是 | 当前账号绑定或已获共享访问的设备 ID |
 
 **查询参数**：无。
 
@@ -6704,11 +7076,11 @@ DELETE /v1/call/device/contacts?peer_id=TIRZ00000002
 
 **调用方**：Web。
 
-**鉴权**：用户 JWT，只能操作自己绑定的设备。
+**鉴权**：用户 JWT，可操作自己绑定或已获共享访问的设备。
 
 | 路径参数 | 类型 | 必填 | 说明 |
 |---|---|---|---|
-| `device_id` | string | 是 | 当前账号绑定的设备 ID |
+| `device_id` | string | 是 | 当前账号绑定或已获共享访问的设备 ID |
 
 **查询参数**：无。
 
@@ -7560,9 +7932,9 @@ speech.url 为识别服务相对路径，相对 recognition-srv 解析，并携�
 
 | 路径参数 | 说明 |
 |---|---|
-| device_id | 本人绑定的正式设备 ID |
+| device_id | 本人绑定或已获共享访问的正式设备 ID |
 
-响应结构与「读取识别配置」一致。用户只能访问本人绑定设备。
+响应结构与「读取识别配置」一致。本人绑定设备及已获共享访问的设备可读取。
 
 <a id="recognition-device-save"></a>
 
@@ -7574,7 +7946,7 @@ speech.url 为识别服务相对路径，相对 recognition-srv 解析，并携�
 
 | 路径参数 | 说明 |
 |---|---|
-| device_id | 本人绑定的正式设备 ID |
+| device_id | 本人绑定或已获共享访问的正式设备 ID |
 
 请求 Content-Type 为 application/json：
 

@@ -4,3 +4,5 @@ declare module '*.png' {
   const source: string;
   export default source;
 }
+
+declare const SHARE_WEB_ORIGIN: string;

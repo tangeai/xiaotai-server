@@ -118,6 +118,9 @@ func parseCreateTableShape(statement string) (string, TableShape, bool, error) {
 				return "", TableShape{}, false, fmt.Errorf("%s: %w", name, err)
 			}
 			shape.Indexes["PRIMARY"] = index
+		case strings.HasPrefix(upper, "CONSTRAINT ") && strings.Contains(upper, " FOREIGN KEY "):
+			// The shape covers columns and indexes. Inline foreign keys have
+			// explicit supporting indexes and do not add columns.
 		case strings.HasPrefix(upper, "UNIQUE KEY "), strings.HasPrefix(upper, "KEY "), strings.HasPrefix(upper, "INDEX "):
 			indexName, index, err := namedIndexShape(clause)
 			if err != nil {

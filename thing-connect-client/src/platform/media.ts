@@ -8,6 +8,7 @@ export function mediaCapabilities(): PlatformCapabilities { return { platform: '
 export async function refreshAuthorizations(_devices: Device[]): Promise<Record<string, DeviceAuthorization>> { return {}; }
 export async function performMedia(intent: MediaIntent, device: Device, _authorization: DeviceAuthorization, _onAuthorization?: (auth: DeviceAuthorization) => void): Promise<void> {
   if (intent === 'playback') {
+    if (device.share_id && !device.watch_lease_v1) throw new ApiError(40300, '该设备暂不支持共享实时查看');
     location.assign('/player?device_id=' + encodeURIComponent(device.device_id));
     return;
   }

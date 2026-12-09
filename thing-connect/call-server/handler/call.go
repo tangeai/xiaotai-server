@@ -2,6 +2,7 @@ package handler
 
 import (
 	"errors"
+	"net/http"
 	"strings"
 	"time"
 
@@ -122,9 +123,10 @@ func (s *Server) postCallRequest(c *gin.Context) {
 }
 
 type deviceInfoBody struct {
-	DeviceID string `json:"device_id"`
-	RoomID   string `json:"room_id"`
-	Purpose  string `json:"purpose"`
+	DeviceID        string `json:"device_id"`
+	RoomID          string `json:"room_id"`
+	Purpose         string `json:"purpose"`
+	ConnectionProof bool   `json:"connection_proof"`
 }
 
 // POST /v1/call/device/info — this server only implements purpose=call.
@@ -155,6 +157,23 @@ func (s *Server) postDeviceInfo(c *gin.Context) {
 		return
 	}
 
+	proofRequired := false
+	if s.connectionProofs != nil {
+		proofRequired, err = s.connectionProofs.Required(ctx, rm.Caller, body.ConnectionProof)
+		if errors.Is(err, call.ErrProofUnsupported) {
+			apiresp.Fail(c, apiresp.ErrForbidden, "当前设备版本不支持该通话的连接校验")
+			return
+		}
+		if err != nil {
+			apiresp.Fail(c, apiresp.ErrInternal, "读取对端设备通话能力失败")
+			return
+		}
+		if proofRequired && !c.GetBool("formal_device_jwt") {
+			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"code": 401, "msg": "需要正式设备登录凭证"})
+			return
+		}
+	}
+
 	// Obtain credentials before committing any state or notifying peers. A
 	// failed lookup must leave both the pending call and any old call intact.
 	token, err := s.buildConnectToken(ctx, rm.Caller)
@@ -168,7 +187,17 @@ func (s *Server) postDeviceInfo(c *gin.Context) {
 		return
 	}
 
-	apiresp.OK(c, gin.H{"token": token, "device_id": rm.Caller})
+	data := gin.H{"token": token, "device_id": rm.Caller}
+	if proofRequired {
+		proof, err := s.connectionProofs.Issue(ctx, body.RoomID, rm.Caller, self)
+		if err != nil {
+			s.callError(c, err)
+			return
+		}
+		c.Header("Cache-Control", "no-store")
+		data["call_grant"] = proof
+	}
+	apiresp.OK(c, data)
 }
 
 type roomIDBody struct {

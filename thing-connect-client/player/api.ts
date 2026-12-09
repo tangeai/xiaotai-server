@@ -1,4 +1,5 @@
 import { browserToken } from '../src/platform/browser-token';
+import { WatchPermissionError } from './session';
 
 declare global {
   interface Window {
@@ -19,13 +20,13 @@ export function sessionToken(): string | null {
   return browserToken();
 }
 
-export async function get<T>(path: string, signal: AbortSignal): Promise<T> {
+export async function openWatch<T>(deviceId: string, signal: AbortSignal): Promise<T> {
   const token = sessionToken();
   if (!token) {
     window.MiniProgramPage.requireLogin();
     throw new Error('请重新登录');
   }
-  const response = await fetch(path, { headers: { Authorization: 'Bearer ' + token }, cache: 'no-store', signal });
+  const response = await fetch('/v1/user/device/watch', { method: 'POST', body: JSON.stringify({device_id: deviceId}), headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, cache: 'no-store', signal });
   const result = response.status === 401 ? { code: 401 } : await response.json();
   if (signal.aborted || sessionToken() !== token) throw new Error('会话已结束');
   if (result.code === 401) {
@@ -33,6 +34,7 @@ export async function get<T>(path: string, signal: AbortSignal): Promise<T> {
     window.MiniProgramPage.requireLogin();
     throw new Error('请重新登录');
   }
+  if (result.code === 40300) throw new WatchPermissionError();
   if (!response.ok || result.code !== 200) throw new Error('请求失败');
   return result.data;
 }

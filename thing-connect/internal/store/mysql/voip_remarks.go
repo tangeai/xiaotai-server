@@ -4,9 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"github.com/jmoiron/sqlx"
-	"thing-connect/internal/voip"
 	"time"
+
+	"github.com/jmoiron/sqlx"
+
+	"thing-connect/internal/voip"
 )
 
 type voipRemarkStore struct{ db *sqlx.DB }
@@ -29,8 +31,18 @@ func (s *voipRemarkStore) Save(ctx context.Context, deviceID, peerID, remark str
 		}
 		return event, err
 	}
-	if owner == 0 || (userID != 0 && owner != userID) {
+	if owner == 0 {
 		return event, voip.ErrContactMissing
+	}
+	shared := userID != 0 && owner != userID
+	if shared {
+		allowed, err := lockDeviceShare(ctx, tx, deviceID, userID)
+		if err != nil {
+			return event, err
+		}
+		if !allowed {
+			return event, voip.ErrContactMissing
+		}
 	}
 	// Device contacts take precedence over WeChat peers with the same identifier.
 	first, second := min(deviceID, peerID), max(deviceID, peerID)
@@ -44,6 +56,9 @@ func (s *voipRemarkStore) Save(ctx context.Context, deviceID, peerID, remark str
 			return event, err
 		}
 	case errors.Is(err, sql.ErrNoRows):
+		if shared {
+			return event, voip.ErrContactMissing
+		}
 		event.ContactType = "voip"
 		var id int64
 		// Keep the deployed peer_id-only selection rule (most recent active AppID).

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	_ "embed"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -28,6 +29,8 @@ import (
 	"thing-connect/internal/config"
 	"thing-connect/internal/db"
 	"thing-connect/internal/deviceprofile"
+	"thing-connect/internal/deviceshare"
+	"thing-connect/internal/devicewatch"
 	"thing-connect/internal/dynamicconfig"
 	"thing-connect/internal/logging"
 	mailerpkg "thing-connect/internal/mailer"
@@ -139,6 +142,25 @@ func main() {
 		}
 		return bindAttempts.Update(policy)
 	}})
+	presenceReader := redisview.DeviceList{Client: rdb}
+	shareSvc, err := deviceshare.New(mysqlstore.NewDeviceShares(sqlDB), presenceReader, cfg.DeviceShare)
+	if err != nil {
+		log.Fatalf("device share service: %v", err)
+	}
+	shareFallback, err := json.Marshal(cfg.DeviceShare)
+	if err != nil {
+		log.Fatalf("device share policy: %v", err)
+	}
+	dynamicRefs = append(dynamicRefs, dynamicconfig.Ref{Namespace: "user-server", Key: deviceshare.ConfigKey, Fallback: shareFallback, Apply: func(snapshot dynamicconfig.Snapshot) error {
+		if snapshot.Revision == 0 {
+			return shareSvc.UpdatePolicy(cfg.DeviceShare)
+		}
+		policy, err := deviceshare.ParsePolicy(snapshot.Value)
+		if err != nil {
+			return err
+		}
+		return shareSvc.UpdatePolicy(policy)
+	}})
 	navigation, err := webnav.New(cfg.Navigation)
 	if err != nil {
 		log.Fatalf("navigation config: %v", err)
@@ -223,9 +245,10 @@ func main() {
 		log.Fatalf("service status: %v", err)
 	}
 	reporter.SetMetrics(servicestatus.MergeMetrics(broker.Metrics, outbox.Metrics, commandBacklog.Metrics, guard.Metrics, phoneAuth.Metrics, servicestatus.PoolMetrics(sqlDB, rdb)))
+	watch := devicewatch.New(mysqlstore.NewDeviceWatch(sqlDB))
 	workerCtx, stopWorkers := context.WithCancel(context.Background())
 	var workers sync.WaitGroup
-	for _, run := range []func(context.Context){outbox.Run, passwordResetMailQueue.Run, phoneAuth.Run, commands.run, mailWorker.Run, commandBacklog.Run, reporter.Run, func(ctx context.Context) { dynamicClient.Run(ctx, dynamicRefs) }} {
+	for _, run := range []func(context.Context){outbox.Run, watch.RunRetention, passwordResetMailQueue.Run, phoneAuth.Run, commands.run, mailWorker.Run, commandBacklog.Run, reporter.Run, func(ctx context.Context) { dynamicClient.Run(ctx, dynamicRefs) }} {
 		workers.Add(1)
 		go func(work func(context.Context)) {
 			defer workers.Done()
@@ -233,7 +256,10 @@ func main() {
 		}(run)
 	}
 
-	usrhandler.NewServer(userSvc, bindSvc, profileSvc, redisview.DeviceList{Client: rdb}, usrhandler.JWTAuth(cfg.JWTSecret, rdb, sqlDB), cleanupoutbox.TargetNames(targets)).Register(r)
+	userAuth := usrhandler.JWTAuth(cfg.JWTSecret, rdb, sqlDB)
+	usrhandler.NewServer(userSvc, bindSvc, profileSvc, presenceReader, userAuth, cleanupoutbox.TargetNames(targets)).Register(r)
+	usrhandler.RegisterDeviceShares(r, userAuth, shareSvc)
+	usrhandler.RegisterDeviceWatch(r, userAuth, watch, bindSvc, profileSvc)
 	usrhandler.RegisterPhone(r, phoneAuth)
 
 	addr := fmt.Sprintf(":%d", cfg.Server.HTTPPort)
