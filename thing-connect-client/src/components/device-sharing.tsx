@@ -7,6 +7,7 @@ import { Button } from '../platform/button';
 import { shareApi, shareLink } from '../domain/device-sharing';
 import type { Device } from '../domain/devices';
 import { pageLanguage } from '../platform/auth-language';
+import { supportsOrdinaryShareLink } from '../platform/share-scan';
 import { tr } from '../platform/translate';
 import { ApiError, errorText, request } from '../services/api';
 
@@ -84,13 +85,13 @@ function ShareSheet({ title, device, onClose, children }: { title: string; devic
 function ShareInvitation({ device, onClose }: { device: Device; onClose(): void }) {
   const started = useRef(false), working = useRef(false);
   const [busy, setBusy] = useState(false);
-  const [invite, setInvite] = useState<Invite>();
+  const [invite, setInvite] = useState<Invite & { ordinaryLink: boolean }>();
   const [expired, setExpired] = useState(false);
   const [ready, setReady] = useState(false);
   const [error, setError] = useState('');
   const markReady = useCallback(() => setReady(true), []);
   const origin = process.env.TARO_ENV === 'h5' ? location.origin : SHARE_WEB_ORIGIN;
-  const link = invite && !expired ? shareLink(origin, invite.token) : '';
+  const link = invite && !expired ? shareLink(origin, invite.token, invite.ordinaryLink) : '';
   const code = useMemo(() => {
     if (!link) return;
     const qr = qrcode(0, 'M');
@@ -105,13 +106,16 @@ function ShareInvitation({ device, onClose }: { device: Device; onClose(): void 
     setBusy(true);
     setError('');
     try {
-      const created = await request<Invite>(shareApi + '/invites', 'POST', { device_id: device.device_id });
+      const [created, ordinaryLink] = await Promise.all([
+        request<Invite>(shareApi + '/invites', 'POST', { device_id: device.device_id }),
+        supportsOrdinaryShareLink(origin),
+      ]);
       setReady(false);
       setExpired(false);
-      setInvite(created);
+      setInvite({ ...created, ordinaryLink });
     } catch (failure) { setError(errorText(failure)); }
     finally { working.current = false; setBusy(false); }
-  }, [device.device_id]);
+  }, [device.device_id, origin]);
 
   useEffect(() => {
     if (started.current) return;

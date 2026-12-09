@@ -1,6 +1,7 @@
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const http = require('node:http');
 const path = require('node:path');
 
 const root = path.resolve(__dirname, '../..');
@@ -657,10 +658,145 @@ async function verify(browser, width) {
     assert.deepEqual(errors, []);
   } finally { await page.close(); }
 }
+async function verifyShareEntry(browser) {
+  const invitation = 'A'.repeat(43);
+  const claims = [];
+  let claimResponse = { status: 200, json: { code: 200, data: { share_id: 'example' } } };
+  let pendingClaim;
+  const server = http.createServer(async (request, response) => {
+    try {
+      const url = new URL(request.url, 'http://localhost');
+      const { pathname } = url;
+      response.setHeader('Referrer-Policy', 'no-referrer');
+      if (pathname.startsWith('/device-share')) assert.ok(!request.url.includes(invitation));
+      if (pathname === '/device-share/qr/open') {
+        if (request.method === 'HEAD') return response.writeHead(204, { 'X-ThingConnect-Share-QR': '1' }).end();
+        return response.writeHead(302, { Location: '/device-share' }).end();
+      }
+      const reply = (data, status = 200) =>
+        response.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));
+      if (pathname === '/v1/user/device/shares/claim') {
+        assert.equal(request.method, 'POST');
+        assert.equal(request.headers.referer, undefined);
+        let body = '';
+        for await (const chunk of request) body += chunk;
+        claims.push([request.headers.authorization, JSON.parse(body).token]);
+        if (pendingClaim) await pendingClaim;
+        return reply(claimResponse.json, claimResponse.status);
+      }
+      const ok = data => reply({ code: 200, data });
+      if (pathname === '/v1/config/captcha') return ok({ enabled: false });
+      if (pathname === '/v1/user/login') return ok({ token: 'signed-in' });
+      if (pathname === '/v1/user/register/verify-code') return ok({ registration_token: 'registration-grant' });
+      if (pathname === '/v1/user/register') return ok({ token: 'registered' });
+      if (pathname.startsWith('/v1/')) return ok([]);
+      if (pathname.startsWith('/static/')) {
+        const base = pathname.startsWith('/static/console/') ? build : path.join(root, 'thing-connect-client/src/assets/web');
+        const asset = path.join(base, pathname.slice(base === build ? '/static/console/'.length : '/static/'.length));
+        const types = { '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml' };
+        if (!fs.existsSync(asset)) return response.writeHead(404).end();
+        return response.writeHead(200, { 'Content-Type': types[path.extname(asset)] || 'application/octet-stream' }).end(fs.readFileSync(asset));
+      }
+      return response.writeHead(200, { 'Content-Type': 'text/html' }).end(fs.readFileSync(path.join(build, 'index.html')));
+    } catch (error) {
+      response.writeHead(500).end();
+      process.stderr.write(String(error) + '\n');
+    }
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const origin = 'http://127.0.0.1:' + server.address().port;
+  const newLink = origin + '/device-share/qr/open#' + invitation;
+  const oldLink = origin + '/device-share#' + invitation;
+  const page = await browser.newPage({ locale: 'zh-CN' });
+  try {
+    assert.equal((await page.request.head(newLink)).status(), 204);
+    assert.equal(claims.length, 0);
+    await page.goto(newLink);
+    await page.waitForURL('**/login');
+    assert.equal(claims.length, 0);
+    assert.ok(!page.url().includes(invitation));
+    await page.reload();
+    await page.locator('input[name=identifier]').fill('guest@example.test');
+    await page.locator('input[name=password]').fill('fixture-password');
+    await page.locator('.auth-checkbox').click();
+    await page.locator('.auth-submit').click();
+    await page.waitForURL('**/devices');
+    assert.deepEqual(claims, [['Bearer signed-in', invitation]]);
+
+    await page.goto(oldLink);
+    await page.waitForURL('**/devices');
+    assert.deepEqual(claims.at(-1), ['Bearer signed-in', invitation]);
+
+    await page.evaluate(() => localStorage.removeItem('token'));
+    await page.goto(newLink);
+    await page.waitForURL('**/login');
+    await page.getByRole('button', { name: '注册', exact: true }).click();
+    await page.locator('input[name=identifier]').fill('new-guest@example.test');
+    await page.locator('.auth-checkbox').click();
+    await page.locator('.auth-submit').click();
+    await page.locator('input[name=code]').fill('012345');
+    await page.locator('.auth-submit').click();
+    await page.locator('input[name=password]').fill('fixture-password');
+    await page.locator('input[name=confirm]').fill('fixture-password');
+    await page.locator('.auth-submit').click();
+    await page.waitForURL('**/devices');
+    assert.deepEqual(claims.at(-1), ['Bearer registered', invitation]);
+
+    let finishClaim;
+    pendingClaim = new Promise(resolve => { finishClaim = resolve; });
+    const sent = page.waitForRequest('**/v1/user/device/shares/claim');
+    await page.goto(newLink);
+    await sent;
+    await page.evaluate(() => localStorage.setItem('token', 'different-account'));
+    finishClaim();
+    pendingClaim = null;
+    await page.locator('.share-claim-card').getByText(/账号已切换/).waitFor();
+    assert.equal(claims.length, 4);
+    assert.deepEqual(claims.at(-1), ['Bearer registered', invitation]);
+    await page.reload();
+    await page.getByText('分享二维码无效，请重新扫码').waitFor();
+    assert.equal(claims.length, 4);
+
+    await page.addInitScript(() => {
+      if (location.pathname === '/login' && sessionStorage.getItem('fixture-authenticated-elsewhere')) {
+        sessionStorage.removeItem('fixture-authenticated-elsewhere');
+        localStorage.setItem('token', 'connected-from-another-tab');
+      }
+    });
+    await page.evaluate(() => {
+      localStorage.removeItem('token');
+      sessionStorage.setItem('fixture-authenticated-elsewhere', '1');
+    });
+    await page.goto(newLink);
+    await page.waitForURL('**/devices');
+    assert.equal(claims.length, 5);
+    assert.deepEqual(claims.at(-1), ['Bearer connected-from-another-tab', invitation]);
+
+    claimResponse = { status: 404, json: { code: 40401, msg: '邀请已失效' } };
+    await page.addInitScript(() => {
+      if (location.pathname === '/device-share') Object.defineProperty(document, 'prerendering', { value: true, configurable: true });
+    });
+    await page.goto(origin + '/devices');
+    await page.goto(oldLink);
+    await page.locator('.share-claim-card').waitFor();
+    assert.equal(claims.length, 5);
+    await page.evaluate(() => {
+      Object.defineProperty(document, 'prerendering', { value: false });
+      document.dispatchEvent(new Event('prerenderingchange'));
+    });
+    await page.getByText('二维码已过期、被领取或取消，请向设备主人索取新码。').waitFor();
+    assert.equal(claims.length, 6);
+    assert.deepEqual(claims.at(-1), ['Bearer connected-from-another-tab', invitation]);
+    assert.equal(new URL(page.url()).hash, '');
+    console.log('H5 share entry: new and legacy links, login, registration, account switch, refresh, prerender and expired invite');
+  } finally { await page.close(); server.close(); }
+}
+
 (async () => {
   const browser = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_CHROMIUM || undefined, args: ['--no-sandbox'] });
   try {
-    for (const width of widths) await verify(browser, width);
+    if (process.env.SHARE_ONLY !== '1') for (const width of widths) await verify(browser, width);
+    if (process.env.AUTH_ONLY !== '1') await verifyShareEntry(browser);
     if (process.env.AUTH_ONLY === '1') console.log('H5 auth: email registration and login, phone code and registration, password login, SMS reset, old password rejected, new password accepted');
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

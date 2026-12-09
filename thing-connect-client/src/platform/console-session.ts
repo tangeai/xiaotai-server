@@ -1,4 +1,5 @@
 import { browserToken } from './browser-token';
+import { sharePath, validShareToken } from '../domain/device-sharing';
 
 const protectedPages = new Set(['/devices', '/bind', '/contacts', '/agent', '/room', '/account', '/history', '/recognition', '/notifications', '/device-share', '/device-sharing']);
 const returnKey = 'console.return-page';
@@ -17,9 +18,9 @@ export function afterBrowserLogin() {
   return url.origin === location.origin && protectedPages.has(url.pathname) ? url.pathname + url.search + shareFragment(url.pathname, url.hash) : '/devices';
 }
 export function guardBrowserPage() {
-  if (protectedPages.has(location.pathname) && !browserToken()) requireBrowserLogin();
+  if (location.pathname !== sharePath && protectedPages.has(location.pathname) && !browserToken()) requireBrowserLogin();
 }
 
 function shareFragment(path: string, hash: string) {
-  return path === '/device-share' && /^#[A-Za-z0-9_-]{43}$/.test(hash) ? hash : '';
+  return path === sharePath && validShareToken(hash.slice(1)) ? hash : '';
 }

@@ -1,5 +1,17 @@
 import Taro from '@tarojs/taro';
-import { sharePage, tokenFromShareLink } from '../domain/device-sharing';
+import { sharePage, shareQRPath, tokenFromShareLink } from '../domain/device-sharing';
+
+export async function supportsOrdinaryShareLink(origin: string) {
+  try {
+    const response = await Taro.request({
+      url: origin.replace(/\/$/, '') + shareQRPath, method: 'HEAD', timeout: 2000,
+    });
+    return response.statusCode === 204 && Object.entries(response.header || {})
+      .some(([name, value]) => name.toLowerCase() === 'x-thingconnect-share-qr' && value === '1');
+  } catch {
+    return false;
+  }
+}
 
 type ShareState = { pendingDeviceShare?: string };
 
@@ -8,9 +20,13 @@ function shareState(): ShareState | undefined {
 }
 export function scannedShareToken() { return shareState()?.pendingDeviceShare || ''; }
 export function activeScannedShare() { return Boolean(scannedShareToken()); }
-export function clearScannedShare() {
+export function setScannedShare(token: string) {
   const app = shareState();
-  if (app) delete app.pendingDeviceShare;
+  if (app) app.pendingDeviceShare = token;
+}
+export function clearScannedShare(token: string) {
+  const app = shareState();
+  if (app?.pendingDeviceShare === token) delete app.pendingDeviceShare;
 }
 
 export async function scanDeviceShare() {
@@ -25,11 +41,11 @@ export async function scanDeviceShare() {
   if (!token) throw new Error('请扫描当前小钛站点生成的分享二维码');
   const app = shareState();
   if (!app) throw new Error('无法扫码，请检查相机权限后重试');
-  app.pendingDeviceShare = token;
+  setScannedShare(token);
   try {
     await Taro.navigateTo({ url: sharePage });
   } catch (error) {
-    clearScannedShare();
+    clearScannedShare(token);
     throw error;
   }
 }

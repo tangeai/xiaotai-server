@@ -64,9 +64,28 @@ func registerUserPages(r *gin.Engine, staticDir string) error {
 		}
 	}
 	r.GET("/player", serve(player))
-	for _, path := range []string{"/login", "/register", "/forgot-password", "/devices", "/device-share", "/device-sharing", "/bind", "/contacts", "/agent", "/room", "/account", "/legal", "/history", "/recognition", "/notifications"} {
+	for _, path := range []string{"/login", "/register", "/forgot-password", "/devices", "/device-sharing", "/bind", "/contacts", "/agent", "/room", "/account", "/legal", "/history", "/recognition", "/notifications"} {
 		r.GET(path, serve(console))
 	}
+	inviteHeaders := func(c *gin.Context) {
+		c.Header("Cache-Control", "no-store")
+		c.Header("Referrer-Policy", "no-referrer")
+		c.Header("X-Robots-Tag", "noindex, nofollow")
+	}
+	r.Match([]string{http.MethodGet, http.MethodHead}, "/device-share", func(c *gin.Context) {
+		inviteHeaders(c)
+		c.File(console)
+	})
+	r.GET("/device-share/qr/open", func(c *gin.Context) {
+		inviteHeaders(c)
+		// A browser inherits the original fragment when Location has none.
+		c.Redirect(http.StatusFound, "/device-share")
+	})
+	r.HEAD("/device-share/qr/open", func(c *gin.Context) {
+		inviteHeaders(c)
+		c.Header("X-ThingConnect-Share-QR", "1")
+		c.Status(http.StatusNoContent)
+	})
 	// TiRTC loads these assets from fixed root paths.
 	r.StaticFile("/librender.wasm", filepath.Join(staticDir, "js", "librender.wasm"))
 	r.StaticFile("/plugin.wasm", filepath.Join(staticDir, "js", "plugin.wasm"))

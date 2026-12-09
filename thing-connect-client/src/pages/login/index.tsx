@@ -1,4 +1,4 @@
-import { activeScannedShare, scanDeviceShare } from '../../platform/share-scan';
+import { activeScannedShare } from '../../platform/share-scan';
 import { sharePage } from '../../domain/device-sharing';
 import { afterBrowserLogin } from '../../platform/console-session';
 import { pageLanguage, translateAuth as translate, useAuthLanguage } from '../../platform/auth-language';
@@ -88,11 +88,12 @@ export function AuthPage({ initialMode }: { initialMode?: Mode } = {}) {
   }
   useLoad(options => {
     if (options.notification && /^[0-9a-f-]{36}$/.test(options.notification)) notification.current = options.notification;
-    pendingShare.current = process.env.TARO_ENV === 'weapp' && (String(options.device_share) === '1' || activeScannedShare());
+    pendingShare.current = process.env.TARO_ENV === 'weapp' && activeScannedShare() &&
+      (String(options.device_share) === '1' || initialMode === 'reset');
     const nextMode = initialMode === 'reset' || options.mode === 'reset' ? 'reset'
       : options.tab === 'login' ? 'login' : options.tab === 'register' ? 'register' : pendingShare.current ? 'login' : mode;
     if (nextMode !== 'reset' && token()) {
-      if (process.env.TARO_ENV === 'h5') location.replace('/devices');
+      if (process.env.TARO_ENV === 'h5') location.replace(afterBrowserLogin());
       else if (pendingShare.current) void returnToShare();
       else void Taro.switchTab({ url: '/pages/devices/index' });
       return;
@@ -166,7 +167,9 @@ export function AuthPage({ initialMode }: { initialMode?: Mode } = {}) {
     if (process.env.TARO_ENV === 'h5') {
       location.assign('/' + page + query);
     } else if (next === 'login') {
-      void Taro.reLaunch({ url: '/pages/login/index?tab=login' + (query ? '&' + query.slice(1) : '') });
+      const pages = Taro.getCurrentPages();
+      if (pendingShare.current && pages[pages.length - 2]?.route === 'pages/login/index') void Taro.navigateBack();
+      else void Taro.reLaunch({ url: '/pages/login/index?tab=login' + (query ? '&' + query.slice(1) : '') });
     } else {
       void Taro.navigateTo({ url: '/pages/' + page + '/index' + query });
     }
@@ -262,7 +265,7 @@ export function AuthPage({ initialMode }: { initialMode?: Mode } = {}) {
             location.replace(notification.current ? '/notifications?ref=' + encodeURIComponent(notification.current) : afterBrowserLogin());
             return;
           }
-          if (pendingShare.current || activeScannedShare()) await returnToShare();
+          if (pendingShare.current && activeScannedShare()) await returnToShare();
           else await Taro.reLaunch({ url: notification.current ? '/pages/notifications/index?ref=' + encodeURIComponent(notification.current) : '/pages/devices/index' });
         }
       }
@@ -368,7 +371,6 @@ export function AuthPage({ initialMode }: { initialMode?: Mode } = {}) {
       <Button className='auth-submit' loading={busy || configLoading} disabled={busy || !config || configLoading || (accountStage && wait > 0)} onClick={() => void submit()}>
         {configLoading ? tr('正在加载验证…') : busy ? tr('处理中') : !config ? tr('验证配置未就绪') : accountStage && wait ? tr('稍后重发') + ' ' + wait + 's' : tr(primaryLabel)}
       </Button>
-      {process.env.TARO_ENV === 'weapp' && login && !pendingShare.current && <Button className='auth-link' disabled={busy} onClick={() => void scanDeviceShare().catch(e => setError(tr(errorText(e))))}>{tr('扫码领取设备')}</Button>}
       <View className='auth-footer'>
         {login ?
           <Button className='auth-link auth-footer-button' disabled={busy} onClick={() => navigate('reset')}>{tr('忘记密码？')}</Button>

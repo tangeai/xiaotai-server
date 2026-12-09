@@ -236,7 +236,9 @@ test('小程序页面请求短信、注册、密码登录、找回并用新密�
   await open({});
   assert.equal(get(node => node.props.name === 'identifier').value, 'legacy@example.test');
 
-  await open({ tab: 'register' });
+  app.pendingDeviceShare = 'test-share-token';
+  await open({ device_share: '1' });
+  get(node => node.type === 'Button' && node.props.className === 'auth-tab' && node.props.children?.[0] === '注册').onClick();
   assert.equal(get(node => node.props.name === 'identifier').placeholder, '邮箱或手机号');
   assert.equal(get(node => node.props.name === 'identifier').nativeProps['aria-label'], '账号');
   input('identifier', phone);
@@ -262,6 +264,8 @@ test('小程序页面请求短信、注册、密码登录、找回并用新密�
   await until(() => screen().some(node => node.props.name === 'password'));
   input('password', 'email-password'); input('confirm', 'email-password'); button('auth-submit');
   await until(() => departures.length === 5);
+  assert.equal(departures.at(-1), '/pages/device-share/index');
+  delete app.pendingDeviceShare;
   assert.deepEqual(calls.slice(priorCalls).map(call => [call.path, call.language]), [
     ['/v1/user/send-code', 'en-GB'], ['/v1/user/register/verify-code', 'en-GB'], ['/v1/user/register', 'en-GB'],
   ]);
@@ -278,9 +282,12 @@ test('小程序页面请求短信、注册、密码登录、找回并用新密�
   sessions.clear();
   await open({ tab: 'login' });
   assert.ok(screen().some(node => node.props.className === 'page auth-page auth-login'));
+  assert.equal(screen().some(node => String(node.props.children).includes('Scan device invite')), false);
 
   sessions.clear();
   appLanguage = 'zh_CN';
+  await open({ tab: 'login' });
+  assert.equal(screen().some(node => String(node.props.children).includes('扫码领取设备')), false);
   app.pendingDeviceShare = 'test-share-token';
   await open({ device_share: '1' });
   assert.ok(screen().some(node => node.props.className === 'page auth-page auth-login'));
