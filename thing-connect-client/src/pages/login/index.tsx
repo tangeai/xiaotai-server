@@ -93,7 +93,7 @@ export function AuthPage({ initialMode }: { initialMode?: Mode } = {}) {
     const nextMode = initialMode === 'reset' || options.mode === 'reset' ? 'reset'
       : options.tab === 'login' ? 'login' : options.tab === 'register' ? 'register' : pendingShare.current ? 'login' : mode;
     if (nextMode !== 'reset' && token()) {
-      if (process.env.TARO_ENV === 'h5') location.replace('/devices');
+      if (process.env.TARO_ENV === 'h5') location.replace(afterBrowserLogin());
       else if (pendingShare.current) void returnToShare();
       else void Taro.switchTab({ url: '/pages/devices/index' });
       return;

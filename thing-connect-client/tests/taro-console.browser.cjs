@@ -757,6 +757,21 @@ async function verifyShareEntry(browser) {
     await page.getByText('分享二维码无效，请重新扫码').waitFor();
     assert.equal(claims.length, 4);
 
+    await page.addInitScript(() => {
+      if (location.pathname === '/login' && sessionStorage.getItem('fixture-authenticated-elsewhere')) {
+        sessionStorage.removeItem('fixture-authenticated-elsewhere');
+        localStorage.setItem('token', 'connected-from-another-tab');
+      }
+    });
+    await page.evaluate(() => {
+      localStorage.removeItem('token');
+      sessionStorage.setItem('fixture-authenticated-elsewhere', '1');
+    });
+    await page.goto(newLink);
+    await page.waitForURL('**/devices');
+    assert.equal(claims.length, 5);
+    assert.deepEqual(claims.at(-1), ['Bearer connected-from-another-tab', invitation]);
+
     claimResponse = { status: 404, json: { code: 40401, msg: '邀请已失效' } };
     await page.addInitScript(() => {
       if (location.pathname === '/device-share') Object.defineProperty(document, 'prerendering', { value: true, configurable: true });
@@ -764,14 +779,14 @@ async function verifyShareEntry(browser) {
     await page.goto(origin + '/devices');
     await page.goto(oldLink);
     await page.locator('.share-claim-card').waitFor();
-    assert.equal(claims.length, 4);
+    assert.equal(claims.length, 5);
     await page.evaluate(() => {
       Object.defineProperty(document, 'prerendering', { value: false });
       document.dispatchEvent(new Event('prerenderingchange'));
     });
     await page.getByText('二维码已过期、被领取或取消，请向设备主人索取新码。').waitFor();
-    assert.equal(claims.length, 5);
-    assert.deepEqual(claims.at(-1), ['Bearer different-account', invitation]);
+    assert.equal(claims.length, 6);
+    assert.deepEqual(claims.at(-1), ['Bearer connected-from-another-tab', invitation]);
     assert.equal(new URL(page.url()).hash, '');
     console.log('H5 share entry: new and legacy links, login, registration, account switch, refresh, prerender and expired invite');
   } finally { await page.close(); server.close(); }
