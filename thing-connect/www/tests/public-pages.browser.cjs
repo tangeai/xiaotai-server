@@ -342,7 +342,7 @@ async function testDownloadsAndDialogs(browser, base) {
       await page.goto(base + '/');
       const download = page.locator('#hero-dl-btn');
       assert.equal(decodeURI(await download.getAttribute('href')), expected);
-      assert.match(await download.innerText(), new RegExp(os));
+      assert((await download.innerText()).includes(`（${os}）`));
       await page.locator('#tab-sim').tap();
       await page.locator('#open-sim-preview').tap();
       const preview = page.getByRole('dialog', { name: '小钛桌面模拟器界面' });
