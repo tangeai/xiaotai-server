@@ -87,6 +87,9 @@ func defaultConfigFields(namespace, key string) []ConfigFieldDefinition {
 			numberConfigField("max_failures", "周期内最多失败次数"),
 			textConfigField("cooldown", "冷却时间", "例如 1h；达到上限后该用户在冷却期内不能绑定设备"),
 		},
+		definitionID("user-server", "user.device_share_policy"): {
+			deviceShareTTLField(),
+		},
 		definitionID("user-server", "user.token_policy"): {
 			textConfigField("token_expiry", "用户登录有效期", "例如 168h 表示 7 天"),
 		},
@@ -293,4 +296,10 @@ func notificationFields() []ConfigFieldDefinition {
 		fields = append(fields, optionalConfigField(textConfigField(prefix+f.id, f.label, f.help)))
 	}
 	return fields
+}
+
+func deviceShareTTLField() ConfigFieldDefinition {
+	field := numberConfigField("invite_ttl_minutes", "邀请有效期（分钟）")
+	field.Description = "1–1440 分钟，仅影响发布后生成的邀请"
+	return field
 }

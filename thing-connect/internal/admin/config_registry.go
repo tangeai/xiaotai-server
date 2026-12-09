@@ -11,6 +11,7 @@ import (
 	"strings"
 	"thing-connect/internal/bindlimit"
 	"thing-connect/internal/brokerapi"
+	"thing-connect/internal/deviceshare"
 	"thing-connect/internal/push"
 	"thing-connect/internal/recognition"
 	"thing-connect/internal/room"
@@ -94,6 +95,10 @@ func DefaultConfigRegistry() *ConfigRegistry {
 		def("user-server", "email.send_rate_limit", "email_policy", "邮件发送限频", `{"window":"15m","max_per_email":5,"max_per_ip":20}`, nil, []string{"user-server"}, validateRateLimit),
 		def("user-server", "user.default_bind_quota", "user", "新用户默认绑定额度", `{"quota":10}`, nil, []string{"user-server"}, validatePositiveFields("quota")),
 		def("user-server", "user.bind_attempt_policy", "user", "设备绑定失败限制", bindlimit.DefaultConfigJSON, nil, []string{"user-server"}, validateBindAttemptPolicy),
+		def("user-server", deviceshare.ConfigKey, "user", "设备分享邀请有效期", deviceshare.DefaultConfigJSON, nil, []string{"user-server"}, func(raw json.RawMessage) error {
+			_, err := deviceshare.ParsePolicy(raw)
+			return err
+		}),
 		def("user-server", "user.token_policy", "user", "用户 Token 策略", `{"token_expiry":"168h"}`, nil, []string{"user-server"}, validateDurationFields("token_expiry")),
 		def("user-server", "mqtt.ack_policy", "mqtt", "绑定 MQTT ACK 策略", `{"timeout":"5s"}`, nil, []string{"user-server"}, validateDurationFields("timeout")),
 		testDef(restartDef(blockingDef(def("device-server", "mqtt.connection", "mqtt", "MQTT 连接", `{"broker":"","auth_mode":"username","username":"","client_id":""}`, []string{"password"}, []string{"device-server"}, validateMQTTConnection), "设备服务需要 MQTT 才能维护设备在线状态")), "mqtt"),

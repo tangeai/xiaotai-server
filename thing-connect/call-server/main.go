@@ -21,6 +21,7 @@ import (
 	callservice "thing-connect/internal/call"
 	"thing-connect/internal/config"
 	"thing-connect/internal/db"
+	"thing-connect/internal/deviceprofile"
 	"thing-connect/internal/dynamicconfig"
 	"thing-connect/internal/logging"
 	"thing-connect/internal/mqttc"
@@ -87,10 +88,12 @@ func main() {
 
 	callRooms := cache.NewCallRooms(rdb)
 	calls := callservice.NewService(callRooms, mqttc.NewCallNotifier(broker))
-	callHTTP := callhandler.NewServer(cfg, sqlDB, calls, broker, devStore, mysqlstore.NewCallCleanupStore(sqlDB))
+	callHTTP := callhandler.NewServer(cfg, sqlDB, calls, broker, devStore, mysqlstore.NewCallCleanupStore(sqlDB), mysqlstore.NewVoipAuthorizations(sqlDB))
 	remarks := voip.NewRemarks(mysqlstore.NewVoipRemarkStore(sqlDB), mqttc.NewRemarkNotifier(broker))
 	callHTTP.SetRemarks(remarks)
+	callHTTP.SetConnectionProofs(callservice.NewConnectionProofs(callRooms, deviceprofile.NewService(mysqlstore.NewDeviceProfileStore(sqlDB))))
 	callHTTP.SetContactNames(mysqlstore.NewContactNamesStore(sqlDB))
+	callHTTP.SetContactAccess(mysqlstore.NewDeviceAccess(sqlDB))
 	callHTTP.Register(r)
 	dynamicClient, dynamicRefs, err := callDynamicConfig(dynamicClient, cfg.Tirtc, callHTTP)
 	if err != nil {

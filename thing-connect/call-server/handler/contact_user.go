@@ -63,6 +63,21 @@ func (s *Server) contactSideForUser(ctx context.Context, row *deviceContact, use
 	return "", "", false, nil
 }
 
+func (s *Server) requireSharedContactDevice(c *gin.Context, device string, user int64) bool {
+	if s.contactAccess != nil {
+		ok, err := s.contactAccess.CanOperateDevice(c.Request.Context(), device, user)
+		if err != nil {
+			apiresp.Fail(c, apiresp.ErrInternal, "暂时无法核验设备联系人权限")
+			return false
+		}
+		if ok {
+			return true
+		}
+	}
+	apiresp.Fail(c, apiresp.ErrForbidden, "当前账号无此设备权限")
+	return false
+}
+
 // GET /v1/call/user/contacts?device_id=xxx — full contact list for one of the
 // current user's devices, including display names for visible device contacts.
 func (s *Server) getUserContacts(c *gin.Context) {
@@ -74,23 +89,41 @@ func (s *Server) getUserContacts(c *gin.Context) {
 	}
 	ctx := c.Request.Context()
 
-	ok, err := s.deviceBelongsToUser(ctx, deviceID, userID)
+	binding, err := s.dev.GetBindByDeviceID(ctx, deviceID)
 	if err != nil {
-		apiresp.Fail(c, apiresp.ErrInternal, err.Error())
+		apiresp.Fail(c, apiresp.ErrInternal, "加载设备联系人失败")
 		return
 	}
-	if !ok {
-		apiresp.Fail(c, apiresp.ErrForbidden, "设备不属于当前用户")
+	if binding == nil || binding.UserID <= 0 {
+		apiresp.Fail(c, apiresp.ErrForbidden, "当前账号无此设备权限")
 		return
 	}
+	shared := binding.UserID != userID
+	var shareID int64
+	if shared {
+		if s.contactAccess == nil {
+			apiresp.Fail(c, apiresp.ErrForbidden, "当前账号无此设备权限")
+			return
+		}
+		shareID, err = s.contactAccess.ActiveContactShare(ctx, deviceID, userID, binding.ID, binding.BindingRevision)
+		if err != nil {
+			apiresp.Fail(c, apiresp.ErrInternal, "暂时无法核验设备联系人权限")
+			return
+		}
+		if shareID == 0 {
+			apiresp.Fail(c, apiresp.ErrForbidden, "当前账号无此设备权限")
+			return
+		}
+	}
+
 	rows, err := s.listContacts(ctx, deviceID)
 	if err != nil {
-		apiresp.Fail(c, apiresp.ErrInternal, err.Error())
+		apiresp.Fail(c, apiresp.ErrInternal, "加载设备联系人失败，请重试")
 		return
 	}
 	names := map[string]string{}
 	if s.contactNames != nil {
-		names, err = s.contactNames.VisibleContactNames(ctx, userID, deviceID)
+		names, err = s.contactNames.VisibleContactNames(ctx, binding.UserID, deviceID)
 		if err != nil {
 			apiresp.Fail(c, apiresp.ErrInternal, "加载联系人名称失败，请重试")
 			return
@@ -113,10 +146,15 @@ func (s *Server) getUserContacts(c *gin.Context) {
 	// VoIP contacts
 	voipRows, err := s.listVoipContacts(ctx, deviceID)
 	if err != nil {
-		apiresp.Fail(c, apiresp.ErrInternal, err.Error())
+		apiresp.Fail(c, apiresp.ErrInternal, "加载设备联系人失败，请重试")
 		return
 	}
 	for _, v := range voipRows {
+		if shared {
+			out = append(out, gin.H{"id": v.ID, "device_id": "wechat-contact-" + strconv.FormatInt(v.ID, 10),
+				"type": "voip", "source": "voip", "remark": v.Remark})
+			continue
+		}
 		out = append(out, gin.H{
 			"id":          v.ID,
 			"device_id":   v.WxOpenID,
@@ -127,6 +165,10 @@ func (s *Server) getUserContacts(c *gin.Context) {
 			"wx_app_id":   v.WxAppID,
 			"wx_model_id": v.WxModelID,
 		})
+	}
+
+	if shared && !s.requireSharedContactDevice(c, deviceID, userID) {
+		return
 	}
 
 	apiresp.OK(c, gin.H{"contacts": out})
@@ -315,8 +357,7 @@ func (s *Server) putUserContactRemark(c *gin.Context) {
 		apiresp.Fail(c, apiresp.ErrInternal, err.Error())
 		return
 	}
-	if !owned {
-		apiresp.Fail(c, apiresp.ErrForbidden, "设备不属于当前用户")
+	if !owned && !s.requireSharedContactDevice(c, body.DeviceID, userID) {
 		return
 	}
 

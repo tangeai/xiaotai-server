@@ -12,7 +12,7 @@ type ownerStub struct {
 	err   error
 }
 
-func (o *ownerStub) UserOwnsDevice(context.Context, string, int64) (bool, error) {
+func (o *ownerStub) CanOperateDevice(context.Context, string, int64) (bool, error) {
 	return o.owned, o.err
 }
 

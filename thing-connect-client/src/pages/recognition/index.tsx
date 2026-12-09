@@ -17,7 +17,7 @@ export default function Recognition() {
     const [config, catalog] = await Promise.all([request<RecognitionConfig>(url(id)), request<Scheme[]>('/v1/recognition/types')]);
     if (w.alive.current) setConflict(false);
     return { config, catalog };
-  });
+  }, true);
   function url(id: string) { return '/v1/recognition/devices/' + encodeURIComponent(id) + '/config'; }
   const selected = w.value?.config.policy.enabled ? w.value.config.schemes : [];
   const locked = w.busy || conflict;
@@ -54,7 +54,7 @@ export default function Recognition() {
         <Notice error>{tr("设备配置已更新，载入最新设置后可继续修改。")}</Notice>
         <Action disabled={w.busy} onClick={() => void w.refresh()}>{tr("载入最新设置")}</Action>
       </View>}
-      {w.device && <RecognitionReminders key={w.device.device_id} device={w.device.device_id} enabled={w.value.config.policy.enabled} />}
+      {w.device && !w.device.share_id && <RecognitionReminders key={w.device.device_id} device={w.device.device_id} enabled={w.value.config.policy.enabled} />}
       <View className='settings-section'><View className='card'><View className='row between'>
         <Text>{tr("本月识别用量")}</Text><Text className='recognition-usage-value'>{w.value.config.usage.used} / {w.value.config.policy.monthly_limit} {tr("次")}</Text>
       </View></View><Text className='settings-footnote'>{tr("每执行一个识别类型计一次，按 UTC 自然月统计。")}</Text></View>

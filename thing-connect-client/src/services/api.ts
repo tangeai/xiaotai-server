@@ -1,6 +1,8 @@
 import { requireBrowserLogin } from '../platform/console-session';
 import { browserToken } from '../platform/browser-token';
 import Taro from '@tarojs/taro';
+import { activeScannedShare } from '../platform/share-scan';
+import { shareApi } from '../domain/device-sharing';
 import { ApiError, decodeResponse } from '../domain/http';
 export { ApiError, errorText } from '../domain/http';
 
@@ -65,7 +67,10 @@ export async function request<T>(path: string, method: 'GET' | 'POST' | 'PUT' | 
       redirecting = true; signOut();
       if (process.env.TARO_ENV === 'h5') { requireBrowserLogin(true); throw error; }
       const notification = /^\/v1\/push\/user\/references\/([0-9a-f-]{36})$/.exec(path)?.[1];
-      void Taro.reLaunch({ url: '/pages/login/index?expired=1' + (notification ? '&notification=' + notification : '') }).finally(() => { redirecting = false; });
+      const openLogin = path === shareApi + '/claim' && activeScannedShare()
+        ? Taro.navigateTo({ url: '/pages/login/index?expired=1&device_share=1' })
+        : Taro.reLaunch({ url: '/pages/login/index?expired=1' + (notification ? '&notification=' + notification : '') });
+      void openLogin.finally(() => { redirecting = false; });
     }
     throw error;
   }

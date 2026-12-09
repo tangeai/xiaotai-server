@@ -38,8 +38,8 @@ type Page struct {
 	PageSize int     `json:"page_size"`
 	HasMore  bool    `json:"has_more"`
 }
-type Ownership interface {
-	UserOwnsDevice(context.Context, string, int64) (bool, error)
+type DeviceAccess interface {
+	CanOperateDevice(context.Context, string, int64) (bool, error)
 }
 type Cloud interface {
 	Scope() string
@@ -48,20 +48,20 @@ type Cloud interface {
 	DeleteConversation(context.Context, string) error
 }
 type History struct {
-	owners Ownership
-	cloud  func() Cloud
-	key    []byte
-	now    func() time.Time
+	devices DeviceAccess
+	cloud   func() Cloud
+	key     []byte
+	now     func() time.Time
 }
 
-func New(owners Ownership, cloud func() Cloud, secret string) *History {
-	return &History{owners: owners, cloud: cloud, key: []byte(secret), now: time.Now}
+func New(devices DeviceAccess, cloud func() Cloud, secret string) *History {
+	return &History{devices: devices, cloud: cloud, key: []byte(secret), now: time.Now}
 }
 func (h *History) authorize(ctx context.Context, user int64, device string) error {
 	if user <= 0 || device == "" || len(device) > 200 {
 		return ErrInvalid
 	}
-	ok, err := h.owners.UserOwnsDevice(ctx, device, user)
+	ok, err := h.devices.CanOperateDevice(ctx, device, user)
 	if err != nil {
 		return err
 	}

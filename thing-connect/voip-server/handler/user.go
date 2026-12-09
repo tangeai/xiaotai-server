@@ -2,7 +2,6 @@ package handler
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -13,8 +12,8 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/redis/go-redis/v9"
 
+	"thing-connect/internal/voip"
 	"thing-connect/voip-server/apiresp"
-	"thing-connect/voip-server/wechat"
 )
 
 const wxLoginBindingTTL = 24 * time.Hour
@@ -47,14 +46,17 @@ func (s *Server) requireOwnedDevice(c *gin.Context, deviceID string) bool {
 	return true
 }
 
-func (s *Server) ownedDeviceName(
-	ctx context.Context, userID int64, deviceID string,
-) (string, error) {
-	var deviceName string
-	err := s.db.GetContext(ctx, &deviceName,
-		`SELECT device_name FROM device_bind WHERE device_id=? AND user_id=?`,
-		deviceID, userID)
-	return deviceName, err
+func writeAuthorizationError(c *gin.Context, err error) {
+	switch {
+	case errors.Is(err, voip.ErrAuthorizationForbidden):
+		apiresp.Fail(c, apiresp.ErrForbidden, "当前账号没有该设备的微信授权权限")
+	case errors.Is(err, voip.ErrAuthorizationIdentity):
+		apiresp.Fail(c, apiresp.ErrForbidden, "该微信身份已与此设备的其他账号授权关联")
+	case errors.Is(err, voip.ErrAuthorizationDeviceName):
+		apiresp.Fail(c, apiresp.ErrBadParam, "授权名称与当前设备名称不一致，请重新获取票据")
+	default:
+		apiresp.Fail(c, apiresp.ErrInternal, "设备微信授权暂不可用，请稍后重试")
+	}
 }
 
 func (s *Server) verifyWeChatLogin(ctx context.Context, userID int64, wxAppID, wxOpenID string) (bool, error) {
@@ -88,15 +90,12 @@ func (s *Server) postSnTicket(c *gin.Context) {
 		return
 	}
 	userID := currentUserID(c)
-	if !s.requireOwnedDevice(c, req.DeviceID) {
-		return
-	}
-	deviceName, err := s.ownedDeviceName(c.Request.Context(), userID, req.DeviceID)
+	grant, err := s.authorizations.GrantForUser(c.Request.Context(), req.DeviceID, userID)
 	if err != nil {
-		apiresp.Fail(c, apiresp.ErrInternal, "query device_name: "+err.Error())
+		writeAuthorizationError(c, err)
 		return
 	}
-	deviceName = strings.TrimSpace(deviceName)
+	deviceName := strings.TrimSpace(grant.Name)
 	if deviceName == "" {
 		// Compatibility with deployed mini-programs and existing bindings.
 		// New clients ask the user to name the device before authorization;
@@ -113,13 +112,22 @@ func (s *Server) postSnTicket(c *gin.Context) {
 		return
 	}
 	var ticket string
-	err = wechat.CallWithAccessToken(c.Request.Context(), wxAppID, app.Secret, s.refresh, func(accessToken string) error {
+	err = s.withAccessToken(c.Request.Context(), wxAppID, app.Secret, s.refresh, func(accessToken string) error {
 		var callErr error
-		ticket, callErr = wechat.GetSnTicket(c.Request.Context(), accessToken, req.DeviceID, app.ModelID)
+		ticket, callErr = s.snTicket(c.Request.Context(), accessToken, req.DeviceID, app.ModelID)
 		return callErr
 	})
 	if err != nil {
 		apiresp.Fail(c, apiresp.ErrWechatAPI, err.Error())
+		return
+	}
+	current, err := s.authorizations.GrantForUser(c.Request.Context(), req.DeviceID, userID)
+	if err != nil {
+		writeAuthorizationError(c, err)
+		return
+	}
+	if current.ShareID != grant.ShareID {
+		writeAuthorizationError(c, voip.ErrAuthorizationForbidden)
 		return
 	}
 	apiresp.OK(c, gin.H{"sn_ticket": ticket, "device_name": deviceName, "model_id": app.ModelID})
@@ -149,7 +157,7 @@ func (s *Server) postWeChatMiniLogin(c *gin.Context) {
 		apiresp.Fail(c, apiresp.ErrWechatCfg, "未配置微信应用")
 		return
 	}
-	openid, err := wechat.Jscode2session(c.Request.Context(), wxAppID, app.Secret, req.Code)
+	openid, err := s.miniLogin(c.Request.Context(), wxAppID, app.Secret, req.Code)
 	if err != nil {
 		apiresp.Fail(c, apiresp.ErrWechatAPI, err.Error())
 		return
@@ -164,10 +172,38 @@ func (s *Server) postWeChatMiniLogin(c *gin.Context) {
 
 // ── /v1/voip/user/cancel ─────────────────────────────────────────────────────
 
+func (s *Server) postSharedCallTicket(c *gin.Context) {
+	var req struct {
+		DeviceID string `json:"device_id" binding:"required"`
+		WxAppID  string `json:"wx_app_id" binding:"required"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		apiresp.Fail(c, apiresp.ErrBadParam, "请填写设备 ID 和微信应用 ID")
+		return
+	}
+	user := currentUserID(c)
+	openid, err := s.currentWeChatOpenID(c.Request.Context(), user, req.WxAppID)
+	if err != nil {
+		if errors.Is(err, redis.Nil) {
+			apiresp.Fail(c, apiresp.ErrWechatLoginInvalid, "需要先完成微信登录")
+		} else {
+			apiresp.Fail(c, apiresp.ErrInternal, "微信登录状态暂不可用，请稍后重试")
+		}
+		return
+	}
+	id, err := s.sharedCalls.IssueMiniProgramTicket(c.Request.Context(), req.DeviceID, openid, req.WxAppID, user)
+	if err != nil {
+		writeAuthorizationError(c, err)
+		return
+	}
+	apiresp.OK(c, gin.H{"call_id": id, "wx_open_id": openid})
+}
+
 func (s *Server) postUserCancel(c *gin.Context) {
 	var req struct {
 		DeviceID string `json:"device_id"`
 		WxRoomID string `json:"wx_room_id"`
+		WxAppID  string `json:"wx_app_id"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		apiresp.Fail(c, apiresp.ErrBadParam, "请求参数格式错误，请检查必填字段和字段类型")
@@ -177,10 +213,36 @@ func (s *Server) postUserCancel(c *gin.Context) {
 		apiresp.Fail(c, apiresp.ErrBadParam, "缺少 device_id")
 		return
 	}
-	if !s.requireOwnedDevice(c, req.DeviceID) {
+	userID := currentUserID(c)
+	grant, err := s.authorizations.GrantForUser(c.Request.Context(), req.DeviceID, userID)
+	if err != nil {
+		writeAuthorizationError(c, err)
 		return
 	}
-	userID := currentUserID(c)
+	if grant.ShareID > 0 {
+		if req.WxAppID == "" || req.WxRoomID == "" || len(req.WxRoomID) > 128 {
+			apiresp.Fail(c, apiresp.ErrBadParam, "请填写有效的微信应用 ID 和房间 ID")
+			return
+		}
+		openid, err := s.currentWeChatOpenID(c.Request.Context(), userID, req.WxAppID)
+		if errors.Is(err, redis.Nil) {
+			apiresp.Fail(c, apiresp.ErrWechatLoginInvalid, "需要先完成微信登录")
+			return
+		}
+		if err == nil {
+			err = s.sharedRooms.RequestCancel(c.Request.Context(), voip.SharedRoom{
+				AppID: req.WxAppID, RoomID: req.WxRoomID, DeviceID: req.DeviceID, OpenID: openid, ShareID: grant.ShareID,
+			})
+		}
+		if errors.Is(err, voip.ErrSharedCallUnavailable) {
+			writeAuthorizationError(c, voip.ErrAuthorizationForbidden)
+		} else if err != nil {
+			apiresp.Fail(c, apiresp.ErrInternal, "微信通话暂不可用，请稍后重试")
+		} else {
+			apiresp.OK(c, nil)
+		}
+		return
+	}
 	topic := "device/sn_" + req.DeviceID + "/notify"
 	envelope := map[string]any{
 		"type":    "call_cancel",
@@ -197,13 +259,6 @@ func (s *Server) postUserCancel(c *gin.Context) {
 }
 
 // ── /v1/voip/user/auth-list ──────────────────────────────────────────────────
-
-type userAuthItem struct {
-	DeviceID             string `db:"device_id" json:"device_id"`
-	Remark               string `db:"remark" json:"remark"`
-	AuthorizedDeviceName string `db:"authorized_device_name" json:"authorized_device_name"`
-	AuthStatus           string `db:"auth_status" json:"auth_status"`
-}
 
 func (s *Server) getUserAuthList(c *gin.Context) {
 	userID := currentUserID(c)
@@ -225,21 +280,9 @@ func (s *Server) getUserAuthList(c *gin.Context) {
 		return
 	}
 
-	list := make([]userAuthItem, 0)
-	if err := s.db.SelectContext(c.Request.Context(), &list,
-		`SELECT auth.device_id, auth.device_remark AS remark,
-		        auth.authorized_device_name, auth.auth_status
-		   FROM voip_device_auth auth
-		   JOIN device_bind bind_record ON bind_record.device_id=auth.device_id
-				  WHERE bind_record.user_id=?
-		    AND auth.wx_open_id=?
-		    AND auth.wx_app_id=?
-		    AND auth.auth_status=?
-		  ORDER BY auth.created_at DESC`,
-		userID, wxOpenID, wxAppID, voipAuthStatusActive); err != nil {
-		slog.ErrorContext(c.Request.Context(), "user auth list query failed",
-			"user_id", userID, "wx_app_id", wxAppID, "err", err)
-		apiresp.Fail(c, apiresp.ErrInternal, "query auth list: "+err.Error())
+	list, err := s.authorizations.ListUserAuthorizations(c.Request.Context(), wxAppID, wxOpenID, userID)
+	if err != nil {
+		writeAuthorizationError(c, err)
 		return
 	}
 
@@ -318,25 +361,6 @@ func (s *Server) postReportAuth(c *gin.Context) {
 		deviceName = req.DeviceID
 	}
 	userID := currentUserID(c)
-	if !s.requireOwnedDevice(c, req.DeviceID) {
-		return
-	}
-	currentDeviceName, err := s.ownedDeviceName(c.Request.Context(), userID, req.DeviceID)
-	if err != nil {
-		apiresp.Fail(c, apiresp.ErrInternal, "query device_name: "+err.Error())
-		return
-	}
-	currentDeviceName = strings.TrimSpace(currentDeviceName)
-	if req.AuthorizationCreated {
-		if currentDeviceName == "" {
-			apiresp.Fail(c, apiresp.ErrBadParam, "授权前必须设置 device_name")
-			return
-		}
-		if deviceName != currentDeviceName {
-			apiresp.Fail(c, apiresp.ErrBadParam, "授权时的 device_name 与当前设备名称不一致")
-			return
-		}
-	}
 	wxAppID := req.WxAppID
 	if wxAppID == "" {
 		wxAppID = s.Config().DefaultVoipAppID()
@@ -357,61 +381,12 @@ func (s *Server) postReportAuth(c *gin.Context) {
 		}
 	}
 
-	tx, err := s.db.BeginTxx(c.Request.Context(), nil)
+	authChanged, err := s.authorizations.SaveAuthorization(c.Request.Context(), voip.AuthorizationInput{
+		DeviceID: req.DeviceID, OpenID: req.WxOpenID, AppID: wxAppID, ModelID: wxModelID, DeviceName: deviceName,
+		UserID: userID, Created: req.AuthorizationCreated,
+	})
 	if err != nil {
-		apiresp.Fail(c, apiresp.ErrInternal, "begin auth save: "+err.Error())
-		return
-	}
-	defer tx.Rollback()
-
-	var existingAuth struct {
-		WxModelID            string `db:"wx_model_id"`
-		AuthorizedDeviceName string `db:"authorized_device_name"`
-		AuthStatus           string `db:"auth_status"`
-	}
-	existingAuthErr := tx.GetContext(c.Request.Context(), &existingAuth,
-		`SELECT wx_model_id, authorized_device_name, auth_status
-		   FROM voip_device_auth
-		  WHERE device_id=? AND wx_open_id=? AND wx_app_id=?
-		  FOR UPDATE`,
-		req.DeviceID, req.WxOpenID, wxAppID)
-	if existingAuthErr != nil && !errors.Is(existingAuthErr, sql.ErrNoRows) {
-		apiresp.Fail(c, apiresp.ErrInternal, "query existing auth: "+existingAuthErr.Error())
-		return
-	}
-	desiredAuthorizedDeviceName := existingAuth.AuthorizedDeviceName
-	if req.AuthorizationCreated || desiredAuthorizedDeviceName == "" {
-		desiredAuthorizedDeviceName = deviceName
-	}
-	authChanged := errors.Is(existingAuthErr, sql.ErrNoRows) ||
-		existingAuth.WxModelID != wxModelID ||
-		existingAuth.AuthorizedDeviceName != desiredAuthorizedDeviceName ||
-		existingAuth.AuthStatus != voipAuthStatusActive
-
-	_, err = tx.ExecContext(c.Request.Context(),
-		`INSERT INTO voip_device_auth (
-		     device_id, wx_open_id, wx_app_id, wx_model_id,
-		     authorized_device_name, auth_status, invalid_reason,
-		     invalid_at, last_verified_at, created_at
-		 )
-	         VALUES (?, ?, ?, ?, ?, ?, '', NULL, ?, ?)
-	         ON DUPLICATE KEY UPDATE
-	           wx_model_id=VALUES(wx_model_id),
-	           authorized_device_name=IF(? OR authorized_device_name='', VALUES(authorized_device_name), authorized_device_name),
-	           auth_status=VALUES(auth_status),
-	           invalid_reason='',
-	           invalid_at=NULL,
-	           last_verified_at=VALUES(last_verified_at)`,
-		req.DeviceID, req.WxOpenID, wxAppID, wxModelID,
-		deviceName, voipAuthStatusActive, time.Now(), time.Now(),
-		req.AuthorizationCreated)
-	if err == nil {
-		err = tx.Commit()
-	}
-	if err != nil {
-		slog.ErrorContext(c.Request.Context(), "report-auth save failed",
-			"user_id", userID, "device_id", req.DeviceID, "err", err)
-		apiresp.Fail(c, apiresp.ErrInternal, "save auth: "+err.Error())
+		writeAuthorizationError(c, err)
 		return
 	}
 
@@ -438,9 +413,6 @@ func (s *Server) postDeleteAuth(c *gin.Context) {
 		return
 	}
 	userID := currentUserID(c)
-	if !s.requireOwnedDevice(c, req.DeviceID) {
-		return
-	}
 	wxAppID := req.WxAppID
 	if wxAppID == "" {
 		wxAppID = s.Config().DefaultVoipAppID()
@@ -455,19 +427,15 @@ func (s *Server) postDeleteAuth(c *gin.Context) {
 		return
 	}
 
-	result, err := s.db.ExecContext(c.Request.Context(),
-		`DELETE FROM voip_device_auth WHERE device_id=? AND wx_open_id=? AND wx_app_id=?`,
-		req.DeviceID, req.WxOpenID, wxAppID)
+	removed, err := s.authorizations.DeleteAuthorization(c.Request.Context(), req.DeviceID, req.WxOpenID, wxAppID, userID)
 	if err != nil {
-		slog.ErrorContext(c.Request.Context(), "delete-auth delete failed",
-			"user_id", userID, "device_id", req.DeviceID, "err", err)
-		apiresp.Fail(c, apiresp.ErrInternal, "delete auth: "+err.Error())
+		writeAuthorizationError(c, err)
 		return
 	}
-
-	if rowsAffected, rowsErr := result.RowsAffected(); rowsErr == nil && rowsAffected > 0 {
+	if removed {
 		s.publishAuthUpdate(c.Request.Context(), req.DeviceID)
 	}
+
 	apiresp.OK(c, nil)
 }
 

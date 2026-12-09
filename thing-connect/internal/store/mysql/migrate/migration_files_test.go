@@ -52,7 +52,7 @@ func TestEmbeddedMigrationFilesAreNonEmpty(t *testing.T) {
 }
 
 func TestCurrentMigrationCatalogVersions(t *testing.T) {
-	want := map[string]int{"core": 29, "admin": 9}
+	want := map[string]int{"core": 34, "admin": 9}
 	if got := CurrentMigrationVersions(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("versions=%v want=%v", got, want)
 	}
@@ -141,7 +141,8 @@ func TestNewSchemaMigrationsDocumentTablesAndColumns(t *testing.T) {
 						clause := strings.TrimSpace(rawClause)
 						clauseUpper := strings.ToUpper(clause)
 						if strings.HasPrefix(clauseUpper, "PRIMARY ") || strings.HasPrefix(clauseUpper, "KEY ") ||
-							strings.HasPrefix(clauseUpper, "INDEX ") || strings.HasPrefix(clauseUpper, "UNIQUE ") {
+							strings.HasPrefix(clauseUpper, "INDEX ") || strings.HasPrefix(clauseUpper, "UNIQUE ") ||
+							strings.HasPrefix(clauseUpper, "CONSTRAINT ") && strings.Contains(clauseUpper, " FOREIGN KEY ") {
 							continue
 						}
 						if !strings.Contains(clauseUpper, " COMMENT ") {

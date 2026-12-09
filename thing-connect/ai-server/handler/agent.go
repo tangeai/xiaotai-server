@@ -26,6 +26,7 @@ import (
 type AgentHandler struct {
 	roleTypes         roletypes.Reader
 	roles             ai.RoleOperations
+	roleSummary       *ai.DeviceRoleSummary
 	agentAPI          agentAPI
 	roleStore         store.RoleBindingStore
 	userRoleStore     store.UserRoleStore
@@ -141,7 +142,8 @@ func NewAgentHandler(
 	}
 }
 
-func (h *AgentHandler) SetRoles(roles ai.RoleOperations) { h.roles = roles }
+func (h *AgentHandler) SetRoles(roles ai.RoleOperations)                   { h.roles = roles }
+func (h *AgentHandler) SetDeviceRoleSummary(summary *ai.DeviceRoleSummary) { h.roleSummary = summary }
 
 // Register mounts agent routes under the gin engine (authenticated group).
 func (h *AgentHandler) Register(r *gin.Engine, jwtSecret string) {
@@ -157,6 +159,9 @@ func (h *AgentHandler) Register(r *gin.Engine, jwtSecret string) {
 
 	// Device-role binding (local MySQL)
 	auth.GET("/device/:device_id/role", h.getDeviceRole)
+	auth.GET("/device/:device_id/role/summary", h.getDeviceRoleSummary)
+	auth.GET("/device/:device_id/role/choices", h.getDeviceRoleChoices)
+	auth.PUT("/device/:device_id/role/choices", h.putDeviceRoleChoice)
 	auth.PUT("/device/:device_id/role", h.setDeviceRole)
 	auth.DELETE("/device/:device_id/role", h.deleteDeviceRole)
 
@@ -437,6 +442,30 @@ func (h *AgentHandler) getDeviceRole(c *gin.Context) {
 	}
 	resp["role_id"] = roleID
 	apiresp.OK(c, resp)
+}
+
+func (h *AgentHandler) getDeviceRoleSummary(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	if h.roleSummary == nil {
+		apiresp.Internal(c, "device role summary is unavailable")
+		return
+	}
+	runtime := h.active()
+	name, err := h.roleSummary.Name(c.Request.Context(), c.Param("device_id"), currentUserID(c), runtime.defaultRoleID, func(ctx context.Context, id string) (string, error) {
+		role, err := runtime.api.GetRole(ctx, id)
+		if err != nil {
+			return "", fmt.Errorf("%w: %w", ai.ErrRoleUpstream, err)
+		}
+		if role == nil {
+			return "", nil
+		}
+		return role.Name, nil
+	})
+	if err != nil {
+		roleMutationError(c, err)
+		return
+	}
+	apiresp.OK(c, gin.H{"role_name": name})
 }
 
 type setRoleReq struct {

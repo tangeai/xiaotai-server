@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { useLoad } from '@tarojs/taro';
-import { ApiError, errorText } from '../services/api';
+import { shareApi, type SharedDevice } from '../domain/device-sharing';
+import { ApiError, errorText, request } from '../services/api';
 import { readDevices } from '../services/device-directory';
 import type { Device } from '../domain/devices';
 
 // A page owns its requests: no onShow refresh, no overlap, no late UI writes.
-export function useDeviceWorkspace<T>(read: (device: string) => Promise<T>) {
+export function useDeviceWorkspace<T>(read: (device: string, selection: Device) => Promise<T>, allowShared = false) {
   const [device, setDevice] = useState<Device>();
   const [value, setValue] = useState<T>();
   const [busy, setBusy] = useState(false), [error, setError] = useState('');
@@ -23,14 +24,18 @@ export function useDeviceWorkspace<T>(read: (device: string) => Promise<T>) {
     await run(async () => {
       if (!id.current) throw new ApiError(-1, '请从设备列表打开此页面');
       const rows = await readDevices(fresh);
-      const owned = rows.find(row => row.device_id === id.current && row.status === 1);
-      if (!owned) {
+      let selected = rows.find(row => row.device_id === id.current && row.status === 1);
+      if (!selected && allowShared) {
+        const shared = await request<SharedDevice[]>(shareApi);
+        selected = shared.find(row => row.device_id === id.current && row.status === 1);
+      }
+      if (!selected) {
         if (alive.current) { setDevice(undefined); setValue(undefined); }
         throw new ApiError(40300, '设备不属于当前账号，请返回设备列表');
       }
       if (!alive.current) return;
-      setDevice(owned);
-      commit(await read(id.current));
+      setDevice(selected);
+      commit(await read(id.current, selected));
     });
   }
   useLoad(options => { id.current = options.device_id || ''; void refresh(false); });

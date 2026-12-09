@@ -112,6 +112,7 @@ type Event struct {
 // the outer callback after committing a password failure counter.
 type Tx interface {
 	Owner(string) (int64, error)
+	HasDeviceShare(string, int64) (bool, error)
 	Assignment(string) (Assignment, error)
 	SaveAssignment(Assignment) error
 	Room(string, bool) (Room, error)
@@ -197,8 +198,17 @@ func authorize(tx Tx, device string, user int64) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	if owner == 0 || (user != 0 && owner != user) {
+	if owner == 0 {
 		return 0, ErrForbidden
+	}
+	if user != 0 && owner != user {
+		allowed, err := tx.HasDeviceShare(device, user)
+		if err != nil {
+			return 0, err
+		}
+		if !allowed {
+			return 0, ErrForbidden
+		}
 	}
 	return owner, nil
 }

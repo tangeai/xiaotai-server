@@ -13,8 +13,9 @@ test('设备页失败后返回不自动重试；手动刷新和绑定事件可�
     react: { useState: (value: unknown) => [value, () => {}], useRef: (value: unknown) => ({ current: value }), useEffect: (fn: () => void) => fn() },
     '@tarojs/taro': { __esModule: true, default: { stopPullDownRefresh: async () => { stopped++; } }, useDidShow: (fn: typeof show) => { show = fn; }, usePullDownRefresh: (fn: typeof pull) => { pull = fn; } },
     '@tarojs/components': { View: 'view', Text: 'text' },
+    '../../components/device-sharing': { DeviceSharingPanel: 'device-sharing-panel' },
     '../../components/ui': { Action: 'action', Field: 'field', Notice: 'notice', Sheet: 'sheet' },
-    '../../services/api': { token: () => 'fixture', errorText: () => '网络失败' },
+    '../../services/api': { token: () => 'fixture', request: async () => [], errorText: () => '网络失败' },
     '../../services/device-directory': { readDevices: () => {
       requests++; return fail ? Promise.reject(new Error('offline')) : new Promise(r => { resolve = r; });
     } },

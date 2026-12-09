@@ -362,5 +362,6 @@
   "请输入 6 位房间号": "Enter a 6-digit room number.",
   "图形验证码服务暂不可用，请稍后重试": "Human verification is temporarily unavailable. Try again later.",
   "手机号服务暂不可用，请稍后重试": "Mobile number authentication is temporarily unavailable. Try again later.",
-  "请输入至少 6 位且不超过 72 字节的密码": "Enter a password with at least 6 characters and at most 72 bytes."
+  "请输入至少 6 位且不超过 72 字节的密码": "Enter a password with at least 6 characters and at most 72 bytes.",
+  "该设备暂不支持共享实时查看": "This device does not support shared live view yet."
 }

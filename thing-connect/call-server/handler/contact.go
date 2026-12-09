@@ -369,15 +369,14 @@ type voipContact struct {
 
 // listVoipContacts returns all VoIP-authorized callers for deviceID.
 func (s *Server) listVoipContacts(ctx context.Context, deviceID string) ([]voipContact, error) {
-	var rows []voipContact
-	if err := s.db.SelectContext(ctx, &rows,
-		`SELECT auth.id, auth.wx_open_id, auth.wx_app_id, auth.wx_model_id,
-		        auth.device_remark AS remark
-		   FROM voip_device_auth auth
-					  WHERE auth.device_id=? AND auth.auth_status='active'
-		  ORDER BY auth.created_at DESC`,
-		deviceID); err != nil {
-		return nil, fmt.Errorf("listVoipContacts: %w", err)
+	contacts, err := s.voipContacts.ActiveContacts(ctx, deviceID)
+	if err != nil {
+		return nil, err
+	}
+	rows := make([]voipContact, 0, len(contacts))
+	for _, contact := range contacts {
+		rows = append(rows, voipContact{ID: contact.ID, WxOpenID: contact.OpenID, WxAppID: contact.AppID,
+			WxModelID: contact.ModelID, Remark: contact.Remark})
 	}
 	return rows, nil
 }

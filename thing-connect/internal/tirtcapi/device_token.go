@@ -17,6 +17,13 @@ import (
 // app-level secretKeyID. Both signatures must be present for the TiRTC SDK to
 // accept the token.
 func BuildDeviceToken(accessKeyID, secretKeyID, deviceSecretKey, remoteID string) (string, error) {
+	return BuildDeviceTokenFor(accessKeyID, secretKeyID, deviceSecretKey, remoteID, time.Hour)
+}
+
+func BuildDeviceTokenFor(accessKeyID, secretKeyID, deviceSecretKey, remoteID string, lifetime time.Duration) (string, error) {
+	if lifetime < time.Second || lifetime > time.Hour {
+		return "", fmt.Errorf("invalid TiRTC token lifetime")
+	}
 	now := time.Now().Unix()
 	nonce, err := randB64(16)
 	if err != nil {
@@ -27,7 +34,7 @@ func BuildDeviceToken(accessKeyID, secretKeyID, deviceSecretKey, remoteID string
 		"scope": "connect:device://" + remoteID,
 		"iss":   accessKeyID,
 		"iat":   now,
-		"exp":   now + 3600,
+		"exp":   now + int64(lifetime/time.Second),
 		"nonce": nonce,
 	}
 	payloadJSON, err := json.Marshal(payload)

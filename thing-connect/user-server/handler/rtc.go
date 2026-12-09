@@ -2,9 +2,15 @@ package handler
 
 import (
 	"encoding/json"
+	"errors"
+	"net/http"
 	"sync"
+	"time"
 
 	"thing-connect/internal/apiresp"
+	"thing-connect/internal/deviceprofile"
+	"thing-connect/internal/devicewatch"
+	"thing-connect/internal/service"
 	"thing-connect/internal/tirtcapi"
 
 	"github.com/gin-gonic/gin"
@@ -89,4 +95,52 @@ func buildRtcTokenData(token, appID, endpoint string, inCall bool, profiles map[
 		data["profiles"] = profiles
 	}
 	return data
+}
+
+func RegisterDeviceWatch(r *gin.Engine, auth gin.HandlerFunc, watch *devicewatch.Service, bind *service.BindService, profiles *deviceprofile.Service) {
+	r.POST("/v1/user/device/watch", auth, func(c *gin.Context) {
+		c.Header("Cache-Control", "no-store")
+		var input struct {
+			Device string `json:"device_id"`
+		}
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 1024)
+		if c.ShouldBindJSON(&input) != nil || input.Device == "" || len(input.Device) > 64 {
+			apiresp.BadParam(c, "请提供有效的设备编号")
+			return
+		}
+		ctx := c.Request.Context()
+		access, err := watch.Open(ctx, input.Device, currentUserID(c))
+		if errors.Is(err, devicewatch.ErrDenied) {
+			apiresp.Fail(c, http.StatusForbidden, 40300, "当前账号或设备暂不支持实时查看")
+			return
+		}
+		if err != nil {
+			apiresp.Internal(c, "暂时无法核验观看权限")
+			return
+		}
+		tirtcMu.RLock()
+		appID, accessKeyID, secretKeyID, endpoint := tirtcAppID, tirtcAccessKeyID, tirtcSecretKeyID, tirtcEndpoint
+		tirtcMu.RUnlock()
+
+		lifetime := time.Hour
+		if access.Gated {
+			lifetime = devicewatch.GrantTTL
+		}
+		token, err := tirtcapi.BuildDeviceTokenFor(accessKeyID, secretKeyID, access.DeviceKey, input.Device, lifetime)
+		if err != nil {
+			apiresp.Internal(c, "暂时无法生成实时查看票据")
+			return
+		}
+		inCall, err := bind.IsInCall(ctx, input.Device)
+		if err != nil {
+			apiresp.FromError(c, err)
+			return
+		}
+		data := buildRtcTokenData(token, appID, endpoint, inCall, profiles.OptionalPublicSnapshot(ctx, input.Device))
+		data["device_name"] = access.DeviceName
+		if access.Gated {
+			data["watch_grant"] = access.Grant
+		}
+		apiresp.OK(c, data)
+	})
 }

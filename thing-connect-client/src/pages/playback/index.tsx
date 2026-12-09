@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Notice } from '../../components/ui';
 import { request, token, ApiError, errorText } from '../../services/api';
 import type { Device } from '../../domain/devices';
+import { shareApi, type SharedDevice } from '../../domain/device-sharing';
 export default function Playback() {
   usePageLanguage();
   const [src, setSrc] = useState(''), [error, setError] = useState('');
@@ -15,7 +16,9 @@ export default function Playback() {
     void (async () => {
       try {
         const id = options.device_id || '';
-        const device = (await request<Device[]>('/v1/user/device/list')).find(d => d.device_id === id && d.status === 1);
+        const owns = (await request<Device[]>('/v1/user/device/list')).find(d => d.device_id === id && d.status === 1);
+        const device = owns || (await request<SharedDevice[]>(shareApi)).find(d => d.device_id === id && d.status === 1 && d.watch_lease_v1);
+
         if (!device) throw new ApiError(40300, '设备不属于当前账号');
         if (!device.online) throw new ApiError(-1, '设备离线，请返回设备列表刷新');
         const origin = API_ORIGIN.replace(/\/$/, '');

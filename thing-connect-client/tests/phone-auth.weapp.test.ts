@@ -17,6 +17,7 @@ test('小程序页面请求短信、注册、密码登录、找回并用新密�
   const sessions = new Map<string, string>();
   const calls: { path: string; body: any; status: number; language?: string }[] = [];
   const departures: string[] = [];
+  const app: { pendingDeviceShare?: string } = {};
   let password = '';
   let hooks: any[] = [];
   let position = 0;
@@ -26,12 +27,14 @@ test('小程序页面请求短信、注册、密码登录、找回并用新密�
   let challenges = 0;
   let miniWrapper: any;
   const taro = {
+    getApp: () => app,
     getAppBaseInfo: () => ({ language: appLanguage }),
     getStorageSync: (key: string) => sessions.get(key) || '',
     setStorageSync: (key: string, value: string) => sessions.set(key, value),
     removeStorageSync: (key: string) => sessions.delete(key),
     getCurrentPages: () => [{ selectComponent: () => miniWrapper }],
     setNavigationBarTitle() {},
+    redirectTo: async ({ url }: { url: string }) => { departures.push(url); },
     reLaunch: async (options: { url: string }) => { departures.push(options.url); },
     request: async (options: { url: string; data: any; method: string; header: Record<string, string> }) => {
       const path = new URL(options.url).pathname;
@@ -275,4 +278,15 @@ test('小程序页面请求短信、注册、密码登录、找回并用新密�
   sessions.clear();
   await open({ tab: 'login' });
   assert.ok(screen().some(node => node.props.className === 'page auth-page auth-login'));
+
+  sessions.clear();
+  appLanguage = 'zh_CN';
+  app.pendingDeviceShare = 'test-share-token';
+  await open({ device_share: '1' });
+  assert.ok(screen().some(node => node.props.className === 'page auth-page auth-login'));
+  consent(); input('identifier', 'legacy@example.test'); input('password', 'legacy-password');
+  button('auth-submit');
+  await until(() => departures.length === 6);
+  assert.equal(departures.at(-1), '/pages/device-share/index');
+  assert.equal(app.pendingDeviceShare, 'test-share-token');
 });

@@ -2,9 +2,7 @@ package handler
 
 import (
 	"context"
-	"crypto/rand"
 	"database/sql"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,6 +14,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"thing-connect/internal/deviceprofile"
+	"thing-connect/internal/voip"
 	"thing-connect/voip-server/apiresp"
 	"thing-connect/voip-server/tirtcapi"
 	"thing-connect/voip-server/wechat"
@@ -111,20 +110,11 @@ func legacyVoIPScene(raw json.RawMessage) (json.RawMessage, error) {
 func (s *Server) GetDeviceVoipContactRemark(
 	ctx context.Context, deviceID, wxOpenID, wxAppID string,
 ) (string, error) {
-	var remark string
-	err := s.db.GetContext(ctx, &remark,
-		`SELECT auth.device_remark
-		   FROM voip_device_auth auth
-		   JOIN device_bind bind_record
-		     ON bind_record.device_id=auth.device_id AND bind_record.user_id<>0
-					  WHERE auth.device_id=? AND auth.wx_open_id=? AND auth.wx_app_id=?
-			    AND auth.auth_status=?
-			  LIMIT 1`,
-		deviceID, wxOpenID, wxAppID, voipAuthStatusActive)
+	contact, err := s.authorizations.FindActiveContact(ctx, deviceID, wxOpenID, wxAppID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}
-	return remark, err
+	return contact.Remark, err
 }
 
 type deviceVoipContact struct {
@@ -135,7 +125,6 @@ type deviceVoipContact struct {
 	CreatedAt string `json:"created_at"`
 }
 
-const voipAuthStatusActive = "active"
 const deviceCallGuardTTL = 30 * time.Second
 const contactCallGuardTTL = 30 * time.Second
 
@@ -145,42 +134,6 @@ func deviceCallGuardKey(deviceID string) string {
 
 func contactCallGuardKey(wxAppID, wxOpenID string) string {
 	return "voip:contact-call:" + wxAppID + ":" + wxOpenID
-}
-
-func newVoipCallID() (string, error) {
-	var raw [16]byte
-	if _, err := rand.Read(raw[:]); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(raw[:]), nil
-}
-
-type activeDeviceAuth struct {
-	WxAppID   string `db:"wx_app_id"`
-	WxModelID string `db:"wx_model_id"`
-	Remark    string `db:"remark"`
-}
-
-func (s *Server) getActiveDeviceAuth(
-	ctx context.Context, deviceID, wxOpenID, wxAppID string,
-) (*activeDeviceAuth, error) {
-	var auth activeDeviceAuth
-	err := s.db.GetContext(ctx, &auth,
-		`SELECT auth.wx_app_id, auth.wx_model_id,
-		        auth.device_remark AS remark
-		   FROM voip_device_auth auth
-		   JOIN device_bind bind_record
-		     ON bind_record.device_id=auth.device_id AND bind_record.user_id<>0
-				  WHERE auth.device_id=?
-		    AND auth.wx_open_id=?
-		    AND auth.wx_app_id=?
-		    AND auth.auth_status=?
-		  LIMIT 1`,
-		deviceID, wxOpenID, wxAppID, voipAuthStatusActive)
-	if err != nil {
-		return nil, err
-	}
-	return &auth, nil
 }
 
 func (s *Server) isDeviceBound(ctx context.Context, deviceID string) (bool, error) {
@@ -194,43 +147,25 @@ func (s *Server) isDeviceBound(ctx context.Context, deviceID string) (bool, erro
 }
 
 func (s *Server) invalidateDeviceAuth(
-	ctx context.Context, deviceID, wxOpenID, wxAppID, reason string,
+	ctx context.Context, id, shareID int64, reason string,
 ) error {
 	_, err := s.db.ExecContext(ctx,
 		`UPDATE voip_device_auth
 		    SET auth_status='invalid', invalid_reason=?, invalid_at=NOW()
-		  WHERE device_id=? AND wx_open_id=? AND wx_app_id=?`,
-		reason, deviceID, wxOpenID, wxAppID)
+		  WHERE id=? AND share_id=?`,
+		reason, id, shareID)
 	return err
 }
 
 func (s *Server) listDeviceVoipContacts(ctx context.Context, deviceID string) ([]deviceVoipContact, error) {
-	rows, err := s.db.QueryContext(ctx,
-		`SELECT auth.wx_open_id, auth.wx_app_id, auth.wx_model_id,
-		        auth.device_remark AS remark, auth.created_at
-		   FROM voip_device_auth auth
-		   JOIN device_bind bind_record
-		     ON bind_record.device_id=auth.device_id AND bind_record.user_id<>0
-					  WHERE auth.device_id=? AND auth.auth_status=?
-			  ORDER BY auth.created_at DESC`,
-		deviceID, voipAuthStatusActive)
+	contacts, err := s.authorizations.ActiveContacts(ctx, deviceID)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-
-	list := make([]deviceVoipContact, 0)
-	for rows.Next() {
-		var item deviceVoipContact
-		var createdAt time.Time
-		if err := rows.Scan(&item.WxOpenID, &item.WxAppID, &item.WxModelID, &item.Remark, &createdAt); err != nil {
-			return nil, err
-		}
-		item.CreatedAt = createdAt.Format(time.RFC3339)
-		list = append(list, item)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
+	list := make([]deviceVoipContact, 0, len(contacts))
+	for _, contact := range contacts {
+		list = append(list, deviceVoipContact{WxOpenID: contact.OpenID, WxAppID: contact.AppID,
+			WxModelID: contact.ModelID, Remark: contact.Remark, CreatedAt: contact.CreatedAt.Format(time.RFC3339)})
 	}
 	return list, nil
 }
@@ -314,7 +249,7 @@ func (s *Server) postDeviceCall(c *gin.Context) {
 	if wxAppID == "" {
 		wxAppID = s.Config().DefaultVoipAppID()
 	}
-	auth, err := s.getActiveDeviceAuth(
+	auth, err := s.authorizations.FindActiveContact(
 		c.Request.Context(), req.DeviceID, req.WxUserOpenid, wxAppID,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -325,7 +260,7 @@ func (s *Server) postDeviceCall(c *gin.Context) {
 		apiresp.Fail(c, apiresp.ErrInternal, "query VoIP authorization: "+err.Error())
 		return
 	}
-	wxAppID = auth.WxAppID
+	wxAppID = auth.AppID
 	app, ok := s.Config().WxAppFor(wxAppID)
 	if !ok {
 		apiresp.Fail(c, apiresp.ErrWechatCfg, "未配置微信应用")
@@ -342,12 +277,12 @@ func (s *Server) postDeviceCall(c *gin.Context) {
 		apiresp.Fail(c, apiresp.ErrBadParam, err.Error())
 		return
 	}
-	callID, err := newVoipCallID()
+	callID, err := voip.NewCallID()
 	if err != nil {
 		apiresp.Fail(c, apiresp.ErrInternal, "generate call_id: "+err.Error())
 		return
 	}
-	wxPayload, err := wechat.OutgoingCallPayload(req.Payload, callID, req.DeviceID, req.WxUserOpenid, req.WxRoomType)
+	wxPayload, err := wechat.OutgoingCallPayload(req.Payload, callID, req.DeviceID, req.WxUserOpenid, req.WxRoomType, auth.ShareID > 0)
 	if err != nil {
 		apiresp.Fail(c, apiresp.ErrInternal, "生成微信 VoIP 呼叫数据失败")
 		return
@@ -385,12 +320,19 @@ func (s *Server) postDeviceCall(c *gin.Context) {
 	}
 	guardKeys = append(guardKeys, contactGuardKey)
 
+	if auth.ShareID > 0 {
+		if err := s.sharedCalls.RecordDeviceAttempt(c.Request.Context(), callID, req.DeviceID, req.WxUserOpenid, wxAppID, auth); err != nil {
+			apiresp.Fail(c, apiresp.ErrInternal, "暂时无法确认访客微信通话权限")
+			return
+		}
+	}
+
 	listenerName := req.WxListenerName
 	if listenerName == "" {
 		listenerName = auth.Remark
 	}
 	payload := map[string]any{
-		"model_id":               auth.WxModelID,
+		"model_id":               auth.ModelID,
 		"sn":                     req.DeviceID,
 		"openid":                 req.WxUserOpenid,
 		"room_type":              req.WxRoomType,
@@ -401,14 +343,26 @@ func (s *Server) postDeviceCall(c *gin.Context) {
 		"listener_camera_status": req.WxListenerCameraStatus,
 		"payload":                wxPayload,
 	}
-	if err := wechat.CallWithAccessToken(c.Request.Context(), wxAppID, app.Secret, s.refresh, func(accessToken string) error {
-		return wechat.IotVoipCall(c.Request.Context(), accessToken, payload)
+	if err := s.withAccessToken(c.Request.Context(), wxAppID, app.Secret, s.refresh, func(accessToken string) error {
+		if auth.ShareID > 0 {
+			current, err := s.authorizations.FindActiveContact(c.Request.Context(), req.DeviceID, req.WxUserOpenid, wxAppID)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+			if err != nil || current.ShareID != auth.ShareID || current.ID != auth.ID {
+				return voip.ErrSharedCallUnavailable
+			}
+		}
+		return s.callWechat(c.Request.Context(), accessToken, payload)
 	}); err != nil {
+		if errors.Is(err, voip.ErrSharedCallUnavailable) {
+			apiresp.Fail(c, apiresp.ErrVoipAuthInvalid, "访客微信通话授权已失效")
+			return
+		}
 		var wxErr *wechat.APIError
 		if errors.As(err, &wxErr) && wxErr.Errcode == 9 {
 			if updateErr := s.invalidateDeviceAuth(
-				c.Request.Context(), req.DeviceID, req.WxUserOpenid, wxAppID,
-				"wechat_errcode_9",
+				c.Request.Context(), auth.ID, auth.ShareID, "wechat_errcode_9",
 			); updateErr != nil {
 				apiresp.Fail(c, apiresp.ErrInternal, "invalidate VoIP authorization: "+updateErr.Error())
 				return
@@ -423,9 +377,26 @@ func (s *Server) postDeviceCall(c *gin.Context) {
 	releaseGuard = false
 	_, _ = s.db.ExecContext(c.Request.Context(),
 		`UPDATE voip_device_auth SET last_verified_at=NOW()
-		  WHERE device_id=? AND wx_open_id=? AND wx_app_id=?`,
-		req.DeviceID, req.WxUserOpenid, wxAppID)
+		  WHERE id=? AND share_id=?`,
+		auth.ID, auth.ShareID)
 	apiresp.OK(c, gin.H{"call_id": callID})
+}
+
+func (s *Server) postDeviceCallEnded(c *gin.Context) {
+	var req struct {
+		AppID  string `json:"wx_app_id" binding:"required,max=64"`
+		RoomID string `json:"wx_room_id" binding:"required,max=128"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		apiresp.Fail(c, apiresp.ErrBadParam, "请提供通话的微信应用和房间编号")
+		return
+	}
+	err := s.sharedRooms.ConfirmEnded(c.Request.Context(), currentDeviceID(c), req.AppID, req.RoomID)
+	if err != nil && !errors.Is(err, voip.ErrSharedCallUnavailable) {
+		apiresp.Fail(c, apiresp.ErrInternal, "暂时无法确认微信通话结束")
+		return
+	}
+	apiresp.OK(c, nil)
 }
 
 func validCameraRotation(rotation int) bool {

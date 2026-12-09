@@ -30,7 +30,7 @@ func recID() string {
 	return hex.EncodeToString(b[:])
 }
 func recJSON(v any) string { b, _ := json.Marshal(v); return string(b) }
-func recOwner(ctx context.Context, tx *sqlx.Tx, a r.Actor, id string) (string, error) {
+func recDeviceAccess(ctx context.Context, tx *sqlx.Tx, a r.Actor, id string) (string, error) {
 	var v struct {
 		ID   string `db:"id"`
 		User int64  `db:"user_id"`
@@ -48,8 +48,17 @@ func recOwner(ctx context.Context, tx *sqlx.Tx, a r.Actor, id string) (string, e
 	if v.User <= 0 && a.DeviceID == id && id != "" {
 		return "", r.ErrUnbound
 	}
-	if v.User <= 0 || a.DeviceID != "" && a.DeviceID != id || a.DeviceID == "" && a.UserID != v.User {
+	if v.User <= 0 || a.DeviceID != "" && a.DeviceID != id {
 		return "", r.ErrForbidden
+	}
+	if a.DeviceID == "" && a.UserID != v.User {
+		allowed, err := lockDeviceShare(ctx, tx, id, a.UserID)
+		if err != nil {
+			return "", err
+		}
+		if !allowed {
+			return "", r.ErrForbidden
+		}
 	}
 	return v.ID, nil
 }
@@ -162,7 +171,7 @@ func (s *RecognitionStore) State(c context.Context, a r.Actor, id string) (r.Sta
 		return r.State{}, e
 	}
 	defer tx.Rollback()
-	b, e := recOwner(c, tx, a, id)
+	b, e := recDeviceAccess(c, tx, a, id)
 	if e != nil {
 		return r.State{}, e
 	}
@@ -183,7 +192,7 @@ func (s *RecognitionStore) SetSelection(c context.Context, a r.Actor, id string,
 		return r.State{}, e
 	}
 	defer tx.Rollback()
-	owner, e := recOwner(c, tx, a, id)
+	owner, e := recDeviceAccess(c, tx, a, id)
 	if e != nil {
 		return r.State{}, e
 	}
@@ -251,7 +260,7 @@ func (s *RecognitionStore) Submit(c context.Context, a r.Actor, id string, req r
 		return r.Task{}, false, e
 	}
 	defer tx.Rollback()
-	bind, e := recOwner(c, tx, a, id)
+	bind, e := recDeviceAccess(c, tx, a, id)
 	if e != nil {
 		return r.Task{}, false, e
 	}
@@ -301,7 +310,7 @@ func (s *RecognitionStore) owned(c context.Context, a r.Actor, id, rid string) (
 		return recRow{}, recSnapshot{}, e
 	}
 	defer tx.Rollback()
-	bind, e := recOwner(c, tx, a, id)
+	bind, e := recDeviceAccess(c, tx, a, id)
 	if e != nil {
 		return recRow{}, recSnapshot{}, e
 	}
@@ -347,7 +356,7 @@ func (s *RecognitionStore) List(c context.Context, a r.Actor, id string, cursor 
 		return nil, e
 	}
 	defer tx.Rollback()
-	bind, e := recOwner(c, tx, a, id)
+	bind, e := recDeviceAccess(c, tx, a, id)
 	if e != nil {
 		return nil, e
 	}

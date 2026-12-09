@@ -41,6 +41,7 @@ body,.taro_page { background:#f4f6f5 }
   .page .role-extensions .card {padding:18PX}
   .page .mask {align-items:center;justify-content:center;padding:24PX;box-sizing:border-box}
   .page .sheet,.page .device-more-sheet {width:min(100%,600PX);border-radius:16PX;box-shadow:0 18PX 60PX #10241c33}
+  .page .device-share-sheet {width:min(100%,420PX);padding:20PX 24PX 24PX}
 }
 @media (max-width:420PX) {
   .console-nav {padding:0 10PX;font-size:13PX}
@@ -185,3 +186,10 @@ body,.taro_page { background:#f4f6f5 }
 .page .textarea > .taro-textarea {resize:none;overflow-y:auto}
 
 .role-nav-save[aria-disabled='true']{cursor:default;pointer-events:none}
+
+.page.device-sharing-page {max-width:480PX}
+.devices-page .device-share-label {
+  top:-1PX; left:-1PX; padding:0 9PX 1PX 10PX;
+  border-radius:14PX 0 8PX 0; font-size:11PX; line-height:17PX;
+}
+.devices-page .device-share-card .device-head {padding-top:8PX}

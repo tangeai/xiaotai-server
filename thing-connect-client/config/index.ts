@@ -12,6 +12,7 @@ export default defineConfig({
   plugins: ['@tarojs/plugin-platform-weapp', '@tarojs/plugin-platform-h5'],
   defineConstants: {
     API_ORIGIN: JSON.stringify(process.env.TARO_APP_API_ORIGIN ?? (process.env.TARO_ENV === 'h5' ? '' : 'https://xiaotai.chat')),
+    SHARE_WEB_ORIGIN: JSON.stringify(process.env.TARO_APP_SHARE_WEB_ORIGIN ?? process.env.TARO_APP_API_ORIGIN ?? "https://xiaotai.chat"),
     WX_MODEL_ID: JSON.stringify(process.env.TARO_APP_WX_MODEL_ID || 'HRHY_vJ9mHI2KQhd6yvj9Q'),
   },
   // UTF-8 keeps Chinese strings compact without changing their runtime value.
@@ -23,6 +24,8 @@ export default defineConfig({
     '/pages/forgot-password/index': '/forgot-password',
     '/pages/devices/index': '/devices',
     '/pages/bind/index': '/bind',
+    '/pages/device-share/index': '/device-share',
+    '/pages/device-sharing/index': '/device-sharing',
     '/pages/contacts/index': '/contacts',
     '/pages/roles/index': '/agent',
     '/pages/room/index': '/room',

@@ -15,6 +15,12 @@ export async function readCardStates(devices: Device[], current: () => boolean, 
       const device = devices[next++], id = encodeURIComponent(device.device_id), state: CardState = {};
       await Promise.allSettled([
         (async () => {
+          if (device.share_id) {
+            const summary = await request<{ role_name: string }>('/v1/ai/device/' + id + '/role/summary');
+            state.roleName = summary.role_name || undefined;
+            state.hasRole = Boolean(summary.role_name);
+            return;
+          }
           const binding = await request<{ role_id?: string; default_role_id?: string }>('/v1/ai/device/' + id + '/role');
           if (!binding.role_id && !binding.default_role_id) { state.hasRole = false; return; }
           const path = binding.role_id ? '/v1/ai/roles/' + encodeURIComponent(binding.role_id) : '/v1/ai/roles/default';

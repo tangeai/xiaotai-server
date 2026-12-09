@@ -147,16 +147,25 @@ func (s *userStore) UpdateDeviceName(
 		return false, fmt.Errorf("userStore.UpdateDeviceName begin: %w", err)
 	}
 	defer tx.Rollback() //nolint:errcheck // Commit or cancellation may already finish it.
-	var previous string
-	err = tx.GetContext(ctx, &previous, `SELECT device_name FROM device_bind WHERE device_id=? AND user_id=? FOR UPDATE`, deviceID, userID)
+	var binding struct {
+		Owner int64  `db:"user_id"`
+		Name  string `db:"device_name"`
+	}
+	err = tx.GetContext(ctx, &binding, `SELECT user_id,device_name FROM device_bind WHERE device_id=? AND user_id>0 FOR UPDATE`, deviceID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
 	if err != nil {
 		return false, fmt.Errorf("userStore.UpdateDeviceName binding: %w", err)
 	}
-	if previous != deviceName {
-		if _, err := tx.ExecContext(ctx, `UPDATE device_bind SET device_name=? WHERE device_id=? AND user_id=?`, deviceName, deviceID, userID); err != nil {
+	if binding.Owner != userID {
+		allowed, err := lockDeviceShare(ctx, tx, deviceID, userID)
+		if err != nil || !allowed {
+			return false, err
+		}
+	}
+	if binding.Name != deviceName {
+		if _, err := tx.ExecContext(ctx, `UPDATE device_bind SET device_name=? WHERE device_id=? AND user_id=?`, deviceName, deviceID, binding.Owner); err != nil {
 			return false, fmt.Errorf("userStore.UpdateDeviceName: %w", err)
 		}
 		// Only peers inheriting this name need to reload their contact cache.
@@ -164,7 +173,7 @@ func (s *userStore) UpdateDeviceName(
             SELECT device_id_b,device_id_a,'device' FROM call_contact
               WHERE device_id_a=? AND user_id_a=? AND status=1 AND remark_b=''
             UNION ALL SELECT device_id_a,device_id_b,'device' FROM call_contact
-              WHERE device_id_b=? AND user_id_b=? AND status=1 AND remark_a=''`, deviceID, userID, deviceID, userID)
+              WHERE device_id_b=? AND user_id_b=? AND status=1 AND remark_a=''`, deviceID, binding.Owner, deviceID, binding.Owner)
 		if err != nil {
 			return false, fmt.Errorf("queue contact name update: %w", err)
 		}

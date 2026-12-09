@@ -13,6 +13,7 @@ import (
 
 	"thing-connect/internal/config"
 	"thing-connect/internal/deviceprofile"
+	"thing-connect/internal/voip"
 	"thing-connect/voip-server/wechat"
 )
 
@@ -29,14 +30,21 @@ type Unbinder interface {
 }
 
 type Server struct {
-	refresh  wechat.RefreshGate
-	cleanup  Unbinder
-	mu       sync.RWMutex
-	cfg      *config.Config
-	db       *sqlx.DB
-	rdb      *redis.Client
-	broker   MQTTPublisher
-	profiles *deviceprofile.Service
+	refresh         wechat.RefreshGate
+	cleanup         Unbinder
+	mu              sync.RWMutex
+	cfg             *config.Config
+	db              *sqlx.DB
+	rdb             *redis.Client
+	broker          MQTTPublisher
+	profiles        *deviceprofile.Service
+	authorizations  voip.AuthorizationStore
+	sharedRooms     voip.SharedRoomStore
+	sharedCalls     *voip.SharedCalls
+	callWechat      func(context.Context, string, map[string]any) error
+	withAccessToken func(context.Context, string, string, wechat.RefreshGate, func(string) error) error
+	snTicket        func(context.Context, string, string, string) (string, error)
+	miniLogin       func(context.Context, string, string, string) (string, error)
 }
 
 func (s *Server) Config() *config.Config {
@@ -47,11 +55,18 @@ func (s *Server) Config() *config.Config {
 }
 func (s *Server) UpdateConfig(cfg *config.Config) { s.mu.Lock(); s.cfg = cfg; s.mu.Unlock() }
 
-func NewServer(cfg *config.Config, db *sqlx.DB, rdb *redis.Client, broker MQTTPublisher, profiles *deviceprofile.Service, cleanup Unbinder, refresh wechat.RefreshGate) *Server {
+func NewServer(cfg *config.Config, db *sqlx.DB, rdb *redis.Client, broker MQTTPublisher, profiles *deviceprofile.Service, cleanup Unbinder, refresh wechat.RefreshGate, authorizations voip.AuthorizationStore, sharedRooms voip.SharedRoomStore, attempts voip.SharedCallAttempts) *Server {
 	if refresh == nil {
 		panic("voip server requires WeChat refresh gate")
 	}
-	return &Server{refresh: refresh, cfg: cfg, db: db, rdb: rdb, broker: broker, profiles: profiles, cleanup: cleanup}
+	if authorizations == nil || sharedRooms == nil {
+		panic("voip server requires authorization and room stores")
+	}
+	return &Server{refresh: refresh, cfg: cfg, db: db, rdb: rdb, broker: broker, profiles: profiles,
+		cleanup: cleanup, authorizations: authorizations, sharedRooms: sharedRooms,
+		sharedCalls: voip.NewSharedCalls(authorizations, attempts, sharedRooms),
+		callWechat:  wechat.IotVoipCall, withAccessToken: wechat.CallWithAccessToken,
+		snTicket: wechat.GetSnTicket, miniLogin: wechat.Jscode2session}
 }
 
 // IsDeviceOnline allows the WeChat callback path to reject a call before
@@ -76,11 +91,13 @@ func (s *Server) Register(r *gin.Engine) {
 	// Deprecated compatibility alias. New device clients should use /contacts.
 	dev.GET("/callers", s.getDeviceCallers)
 	dev.POST("/call", s.postDeviceCall)
+	dev.POST("/call-ended", s.postDeviceCallEnded)
 
 	// User / mini-program endpoints — user JWT required (user_id claim)
 	usr := v1.Group("/user", UserJWTAuth(s.Config().JWTSecret))
 	usr.POST("/sn-ticket", s.postSnTicket)
 	usr.POST("/wechat-mini-login", s.postWeChatMiniLogin)
+	usr.POST("/shared-call-ticket", s.postSharedCallTicket)
 	usr.POST("/cancel", s.postUserCancel)
 	usr.GET("/auth-list", s.getUserAuthList)
 	usr.GET("/contact-remark", s.getUserContactRemark)

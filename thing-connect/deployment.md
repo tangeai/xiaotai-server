@@ -963,6 +963,12 @@ user-server 启动时检查 `static/console/index.html` 和 `static/player/index
 - 核对外部实际地址 `/static/js/tirtc.es.min.js`、`/librender.wasm` 和 `/plugin.wasm`。
 - 用已发布的小程序打开在线测试设备，验证返回、收听、按住说话及令牌失效后跳回登录；浏览器会话单独验证。
 
+### 设备二维码分享
+
+在 Admin 的「服务配置 → 用户服务 → 用户策略」发布 `user-server / user.device_share_policy`。填写 `invite_ttl_minutes`，取值为 1 至 1440 的整数分钟。没有已发布值时使用 user-server YAML 的 `device_share.invite_ttl_minutes`，默认 15 分钟。发布后检查 User 服务上报的生效 revision。变更只作用于之后生成的邀请。Admin 需要先升级至包含该配置项的版本才能发布。
+
+代理将 `/device-share`、`/device-sharing` 和 `/v1/user/device/shares` 及其子路径交给 user-server。H5 使用当前站点的域名生成二维码；小程序的二维码域名使用构建参数 `TARO_APP_SHARE_WEB_ORIGIN`。接入及本地扫码见 [H5 与微信小程序](../thing-connect-client/README.md#设备分享)。
+
 ### AI 识别服务
 
 `recognition-server` 是独立业务服务，默认端口 9006，与 ai-server、voip-server、call-server 并列。

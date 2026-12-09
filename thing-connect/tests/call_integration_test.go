@@ -138,7 +138,7 @@ func newCallSuiteWithRooms(t *testing.T, rooms func(*cache.CallRooms) callservic
 	devStore := mysqlstore.NewDeviceStore(sqlDB)
 
 	r := gin.New()
-	contactHTTP := callhandler.NewServer(cfg, sqlDB, callservice.NewService(rooms(cache.NewCallRooms(rdb)), mqttc.NewCallNotifier(broker)), broker, devStore, mysqlstore.NewCallCleanupStore(sqlDB))
+	contactHTTP := callhandler.NewServer(cfg, sqlDB, callservice.NewService(rooms(cache.NewCallRooms(rdb)), mqttc.NewCallNotifier(broker)), broker, devStore, mysqlstore.NewCallCleanupStore(sqlDB), mysqlstore.NewVoipAuthorizations(sqlDB))
 	contactHTTP.SetContactNames(mysqlstore.NewContactNamesStore(sqlDB))
 	contactHTTP.SetRemarks(voip.NewRemarks(mysqlstore.NewVoipRemarkStore(sqlDB), mqttc.NewRemarkNotifier(broker)))
 	contactHTTP.Register(r)

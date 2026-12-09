@@ -42,6 +42,7 @@ function harness(platform = 'ios') {
       if (failCancel && path.endsWith('/cancel')) throw new Error('cancel failed');
       if (path.endsWith('/wechat-mini-login')) return { wx_user_openid: 'fixture-openid' };
       if (path.endsWith('/sn-ticket')) return { sn_ticket: 'fixture-ticket', device_name: '测试设备' };
+      if (path.endsWith('/shared-call-ticket')) return { call_id: 'fixture-call-ticket', wx_open_id: 'fixture-openid' };
       return {};
     } },
   }, {
@@ -247,6 +248,19 @@ test('微信回调的 payload 携带建房时选择的语音或视频类型', as
     assert.equal(options[0].enableCallerCamera, roomType === 'video');
     assert.equal(options[0].enableListenerCamera, roomType === 'video');
   }
+});
+test('访客呼叫以本人微信签发票据，挂断提交对应应用和房间', async () => {
+  const h = harness();
+  await h.api.performMedia('wechat-video', { ...videoDevice, share_id: 'fixture-share' }, auth);
+  const ticket = h.requests.find(request => request.path.endsWith('/shared-call-ticket'));
+  assert.deepEqual({ ...ticket?.body }, { device_id: 'fixture-device', wx_app_id: 'fixture-app' });
+  const { id, from, to, device_share_call, room_type } = JSON.parse(h.options[0].payload);
+  assert.deepEqual({ id, from, to, device_share_call, room_type }, {
+    id: 'fixture-call-ticket', from: 'fixture-openid', to: 'fixture-device', device_share_call: true, room_type: 'video',
+  });
+  h.emit({ eventName: 'hangUpVoip', roomId: 'room-1' });
+  const cancel = h.requests.find(request => request.path.endsWith('/cancel'));
+  assert.deepEqual({ ...cancel?.body }, { device_id: 'fixture-device', wx_room_id: 'room-1', wx_app_id: 'fixture-app' });
 });
 test('旧房间回调不结束新会话，正确挂断释放后可以再呼叫', async () => {
   const h = harness(); await h.api.performMedia('wechat-voice', device, auth);

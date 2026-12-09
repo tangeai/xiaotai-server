@@ -9,9 +9,9 @@ function nodes(value: any): Node[] {
   if (Array.isArray(value)) return value.flatMap(nodes);
   return [value, ...nodes(value.props?.children)];
 }
-function render(state: string, online: boolean, menu = false, voip?: Record<string, unknown>) {
-  const device = { device_id: 'device/a', device_name: '测试设备', status: 1, online, profiles: { voip } };
-  const values = [[device], false, true, '', { [device.device_id]: { state, serverSynced: true } }, menu ? device : undefined];
+function render(state: string, online: boolean, menu = false, voip?: Record<string, unknown>, guest = false) {
+  const device = { device_id: 'device/a', device_name: '测试设备', status: 1, online, profiles: { voip }, ...(guest ? { share_id: 'share/a' } : {}) };
+  const values = [[device], false, true, '', [], '', { [device.device_id]: { state, serverSynced: true } }, menu ? device : undefined];
   let cursor = 0;
   const navigation: string[] = [], intents: string[] = [], tabActions: string[] = [], toasts: string[] = [];
   const confirmations: string[] = [];
@@ -23,6 +23,7 @@ function render(state: string, online: boolean, menu = false, voip?: Record<stri
     react: { useState: (initial: unknown) => [cursor < values.length ? values[cursor++] : (cursor++, initial), () => {}], useRef: (current: unknown) => ({ current }), useEffect: (fn: () => void | (() => void)) => { const cleanup = fn(); if (cleanup) cleanups.push(cleanup); } },
     '@tarojs/taro': { __esModule: true, default: { showModal: async ({ content }: { content: string }) => { confirmations.push(content); return { confirm: false }; }, showToast: ({ title }: { title: string }) => { toasts.push(title); }, hideTabBar: async () => { tabActions.push('hide'); }, showTabBar: async () => { tabActions.push('show'); }, navigateTo: ({ url }: { url: string }) => { navigation.push(url); } }, useDidShow() {}, usePullDownRefresh() {} },
     '@tarojs/components': { View: 'view', Text: 'text', Button: 'button' },
+    '../../components/device-sharing': { DeviceSharingPanel: 'device-sharing-panel' },
     '../../components/ui': { Action: 'action', Field: 'field', Notice: 'notice', Sheet: 'sheet' },
     '../../services/api': { token: () => 'fixture', errorText: () => '失败' },
     '../../services/device-directory': { readDevices: async () => [] },
@@ -35,7 +36,7 @@ test('设备入口顺序和更多菜单保留当前设备', () => {
   const { tree, navigation } = render('authorized', true, true);
   const links = nodes(tree).find(n => n.props?.className === 'device-feature-links')!;
   const header = nodes(tree).find(n => n.props?.className === 'row between device-list-header')!;
-  assert.deepEqual(nodes(header).filter(n => n.type === 'action').map(n => n.props.ariaLabel), ['添加设备']);
+  assert.deepEqual(nodes(header).filter(n => n.type === 'action').map(n => n.props.ariaLabel), ['扫码领取设备', '添加设备']);
   assert.equal(nodes(header).some(n => n.type === 'account-alarm'), false);
   const buttons = nodes(links).filter(n => n.type === 'action');
   assert.equal(buttons.length, 3);
@@ -46,6 +47,17 @@ test('设备入口顺序和更多菜单保留当前设备', () => {
   for (const button of buttons) assert.equal(button.props.children.at(-1).props.children, '›');
   for (const button of buttons) button.props.onClick();
   assert.deepEqual(navigation, ['roles', 'recognition', 'contacts'].map(page => '/pages/' + page + '/index?device_id=device%2Fa'));
+  const menuTitles = (page: Node) => nodes(page).filter(node => node.props?.onClick && typeof node.props?.title === 'string').map(node => node.props.title);
+  assert.deepEqual(menuTitles(tree), ['微信通话授权', '多人对讲', 'AI 对话记录', '修改设备名称', '设备信息', '分享设备', '管理分享', '解绑设备']);
+  const guest = render('authorized', true, true, undefined, true).tree;
+  assert.deepEqual(menuTitles(guest), ['微信通话授权', '多人对讲', 'AI 对话记录', '修改设备名称', '设备信息', '退出分享']);
+  const primary = (page: Node) => {
+    const group = nodes(page).find(n => n.props?.className === 'device-actions device-primary-actions');
+    return nodes(group).filter(n => n.props?.className === 'device-primary-label').map(n => n.props.children[1]);
+  };
+  assert.deepEqual(primary(guest), primary(tree), '获分享设备使用与绑定设备相同的主按钮');
+  const guestLinks = nodes(guest).find(n => n.props?.className === 'device-feature-links device-shared-links')!;
+  assert.deepEqual(nodes(guestLinks).filter(n => n.type === 'action').map(n => n.props.children[1]), ['AI 角色', 'AI 识别', '联系人']);
   const room = nodes(tree).find(n => n.props?.title === '多人对讲')!;
   room.props.onClick();
   assert.equal(navigation.at(-1), '/pages/room/index?device_id=device%2Fa');

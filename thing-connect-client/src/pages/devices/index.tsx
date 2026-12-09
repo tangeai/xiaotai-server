@@ -6,29 +6,34 @@ import { Text, View } from '@tarojs/components';
 import { useEffect, useRef, useState } from 'react';
 import { WechatCallGuide } from '../../components/wechat-call-guide';
 import { DeviceInfo } from '../../components/device-info';
+import { DeviceSharingPanel, type SharePanelView } from '../../components/device-sharing';
 import { Action, Field, Notice, RobotIcon, Sheet } from '../../components/ui';
 import { request, token, errorText } from '../../services/api';
+import { shareApi, type SharedDevice } from '../../domain/device-sharing';
+import { scanDeviceShare } from '../../platform/share-scan';
 import { readDevices } from '../../services/device-directory';
 import { deviceRevision, devicesChanged } from '../../services/device-events';
 import { canCallWithVideo, type Device, type MediaIntent } from '../../domain/devices';
 import { cacheDeviceMedia, mediaCapabilities, performMedia, refreshAuthorizations, type DeviceAuthorization } from '../../platform/media';
 
 const unknownAuth: DeviceAuthorization = { state: 'unknown', serverSynced: false };
-function DeviceMenuItem({ title, description, icon, badge, danger, onClick }: { title: string; description: string; icon: string; badge?: string; danger?: boolean; onClick(): void }) {
-  return <Button className={'device-menu-item' + (danger ? ' is-danger' : '')} onClick={onClick}><View className={'device-menu-icon menu-icon-' + icon} ariaHidden><View className='menu-icon-shape' /><Text className='menu-icon-mark'>{icon === 'auth' ? '✓' : icon === 'info' ? 'i' : ''}</Text></View><View className='device-menu-copy'><View className='device-menu-heading'><Text className='device-menu-title'>{title}</Text>{badge && <Text className='device-menu-badge'>{badge}</Text>}</View><Text className='device-menu-description'>{description}</Text></View>{!danger && <Text className='device-menu-chevron'>›</Text>}</Button>;
+function DeviceMenuItem({ title, description, icon, badge, danger, onClick }: { title: string; description?: string; icon: string; badge?: string; danger?: boolean; onClick(): void }) {
+  return <Button className={'device-menu-item' + (danger ? ' is-danger' : '')} onClick={onClick}><View className={'device-menu-icon menu-icon-' + icon} ariaHidden><View className='menu-icon-shape' /><Text className='menu-icon-mark'>{icon === 'auth' ? '✓' : icon === 'info' ? 'i' : ''}</Text></View><View className='device-menu-copy'><View className='device-menu-heading'><Text className='device-menu-title'>{title}</Text>{badge && <Text className='device-menu-badge'>{badge}</Text>}</View>{description && <Text className='device-menu-description'>{description}</Text>}</View>{!danger && <Text className='device-menu-chevron'>›</Text>}</Button>;
 }
 export default function Devices() {
   usePageLanguage();
   const [devices, setDevices] = useState<Device[]>([]), [loading, setLoading] = useState(false), [initialized, setInitialized] = useState(false), [error, setError] = useState('');
+  const [shared, setShared] = useState<SharedDevice[]>([]), [shareError, setShareError] = useState('');
   const [authorizations, setAuthorizations] = useState<Record<string, DeviceAuthorization>>({});
   const [menu, setMenu] = useState<Device>(), [editing, setEditing] = useState<Device>(), [name, setName] = useState(''), [info, setInfo] = useState<Device>();
+  const [sharePanel, setSharePanel] = useState<{ device: Device; view: SharePanelView }>();
   const [busy, setBusy] = useState(false), [editError, setEditError] = useState('');
   const [showCallGuide, setShowCallGuide] = useState(false);
   const authRevision = useRef(0), authActions = useRef<Record<string, number>>({});
   const alive = useRef(true), reading = useRef(false), writing = useRef(false), revision = useRef(0), loadedRevision = useRef(-1);
   const dashboard = useDeviceDashboard();
   const capabilities = mediaCapabilities();
-  const overlayOpen = !!(menu || editing || info);
+  const overlayOpen = !!(menu || editing || info || sharePanel);
   useEffect(() => {
     if (!overlayOpen || capabilities.platform !== 'weapp') return;
     let closed = false;
@@ -50,19 +55,41 @@ export default function Devices() {
     if (reading.current) return;
     reading.current = true; const rev = ++revision.current; const changed = deviceRevision();
     loadedRevision.current = changed;
-    setLoading(true); setError('');
+    setLoading(true); setError(''); setShareError('');
     try {
       if (first && capabilities.platform === 'h5') {
         const saved = await dashboard.recover();
         if (!alive.current || rev !== revision.current) return;
-        if (saved) { setDevices(saved); return; }
+        if (saved) { setDevices(saved.devices); setShared(saved.shared || []); return; }
       }
+      const sharing = loadShares(rev);
       const rows = [...await readDevices(true)].sort((a, b) => (b.bind_time || '').localeCompare(a.bind_time || ''));
       if (!alive.current || rev !== revision.current) return;
-      setDevices(rows); cacheDeviceMedia(rows); dashboard.update(rows);
-      void loadAuthorizations(rows);
+      setDevices(rows); dashboard.update(rows);
+      void sharing.then(received => {
+        if (alive.current && rev === revision.current) {
+          const accessible = [...rows, ...received];
+          cacheDeviceMedia(accessible);
+          void loadAuthorizations(accessible);
+        }
+      });
     } catch (e) { if (alive.current && rev === revision.current) setError(errorText(e)); }
     finally { reading.current = false; if (alive.current) { Taro.stopPullDownRefresh(); if (rev === revision.current) { setLoading(false); setInitialized(true); } } }
+  }
+  function setReceived(rows: SharedDevice[], updateSummaries = false) {
+    setShared(rows);
+    dashboard.updateSharing(rows, updateSummaries);
+  }
+  async function loadShares(rev: number) {
+    try {
+      const rows = await request<SharedDevice[]>(shareApi);
+      if (!Array.isArray(rows)) throw new Error(tr('无法读取共享设备，请刷新列表'));
+      if (alive.current && rev === revision.current) setReceived(rows, true);
+      return rows;
+    } catch (e) {
+      if (alive.current && rev === revision.current) { setReceived([]); setShareError(errorText(e)); }
+      return [];
+    }
   }
   async function loadAuthorizations(rows: Device[]) {
     const rev = ++authRevision.current, session = token(), actions = { ...authActions.current };
@@ -129,7 +156,9 @@ export default function Devices() {
       devicesChanged();
       if (!alive.current) return;
       revision.current++; authRevision.current++; loadedRevision.current = deviceRevision(); setLoading(false);
-      setDevices(rows => rows.map(row => row.device_id === device.device_id ? { ...row, device_name: value } : row)); setEditing(undefined);
+      if (editing.share_id) setReceived(shared.map(row => row.device_id === device.device_id ? { ...row, device_name: value } : row));
+      else setDevices(rows => rows.map(row => row.device_id === device.device_id ? { ...row, device_name: value } : row));
+      setEditing(undefined);
       const snapshot = authorizations[device.device_id]?.authorizedName;
       if (snapshot && snapshot !== value) await Taro.showModal({ title: tr("名称已保存"), content: tr("微信来电名称仍使用上次授权时的名称。请在微信中清理本小程序的授权记录后重新授权，更新来电名称。"), showCancel: false });
     }, true);
@@ -139,36 +168,59 @@ export default function Devices() {
     if (!result.confirm || !alive.current) return;
     await mutate(async () => { await request('/v1/user/device/reset', 'DELETE', { device_id: device.device_id }); devicesChanged(); if (alive.current) { revision.current++; authRevision.current++; loadedRevision.current = deviceRevision(); setLoading(false); setDevices(rows => rows.filter(row => row.device_id !== device.device_id)); } });
   }
+  async function leaveShare(shareID: string) {
+    const result = await Taro.showModal({ title: tr('退出分享'), content: tr('退出后需要新的分享二维码才能重新访问设备。') });
+    if (!result.confirm || !alive.current) return;
+    await mutate(async () => {
+      await request(shareApi + '/received/' + shareID, 'DELETE');
+      devicesChanged();
+      if (alive.current) {
+        revision.current++;
+        loadedRevision.current = deviceRevision();
+        setLoading(false);
+        setReceived(shared.filter(row => row.share_id !== shareID));
+      }
+    });
+  }
   const authLabel = (device: Device) => {
     const auth = authorizations[device.device_id] || unknownAuth;
     return auth.state === 'authorized' ? auth.serverSynced ? '已授权' : '待同步' : auth.state === 'disabled' ? '提醒已关闭' : auth.state === 'missing' ? '待授权' : '待确认';
   };
+  const cards = [...devices, ...shared];
   return <View className='page devices-page'>
       <View className='row between device-list-header'>
-        <View className='device-list-heading'><Text className='title'>{tr("我的设备")}</Text>{(devices.length > 0 || initialized && !loading && !error) && <Text className='device-count'>{tr('（')}{devices.length}{tr(' 台）')}</Text>}</View>
+        <View className='device-list-heading'><Text className='title'>{tr("我的设备")}</Text>{(cards.length > 0 || initialized && !loading && !error) && <Text className='device-count'>{tr('（')}{cards.length}{tr(' 台）')}</Text>}</View>
         <View className='row device-list-tools'>
           {capabilities.platform === 'h5' && <Action disabled={busy || loading} onClick={() => void load()}>{tr("刷新")}</Action>}
+          {capabilities.platform === 'weapp' && <Action disabled={busy} ariaLabel={tr('扫码领取设备')} onClick={() => void scanDeviceShare().catch(e => setShareError(errorText(e)))}>{tr('扫一扫')}</Action>}
           <Action primary disabled={busy} ariaLabel={tr("添加设备")} onClick={() => void addDevice()}>
             <View className='device-add-icon' ariaHidden /><Text>{tr("添加设备")}</Text>
           </Action>
         </View>
       </View>
-      <Notice error>{error}</Notice>{loading && <Notice>{tr("正在更新设备…")}</Notice>}
-      {initialized && !loading && !devices.length && (error
+      <Notice error>{error || shareError}</Notice>{loading && <Notice>{tr("正在更新设备…")}</Notice>}
+      {initialized && !loading && !cards.length && (error || shareError
         ? <View className='card empty'><Action onClick={() => void load()}>{tr('重新加载设备')}</Action></View>
         : <View className='card empty'>{tr("添加第一台设备，开始使用小钛")}</View>)}
-      <View className='device-list-grid'>{devices.map(device => {
+      <View className='device-list-grid'>{cards.map(device => {
+        const isShared = Boolean(device.share_id);
+        const online = Boolean(device.online);
         const authState = authorizations[device.device_id]?.state || 'unknown';
         const needsAuthorization = authState === 'missing' || authState === 'disabled';
         const callLabel = authState === 'missing' ? '授权微信通话' : authState === 'disabled' ? '开启通话提醒' : authState === 'authorized' ? '语音通话' : '确认通话授权';
-        const summary = dashboard.summary(device.device_id);
+        const summary = dashboard.summary(device.device_id, isShared);
         const unknown = summary ? tr('待更新') : '…';
-        const links = [
+        const links: { page: string; title: string; status?: string; active?: boolean }[] = [
           { page: 'roles', title: 'AI 角色', active: summary?.hasRole, status: summary?.hasRole == null ? unknown : tr(summary.hasRole ? '使用中' : '未设置') },
           { page: 'recognition', title: 'AI 识别', active: summary?.recognition, status: summary?.recognition == null ? unknown : tr(summary.recognition ? '已开启' : '已关闭') },
           { page: 'contacts', title: '联系人', active: true, status: tr('可用') },
         ];
-        return <View className='card' key={device.device_id}><View className='device-head'><View className={'device-symbol ' + (device.online ? 'device-symbol-online' : 'device-symbol-offline')}><RobotIcon /><Text className='device-symbol-status'>{device.online ? tr("在线") : tr("离线")}</Text></View><View className='grow device-summary'><View className='device-title-row'>{device.device_name?.trim() ? <Text className='device-name'>{device.device_name}</Text> : <Button className='device-name-setup' disabled={busy} ariaLabel={tr("设置设备名称：") + device.device_id} onClick={() => openRename(device)}><Text className="device-placeholder-name">{tr("未命名设备")}</Text><View className='device-name-edit-icon' ariaHidden /></Button>}
+        const watch = <Action muted={!device.online} disabled={busy || !capabilities.playback} onClick={() => void media('playback', device)}>
+          <View className='device-primary-label'><View className='device-action-icon device-action-play' ariaHidden />{tr("实时查看")}</View>
+        </Action>;
+        return <View className={'card' + (isShared ? ' device-share-card' : '') + (online ? ' device-card-online' : '')} key={device.device_id}>
+          {isShared && <Text className='device-share-label'>{tr('分享')}</Text>}
+          <View className='device-head'><View className={'device-symbol ' + (online ? 'device-symbol-online' : 'device-symbol-offline')}><RobotIcon /><Text className='device-symbol-status'>{online ? tr("在线") : tr("离线")}</Text></View><View className='grow device-summary'><View className='device-title-row'>{device.device_name?.trim() ? <Text className='device-name'>{device.device_name}</Text> : <Button className='device-name-setup' disabled={busy} ariaLabel={tr("设置设备名称：") + device.device_id} onClick={() => openRename(device)}><Text className="device-placeholder-name">{tr("未命名设备")}</Text><View className='device-name-edit-icon' ariaHidden /></Button>}
           {summary?.roleName && <Text className='dashboard-role-name' ariaLabel={tr('当前 AI 角色：') + summary.roleName}>{tr('角色：')}{summary.roleName}</Text>}
         </View><Text className='device-id'>ID: {device.device_id}</Text></View><Action disabled={busy} onClick={() => setMenu(device)}>⋯</Action></View>
         <View className='device-actions device-primary-actions'>{capabilities.platform === 'h5' ? <Action secondary onClick={() => setShowCallGuide(true)}>
@@ -180,9 +232,9 @@ export default function Devices() {
           {authState === 'authorized' && canCallWithVideo(device) && <Action secondary muted={!device.online} disabled={busy || loading} onClick={() => void media('wechat-video', device)}>
             <View className='device-primary-label'><View className='device-action-icon device-action-video' ariaHidden />{tr('视频通话')}</View>
           </Action>}
-        </>}<Action muted={!device.online} disabled={busy || !capabilities.playback} onClick={() => void media('playback', device)}><View className='device-primary-label'><View className='device-action-icon device-action-play' ariaHidden />{tr("实时查看")}</View></Action></View>
-        <View className='device-feature-links'>
-          {links.map(({ page, title, status, active }) => <Action key={page} ariaLabel={tr(title) + ' ' + status}
+        </>}{watch}</View>
+        <View className={'device-feature-links' + (isShared ? ' device-shared-links' : '')}>
+          {links.map(({ page, title, status, active }) => <Action key={page} ariaLabel={tr(title) + (status ? ' ' + status : '')}
             onClick={() => void Taro.navigateTo({ url: '/pages/' + page + '/index?device_id=' + encodeURIComponent(device.device_id) })}>
             <Text ariaHidden className={'device-status-dot ' + (active == null ? 'unknown' : active ? 'on' : 'off')} />
             {tr(title)}
@@ -198,9 +250,20 @@ export default function Devices() {
         <DeviceMenuItem icon='edit' title={tr(menu.device_name?.trim() ? "修改设备名称" : "设置设备名称")} description={tr("为设备设置方便辨认的名称")} onClick={() => openRename(menu)} />
         <DeviceMenuItem icon='info' title={tr("设备信息")} description={tr("查看设备 ID 及播放、通话能力")} onClick={() => { setInfo(menu); setMenu(undefined); }} />
       </View>
-      <View className='device-menu-danger'><DeviceMenuItem icon='remove' danger title={tr("解绑设备")} description={tr("移除设备，同时清除微信通话和异常提醒授权")} onClick={() => { const device = menu; setMenu(undefined); void unbind(device); }} /></View>
+        {!menu.share_id && <View className='device-menu-list device-menu-sharing'>
+          <DeviceMenuItem icon='share' title={tr('分享设备')} description={tr('用二维码邀请他人使用这台设备')} onClick={() => {
+            setSharePanel({ device: menu, view: 'invite' }); setMenu(undefined);
+          }} />
+          <DeviceMenuItem icon='people' title={tr('管理分享')} description={tr('查看邀请和已分享的账号，可撤回分享')} onClick={() => {
+            setSharePanel({ device: menu, view: 'manage' }); setMenu(undefined);
+          }} />
+        </View>}
+      <View className='device-menu-danger'>{menu.share_id ?
+        <DeviceMenuItem icon='exit' danger title={tr('退出分享')} description={tr('退出后，此设备将从你的列表移除')} onClick={() => { const id = menu.share_id!; setMenu(undefined); void leaveShare(id); }} /> :
+        <DeviceMenuItem icon='remove' danger title={tr("解绑设备")} description={tr("移除设备，同时清除微信通话和异常提醒授权")} onClick={() => { const device = menu; setMenu(undefined); void unbind(device); }} />}</View>
     </View><View className='device-more-footer'><Button className='device-more-cancel' onClick={() => setMenu(undefined)}>{tr("取消")}</Button></View></View></View>}
     {editing && <Sheet title={tr(editing.device_name?.trim() ? "修改设备名称" : "设置设备名称")} busy={busy} onClose={() => setEditing(undefined)}><Field label={tr("设备名称")} value={name} onChange={setName} disabled={busy} /><Text className='muted'>{tr("最多 13 个字符，用于设备列表与微信通话授权。")}</Text><Notice error>{editError}</Notice><View className='wide'><Action primary disabled={busy} onClick={() => void rename()}>{tr("保存名称")}</Action></View></Sheet>}
+    {sharePanel && <DeviceSharingPanel {...sharePanel} onClose={() => setSharePanel(undefined)} />}
     {info && <DeviceInfo key={info.device_id} device={info} onClose={() => setInfo(undefined)} />}
   </View>;
 }

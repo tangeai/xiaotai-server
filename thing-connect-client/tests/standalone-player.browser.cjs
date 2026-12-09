@@ -6,7 +6,21 @@ const app = 'https://player.test';
 const sdk = `
   export const TiRtc={initialize(){},async videoOutputReady(){}};
   export const TiRtcInitOptions=x=>x;
-  export class TiRtcConn{async connect(){} disconnect(){} subscribeVideo(){} unsubscribeVideo(){}}
+  export class TiRtcConn {
+    async connect(){}
+    disconnect(){}
+    subscribeVideo(){ window.subscribeAfterAdmission = window.watchAdmitted === true }
+    unsubscribeVideo(){}
+    sendCommand({commandId,data}){
+      window.watchCommand={commandId,body:JSON.parse(new TextDecoder().decode(data))};
+      return new Promise(() => {
+        window.ackWatch = () => {
+          window.watchAdmitted = true;
+          this.onCommand({commandId:0x18001,data:new TextEncoder().encode('{"ok":true}').buffer});
+        };
+      });
+    }
+  }
   export const TiRtcVideoOutput=()=>({attach(){},detach(){}});
   export const TiRtcAudioOutput=TiRtcVideoOutput;
   export class TiRtcAudioInput{setOptions(){} start(){window.mic=true} stop(){window.mic=false} attach(){} detach(){}}
@@ -33,7 +47,10 @@ async function check(browser, embedded, expiry) {
         requests.push(route.request().headers().authorization);
         if(expiry==='late') await page.waitForFunction(()=>!!window.wx?.miniProgram);
         if(expiry)return route.fulfill({status:401,body:'unauthorized'});
-        const data=url.pathname.endsWith('/list')?[{device_id:'one',device_name:'客厅'}]:{token:'rtc',app_id:'app'};
+        assert.equal(url.pathname,'/v1/user/device/watch');
+        assert.equal(route.request().method(),'POST');
+        assert.deepEqual(route.request().postDataJSON(),{device_id:'one'});
+        const data={token:'rtc',app_id:'app',device_name:'客厅',...(embedded?{watch_grant:'fixture-grant'}:{})};
         return route.fulfill({json:{code:200,data}});
       }
       if(url.pathname==='/static/js/tirtc.es.min.js')return route.fulfill({contentType:'text/javascript',body:sdk});
@@ -50,13 +67,24 @@ async function check(browser, embedded, expiry) {
       assert.deepEqual(await page.evaluate(()=>window.logins),['/pages/login/index?expired=1']);
     } else {
       const talk=page.getByRole('button',{name:'按住说话'});
+      if (embedded) {
+        await page.waitForFunction(()=>window.ackWatch);
+        assert.deepEqual(await page.evaluate(()=>window.watchCommand),{commandId:0x18000,body:{watch_grant:'fixture-grant'}});
+        assert.equal(await talk.isDisabled(),true);
+        await page.evaluate(()=>window.ackWatch());
+      }
       await talk.focus();
       await page.waitForFunction(()=>document.querySelector('.player-controls button')?.disabled===false);
+      if (embedded) assert.equal(await page.evaluate(()=>window.subscribeAfterAdmission),true);
       await talk.press('Space',{delay:100});
       assert.equal(await page.evaluate(()=>window.mic),false);
       if(embedded){
-        await page.getByRole('button',{name:/返回设备列表/}).click();
-        assert.equal(await page.evaluate(()=>window.wentBack),true);
+        assert.equal(await page.locator('header').count(),0);
+        assert.equal(await page.getByRole('button',{name:/返回设备列表/}).count(),0);
+        await page.getByRole('button',{name:'English'}).click();
+        await page.locator('.player-heading').getByRole('button',{name:'简体中文'}).waitFor();
+      }else{
+        assert.equal(await page.getByRole('button',{name:/返回设备列表/}).count(),1);
       }
     }
     assert.equal(new URL(page.url()).hash,'');

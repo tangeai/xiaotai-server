@@ -54,6 +54,9 @@ func (t *roomTx) Owner(device string) (int64, error) {
 	}
 	return owner, err
 }
+func (t *roomTx) HasDeviceShare(device string, user int64) (bool, error) {
+	return lockDeviceShare(t.ctx, t.tx, device, user)
+}
 func (t *roomTx) Assignment(device string) (room.Assignment, error) {
 	_, err := t.tx.ExecContext(t.ctx, "INSERT INTO call_assignments(device_id) VALUES(?) ON DUPLICATE KEY UPDATE device_id=VALUES(device_id)", device)
 	if err != nil {

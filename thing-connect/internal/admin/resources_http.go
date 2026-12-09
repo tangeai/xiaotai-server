@@ -17,6 +17,7 @@ import (
 
 	"thing-connect/internal/apiresp"
 	"thing-connect/internal/logging"
+	mysqlstore "thing-connect/internal/store/mysql"
 )
 
 type pageResult struct {
@@ -151,6 +152,12 @@ func (s *HTTPServer) updateUserStatus(c *gin.Context) {
 	if n, _ := result.RowsAffected(); n != 1 {
 		c.JSON(http.StatusConflict, apiresp.JSON{Code: 409, Msg: "用户状态已变化，请刷新后重试"})
 		return
+	}
+	if request.Status == 0 {
+		if err := mysqlstore.InvalidateDeviceSharesForUserTx(ctx, tx, id); err != nil {
+			apiresp.Internal(c, err.Error())
+			return
+		}
 	}
 	if err := s.auditTx(c, tx, identity, "user.status.write", "user", strconv.FormatInt(id, 10), request.Reason, fmt.Sprintf(`{"status":%d}`, *request.ExpectedStatus), fmt.Sprintf(`{"status":%d}`, request.Status)); err != nil || tx.Commit() != nil {
 		apiresp.Internal(c, "commit user status")

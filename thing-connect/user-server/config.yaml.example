@@ -85,3 +85,7 @@ web:
   language:
     default: auto  # auto | zh-CN | en；海外站选择 en
     allow_switch: true
+
+# 未发布 Admin user.device_share_policy 时使用，范围 1–1440 分钟。
+device_share:
+  invite_ttl_minutes: 15

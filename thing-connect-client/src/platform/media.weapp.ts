@@ -131,7 +131,7 @@ export function initializeMedia() {
         void Taro.showToast({ title: event.eventName === 'busy' ? '设备正在通话，请稍后重试' : '设备无人接听，请稍后重试', icon: 'none' });
       }
       if (localEnd && call.session === token()) {
-        void request('/v1/voip/user/cancel', 'POST', { device_id: call.deviceId, wx_room_id: call.roomId })
+        void request('/v1/voip/user/cancel', 'POST', { device_id: call.deviceId, wx_room_id: call.roomId, wx_app_id: appId() })
           .catch(() => Taro.showToast({ title: '结束通话通知未送达，请检查设备状态', icon: 'none' }));
       }
     });
@@ -206,7 +206,11 @@ export async function performMedia(intent: MediaIntent, device: Device, authoriz
   if (decision.action === 'refresh-authorization') throw new ApiError(-1, '无法确认微信授权状态，请稍后重试');
   if (decision.action === 'blocked') throw new ApiError(-1, decision.message);
   if (decision.action === 'playback') { await Taro.navigateTo({ url: '/pages/playback/index?device_id=' + encodeURIComponent(device.device_id) }); return; }
-  if (decision.action === 'open-settings') { await Taro.openSetting(); return; }
+  if (decision.action === 'open-settings') {
+    if (intent === 'authorize' && auth.state === 'authorized' && !auth.serverSynced) await authorize(device, session);
+    else await Taro.openSetting();
+    return;
+  }
   if (decision.action === 'authorize') {
     await authorize(device, session);
     if (!isCall) return;
@@ -230,12 +234,17 @@ export async function performMedia(intent: MediaIntent, device: Device, authoriz
       const ui = buildVideoUIConfig(decision.profile, undefined);
       plugin.setUIConfig(buildVoipUIConfig(CALL_DIRECTION.MINI_PROGRAM_TO_DEVICE, ui, phoneDisplaySnapshot(undefined).recommendedContainAspectRatio));
     }
+    const wxAppID = appId();
+    const sharedCall = device.share_id ? await request<{ call_id: string; wx_open_id: string }>('/v1/voip/user/shared-call-ticket', 'POST', { device_id: device.device_id, wx_app_id: wxAppID }) : undefined;
+    requireSession(session);
+    if (device.share_id && (!sharedCall?.call_id || !sharedCall.wx_open_id)) throw new ApiError(-1, '微信通话票据不可用，请重试');
     const { roomId } = await plugin.callDevice({ sn: device.device_id, modelId: WX_MODEL_ID, roomType: decision.roomType,
       enableCallerCamera: decision.callerCamera, enableListenerCamera: decision.listenerCamera, nickName: '微信用户',
       deviceName: auth.authorizedName || device.device_name, isCloud: true,
       payload: JSON.stringify({
         room_type: decision.roomType,
         nonce: `${Date.now()}-${Math.random().toString(16).slice(2)}`,
+        ...(sharedCall && { id: sharedCall.call_id, from: sharedCall.wx_open_id, to: device.device_id, device_share_call: true }),
       }),
       ...downVideoRotationOption(decision.profile.down_video_rotation),
     });
@@ -257,7 +266,7 @@ export async function performMedia(intent: MediaIntent, device: Device, authoriz
       retireRoom(roomId);
       let cleanupFailed = false;
       try { plugin.forceHangUpVoip(roomId); } catch { cleanupFailed = true; }
-      try { if (session === token()) await request('/v1/voip/user/cancel', 'POST', { device_id: device.device_id, wx_room_id: roomId }); }
+      try { if (session === token()) await request('/v1/voip/user/cancel', 'POST', { device_id: device.device_id, wx_room_id: roomId, wx_app_id: wxAppID }); }
       catch { cleanupFailed = true; }
       throw new ApiError(-1, cleanupFailed ? '通话页面打开失败，结束通话未完全确认，请检查设备状态' : '通话页面打开失败，请重试');
     }

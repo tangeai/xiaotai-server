@@ -38,7 +38,7 @@ func (b *onlineCheckingBroker) IsOnline(_ context.Context, clientID string) bool
 
 func TestIsDeviceOnlineUsesFormalMQTTClientID(t *testing.T) {
 	broker := &onlineCheckingBroker{online: true}
-	server := NewServer(nil, nil, nil, broker, nil, nil, unusedRefreshGate)
+	server := &Server{broker: broker}
 
 	if !server.IsDeviceOnline(context.Background(), "TIR123") {
 		t.Fatal("expected configured online checker result")
@@ -147,13 +147,7 @@ func TestJWTAuth_MissingDeviceID(t *testing.T) {
 }
 
 func TestInternalUnbindInvalidCredentialUsesBusinessCode(t *testing.T) {
-	server := NewServer(
-		&config.Config{Internal: config.InternalCfg{Key: "expected-key"}},
-		nil,
-		nil,
-		nil,
-		nil,
-		nil, unusedRefreshGate)
+	server := &Server{cfg: &config.Config{Internal: config.InternalCfg{Key: "expected-key"}}}
 	router := gin.New()
 	router.POST("/", server.postInternalUnbind)
 	recorder := httptest.NewRecorder()
@@ -242,7 +236,7 @@ func TestVideoUIProfile(t *testing.T) {
 }
 
 func TestPostDeviceProfileRejectsNonObject(t *testing.T) {
-	server := NewServer(nil, nil, nil, nil, nil, nil, unusedRefreshGate)
+	server := &Server{}
 	router := gin.New()
 	router.POST("/", func(c *gin.Context) {
 		c.Set("device_id", "device-1")
