@@ -9,6 +9,16 @@ const link = origin + '/device-share/qr/open#' + invitation;
 const source = (name: string) => fileURLToPath(new URL('../src/' + name, import.meta.url));
 const settle = () => new Promise<void>(resolve => setImmediate(resolve));
 
+test('管理分享优先使用领取状态，旧接口仍识别邮箱授权', () => {
+  const { isClaimedShare } = loadSource(source('domain/device-sharing.ts'), {});
+  const invite = { id: '1', expires_at: 1733702400 };
+  assert.equal(isClaimedShare({ ...invite, claimed: true }), true, 'phone-only guest');
+  assert.equal(isClaimedShare({ ...invite, claimed: true, recipient_email: 'guest@example.test' }), true);
+  assert.equal(isClaimedShare({ ...invite, claimed: false, recipient_email: 'guest@example.test' }), false, 'explicit state wins');
+  assert.equal(isClaimedShare({ ...invite, recipient_email: 'guest@example.test' }), true, 'older server');
+  assert.equal(isClaimedShare(invite), false);
+});
+
 test('微信 q 仅解码一次，新旧二维码只接受指定来源和完整凭证', () => {
   const { shareLink, tokenFromShareLink, tokenFromWeChatShare } = loadSource(source('domain/device-sharing.ts'), {});
   assert.equal(shareLink(origin + '/', invitation, true), link);

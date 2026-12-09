@@ -92,6 +92,56 @@ func TestMigrateNewTables(t *testing.T) {
 	}
 }
 
+func TestUpgradePreservesVoipShareCancellationAge(t *testing.T) {
+	cfg := testenv.LoadConfigOrSkip(t, "../../../../tests/testdata/config.yaml")
+	db := testenv.OpenDBOrSkip(t, cfg)
+	defer db.Close()
+	resetTestSchema(t, db)
+	if err := migrate.Migrate(db); err != nil {
+		t.Fatal(err)
+	}
+	exec := func(query string) {
+		t.Helper()
+		if _, err := db.Exec(query); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Restore the 034 schema with one row for each cancellation state.
+	exec(`DROP TABLE device_share_invalidations`)
+	exec(`ALTER TABLE voip_shared_rooms DROP INDEX idx_voip_shared_room_share`)
+	exec(`DELETE FROM schema_migrations WHERE component='core' AND version=35`)
+	exec(`INSERT INTO users(id,email,password) VALUES (701,'owner@migration.test','fixture'),(702,'guest@migration.test','fixture')`)
+	exec(`INSERT INTO device_pool(device_id,device_key,status) VALUES ('MIGRATE-SHARE','fixture',1)`)
+	exec(`INSERT INTO device_bind(id,device_id,user_id,last_user_id) VALUES (801,'MIGRATE-SHARE',701,701)`)
+	exec(`INSERT INTO device_shares(id,token_digest,binding_id,binding_revision,device_id,owner_id,expires_at,claimed_by)
+		SELECT 901,UNHEX(REPEAT('1a',32)),id,binding_revision,device_id,user_id,UNIX_TIMESTAMP()+60,702
+		FROM device_bind WHERE id=801`)
+	exec(`INSERT INTO voip_device_auth(device_id,wx_app_id,wx_open_id,share_id,share_recipient,auth_status,invalid_at) VALUES
+		('MIGRATE-SHARE','fixture','active',901,702,'active',NULL),
+		('MIGRATE-SHARE','fixture','invalid',901,702,'invalid',CURRENT_TIMESTAMP-INTERVAL 4 MINUTE)`)
+	exec(`INSERT INTO voip_shared_rooms(wx_app_id,room_id,device_id,wx_open_id,share_id,created_at,next_cancel_at,cancel_pending_since,ended_at) VALUES
+		('fixture','active','MIGRATE-SHARE','active',901,CURRENT_TIMESTAMP-INTERVAL 8 MINUTE,NOW(),NULL,NULL),
+		('fixture','missing','MIGRATE-SHARE','missing',902,CURRENT_TIMESTAMP-INTERVAL 8 MINUTE,NOW(),NULL,NULL),
+		('fixture','invalid','MIGRATE-SHARE','invalid',901,CURRENT_TIMESTAMP-INTERVAL 8 MINUTE,NOW(),NULL,NULL),
+		('fixture','pending','MIGRATE-SHARE','missing',902,CURRENT_TIMESTAMP-INTERVAL 8 MINUTE,NOW(),CURRENT_TIMESTAMP-INTERVAL 7 MINUTE,NULL),
+		('fixture','ended','MIGRATE-SHARE','missing',902,CURRENT_TIMESTAMP-INTERVAL 8 MINUTE,NOW(),NULL,NOW())`)
+	for i := 0; i < 2; i++ {
+		if err := migrate.Migrate(db); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for room, expectedAge := range map[string]int{"active": -1, "missing": 0, "invalid": 240, "pending": 420, "ended": -1} {
+		var age int
+		if err := db.Get(&age, `SELECT COALESCE(TIMESTAMPDIFF(SECOND,cancel_pending_since,CURRENT_TIMESTAMP(6)),-1)
+			FROM voip_shared_rooms WHERE wx_app_id='fixture' AND room_id=?`, room); err != nil {
+			t.Fatal(err)
+		}
+		if age < expectedAge || expectedAge == -1 && age != -1 || expectedAge >= 0 && age > expectedAge+10 {
+			t.Errorf("room %s: pending age %d, want %d", room, age, expectedAge)
+		}
+	}
+}
+
 func resetTestSchema(t *testing.T, sqlDB *sqlx.DB) {
 	t.Helper()
 	ctx := context.Background()

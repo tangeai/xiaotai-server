@@ -16,6 +16,7 @@ export default function DeviceShare() {
   const started = useRef(false);
   const inFlight = useRef(false);
   const waitingForLogin = useRef(false);
+  const rescan = useRef(false);
   const active = useRef(true);
   const [error, setError] = useState('');
   const [retry, setRetry] = useState(false);
@@ -30,7 +31,7 @@ export default function DeviceShare() {
   async function claim() {
     if (inFlight.current || !active.current) return;
     if (!validShareToken(invitation.current)) {
-      setError(tr('分享二维码无效，请重新扫码'));
+      setError(tr(rescan.current ? '请重新扫描分享二维码领取设备。' : '分享二维码无效，请重新扫码'));
       return;
     }
     inFlight.current = true;
@@ -88,6 +89,7 @@ export default function DeviceShare() {
   }
 
   useLoad(options => {
+    rescan.current = process.env.TARO_ENV === 'h5' && options.rescan === '1';
     invitation.current = process.env.TARO_ENV === 'h5' ? location.hash.slice(1) :
       typeof options.q === 'string' ? tokenFromWeChatShare(options.q, SHARE_WEB_ORIGIN) : scannedShareToken();
     if (process.env.TARO_ENV === 'weapp' && typeof options.q === 'string') setScannedShare(invitation.current);

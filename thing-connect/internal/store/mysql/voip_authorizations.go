@@ -133,14 +133,46 @@ func (s *voipAuthorizations) DeleteAuthorization(ctx context.Context, device, op
 	if err != nil {
 		return false, err
 	}
-	if n > 0 && grant.ShareID > 0 {
-		if _, err := tx.ExecContext(ctx, `UPDATE voip_shared_rooms SET cancel_pending_since=CURRENT_TIMESTAMP(6),
-            next_cancel_at=CURRENT_TIMESTAMP(6) WHERE device_id=? AND wx_app_id=? AND wx_open_id=? AND share_id=?
-            AND ended_at IS NULL AND cancel_pending_since IS NULL`, device, appid, openid, grant.ShareID); err != nil {
+	if n > 0 {
+		if err := markAuthorizationRoomsPending(ctx, tx, device, appid, openid, grant.ShareID); err != nil {
 			return false, err
 		}
 	}
 	return n > 0, tx.Commit()
+}
+
+func (s *voipAuthorizations) InvalidateAuthorization(ctx context.Context, device string, contact voip.ActiveContact, reason string) error {
+	tx, err := s.db.BeginTxx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	result, err := tx.ExecContext(ctx, `UPDATE voip_device_auth
+		SET auth_status='invalid',invalid_reason=?,invalid_at=CURRENT_TIMESTAMP
+		WHERE id=? AND share_id=? AND device_id=? AND auth_status='active'`, reason, contact.ID, contact.ShareID, device)
+	if err != nil {
+		return err
+	}
+	n, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n > 0 {
+		if err := markAuthorizationRoomsPending(ctx, tx, device, contact.AppID, contact.OpenID, contact.ShareID); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+func markAuthorizationRoomsPending(ctx context.Context, tx *sqlx.Tx, device, app, openID string, shareID int64) error {
+	if shareID == 0 {
+		return nil
+	}
+	_, err := tx.ExecContext(ctx, `UPDATE voip_shared_rooms SET cancel_pending_since=CURRENT_TIMESTAMP(6),
+		next_cancel_at=CURRENT_TIMESTAMP(6) WHERE device_id=? AND wx_app_id=? AND wx_open_id=? AND share_id=?
+		AND ended_at IS NULL AND cancel_pending_since IS NULL`, device, app, openID, shareID)
+	return err
 }
 
 func (s *voipAuthorizations) ListUserAuthorizations(ctx context.Context, app, openid string, user int64) ([]voip.UserAuthorization, error) {

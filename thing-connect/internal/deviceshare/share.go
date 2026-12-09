@@ -53,6 +53,7 @@ type Preview struct {
 type ManagedShare struct {
 	ID             int64  `json:"id,string" db:"id"`
 	ExpiresAt      int64  `json:"expires_at" db:"expires_at"`
+	Claimed        bool   `json:"claimed"`
 	RecipientEmail string `json:"recipient_email,omitempty" db:"recipient_email"`
 }
 

@@ -363,5 +363,10 @@
   "图形验证码服务暂不可用，请稍后重试": "Human verification is temporarily unavailable. Try again later.",
   "手机号服务暂不可用，请稍后重试": "Mobile number authentication is temporarily unavailable. Try again later.",
   "请输入至少 6 位且不超过 72 字节的密码": "Enter a password with at least 6 characters and at most 72 bytes.",
-  "该设备暂不支持共享实时查看": "This device does not support shared live view yet."
+  "该设备暂不支持共享实时查看": "This device does not support shared live view yet.",
+  "撤销后，该访客将无法继续使用这台设备。": "This guest will lose access to the device.",
+  "已领取的访客": "Guest with access",
+  "该分享已失效": "This share is no longer active.",
+  "已退出分享": "You left the share.",
+  "请重新扫描分享二维码领取设备。": "Scan the share QR code again to claim the device."
 }

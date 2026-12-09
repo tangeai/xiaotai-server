@@ -19,10 +19,10 @@ export function useDeviceDashboard() {
       setStates(previous => ({ ...previous, [id]: value }));
     });
   }
-  function updateSharing(shared: SharedDevice[], refresh: boolean) {
+  function updateSharing(shared: SharedDevice[], action?: 'refresh' | 'persist') {
     sharedIDs.current = new Set(shared.map(device => device.device_id));
     setSharedStates(previous => Object.fromEntries(Object.entries(previous).filter(([id]) => sharedIDs.current.has(id))));
-    if (!refresh) return;
+    if (action !== 'refresh') return;
     const batch = ++sharedGeneration.current, account = token();
     void readCardStates(shared, () => batch === sharedGeneration.current && account === token(), (id, value) => {
       if (sharedIDs.current.has(id)) setSharedStates(previous => ({ ...previous, [id]: value }));

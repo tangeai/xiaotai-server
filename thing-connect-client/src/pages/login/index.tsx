@@ -1,6 +1,6 @@
 import { activeScannedShare } from '../../platform/share-scan';
 import { sharePage } from '../../domain/device-sharing';
-import { afterBrowserLogin } from '../../platform/console-session';
+import { afterBrowserLogin, browserAuthQuery } from '../../platform/console-session';
 import { pageLanguage, translateAuth as translate, useAuthLanguage } from '../../platform/auth-language';
 import { isEnglish } from '../../domain/language';
 import Taro, { useLoad } from '@tarojs/taro';
@@ -165,7 +165,7 @@ export function AuthPage({ initialMode }: { initialMode?: Mode } = {}) {
     const page = next === 'reset' ? 'forgot-password' : next;
     const query = notification.current && next !== 'reset' ? '?notification=' + encodeURIComponent(notification.current) : '';
     if (process.env.TARO_ENV === 'h5') {
-      location.assign('/' + page + query);
+      location.assign('/' + page + browserAuthQuery(query));
     } else if (next === 'login') {
       const pages = Taro.getCurrentPages();
       if (pendingShare.current && pages[pages.length - 2]?.route === 'pages/login/index') void Taro.navigateBack();
@@ -256,7 +256,7 @@ export function AuthPage({ initialMode }: { initialMode?: Mode } = {}) {
           setIdentifier(phoneAccount ? account.slice(3) : account); setMode('login'); setPassword(''); setConfirm(''); setCode('');
           setFocusRequest({ input: 'identifier' });
           setConsent(false); setVisible(false);
-          if (process.env.TARO_ENV === 'h5') history.replaceState(history.state, '', '/login');
+          if (process.env.TARO_ENV === 'h5') history.replaceState(history.state, '', '/login' + browserAuthQuery());
           setNotice(tr("密码已重置，请使用新密码登录"));
         } else {
           if (!result?.token) throw new ApiError(-1, '登录响应异常，请重试');

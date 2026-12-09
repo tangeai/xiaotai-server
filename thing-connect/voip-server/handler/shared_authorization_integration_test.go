@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/golang-jwt/jwt/v5"
@@ -21,6 +22,7 @@ import (
 	"thing-connect/internal/deviceprofile"
 	"thing-connect/internal/deviceshare"
 	"thing-connect/internal/presence/redisview"
+	"thing-connect/internal/queuehealth"
 	mysqlstore "thing-connect/internal/store/mysql"
 	"thing-connect/internal/store/mysql/migrate"
 	"thing-connect/internal/testenv"
@@ -98,6 +100,7 @@ func TestSharedDeviceWeChatAuthorization(t *testing.T) {
 		return id
 	}
 	a, b := claim(first), claim(second)
+	t.Cleanup(func() { exec(`DELETE FROM device_share_invalidations WHERE share_id IN (?,?)`, a, b) })
 	if a == b {
 		t.Fatal("each guest requires a distinct invitation")
 	}
@@ -327,6 +330,29 @@ func TestSharedDeviceWeChatAuthorization(t *testing.T) {
 	if !slices.Equal(destinations, []string{"owner-openid", "first-openid", "second-openid"}) {
 		t.Fatalf("expected three individually addressed calls, got %v", destinations)
 	}
+	rooms := mysqlstore.NewVoipSharedRooms(db)
+	observe := func(store voip.SharedRoomStore, pending int64, unhealthy bool) int64 {
+		t.Helper()
+		probe := queuehealth.NewWithMaxAge("voip_share_cancel", store, 2*time.Minute)
+		monitorCtx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		go probe.Run(monitorCtx)
+		deadline := time.Now().Add(3 * time.Second)
+		for {
+			values := probe.Metrics()
+			if values["voip_share_cancel_backlog_measured_at_ms"] != 0 {
+				if values["voip_share_cancel_pending"] != pending || (probe.Health(ctx) != nil) != unhealthy {
+					t.Fatalf("unexpected share cancellation health: %v, %v", values, probe.Health(ctx))
+				}
+				return values["voip_share_cancel_oldest_pending_age_ms"]
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("share cancellation health not sampled")
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+	}
+	observe(rooms, 0, false)
 
 	beforeDispatch = func() {
 		if err := shareService.RevokeShare(ctx, owner, a); err != nil {
@@ -343,7 +369,18 @@ func TestSharedDeviceWeChatAuthorization(t *testing.T) {
 	wireCallback("first-openid", "late-room", firstCall, wechat.ErrCodeWxaUnexpectedAction)
 	wireCallback("first-openid", "late-mini-room", lateMiniCall, wechat.ErrCodeWxaUnexpectedAction, true)
 	contacts("owner-openid", "second-openid")
-	rooms := mysqlstore.NewVoipSharedRooms(db)
+	var invalidationAge int
+	if err := db.Get(&invalidationAge, `SELECT TIMESTAMPDIFF(SECOND,invalidated_at,CURRENT_TIMESTAMP(6))
+		FROM device_share_invalidations WHERE share_id=?`, a); err != nil || invalidationAge < 0 || invalidationAge > 5 {
+		t.Fatalf("revoke did not persist its start time: %d, %v", invalidationAge, err)
+	}
+	exec(`UPDATE device_share_invalidations SET invalidated_at=CURRENT_TIMESTAMP(6)-INTERVAL 125 SECOND WHERE share_id=?`, a)
+	exec(`UPDATE voip_shared_rooms SET next_cancel_at=CURRENT_TIMESTAMP(6)+INTERVAL 30 SECOND WHERE room_id='first-room' AND wx_app_id=?`, app)
+	oldAge := observe(rooms, 1, true)
+	if delayed, err := rooms.ClaimRevokedRooms(ctx); err != nil || len(delayed) != 0 {
+		t.Fatalf("room with a future retry should still count but must not be dispatched: %+v, %v", delayed, err)
+	}
+	exec(`UPDATE voip_shared_rooms SET next_cancel_at=CURRENT_TIMESTAMP(6) WHERE room_id='first-room' AND wx_app_id=?`, app)
 	revoked, err := rooms.ClaimRevokedRooms(ctx)
 	if err != nil || len(revoked) != 1 || revoked[0].RoomID != "first-room" {
 		t.Fatalf("recovery must cancel only the revoked room: %+v, %v", revoked, err)
@@ -361,12 +398,16 @@ func TestSharedDeviceWeChatAuthorization(t *testing.T) {
 	if err != nil || len(recovered) != 1 || recovered[0] != revoked[0] {
 		t.Fatalf("restart lost unacknowledged cancellation: %+v, %v", recovered, err)
 	}
+	if age := observe(mysqlstore.NewVoipSharedRooms(db), 1, true); age < oldAge {
+		t.Fatalf("worker retry or restart reset the wait from %d to %d", oldAge, age)
+	}
 	ack(devJWT, "first-room")
 	ack(devJWT, "first-room")
 	status, err = rooms.Backlog(ctx)
 	if err != nil || status.Pending != 0 {
 		t.Fatalf("valid device acknowledgement did not clear backlog: %+v, %v", status, err)
 	}
+	observe(rooms, 0, false)
 	if claim(first) == a {
 		t.Fatal("a new invitation reused a revoked share ID")
 	}
@@ -381,6 +422,11 @@ func TestSharedDeviceWeChatAuthorization(t *testing.T) {
 	if leaveResult != nil || broker.rooms["second-race"] != 0 {
 		t.Fatalf("guest leave during token mint must prevent join: %v, %v", leaveResult, broker.rooms)
 	}
+	if err := db.Get(&invalidationAge, `SELECT TIMESTAMPDIFF(SECOND,invalidated_at,CURRENT_TIMESTAMP(6))
+		FROM device_share_invalidations WHERE share_id=?`, b); err != nil || invalidationAge < 0 || invalidationAge > 5 {
+		t.Fatalf("leave did not persist its start time: %d, %v", invalidationAge, err)
+	}
+	observe(rooms, 2, false)
 	outgoing("second-openid", apiresp.ErrVoipAuthInvalid)
 	callback("second-openid", "late-second", secondCall, voip.ErrSharedCallUnavailable)
 	contacts("owner-openid", "first-openid")
@@ -400,5 +446,21 @@ func TestSharedDeviceWeChatAuthorization(t *testing.T) {
 	cancelled, err = rooms.ClaimRevokedRooms(ctx)
 	if err != nil || !slices.ContainsFunc(cancelled, func(r voip.SharedRoom) bool { return r.RoomID == "first-new-room" }) {
 		t.Fatalf("reauthorization must not restore a cancelled session: %+v, %v", cancelled, err)
+	}
+	wechatCall := outgoing("first-openid", 0)
+	wireCallback("first-openid", "wechat-invalid-room", wechatCall, 0)
+	s.callWechat = func(context.Context, string, map[string]any) error {
+		return &wechat.APIError{Errcode: 9}
+	}
+	outgoing("first-openid", apiresp.ErrVoipAuthInvalid)
+	var cancelledByWeChat bool
+	if err := db.Get(&cancelledByWeChat, `SELECT cancel_pending_since IS NOT NULL
+		FROM voip_shared_rooms WHERE wx_app_id=? AND room_id='wechat-invalid-room'`, app); err != nil || !cancelledByWeChat {
+		t.Fatalf("WeChat authorization invalidation did not persist a cancellation time: %v, %v", cancelledByWeChat, err)
+	}
+	report(first, "first", 0)
+	cancelled, err = rooms.ClaimRevokedRooms(ctx)
+	if err != nil || !slices.ContainsFunc(cancelled, func(r voip.SharedRoom) bool { return r.RoomID == "wechat-invalid-room" }) {
+		t.Fatalf("reauthorization lost the previously invalidated room: %+v, %v", cancelled, err)
 	}
 }

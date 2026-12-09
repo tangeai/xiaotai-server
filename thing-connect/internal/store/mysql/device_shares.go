@@ -164,7 +164,7 @@ func (s *deviceShares) ClaimInvite(ctx context.Context, user int64, digest devic
 }
 
 func (s *deviceShares) ManageDevice(ctx context.Context, owner int64, device string) ([]deviceshare.ManagedShare, error) {
-	rows, err := s.db.QueryxContext(ctx, `SELECT s.id,s.expires_at,u.email
+	rows, err := s.db.QueryxContext(ctx, `SELECT s.id,s.expires_at,s.claimed_by IS NOT NULL,u.email
 		FROM device_bind d
 		LEFT JOIN device_shares s ON `+currentShareBinding+`
 			AND (s.claimed_by IS NOT NULL OR s.expires_at>UNIX_TIMESTAMP())
@@ -179,12 +179,13 @@ func (s *deviceShares) ManageDevice(ctx context.Context, owner int64, device str
 	for rows.Next() {
 		found = true
 		var id, expires sql.NullInt64
+		var claimed bool
 		var email sql.NullString
-		if err := rows.Scan(&id, &expires, &email); err != nil {
+		if err := rows.Scan(&id, &expires, &claimed, &email); err != nil {
 			return nil, err
 		}
 		if id.Valid {
-			result = append(result, deviceshare.ManagedShare{ID: id.Int64, ExpiresAt: expires.Int64, RecipientEmail: email.String})
+			result = append(result, deviceshare.ManagedShare{ID: id.Int64, ExpiresAt: expires.Int64, Claimed: claimed, RecipientEmail: email.String})
 		}
 	}
 	if err := rows.Err(); err != nil {
@@ -199,22 +200,38 @@ func (s *deviceShares) ManageDevice(ctx context.Context, owner int64, device str
 func (s *deviceShares) CancelInvite(ctx context.Context, owner, id int64) error {
 	// An invitation claimed ahead of cancellation becomes a grant and must
 	// be explicitly revoked, so a stale management view cannot revoke it.
-	return s.deleteShare(ctx, `DELETE FROM device_shares WHERE id=? AND owner_id=? AND claimed_by IS NULL`, id, owner)
-}
-
-func (s *deviceShares) RevokeShare(ctx context.Context, owner, id int64) error {
-	return s.deleteShare(ctx, `DELETE FROM device_shares WHERE id=? AND owner_id=? AND claimed_by IS NOT NULL`, id, owner)
-}
-
-func (s *deviceShares) LeaveShare(ctx context.Context, recipient, id int64) error {
-	return s.deleteShare(ctx, `DELETE FROM device_shares WHERE id=? AND claimed_by=?`, id, recipient)
-}
-
-func (s *deviceShares) deleteShare(ctx context.Context, query string, id, user int64) error {
-	result, err := s.db.ExecContext(ctx, query, id, user)
+	result, err := s.db.ExecContext(ctx, `DELETE FROM device_shares WHERE id=? AND owner_id=? AND claimed_by IS NULL`, id, owner)
 	if err != nil {
 		return err
 	}
+	return requireDeletedShare(result)
+}
+
+func (s *deviceShares) RevokeShare(ctx context.Context, owner, id int64) error {
+	return s.invalidateShare(ctx, `id=? AND owner_id=? AND claimed_by IS NOT NULL`, id, owner)
+}
+
+func (s *deviceShares) LeaveShare(ctx context.Context, recipient, id int64) error {
+	return s.invalidateShare(ctx, `id=? AND claimed_by=?`, id, recipient)
+}
+
+func (s *deviceShares) invalidateShare(ctx context.Context, predicate string, id, user int64) error {
+	tx, err := s.db.BeginTxx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	result, err := invalidateDeviceSharesTx(ctx, tx, predicate, id, user)
+	if err != nil {
+		return err
+	}
+	if err := requireDeletedShare(result); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func requireDeletedShare(result sql.Result) error {
 	n, err := result.RowsAffected()
 	if err == nil && n == 0 {
 		return deviceshare.ErrUnavailable
@@ -235,11 +252,29 @@ func (s *deviceShares) ReceivedDevices(ctx context.Context, recipient int64) ([]
 }
 
 func InvalidateDeviceSharesForUserTx(ctx context.Context, tx *sqlx.Tx, user int64) error {
-	if _, err := tx.ExecContext(ctx, `DELETE FROM device_shares WHERE owner_id=?`, user); err != nil {
+	if _, err := invalidateDeviceSharesTx(ctx, tx, `owner_id=?`, user); err != nil {
 		return err
 	}
-	_, err := tx.ExecContext(ctx, `DELETE FROM device_shares WHERE claimed_by=?`, user)
+	_, err := invalidateDeviceSharesTx(ctx, tx, `claimed_by=?`, user)
 	return err
+}
+
+// Lock the grants before recording their invalidation. Room creation holds a
+// shared lock on its grant, so it either commits before this write or sees the
+// grant gone. The caller commits the event together with the access change.
+func invalidateDeviceSharesTx(ctx context.Context, tx *sqlx.Tx, predicate string, args ...any) (sql.Result, error) {
+	var ids []int64
+	if err := tx.SelectContext(ctx, &ids, `SELECT id FROM device_shares WHERE `+predicate+` FOR UPDATE`, args...); err != nil {
+		return nil, err
+	}
+	if len(ids) > 0 {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO device_share_invalidations (share_id,invalidated_at)
+			SELECT s.id,CURRENT_TIMESTAMP(6) FROM device_shares s WHERE s.claimed_by IS NOT NULL AND (`+predicate+`)
+			AND EXISTS (SELECT 1 FROM voip_shared_rooms r WHERE r.share_id=s.id AND r.ended_at IS NULL FOR SHARE)`, args...); err != nil {
+			return nil, err
+		}
+	}
+	return tx.ExecContext(ctx, `DELETE FROM device_shares WHERE `+predicate, args...)
 }
 
 // lockDeviceShare checks a grant in the same transaction as a device operation.

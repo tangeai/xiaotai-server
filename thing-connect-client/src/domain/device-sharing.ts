@@ -37,3 +37,14 @@ export function tokenFromWeChatShare(q: string, origin: string) {
     return '';
   }
 }
+
+export type ManagedShare = {
+  id: string;
+  expires_at: number;
+  claimed?: boolean;
+  recipient_email?: string;
+};
+
+export function isClaimedShare(share: ManagedShare): boolean {
+  return share.claimed ?? Boolean(share.recipient_email);
+}

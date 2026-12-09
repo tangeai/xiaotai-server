@@ -9,28 +9,46 @@ function nodes(value: any): Node[] {
   if (Array.isArray(value)) return value.flatMap(nodes);
   return [value, ...nodes(value.props?.children)];
 }
-function render(state: string, online: boolean, menu = false, voip?: Record<string, unknown>, guest = false) {
+function render(state: string, online: boolean, menu = false, voip?: Record<string, unknown>, guest = false, leaveCode?: number) {
   const device = { device_id: 'device/a', device_name: '测试设备', status: 1, online, profiles: { voip }, ...(guest ? { share_id: 'share/a' } : {}) };
-  const values = [[device], false, true, '', [], '', { [device.device_id]: { state, serverSynced: true } }, menu ? device : undefined];
+  const otherShare = { ...device, device_id: 'device/b', share_id: 'share/b' };
+  const values = [guest ? [] : [device], false, true, '', guest ? [device, otherShare] : [], '', '', { [device.device_id]: { state, serverSynced: true } }, menu ? device : undefined];
   let cursor = 0;
   const navigation: string[] = [], intents: string[] = [], tabActions: string[] = [], toasts: string[] = [];
   const confirmations: string[] = [];
   const cleanups: (() => void)[] = [];
+  const removed: string[][] = [], cached: string[][] = [], updates = new Map<number, unknown>(), requests: string[] = [];
+  class ApiError extends Error {
+    code: number;
+    constructor(code: number) {
+      super('退出失败，请重试');
+      this.code = code;
+    }
+  }
   const jsx = (type: unknown, props: any) => ({ type, props });
   const source = loadSource(fileURLToPath(new URL('../src/pages/devices/index.tsx', import.meta.url)), {
     '../../components/alarm-subscription': { AccountAlarm: 'account-alarm' },
     'react/jsx-runtime': { jsx, jsxs: jsx },
-    react: { useState: (initial: unknown) => [cursor < values.length ? values[cursor++] : (cursor++, initial), () => {}], useRef: (current: unknown) => ({ current }), useEffect: (fn: () => void | (() => void)) => { const cleanup = fn(); if (cleanup) cleanups.push(cleanup); } },
-    '@tarojs/taro': { __esModule: true, default: { showModal: async ({ content }: { content: string }) => { confirmations.push(content); return { confirm: false }; }, showToast: ({ title }: { title: string }) => { toasts.push(title); }, hideTabBar: async () => { tabActions.push('hide'); }, showTabBar: async () => { tabActions.push('show'); }, navigateTo: ({ url }: { url: string }) => { navigation.push(url); } }, useDidShow() {}, usePullDownRefresh() {} },
+    react: { useState: (initial: unknown) => {
+      const key = cursor++;
+      return [key < values.length ? values[key] : initial, (value: unknown) => { updates.set(key, value); }];
+    }, useRef: (current: unknown) => ({ current }), useEffect: (fn: () => void | (() => void)) => { const cleanup = fn(); if (cleanup) cleanups.push(cleanup); } },
+    '@tarojs/taro': { __esModule: true, default: { showModal: async ({ content }: { content: string }) => { confirmations.push(content); return { confirm: leaveCode !== undefined }; }, showToast: ({ title }: { title: string }) => { toasts.push(title); }, hideTabBar: async () => { tabActions.push('hide'); }, showTabBar: async () => { tabActions.push('show'); }, navigateTo: ({ url }: { url: string }) => { navigation.push(url); } }, useDidShow() {}, usePullDownRefresh() {} },
     '@tarojs/components': { View: 'view', Text: 'text', Button: 'button' },
     '../../components/device-sharing': { DeviceSharingPanel: 'device-sharing-panel' },
     '../../components/ui': { Action: 'action', Field: 'field', Notice: 'notice', Sheet: 'sheet' },
-    '../../services/api': { token: () => 'fixture', errorText: () => '失败' },
+    '../../services/api': { ApiError, token: () => 'fixture', errorText: (error: Error) => error.message, request: async (endpoint: string, method: string) => {
+      requests.push(method + ' ' + endpoint);
+      if (leaveCode !== 200) throw new ApiError(leaveCode!);
+    } },
     '../../services/device-directory': { readDevices: async () => [] },
-    '../../services/device-events': { deviceRevision: () => 0 },
-    '../../platform/media': { mediaCapabilities: () => ({ platform: 'weapp', playback: true }), performMedia: async (intent: string) => { intents.push(intent); }, refreshAuthorizations: async () => ({}) },
+    '../../services/device-events': { deviceRevision: () => 0, devicesChanged() {} },
+    '../../platform/device-dashboard': { useDeviceDashboard: () => ({
+      summary: () => null, updateSharing: (rows: typeof otherShare[]) => { removed.push(Array.from(rows, row => row.share_id)); },
+    }) },
+    '../../platform/media': { cacheDeviceMedia: (rows: typeof otherShare[]) => { cached.push(Array.from(rows, row => row.share_id)); }, mediaCapabilities: () => ({ platform: 'weapp', playback: true }), performMedia: async (intent: string) => { intents.push(intent); }, refreshAuthorizations: async () => ({}) },
   });
-  return { tree: source.default(), navigation, intents, tabActions, cleanups, toasts, confirmations };
+  return { tree: source.default(), navigation, intents, tabActions, cleanups, toasts, confirmations, removed, cached, updates, requests };
 }
 test('设备入口顺序和更多菜单保留当前设备', () => {
   const { tree, navigation } = render('authorized', true, true);
@@ -135,4 +153,18 @@ test('解绑菜单和确认弹窗均说明清除两种授权', () => {
   assert.match(unbind.props.description, /微信通话和异常提醒授权/);
   unbind.props.onClick();
   assert.match(confirmations[0], /微信通话和异常提醒授权/);
+});
+
+test('小程序退出分享只清理已退出或失效的分享，其他错误保留重试', async () => {
+  for (const [code, message] of [[200, '已退出分享'], [40401, '该分享已失效'], [404, '退出失败，请重试'], [503, '退出失败，请重试']] as const) {
+    const page = render('authorized', true, true, undefined, true, code);
+    const leave = nodes(page.tree).find(n => n.props?.title === '退出分享')!;
+    leave.props.onClick();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(page.requests, ['DELETE /v1/user/device/shares/received/share/a']);
+    assert.ok([...page.updates.values()].includes(message));
+    const expected = code === 200 || code === 40401 ? [['share/b']] : [];
+    assert.deepEqual(page.removed, expected);
+    assert.deepEqual(page.cached, expected);
+  }
 });

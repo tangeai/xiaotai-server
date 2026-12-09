@@ -8,7 +8,7 @@ import { WechatCallGuide } from '../../components/wechat-call-guide';
 import { DeviceInfo } from '../../components/device-info';
 import { DeviceSharingPanel, type SharePanelView } from '../../components/device-sharing';
 import { Action, Field, Notice, RobotIcon, Sheet } from '../../components/ui';
-import { request, token, errorText } from '../../services/api';
+import { ApiError, request, token, errorText } from '../../services/api';
 import { shareApi, type SharedDevice } from '../../domain/device-sharing';
 import { scanDeviceShare } from '../../platform/share-scan';
 import { readDevices } from '../../services/device-directory';
@@ -24,6 +24,8 @@ export default function Devices() {
   usePageLanguage();
   const [devices, setDevices] = useState<Device[]>([]), [loading, setLoading] = useState(false), [initialized, setInitialized] = useState(false), [error, setError] = useState('');
   const [shared, setShared] = useState<SharedDevice[]>([]), [shareError, setShareError] = useState('');
+  const [shareNotice, setShareNotice] = useState('');
+  const received = useRef(shared);
   const [authorizations, setAuthorizations] = useState<Record<string, DeviceAuthorization>>({});
   const [menu, setMenu] = useState<Device>(), [editing, setEditing] = useState<Device>(), [name, setName] = useState(''), [info, setInfo] = useState<Device>();
   const [sharePanel, setSharePanel] = useState<{ device: Device; view: SharePanelView }>();
@@ -55,12 +57,17 @@ export default function Devices() {
     if (reading.current) return;
     reading.current = true; const rev = ++revision.current; const changed = deviceRevision();
     loadedRevision.current = changed;
-    setLoading(true); setError(''); setShareError('');
+    setLoading(true); setError(''); setShareError(''); setShareNotice('');
     try {
       if (first && capabilities.platform === 'h5') {
         const saved = await dashboard.recover();
         if (!alive.current || rev !== revision.current) return;
-        if (saved) { setDevices(saved.devices); setShared(saved.shared || []); return; }
+        if (saved) {
+          setDevices(saved.devices);
+          received.current = saved.shared || [];
+          setShared(received.current);
+          return;
+        }
       }
       const sharing = loadShares(rev);
       const rows = [...await readDevices(true)].sort((a, b) => (b.bind_time || '').localeCompare(a.bind_time || ''));
@@ -76,15 +83,16 @@ export default function Devices() {
     } catch (e) { if (alive.current && rev === revision.current) setError(errorText(e)); }
     finally { reading.current = false; if (alive.current) { Taro.stopPullDownRefresh(); if (rev === revision.current) { setLoading(false); setInitialized(true); } } }
   }
-  function setReceived(rows: SharedDevice[], updateSummaries = false) {
+  function setReceived(rows: SharedDevice[], action?: 'refresh' | 'persist') {
+    received.current = rows;
     setShared(rows);
-    dashboard.updateSharing(rows, updateSummaries);
+    dashboard.updateSharing(rows, action);
   }
   async function loadShares(rev: number) {
     try {
       const rows = await request<SharedDevice[]>(shareApi);
       if (!Array.isArray(rows)) throw new Error(tr('无法读取共享设备，请刷新列表'));
-      if (alive.current && rev === revision.current) setReceived(rows, true);
+      if (alive.current && rev === revision.current) setReceived(rows, 'refresh');
       return rows;
     } catch (e) {
       if (alive.current && rev === revision.current) { setReceived([]); setShareError(errorText(e)); }
@@ -156,7 +164,7 @@ export default function Devices() {
       devicesChanged();
       if (!alive.current) return;
       revision.current++; authRevision.current++; loadedRevision.current = deviceRevision(); setLoading(false);
-      if (editing.share_id) setReceived(shared.map(row => row.device_id === device.device_id ? { ...row, device_name: value } : row));
+      if (editing.share_id) setReceived(received.current.map(row => row.device_id === device.device_id ? { ...row, device_name: value } : row));
       else setDevices(rows => rows.map(row => row.device_id === device.device_id ? { ...row, device_name: value } : row));
       setEditing(undefined);
       const snapshot = authorizations[device.device_id]?.authorizedName;
@@ -172,13 +180,26 @@ export default function Devices() {
     const result = await Taro.showModal({ title: tr('退出分享'), content: tr('退出后需要新的分享二维码才能重新访问设备。') });
     if (!result.confirm || !alive.current) return;
     await mutate(async () => {
-      await request(shareApi + '/received/' + shareID, 'DELETE');
+      setShareNotice('');
+      const account = token();
+      let unavailable = false;
+      try {
+        await request(shareApi + '/received/' + shareID, 'DELETE');
+      } catch (failure) {
+        if (!(failure instanceof ApiError) || failure.code !== 40401) throw failure;
+        unavailable = true;
+      }
+      if (account !== token()) return;
       devicesChanged();
       if (alive.current) {
         revision.current++;
+        authRevision.current++;
         loadedRevision.current = deviceRevision();
         setLoading(false);
-        setReceived(shared.filter(row => row.share_id !== shareID));
+        const remaining = received.current.filter(row => row.share_id !== shareID);
+        setReceived(remaining, 'persist');
+        cacheDeviceMedia([...devices, ...remaining]);
+        setShareNotice(tr(unavailable ? '该分享已失效' : '已退出分享'));
       }
     });
   }
@@ -198,7 +219,7 @@ export default function Devices() {
           </Action>
         </View>
       </View>
-      <Notice error>{error || shareError}</Notice>{loading && <Notice>{tr("正在更新设备…")}</Notice>}
+      <Notice error>{error || shareError}</Notice><Notice>{shareNotice}</Notice>{loading && <Notice>{tr("正在更新设备…")}</Notice>}
       {initialized && !loading && !cards.length && (error || shareError
         ? <View className='card empty'><Action onClick={() => void load()}>{tr('重新加载设备')}</Action></View>
         : <View className='card empty'>{tr("添加第一台设备，开始使用小钛")}</View>)}
