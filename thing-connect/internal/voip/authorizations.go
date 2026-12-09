@@ -43,6 +43,7 @@ type AuthorizationStore interface {
 	GrantForUser(context.Context, string, int64) (DeviceGrant, error)
 	SaveAuthorization(context.Context, AuthorizationInput) (bool, error)
 	DeleteAuthorization(context.Context, string, string, string, int64) (bool, error)
+	InvalidateAuthorization(context.Context, string, ActiveContact, string) error
 	ListUserAuthorizations(context.Context, string, string, int64) ([]UserAuthorization, error)
 	FindActiveContact(context.Context, string, string, string) (ActiveContact, error)
 	ActiveContacts(context.Context, string) ([]ActiveContact, error)

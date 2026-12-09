@@ -1514,7 +1514,14 @@ Authorization: Bearer <user_jwt>
 
 **调用方**：Web、小程序。
 
-**请求参数**：查询参数 `device_id` 为主人绑定的设备 ID。成功返回 `data` 数组，每项包含字符串 `id` 和整数 `expires_at`。已领取项额外包含 `recipient_email`。仅展示仍可领取的邀请及当前有效的授权。
+**请求参数**：查询参数 `device_id` 为主人绑定的设备 ID。成功返回 `data` 数组，仅包含仍可领取的邀请和当前有效的授权。
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `id` | string | 邀请或共享编号 |
+| `expires_at` | integer | 邀请领取截止时间，Unix 秒。已领取的授权按共享生命周期持续有效 |
+| `claimed` | boolean | `true` 表示已领取，使用撤销访问接口。 `false` 表示待领取，使用取消邀请接口 |
+| `recipient_email` | string | 兼容字段。访客有邮箱时返回。客户端使用 `claimed` 决定操作 |
 
 <a id="post-device-share-invite"></a>
 
@@ -1587,7 +1594,7 @@ Authorization: Bearer <user_jwt>
 |---|---|---|
 | `id` | string | 接收账号从列表获得的分享编号 `share_id` |
 
-成功返回 `code=200`，无 `data`。
+成功返回 `code=200`，无 `data`。对应分享已经失效或当前账号已无此分享时，返回 HTTP 404 和 `code=40401`。客户端可从当前列表和缓存移除对应卡片。其他失败按错误提示处理，可再次尝试退出。
 
 ---
 

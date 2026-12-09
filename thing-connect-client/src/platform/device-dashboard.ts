@@ -55,13 +55,17 @@ export function useDeviceDashboard() {
       setSummaries(snapshot.current.summaries);
     });
   }
-  function updateSharing(shared: SharedDevice[], refresh: boolean) {
+  function updateSharing(shared: SharedDevice[], action?: 'refresh' | 'persist') {
     snapshot.current.shared = shared;
     const ids = new Set(shared.map(device => device.device_id));
     const existing = Object.fromEntries(Object.entries(snapshot.current.sharedSummaries || {}).filter(([id]) => ids.has(id)));
     snapshot.current.sharedSummaries = existing;
     setSharedSummaries(existing);
-    if (!refresh) return;
+    if (action === 'persist' && key.current && owner.current === token()) {
+      changed.current = deviceRevision();
+      saveSnapshot(key.current, snapshot.current);
+    }
+    if (action !== 'refresh') return;
     const batch = ++sharedGeneration.current, account = token();
     void readCardStates(shared, () => batch === sharedGeneration.current && account === token(), (id, value) => {
       if (!snapshot.current.shared?.some(device => device.device_id === id)) return;

@@ -50,6 +50,7 @@ func TestDeviceShareLifecycle(t *testing.T) {
 		return id
 	}
 	owner, full, competitor, unrelated := newUser("owner", 8), newUser("full", 0), newUser("competitor", 1), newUser("unrelated", 4)
+	exec(`UPDATE users SET email=NULL,phone='+8613900000647' WHERE id=?`, full)
 	const device = "DEVICE-SHARE-TEST"
 	exec(`INSERT INTO device_pool(device_id,device_key,status) VALUES(?, 'fake', 1)`, device)
 	exec(`INSERT INTO device_bind(device_id,device_name,user_id,last_user_id,bind_time) VALUES(?, '共享设备', ?, ?, NOW())`, device, owner, owner)
@@ -85,6 +86,23 @@ func TestDeviceShareLifecycle(t *testing.T) {
 		}
 	}
 	first := newInvite()
+	checkManaged := func(id int64, claimed bool, email string) {
+		t.Helper()
+		rows, err := service.ManageDevice(ctx, owner, device)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, row := range rows {
+			if row.ID == id {
+				if row.Claimed != claimed || row.RecipientEmail != email {
+					t.Fatalf("management row: got %+v, expected claimed=%v email=%q", row, claimed, email)
+				}
+				return
+			}
+		}
+		t.Fatalf("missing management row for %d", id)
+	}
+	checkManaged(first.ID, false, "")
 	var now int64
 	if err := db.Get(&now, `SELECT UNIX_TIMESTAMP()`); err != nil || first.ExpiresAt-now < 895 || first.ExpiresAt-now > 900 {
 		t.Fatalf("default expiration: expires=%d now=%d err=%v", first.ExpiresAt, now, err)
@@ -130,6 +148,25 @@ func TestDeviceShareLifecycle(t *testing.T) {
 	if _, err := service.ClaimInvite(ctx, full, second.Token); !errors.Is(err, deviceshare.ErrUnavailable) {
 		t.Fatalf("cancelled claim: %v", err)
 	}
+	racing := newInvite()
+	claimRace := make(chan error, 1)
+	go func() {
+		_, err := service.ClaimInvite(ctx, unrelated, racing.Token)
+		claimRace <- err
+	}()
+	cancelErr := service.CancelInvite(ctx, owner, racing.ID)
+	claimErr := <-claimRace
+	switch {
+	case cancelErr == nil && errors.Is(claimErr, deviceshare.ErrUnavailable):
+		// Cancellation won, and there is no grant to revoke.
+	case claimErr == nil && errors.Is(cancelErr, deviceshare.ErrUnavailable):
+		checkManaged(racing.ID, true, "unrelated-device-share@fixture.test")
+		if err := service.RevokeShare(ctx, owner, racing.ID); err != nil {
+			t.Fatal(err)
+		}
+	default:
+		t.Fatalf("claim/cancel race: claim=%v, cancel=%v", claimErr, cancelErr)
+	}
 
 	var wg sync.WaitGroup
 	type claimResult struct {
@@ -172,6 +209,11 @@ func TestDeviceShareLifecycle(t *testing.T) {
 	if successes != 6 || winner == 0 || loser == 0 || loser == winner {
 		t.Fatalf("one account should win its six attempts: winner=%d loser=%d successful=%d", winner, loser, successes)
 	}
+	winnerEmail := ""
+	if winner == competitor {
+		winnerEmail = "competitor-device-share@fixture.test"
+	}
+	checkManaged(first.ID, true, winnerEmail)
 	checkQuota(full, 0)
 	checkQuota(competitor, 1)
 	checkQuota(owner, 8)
@@ -311,6 +353,7 @@ func TestDeviceShareLifecycle(t *testing.T) {
 	if id, err := service.ClaimInvite(ctx, full, fullInvite.Token); err != nil || id != fullInvite.ID {
 		t.Fatalf("zero quota account claim: %d %v", id, err)
 	}
+	checkManaged(fullInvite.ID, true, "")
 	checkQuota(full, 0)
 	if err := service.LeaveShare(ctx, unrelated, fullInvite.ID); !errors.Is(err, deviceshare.ErrUnavailable) {
 		t.Fatalf("other recipient removal: %v", err)
@@ -324,6 +367,25 @@ func TestDeviceShareLifecycle(t *testing.T) {
 	stale, pending := newInvite(), newInvite()
 	if _, err := service.ClaimInvite(ctx, full, stale.Token); err != nil {
 		t.Fatal(err)
+	}
+	disabledShare := stale.ID
+	const roomApp = "device-share-lifecycle"
+	track := func(room string, shareID int64) {
+		exec(`INSERT INTO voip_shared_rooms(wx_app_id,room_id,device_id,wx_open_id,share_id,next_cancel_at)
+			VALUES(?,?,?,?,?,CURRENT_TIMESTAMP(6))`, roomApp, room, device, "fixture", shareID)
+	}
+	track("disabled", disabledShare)
+	t.Cleanup(func() {
+		exec(`DELETE FROM voip_shared_rooms WHERE wx_app_id=?`, roomApp)
+		exec(`DELETE FROM device_share_invalidations WHERE share_id IN (?,?)`, disabledShare, pending.ID)
+	})
+	checkInvalidated := func(shareID int64) {
+		t.Helper()
+		var age int
+		if err := db.Get(&age, `SELECT TIMESTAMPDIFF(SECOND,invalidated_at,CURRENT_TIMESTAMP(6))
+			FROM device_share_invalidations WHERE share_id=?`, shareID); err != nil || age < 0 || age > 5 {
+			t.Fatalf("missing fresh invalidation for %d: age %d, %v", shareID, age, err)
+		}
 	}
 	tx, err := db.BeginTxx(ctx, nil)
 	if err != nil {
@@ -339,6 +401,7 @@ func TestDeviceShareLifecycle(t *testing.T) {
 	if err := tx.Commit(); err != nil {
 		t.Fatal(err)
 	}
+	checkInvalidated(disabledShare)
 	exec(`UPDATE users SET status=1 WHERE id=?`, full)
 	if _, err := service.ClaimInvite(ctx, full, stale.Token); !errors.Is(err, deviceshare.ErrUnavailable) {
 		t.Fatalf("re-enabled account regained its grant: %v", err)
@@ -346,10 +409,13 @@ func TestDeviceShareLifecycle(t *testing.T) {
 	if _, err := service.ClaimInvite(ctx, competitor, pending.Token); err != nil {
 		t.Fatal(err)
 	}
+	checkManaged(pending.ID, true, "competitor-device-share@fixture.test")
+	track("unbind", pending.ID)
 	stale = newInvite()
 	if err := mysqlstore.NewBindStore(db).CommitUnbind(ctx, device, owner); err != nil {
 		t.Fatal(err)
 	}
+	checkInvalidated(pending.ID)
 	checkQuota(owner, 9)
 	checkQuota(competitor, 1)
 	exec(`UPDATE device_bind SET user_id=? WHERE device_id=?`, unrelated, device)

@@ -668,7 +668,7 @@ async function verifyShareEntry(browser) {
       const url = new URL(request.url, 'http://localhost');
       const { pathname } = url;
       response.setHeader('Referrer-Policy', 'no-referrer');
-      if (pathname.startsWith('/device-share')) assert.ok(!request.url.includes(invitation));
+      assert.ok(!request.url.includes(invitation), 'share credentials must stay out of request URLs');
       if (pathname === '/device-share/qr/open') {
         if (request.method === 'HEAD') return response.writeHead(204, { 'X-ThingConnect-Share-QR': '1' }).end();
         return response.writeHead(302, { Location: '/device-share' }).end();
@@ -682,6 +682,7 @@ async function verifyShareEntry(browser) {
         for await (const chunk of request) body += chunk;
         claims.push([request.headers.authorization, JSON.parse(body).token]);
         if (pendingClaim) await pendingClaim;
+        if (request.headers.authorization === 'Bearer expired') return reply({ code: 401, msg: '请重新登录' }, 401);
         return reply(claimResponse.json, claimResponse.status);
       }
       const ok = data => reply({ code: 200, data });
@@ -708,18 +709,25 @@ async function verifyShareEntry(browser) {
   const newLink = origin + '/device-share/qr/open#' + invitation;
   const oldLink = origin + '/device-share#' + invitation;
   const page = await browser.newPage({ locale: 'zh-CN' });
-  try {
-    assert.equal((await page.request.head(newLink)).status(), 204);
-    assert.equal(claims.length, 0);
-    await page.goto(newLink);
-    await page.waitForURL('**/login');
-    assert.equal(claims.length, 0);
+  async function waitForLogin(page) {
+    await page.waitForURL(url => url.pathname === '/login');
     assert.ok(!page.url().includes(invitation));
-    await page.reload();
+  }
+  async function signIn(page) {
     await page.locator('input[name=identifier]').fill('guest@example.test');
     await page.locator('input[name=password]').fill('fixture-password');
     await page.locator('.auth-checkbox').click();
     await page.locator('.auth-submit').click();
+  }
+  try {
+    assert.equal((await page.request.head(newLink)).status(), 204);
+    assert.equal(claims.length, 0);
+    await page.goto(newLink);
+    await waitForLogin(page);
+    assert.equal(claims.length, 0);
+    assert.ok(!page.url().includes(invitation));
+    await page.reload();
+    await signIn(page);
     await page.waitForURL('**/devices');
     assert.deepEqual(claims, [['Bearer signed-in', invitation]]);
 
@@ -729,7 +737,7 @@ async function verifyShareEntry(browser) {
 
     await page.evaluate(() => localStorage.removeItem('token'));
     await page.goto(newLink);
-    await page.waitForURL('**/login');
+    await waitForLogin(page);
     await page.getByRole('button', { name: '注册', exact: true }).click();
     await page.locator('input[name=identifier]').fill('new-guest@example.test');
     await page.locator('.auth-checkbox').click();
@@ -788,7 +796,54 @@ async function verifyShareEntry(browser) {
     assert.equal(claims.length, 6);
     assert.deepEqual(claims.at(-1), ['Bearer connected-from-another-tab', invitation]);
     assert.equal(new URL(page.url()).hash, '');
-    console.log('H5 share entry: new and legacy links, login, registration, account switch, refresh, prerender and expired invite');
+    claimResponse = { status: 200, json: { code: 200, data: { share_id: 'example' } } };
+
+    for (const { session, storage } of [
+      { session: 'expired', storage: 'normal' },
+      { session: '', storage: 'write' },
+      { session: 'expired', storage: 'write' },
+      { session: '', storage: 'read-after-navigation' },
+    ]) {
+      const auth = await browser.newPage({ locale: 'zh-CN' });
+      try {
+        await auth.addInitScript(({ session, storage }) => {
+          if (session && !localStorage.getItem('token') && location.pathname === '/device-share' && location.hash) {
+            localStorage.setItem('token', session);
+          }
+          if (storage === 'write') {
+            const save = Storage.prototype.setItem;
+            Storage.prototype.setItem = function (key, value) {
+              if (this === sessionStorage && key === 'console.return-page') throw new DOMException('Storage full', 'QuotaExceededError');
+              return save.call(this, key, value);
+            };
+          }
+          if (storage === 'read-after-navigation' && location.pathname === '/login') {
+            const read = Storage.prototype.getItem;
+            Storage.prototype.getItem = function (key) {
+              if (this === sessionStorage && key === 'console.return-page') throw new DOMException('Storage unavailable', 'SecurityError');
+              return read.call(this, key);
+            };
+          }
+        }, { session, storage });
+        const firstClaim = claims.length;
+        await auth.goto(newLink);
+        await waitForLogin(auth);
+        assert.equal(new URL(auth.url()).searchParams.get('expired'), session ? '1' : null);
+        await signIn(auth);
+        if (storage === 'normal') {
+          await auth.waitForURL('**/devices');
+          assert.deepEqual(claims.slice(firstClaim), [['Bearer expired', invitation], ['Bearer signed-in', invitation]]);
+        } else {
+          await auth.getByText('请重新扫描分享二维码领取设备。').waitFor();
+          assert.deepEqual(claims.slice(firstClaim), session ? [['Bearer expired', invitation]] : []);
+          assert.ok(!auth.url().includes(invitation));
+          await auth.goto(oldLink);
+          await auth.waitForURL('**/devices');
+          assert.deepEqual(claims.at(-1), ['Bearer signed-in', invitation]);
+        }
+      } finally { await auth.close(); }
+    }
+    console.log('H5 share entry: both QR routes, login, registration, expired JWT, storage write/read failure and rescan, account switch, prerender and expired invite');
   } finally { await page.close(); server.close(); }
 }
 

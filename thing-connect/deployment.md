@@ -1240,6 +1240,8 @@ Device 的服务状态实例包含以下 `metrics`，通过 Admin 服务状态�
 | `cleanup_pending` | 待通知 AI、VoIP、呼叫服务清理的任务数 |
 | `cleanup_oldest_pending_age_ms` | 最老任务自首次入队起的等待时长；同一设备重新解绑不重置 |
 | `cleanup_unknown_target` | 目标服务不在当前 User 配置中（如移除了 `voip.server_url`）的任务数；不计入 `cleanup_pending` 和健康判定 |
+
+VoIP 的 `voip_share_cancel_pending`、`voip_share_cancel_oldest_pending_age_ms` 和 `voip_share_cancel_backlog_measured_at_ms` 分别报告待终止房间数、最久等待毫秒数和采样时间。撤销、访客退出、解绑或账号停用从持久化的失效时间计龄。重试期间继续计龄，最久等待超过两分钟时 `share_call_cancel` 探针报告异常。排查时确认设备在线并检查对应房间的终止回执。积压低于阈值且采样有效时探针恢复。升级时，缺少历史失效时间的存量房间从迁移时间计龄。
 | `cleanup_backlog_measured_at_ms` | 积压的采样时间 |
 
 - 降级不影响 `/health/ready`，因为摘除 User 实例无法恢复下游清理。排查对应目标服务的内部接口、`internal.key` 和 `last_error` 列。

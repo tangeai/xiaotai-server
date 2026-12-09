@@ -146,17 +146,6 @@ func (s *Server) isDeviceBound(ctx context.Context, deviceID string) (bool, erro
 	return bound, err
 }
 
-func (s *Server) invalidateDeviceAuth(
-	ctx context.Context, id, shareID int64, reason string,
-) error {
-	_, err := s.db.ExecContext(ctx,
-		`UPDATE voip_device_auth
-		    SET auth_status='invalid', invalid_reason=?, invalid_at=NOW()
-		  WHERE id=? AND share_id=?`,
-		reason, id, shareID)
-	return err
-}
-
 func (s *Server) listDeviceVoipContacts(ctx context.Context, deviceID string) ([]deviceVoipContact, error) {
 	contacts, err := s.authorizations.ActiveContacts(ctx, deviceID)
 	if err != nil {
@@ -361,8 +350,8 @@ func (s *Server) postDeviceCall(c *gin.Context) {
 		}
 		var wxErr *wechat.APIError
 		if errors.As(err, &wxErr) && wxErr.Errcode == 9 {
-			if updateErr := s.invalidateDeviceAuth(
-				c.Request.Context(), auth.ID, auth.ShareID, "wechat_errcode_9",
+			if updateErr := s.authorizations.InvalidateAuthorization(
+				c.Request.Context(), req.DeviceID, auth, "wechat_errcode_9",
 			); updateErr != nil {
 				apiresp.Fail(c, apiresp.ErrInternal, "invalidate VoIP authorization: "+updateErr.Error())
 				return

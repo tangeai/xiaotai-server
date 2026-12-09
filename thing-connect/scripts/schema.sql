@@ -204,6 +204,12 @@ CREATE TABLE IF NOT EXISTS voip_device_auth (
     KEY idx_voip_share (share_id, share_recipient)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+CREATE TABLE IF NOT EXISTS device_share_invalidations (
+    share_id BIGINT NOT NULL COMMENT '已失效的分享编号',
+    invalidated_at DATETIME(6) NOT NULL COMMENT '分享失效时间',
+    PRIMARY KEY (share_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='已失效分享的待处理事件';
+
 CREATE TABLE IF NOT EXISTS voip_shared_rooms (
     wx_app_id VARCHAR(64) NOT NULL COMMENT '微信小程序 AppID',
     room_id VARCHAR(128) NOT NULL COMMENT '微信房间 ID',
@@ -217,7 +223,8 @@ CREATE TABLE IF NOT EXISTS voip_shared_rooms (
     ended_at DATETIME(6) NULL COMMENT '设备回报通话确实结束的时间',
     PRIMARY KEY (wx_app_id, room_id),
     KEY idx_voip_shared_room_due (ended_at, next_cancel_at),
-    KEY idx_voip_shared_room_device (device_id, room_id)
+    KEY idx_voip_shared_room_device (device_id, room_id),
+    KEY idx_voip_shared_room_share (share_id, ended_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='访客微信通话房间及撤销终止状态';
 
 CREATE TABLE IF NOT EXISTS voip_user_profile (
@@ -1850,4 +1857,4 @@ CREATE TABLE IF NOT EXISTS device_watch_connections (
     KEY idx_watch_connection_retention (last_seen_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='观看连接准入与设备终止之间的串行记录';
 
-INSERT IGNORE INTO schema_migrations (component, version) VALUES ('core', 30), ('core', 31), ('core', 32), ('core', 33), ('core', 34);
+INSERT IGNORE INTO schema_migrations (component, version) VALUES ('core', 30), ('core', 31), ('core', 32), ('core', 33), ('core', 34), ('core', 35);

@@ -362,7 +362,7 @@ func ApplyUnbindTx(ctx context.Context, tx *sqlx.Tx, deviceID string, userID int
 	if n, _ := res.RowsAffected(); n != 1 {
 		return store.ErrSlotConflict
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM device_shares WHERE device_id=?`, deviceID); err != nil {
+	if _, err := invalidateDeviceSharesTx(ctx, tx, `device_id=?`, deviceID); err != nil {
 		return fmt.Errorf("bindStore.CommitUnbind device shares: %w", err)
 	}
 	// Shared device presentation belongs to the binding transaction, not a

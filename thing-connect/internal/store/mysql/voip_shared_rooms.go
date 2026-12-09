@@ -62,7 +62,12 @@ func (s *voipSharedRooms) TrackSharedRoom(ctx context.Context, r voip.SharedRoom
 	return tx.Commit()
 }
 
-const roomRevoked = `(r.cancel_pending_since IS NOT NULL OR NOT EXISTS(SELECT 1 FROM voip_device_auth auth` + activeVoipBinding + `
+const roomInvalidation = ` LEFT JOIN device_share_invalidations i ON i.share_id=r.share_id`
+const roomPendingSince = `CASE WHEN r.cancel_pending_since IS NULL THEN i.invalidated_at
+	WHEN i.invalidated_at IS NULL THEN r.cancel_pending_since
+	ELSE LEAST(r.cancel_pending_since,i.invalidated_at) END`
+
+const roomRevoked = `(r.cancel_pending_since IS NOT NULL OR i.share_id IS NOT NULL OR NOT EXISTS(SELECT 1 FROM voip_device_auth auth` + activeVoipBinding + `
 	WHERE auth.wx_app_id=r.wx_app_id AND auth.wx_open_id=r.wx_open_id
 	AND auth.device_id=r.device_id AND auth.share_id=r.share_id AND ` + activeVoipAuth + `))`
 
@@ -97,19 +102,28 @@ func (s *voipSharedRooms) ClaimRevokedRooms(ctx context.Context) ([]voip.SharedR
 	}
 	defer tx.Rollback()
 	var rows []voip.SharedRoom
-	err = tx.SelectContext(ctx, &rows, `SELECT r.wx_app_id,r.room_id,r.device_id,r.wx_open_id,r.share_id FROM voip_shared_rooms r
+	err = tx.SelectContext(ctx, &rows, `SELECT r.wx_app_id,r.room_id,r.device_id,r.wx_open_id,r.share_id FROM voip_shared_rooms r`+roomInvalidation+`
 		WHERE r.ended_at IS NULL AND r.next_cancel_at<=CURRENT_TIMESTAMP(6) AND `+roomRevoked+`
 		ORDER BY r.next_cancel_at LIMIT 20 FOR UPDATE OF r SKIP LOCKED`)
 	if err != nil {
 		return nil, err
 	}
 	for _, row := range rows {
-		_, err = tx.ExecContext(ctx, `UPDATE voip_shared_rooms SET cancel_pending_since=COALESCE(cancel_pending_since,CURRENT_TIMESTAMP(6)),
-			next_cancel_at=TIMESTAMPADD(SECOND,POW(2,LEAST(attempts+1,5)),CURRENT_TIMESTAMP(6)),
-			attempts=attempts+1 WHERE wx_app_id=? AND room_id=?`, row.AppID, row.RoomID)
+		_, err = tx.ExecContext(ctx, `UPDATE voip_shared_rooms r`+roomInvalidation+` SET
+			r.cancel_pending_since=COALESCE(`+roomPendingSince+`,CURRENT_TIMESTAMP(6)),
+			r.next_cancel_at=TIMESTAMPADD(SECOND,POW(2,LEAST(r.attempts+1,5)),CURRENT_TIMESTAMP(6)),
+			r.attempts=r.attempts+1 WHERE r.wx_app_id=? AND r.room_id=?`, row.AppID, row.RoomID)
 		if err != nil {
 			return nil, err
 		}
+	}
+	// A deleted grant cannot open any more rooms. Keep its event until no
+	// outstanding room needs it, including rooms leased by other workers.
+	if _, err := tx.ExecContext(ctx, `DELETE FROM device_share_invalidations
+		WHERE NOT EXISTS (SELECT 1 FROM voip_shared_rooms r
+			WHERE r.share_id=device_share_invalidations.share_id AND r.ended_at IS NULL)
+		LIMIT 100`); err != nil {
+		return nil, err
 	}
 	return rows, tx.Commit()
 }
@@ -123,8 +137,8 @@ func (s *voipSharedRooms) ConfirmEnded(ctx context.Context, device, app, room st
 func (s *voipSharedRooms) Backlog(ctx context.Context) (queuehealth.Backlog, error) {
 	var b queuehealth.Backlog
 	var age int64
-	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*),COALESCE(MAX(TIMESTAMPDIFF(MICROSECOND,r.cancel_pending_since,CURRENT_TIMESTAMP(6))),0)
-		FROM voip_shared_rooms r WHERE r.ended_at IS NULL AND `+roomRevoked).Scan(&b.Pending, &age)
+	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*),COALESCE(MAX(TIMESTAMPDIFF(MICROSECOND,`+roomPendingSince+`,CURRENT_TIMESTAMP(6))),0)
+		FROM voip_shared_rooms r`+roomInvalidation+` WHERE r.ended_at IS NULL AND `+roomRevoked).Scan(&b.Pending, &age)
 	b.OldestAge = time.Duration(age) * time.Microsecond
 	return b, err
 }

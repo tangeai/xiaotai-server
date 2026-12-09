@@ -4,20 +4,16 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import qrcode from 'qrcode-generator';
 import { Action, Notice } from './ui';
 import { Button } from '../platform/button';
-import { shareApi, shareLink } from '../domain/device-sharing';
+import { isClaimedShare, shareApi, shareLink, type ManagedShare } from '../domain/device-sharing';
 import type { Device } from '../domain/devices';
 import { pageLanguage } from '../platform/auth-language';
 import { supportsOrdinaryShareLink } from '../platform/share-scan';
 import { tr } from '../platform/translate';
 import { ApiError, errorText, request } from '../services/api';
 
-interface Share {
+interface Invite {
   id: string;
   expires_at: number;
-  recipient_email?: string;
-}
-
-interface Invite extends Share {
   token: string;
 }
 
@@ -181,7 +177,7 @@ function ShareInvitation({ device, onClose }: { device: Device; onClose(): void 
 
 function ShareManagement({ device, onClose }: { device: Device; onClose(): void }) {
   const requesting = useRef(false);
-  const [rows, setRows] = useState<Share[]>();
+  const [rows, setRows] = useState<ManagedShare[]>();
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState('');
   const [feedback, setFeedback] = useState('');
@@ -189,27 +185,27 @@ function ShareManagement({ device, onClose }: { device: Device; onClose(): void 
   const refresh = useCallback(async () => {
     setBusy(true);
     setError('');
-    try { setRows(await request<Share[]>(url)); }
+    try { setRows(await request<ManagedShare[]>(url)); }
     catch (failure) { setError(errorText(failure)); }
     finally { setBusy(false); }
   }, [url]);
   useEffect(() => { void refresh(); }, [refresh]);
 
-  async function remove(row: Share) {
+  async function remove(row: ManagedShare) {
     if (requesting.current) return;
     requesting.current = true;
     setBusy(true);
     setError('');
     setFeedback('');
-    const account = row.recipient_email;
-    const title = tr(account ? '撤销访问' : '取消邀请');
-    const content = account ? tr('撤销后，{account} 将无法继续使用这台设备。').replace('{account}', () => account)
+    const claimed = isClaimedShare(row);
+    const title = tr(claimed ? '撤销访问' : '取消邀请');
+    const content = claimed ? tr('撤销后，该访客将无法继续使用这台设备。')
       : tr('取消后，这张二维码将失效。');
     try {
       if (!(await Taro.showModal({ title, content, confirmText: title, confirmColor: '#d94b4b' })).confirm) return;
-      await request(shareApi + (account ? '/grants/' : '/invites/') + row.id, 'DELETE');
+      await request(shareApi + (claimed ? '/grants/' : '/invites/') + row.id, 'DELETE');
       setRows(current => current?.filter(item => item.id !== row.id));
-      setFeedback(tr(account ? '已撤销访问' : '已取消邀请'));
+      setFeedback(tr(claimed ? '已撤销访问' : '已取消邀请'));
     } catch (failure) {
       if (failure instanceof ApiError && failure.code === 40401) await refresh();
       setError(errorText(failure));
@@ -219,15 +215,16 @@ function ShareManagement({ device, onClose }: { device: Device; onClose(): void 
     }
   }
 
-  const granted = rows?.filter(row => row.recipient_email) || [];
-  const pending = rows?.filter(row => !row.recipient_email) || [];
-  function renderRows(items: Share[], claimed: boolean) {
+  const granted = rows?.filter(isClaimedShare) || [];
+  const pending = rows?.filter(row => !isClaimedShare(row)) || [];
+  function renderRows(items: ManagedShare[], claimed: boolean) {
     if (!items.length) return null;
     return <View className='share-management-group'>
       <Text className='share-management-label'>{tr(claimed ? '已分享给' : '待领取的邀请')}</Text>
       <View className='share-management-list'>
         {items.map(row => <View key={row.id} className='device-share-row'>
-          <Text className='share-record-title'>{row.recipient_email || tr('有效至 {time}').replace('{time}', () => expiryLabel(row.expires_at, true))}</Text>
+          <Text className='share-record-title'>{claimed ? row.recipient_email?.replace(/^(.).*(@.*)$/, '$1***$2') || tr('已领取的访客') :
+            tr('有效至 {time}').replace('{time}', () => expiryLabel(row.expires_at, true))}</Text>
           <Action danger={claimed} disabled={busy} onClick={() => void remove(row)}>{tr(claimed ? '撤销访问' : '取消邀请')}</Action>
         </View>)}
       </View>
