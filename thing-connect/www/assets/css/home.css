@@ -520,18 +520,6 @@ h1 .grad {
   font-weight: 550;
 }
 
-.netdisk-download {
-  color: var(--accent);
-  font-size: 13px;
-  font-weight: 600;
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
-
-html:not(:lang(zh)) .netdisk-download {
-  display: none;
-}
-
 html:lang(en) #open-help,
 html:not(:lang(en)) .sim-help-doc {
   display: none;

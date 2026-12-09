@@ -76,8 +76,9 @@ const featured = Array.from({ length: 7 }, (_, i) => ({
 }));
 const releaseBase = 'https://github.com/tangeai/xiaotai-sim/releases/latest/download/';
 const windowsZip = releaseBase + 'XiaoTai-Sim-Windows-x64.zip';
-const macZip = releaseBase + 'XiaoTai-Sim-macOS-arm64.zip';
-const netdiskURL = 'https://pan.baidu.com/s/1U9H9IMiZuwt0r3oAG86dbA?pwd=2026';
+const ossRelease = 'https://icam-media-cloud-user-public.oss-cn-shenzhen.aliyuncs.com/xiaotai/sim/XiaoTai-Sim-v1.1.5-';
+const chineseWindowsZip = ossRelease + 'Windows-x64.zip';
+const chineseMacZip = ossRelease + 'macOS-arm64.zip';
 
 async function assertNoOverflow(page, description) {
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), description);
@@ -201,9 +202,7 @@ async function testHero(page, base) {
     assert.equal(await page.locator('#hero-dl-btn').getAttribute('aria-describedby'), 'os-hint');
     const picker = page.getByRole('group', { name: language === 'zh-CN' ? '选择系统' : 'Choose your OS' });
     assert.deepEqual(await picker.getByRole('button').allTextContents(), ['Windows', 'macOS', 'Linux']);
-    const netdisk = page.locator('.download-help .netdisk-download');
-    assert.equal(await netdisk.getAttribute('href'), netdiskURL);
-    assert.equal(await netdisk.isVisible(), language === 'zh-CN');
+    assert.equal(await page.locator('.netdisk-download').count(), 0);
     assert.deepEqual(await title.locator('span').allTextContents(), language === 'zh-CN'
       ? ['给你的硬件接入', 'AI 对话与实时音视频']
       : ['Add AI conversations', 'and live AV to your hardware']);
@@ -234,7 +233,6 @@ async function testHero(page, base) {
   assert((await enlarged.boundingBox()).width > screenshotWidth);
   assert.equal(await enlarged.getAttribute('src'), await screenshot.evaluate(img => img.src));
   assert.equal(await preview.locator('#sim-preview-download').getAttribute('href'), windowsZip);
-  assert(await preview.locator('.netdisk-download').isHidden());
   await page.keyboard.press('Escape');
   assert(await preview.isHidden());
   assert(await page.locator('#open-sim-preview').evaluate(el => el === document.activeElement));
@@ -328,8 +326,8 @@ async function testHero(page, base) {
 
 async function testDownloadsAndDialogs(browser, base) {
   for (const [os, platform, expected] of [
-    ['Windows', 'Win32', windowsZip],
-    ['macOS', 'MacIntel', macZip],
+    ['Windows', 'Win32', chineseWindowsZip],
+    ['macOS', 'MacIntel', chineseMacZip],
     ['Linux', 'Linux x86_64', 'https://github.com/tangeai/xiaotai-sim#快速开始'],
   ]) {
     const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, reducedMotion: 'reduce' });
@@ -344,14 +342,13 @@ async function testDownloadsAndDialogs(browser, base) {
       await page.goto(base + '/');
       const download = page.locator('#hero-dl-btn');
       assert.equal(decodeURI(await download.getAttribute('href')), expected);
-      assert.match(await download.innerText(), new RegExp(os));
+      assert((await download.innerText()).includes(`（${os}）`));
       await page.locator('#tab-sim').tap();
       await page.locator('#open-sim-preview').tap();
       const preview = page.getByRole('dialog', { name: '小钛桌面模拟器界面' });
       const previewDownload = preview.locator('#sim-preview-download');
       assert.equal(decodeURI(await previewDownload.getAttribute('href')), expected);
       assert.equal(await previewDownload.innerText(), await download.locator('#hero-dl-label').innerText());
-      assert.equal(await preview.getByRole('link', { name: '网盘下载' }).getAttribute('href'), netdiskURL);
       await preview.getByRole('button', { name: '关闭' }).tap();
       assert(await preview.isHidden());
       await page.locator('#open-help').click();
@@ -376,14 +373,16 @@ async function testDownloadsAndDialogs(browser, base) {
       assert.equal(await sourceToggle.getAttribute('aria-expanded'), 'true');
       assert.match(await page.locator('#drawer-code').innerText(), /git clone/);
       await page.locator('#drawer-alt').click();
-      assert.match(await page.locator('#drawer-code').innerText(), os === 'Linux' ? /make WERROR=1/ : /releases\/latest\/download/);
+      const command = await page.locator('#drawer-code').innerText();
+      if (os === 'Linux') assert.match(command, /make WERROR=1/);
+      else assert(command.includes(`"${expected}"`));
       await page.locator('#copy-drawer-code').click();
       await page.waitForFunction(() => window.copiedCommand === document.querySelector('#drawer-code').textContent);
       assert.match(await page.locator('#copy-status').innerText(), /已复制/);
       await assertNoOverflow(page, os + ' drawer overflows on mobile');
 
       await page.locator('[data-os="mac"]').click();
-      assert.equal(await download.getAttribute('href'), macZip);
+      assert.equal(await download.getAttribute('href'), chineseMacZip);
       assert(await source.isVisible());
       await page.locator('#drawer-code').click();
       assert(await source.isVisible());
@@ -437,7 +436,7 @@ async function testDownloadsAndDialogs(browser, base) {
     await phone.route('**' + boardImage, route => route.fulfill({ path: root + '/www/assets/images/simulator-desktop.png' }));
     await phone.goto(base + '/');
     await phone.locator('#tab-sim').tap();
-    assert.equal(await phone.locator('#hero-dl-btn').getAttribute('href'), windowsZip);
+    assert.equal(await phone.locator('#hero-dl-btn').getAttribute('href'), chineseWindowsZip);
     assert.match(await phone.locator('#os-hint').innerText(), /请在电脑上打开本页/);
     assert(await phone.locator('.stage-sim-image').evaluate(img => img.decode().then(() => img.naturalWidth > 0)));
     for (const width of [320, 390]) {

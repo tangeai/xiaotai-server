@@ -94,14 +94,30 @@ const server = http.createServer((req, res) => {
     const preview = page.getByRole('dialog', { name: 'Xiaotai desktop simulator window' });
     await english('home with the simulator preview open');
     assert.match(await preview.locator('img').getAttribute('src'), /simulator-desktop-en\.png/);
-    assert(await preview.locator('.netdisk-download').isHidden());
+    assert.equal(await page.locator('.netdisk-download').count(), 0);
     await page.evaluate(() => WebI18n.setLanguage('zh-CN'));
     assert.equal(await simulatorCaption.innerText(), '不用开发板，在电脑上体验AI实时音视频。');
     const chinesePreview = page.getByRole('dialog', { name: '小钛桌面模拟器界面' });
     assert.match(await chinesePreview.locator('img').getAttribute('src'), /simulator-desktop\.png/);
-    assert(await chinesePreview.getByRole('link', { name: '网盘下载' }).isVisible());
+    assert.equal(await page.locator('.netdisk-download').count(), 0);
     await page.evaluate(() => WebI18n.setLanguage('en'));
     await page.keyboard.press('Escape');
+    for (const [platform, releaseName] of [['win', 'Windows-x64'], ['mac', 'macOS-arm64']]) {
+      await page.locator(`[data-os="${platform}"]`).click();
+      if (await page.locator('#source-drawer').isHidden()) await page.locator('#toggle-source').click();
+      await page.locator('#drawer-alt').click();
+      await page.locator('#open-sim-preview').click();
+      for (const [language, href] of [
+        ['zh-CN', `https://icam-media-cloud-user-public.oss-cn-shenzhen.aliyuncs.com/xiaotai/sim/XiaoTai-Sim-v1.1.5-${releaseName}.zip`],
+        ['en', `https://github.com/tangeai/xiaotai-sim/releases/latest/download/XiaoTai-Sim-${releaseName}.zip`],
+      ]) {
+        await page.evaluate(language => WebI18n.setLanguage(language), language);
+        assert.equal(await page.locator('#hero-dl-btn').getAttribute('href'), href);
+        assert.equal(await page.locator('#sim-preview[open] #sim-preview-download').getAttribute('href'), href);
+        assert((await page.locator('#drawer-code').textContent()).includes(`"${href}"`));
+      }
+      await page.keyboard.press('Escape');
+    }
     await page.route('https://player.bilibili.com/**', route => route.fulfill({ body: 'Video player fixture' }));
     await page.locator('[data-os="linux"]').click();
     await page.locator('#drawer-alt').click();
