@@ -3285,7 +3285,9 @@ JWT 无效返回 HTTP 401、`code=401`。本接口不影响授权关系、设备
 
 **接口**：`POST /v1/voip/user/shared-call-ticket`
 
-**调用方**：微信小程序，使用用户 JWT。
+**调用方**：小程序。
+
+**鉴权**：用户 JWT。
 
 持有设备分享的账号完成微信登录和设备通话授权后，在呼叫设备前提交 `device_id` 和 `wx_app_id` 两个字符串。成功返回 `code=0`，数据包含 `call_id` 和当前微信身份 `wx_open_id`。在微信呼叫的 JSON `payload` 中设置 `id=call_id`、`from=wx_open_id`、`to=device_id` 和 `device_share_call=true`。票据三分钟内可用，首次成功校验时绑定一个微信房间，并允许该房间的回调重试。分享或该微信授权失效时票据随之失效。
 
