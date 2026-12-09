@@ -1525,7 +1525,7 @@ Authorization: Bearer <user_jwt>
 **调用方**：Web、小程序。
 
 **请求体**：`{"device_id":"TIRZ00000001"}`。需为当前绑定设备的主人。成功返回 `data.id`（字符串）、`data.expires_at`（整数，Unix 秒）和 `data.token`（43 字符的 Base64URL 凭证，一次返回）。
-二维码的 URL 使用用户 H5 域名和 `/device-share#<token>`。将凭证置于 URL fragment，API 在 JSON 请求体内接收凭证。
+二维码的 URL 使用用户 H5 域名。站点确认支持专用路径时使用 `/device-share/qr/open#<token>`，否则使用 `/device-share#<token>`。两种链接均可在 H5 或小程序设备列表的「扫一扫」中使用。凭证置于 URL fragment，API 在 JSON 请求体内接收凭证。微信扫码规则见[设备分享](../thing-connect-client/README.md#设备分享)。
 
 <a id="post-device-share-preview"></a>
 

@@ -199,7 +199,7 @@ MySQL 和 Redis 可以与应用同机或独立部署。上述工具命令和 `--
 
 | 账号 | 用途 | 权限 |
 |---|---|---|
-| 迁移账号 | 创建目标数据库、建表、执行版本化迁移 | 库级 `CREATE, ALTER, INDEX` 及 DML |
+| 迁移账号 | 创建目标数据库、建表、执行版本化迁移 | 库级 `CREATE, ALTER, INDEX, REFERENCES` 及 DML |
 | 运行账号 | 所有已启用服务共用 | DML；生产建议只授予 DML |
 
 两组凭据在安装页面分别填写，允许同一账号，生产建议分开。安装器不创建 MySQL 用户、不执行 `GRANT`，迁移账号不需要 `GRANT OPTION`。
@@ -223,7 +223,7 @@ MySQL 和 Redis 可以与应用同机或独立部署。上述工具命令和 `--
    ALTER USER 'thingconnect_runtime'@'%'
      IDENTIFIED BY 'replace-with-runtime-password';
 
-   GRANT CREATE, ALTER, INDEX, SELECT, INSERT, UPDATE, DELETE
+   GRANT CREATE, ALTER, INDEX, REFERENCES, SELECT, INSERT, UPDATE, DELETE
    ON thing_connect.* TO 'thingconnect_migrator'@'%';
 
    GRANT SELECT, INSERT, UPDATE, DELETE
@@ -238,6 +238,8 @@ MySQL 和 Redis 可以与应用同机或独立部署。上述工具命令和 `--
    CREATE DATABASE thing_connect
      CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
    ```
+
+   设备分享迁移需要对父表 `device_bind`、`device_pool` 和 `users` 有 `REFERENCES` 权限。已有环境在应用迁移 030 前检查迁移账号权限。[MySQL 外键约束](https://dev.mysql.com/doc/refman/8.0/en/create-table-foreign-keys.html)
 
 3. 验证账号可以登录，此时不需要选择目标数据库：
 
@@ -967,7 +969,11 @@ user-server 启动时检查 `static/console/index.html` 和 `static/player/index
 
 在 Admin 的「服务配置 → 用户服务 → 用户策略」发布 `user-server / user.device_share_policy`。填写 `invite_ttl_minutes`，取值为 1 至 1440 的整数分钟。没有已发布值时使用 user-server YAML 的 `device_share.invite_ttl_minutes`，默认 15 分钟。发布后检查 User 服务上报的生效 revision。变更只作用于之后生成的邀请。Admin 需要先升级至包含该配置项的版本才能发布。
 
-代理将 `/device-share`、`/device-sharing` 和 `/v1/user/device/shares` 及其子路径交给 user-server。H5 使用当前站点的域名生成二维码；小程序的二维码域名使用构建参数 `TARO_APP_SHARE_WEB_ORIGIN`。接入及本地扫码见 [H5 与微信小程序](../thing-connect-client/README.md#设备分享)。
+代理将 `/device-share`、`/device-sharing` 和 `/v1/user/device/shares` 及 API 子路径交给 user-server。Nginx 模板在公网入口直接处理 `/device-share/qr/open`，因此 user-server 实例可滚动升级。直连新版 user-server 时也支持该路径。
+
+1. 在所有公网网关启用精确路径 `/device-share/qr/open`。GET 返回 302，`Location` 为 `/device-share`，浏览器继承 URL 片段。HEAD 返回 204 和 `X-ThingConnect-Share-QR: 1`，客户端收到该响应才生成新路径的二维码。其他反向代理按同样约定处理，避免将探测和打开分配给新旧版本混合的后端。
+2. 验证公网 GET、HEAD 和原领取页后，启用支持两种链接的小程序与 H5。旧小程序内的扫码入口只接受旧路径时，可以用手机相机打开 H5。旧链接继续交给原 H5 页面处理。
+3. 在微信后台给出的 URL 单独提供域名校验文件，并用指定版本验收普通链接跳转规则。小程序的分享网页域名由 `TARO_APP_SHARE_WEB_ORIGIN` 指定，使用新路径需要该域名允许小程序发起 request 探测。H5 使用当前站点域名。接入及本地扫码见 [H5 与微信小程序](../thing-connect-client/README.md#设备分享)。
 
 ### AI 识别服务
 
