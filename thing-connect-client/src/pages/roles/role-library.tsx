@@ -11,6 +11,7 @@ interface Props {
   roles: RoleEntry[];
   active?: string;
   busy: boolean;
+  copyBlocked: boolean;
   copying?: string;
   search: string;
   setSearch(value: string): void;
@@ -21,7 +22,7 @@ interface Props {
   reload(): void;
 }
 
-export function RoleLibrary({ roles, active, busy, copying, search, setSearch, edit, duplicate, exportFile, switchTo, reload }: Props) {
+export function RoleLibrary({ roles, active, busy, copyBlocked, copying, search, setSearch, edit, duplicate, exportFile, switchTo, reload }: Props) {
   const visible = roles.filter(role => (role.name || '').toLowerCase().includes(search.trim().toLowerCase()));
   return <View className='role-library role-list'>
     <View className='library-toolbar'>
@@ -41,7 +42,7 @@ export function RoleLibrary({ roles, active, busy, copying, search, setSearch, e
         </Button>
         <View className='role-row-actions library-actions'>
           {!role.unavailable && <>
-            <Button className='library-command' disabled={busy} ariaLabel={tr('创建副本') + ' · ' + name} onClick={() => duplicate(role)}>
+            <Button className='library-command' disabled={busy || copyBlocked} ariaLabel={tr('创建副本') + ' · ' + name} onClick={() => duplicate(role)}>
               <View className='library-copy-icon' ariaHidden/><Text>{tr(copying === role.id ? '创建中…' : '创建副本')}</Text>
             </Button>
             <View className='library-divider' ariaHidden/>

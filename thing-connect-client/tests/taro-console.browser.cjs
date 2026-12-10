@@ -26,6 +26,7 @@ async function verify(browser, width) {
   const defaultFile = JSON.stringify({ version: 1, role: { name: defaultRole.name, agent_config: defaultRole.agent_config }, resources: [] });
   const credentialPath = '/service_config/config/llm/provider_params/api_key';
   const credentialFile = JSON.stringify({ version: 1, role: { name: '备用角色' }, credential_fields: [credentialPath] });
+  const credentialCopy = { id: 'credential-copy', name: '备用角色副本' };
   let credentialCopyAttempts = 0;
   let targetRole = { id: "file-target", name: "待覆盖角色", region: "sg01", agent_config: { prompt: "保存前的原始内容" } };
   const plugin = {kind:'device_plugin',id:'plugin-id-only',config:{name:'设置屏幕亮度',action:'set_brightness',description:'调节亮度',input_params:[{name:'level',type:'integer',required:true,default_value:'50'}]}};
@@ -426,7 +427,8 @@ async function verify(browser, width) {
           data = { interval_seconds: savedIntervals.at(-1) ?? null };
         }
         if (pathname.includes('/conversations')) data = { items: [], page: 1, has_more: false };
-        if (pathname === '/v1/ai/roles') data = { items: [{ id: 'test-role', name: '测试角色' }, { id: 'spare', name: '备用角色' }, targetRole, ...(importedRole ? [{id:"file-copy", name:"保存后的新角色"}] : [])] };
+        if (pathname === '/v1/ai/roles') data = { items: [{ id: 'test-role', name: '测试角色' }, { id: 'spare', name: '备用角色' }, targetRole, ...quickCopies,
+          ...(credentialCopyAttempts >= 2 ? [credentialCopy] : []), ...(importedRole ? [{id:"file-copy", name:"保存后的新角色"}] : [])] };
         if (pathname === '/v1/ai/roles/default') data = defaultRoleAvailable ? defaultRole : { ...defaultRole, id: 'changed-default' };
         if (pathname === '/v1/ai/voices' && width === 390) return route.fulfill({ status: 502, json: { code: 50200, msg: voiceError } });
         if (pathname === '/v1/ai/roles/test-default/export') data = { document: defaultFile };
@@ -459,9 +461,9 @@ async function verify(browser, width) {
           } else if (payload.document === credentialFile) {
             assert.deepEqual(payload, { document: credentialFile, credentials: { [credentialPath]: 'fixture-credential' }, edits: [{ path: ['name'], value: '备用角色副本' }] });
             if (++credentialCopyAttempts === 1) {
-              return route.fulfill({ status: 502, json: { code: 50200, msg: '副本创建测试失败' } });
+              return route.fulfill({ status: 400, json: { code: 40000, msg: '副本创建测试失败' } });
             }
-            data = { id: 'credential-copy', name: '备用角色副本' };
+            data = credentialCopy;
           } else {
             importAttempts++;
             importedRole = payload;
@@ -623,7 +625,7 @@ async function verify(browser, width) {
       const pauseExport = async route => { await exportGate; await route.fallback(); };
       const failImport = async route => {
         await importGate;
-        await route.fulfill({ status: 502, json: {code:50200, msg:'副本创建测试失败'} });
+        await route.fulfill({ status: 400, json: {code:40000, msg:'副本创建测试失败'} });
       };
       await page.route(exp, pauseExport);
       await page.route(imp, failImport);
@@ -686,6 +688,66 @@ async function verify(browser, width) {
       await page.getByText('已创建「备用角色副本」', { exact: true }).waitFor();
       assert.equal(credentialCopyAttempts, 2);
       assert.equal(bindingWrites, bindingsBeforeCopies);
+
+      const loseResponse = async route => {
+        const payload = route.request().postDataJSON();
+        assert.deepEqual(payload, { document: defaultFile, credentials: {}, edits: [{ path: ['name'], value: '预设助手副本3' }] });
+        quickCopies.push({ id: 'quick-lost', name: '预设助手副本3' });
+        await route.abort('timedout');
+      };
+      await page.route(imp, loseResponse);
+      page.on('request', countCreate);
+      await duplicate.click();
+      const unconfirmed = page.getByText('未能确认是否已创建「预设助手副本3」', { exact: true });
+      await unconfirmed.waitFor();
+      await dialog.waitFor({ state: 'hidden' });
+      assert.ok(await duplicate.isDisabled());
+      await page.reload();
+      await unconfirmed.waitFor();
+      await duplicate.waitFor();
+      assert.ok(await duplicate.isDisabled());
+      await page.getByRole('button', { name: '核对角色列表', exact: true }).click();
+      await page.getByText('列表中有同名角色，请打开详情核对。', { exact: true }).waitFor();
+      await page.getByRole('button', { name: '预设助手副本3', exact: true }).waitFor();
+      assert.equal(importWrites, 4);
+      assert.equal(bindingWrites, bindingsBeforeCopies);
+      assert.equal(quickCopies.length, 3);
+      await page.getByRole('button', { name: '已核对，继续', exact: true }).click();
+      await page.locator('.taro-model__confirm').click();
+      await unconfirmed.waitFor({ state: 'hidden' });
+      assert.equal(await duplicate.isDisabled(), false);
+      await page.unroute(imp, loseResponse);
+
+      const forbiddenExport = async route => route.fulfill({ status: 403, json: { code: 40300, msg: '无权导出此角色' } });
+      await page.route(exp, forbiddenExport);
+      await duplicate.click();
+      await page.getByText('无权导出此角色', { exact: true }).waitFor();
+      await dialog.waitFor({ state: 'hidden' });
+      assert.equal(importWrites, 4);
+      await page.unroute(exp, forbiddenExport);
+
+      const gatewayError = async route => {
+        assert.deepEqual(route.request().postDataJSON(), { document: credentialFile, credentials: { [credentialPath]: 'fixture-credential' }, edits: [{ path: ['name'], value: '备用角色副本2' }] });
+        await route.fulfill({ status: 502, json: { code: 50200, msg: '云端未确认角色创建结果' } });
+      };
+      await page.route(imp, gatewayError);
+      const duplicateCustom = page.getByRole('button', { name: '创建副本 · 备用角色', exact: true });
+      await duplicateCustom.click();
+      await keyInput.waitFor();
+      assert.equal(await keyInput.inputValue(), '');
+      await keyInput.fill('fixture-credential');
+      await submitCopy.click();
+      const uncertainCustom = page.getByText('未能确认是否已创建「备用角色副本2」', { exact: true });
+      await uncertainCustom.waitFor();
+      await credentialsSheet.waitFor({ state: 'hidden' });
+      await dialog.waitFor({ state: 'hidden' });
+      assert.ok(await duplicateCustom.isDisabled());
+      await page.getByRole('button', { name: '核对角色列表', exact: true }).click();
+      await page.getByText('列表中暂未找到同名角色，请联系管理员核对创建结果。', { exact: true }).waitFor();
+      assert.ok(await duplicateCustom.isDisabled());
+      assert.equal(importWrites, 5);
+      await page.unroute(imp, gatewayError);
+      page.off('request', countCreate);
     }
     assert.equal(await page.getByRole("button", {name:/删除角色/}).count(),0);
     await page.getByRole('button', { name: '备用角色', exact: true }).click();

@@ -1,4 +1,5 @@
 import { tr, usePageLanguage } from '../../platform/translate';
+import { copyAttemptKey, copyWasRejected, readCopyAttempt, writeCopyAttempt } from './copy-attempt';
 import { CopyProgress } from './copy-progress';
 import { RoleLibrary, type RoleEntry as Entry } from './role-library';
 import { RoleEditor } from './editor';
@@ -10,6 +11,7 @@ import { Action, DevicePageHeading, Field, Sheet, Notice } from '../../component
 import { useDeviceWorkspace } from '../../hooks/device-workspace';
 import { ApiError, errorText, request } from '../../services/api';
 import { devicesChanged } from '../../services/device-events';
+import type { Device } from '../../domain/devices';
 import { draftOf, rolePayload, type Role, type RoleDraft, type Voice } from '../../domain/roles';
 import { chooseChatRoleFile, importedRoleName, previewRoleFile, roleFileCredentialLabel, roleFileEdits, roleFileLimit, roleFileResources, roleFileScope, saveRoleFile, type RoleFile, type RoleFileDraft, type RoleResourceRef, type RoleResourceIssue } from './role-file';
 interface Binding { role_id: string; default_role_id: string }
@@ -26,7 +28,8 @@ export default function Roles() {
   const [checkedIssues, setCheckedIssues] = useState<string[]>([]);
   const [credentials, setCredentials] = useState<Record<string, string>>({});
   const fileInput = useRef<HTMLInputElement>(null);
-  const w = useDeviceWorkspace<Workspace>(async (id, device) => {
+  const w = useDeviceWorkspace<Workspace>(readWorkspace, true);
+  async function readWorkspace(id: string, device: Device): Promise<Workspace> {
     if (device.share_id) {
       return {roles:[],binding:{role_id:'',default_role_id:''},voices:[],choices:await request<Choices>(url(id)+'/choices')};
     }
@@ -53,37 +56,60 @@ export default function Roles() {
       catch { roles.push({ id: active, name: '当前角色暂不可用', unavailable: true }); }
     }
     return { roles, binding, ...catalog };
-  }, true);
+  }
   function url(id: string) { return '/v1/ai/device/' + encodeURIComponent(id) + '/role'; }
   const active = w.value?.binding.role_id || w.value?.binding.default_role_id;
   const [copying, setCopying] = useState('');
   const [copyFields, setCopyFields] = useState<{ source: Entry; file: RoleFile }>();
   const [recentID, setRecentID] = useState('');
+  const [attemptKey] = useState(copyAttemptKey);
+  const [unconfirmedCopy, setUnconfirmedCopy] = useState(() => readCopyAttempt(attemptKey));
+  const [copyCheck, setCopyCheck] = useState<'found' | 'missing'>();
   const copyPending = !!copying || (!!copyFields && w.busy);
   const recent = w.value?.roles.find(role => role.id === recentID);
 
   async function createCopy(source: Entry, file: RoleFile, keys: Record<string, string>) {
     if (!w.value) return;
     const name = importedRoleName(file.name, new Set(w.value.roles.map(role => role.name || '')));
-    const result = await request<{ id: string; name: string }>('/v1/ai/roles/import', 'POST', {
-      document: file.document, credentials: keys, edits: [{ path: ['name'], value: name }],
-    }, undefined, 40000);
+    writeCopyAttempt(attemptKey, name);
+    let result: { id: string; name: string } | undefined;
+    try {
+      result = await request<{ id: string; name: string }>('/v1/ai/roles/import', 'POST', {
+        document: file.document, credentials: keys, edits: [{ path: ['name'], value: name }],
+      }, undefined, 40000);
+    } catch (error) {
+      if (copyWasRejected(error)) {
+        writeCopyAttempt(attemptKey, '');
+        throw error;
+      }
+    }
+    if (typeof result?.id !== 'string' || !result.id.trim() || w.value.roles.some(role => role.id === result.id)) {
+      if (w.alive.current) {
+        setUnconfirmedCopy(name);
+        setCopyCheck(undefined);
+        setCopyFields(undefined);
+        setCredentials({});
+      }
+      return;
+    }
+    writeCopyAttempt(attemptKey, '');
     if (!w.alive.current) return;
-    if (!result?.id) throw new ApiError(-1, '未能确认副本是否创建，请重新加载角色列表核对');
-    const savedName = result.name || name;
+    setCopyFields(undefined);
+    setCredentials({});
+    const savedName = typeof result.name === 'string' && result.name ? result.name : name;
     const copy: Entry = { id: result.id, name: savedName, region: source.region, avatar: source.avatar };
     const roles = [...w.value.roles];
     roles.splice(roles.findIndex(role => role.id === source.id) + 1, 0, copy);
     w.commit({ ...w.value, roles });
     if (!savedName.toLowerCase().includes(search.trim().toLowerCase())) setSearch('');
-    setCopyFields(undefined);
-    setCredentials({});
     setRecentID(copy.id);
     devicesChanged();
   }
 
   async function duplicate(role: Entry) {
-    if (role.unavailable) return;
+    if (role.unavailable || unconfirmedCopy) return;
+    const previous = readCopyAttempt(attemptKey);
+    if (previous) { setUnconfirmedCopy(previous); return; }
     await w.run(async () => {
       setCopying(role.id);
       setRecentID('');
@@ -100,6 +126,28 @@ export default function Roles() {
       } finally {
         if (w.alive.current) setCopying('');
       }
+    });
+  }
+  async function checkCopy() {
+    const device = w.device;
+    if (!device) return;
+    setCopyCheck(undefined);
+    await w.run(async () => {
+      const workspace = await readWorkspace(device.device_id, device);
+      if (!w.alive.current) return;
+      w.commit(workspace);
+      setSearch('');
+      setCopyCheck(workspace.roles.some(role => !role.preset && role.name === unconfirmedCopy) ? 'found' : 'missing');
+    });
+  }
+
+  async function resolveCopy() {
+    await w.run(async () => {
+      const answer = await Taro.showModal({ title: tr('确认已核对副本'), content: tr('请先确认此前的创建结果。若云端仍在处理，继续创建可能生成另一份副本。'), confirmText: tr('已核对') });
+      if (!answer.confirm || !w.alive.current) return;
+      writeCopyAttempt(attemptKey, '');
+      setUnconfirmedCopy('');
+      setCopyCheck(undefined);
     });
   }
   async function showRole(role: Entry = { id: '', name: '' }) {
@@ -452,12 +500,18 @@ export default function Roles() {
     </View>
     {!copyFields && <Notice error>{w.error}</Notice>}<Notice error>{w.value?.voiceError}</Notice>
     <Notice>{w.busy && !w.value ? tr('正在加载角色…') : ''}</Notice>
-    {(w.error || w.value?.voiceError) && !copyFields && <Action disabled={w.busy} onClick={() => void w.refresh()}>{tr('重新加载角色列表')}</Action>}
+    {(w.error || w.value?.voiceError) && !copyFields && !unconfirmedCopy && <Action disabled={w.busy} onClick={() => void w.refresh()}>{tr('重新加载角色列表')}</Action>}
+    {unconfirmedCopy && <View className='card'>
+      <Notice error>{tr('未能确认是否已创建「{name}」').replace('{name}', () => unconfirmedCopy)}</Notice>
+      {copyCheck && <Notice>{tr(copyCheck === 'found' ? '列表中有同名角色，请打开详情核对。' : '列表中暂未找到同名角色，请联系管理员核对创建结果。')}</Notice>}
+      <Action disabled={w.busy || !w.device} onClick={() => void checkCopy()}>{tr('核对角色列表')}</Action>
+      {copyCheck && <Action disabled={w.busy} onClick={() => void resolveCopy()}>{tr('已核对，继续')}</Action>}
+    </View>}
     {recent && <View className='library-feedback' aria-live='polite'>
       <Text>{tr('已创建「{name}」').replace('{name}', () => recent.name || '')}</Text>
       <Button className='library-edit-copy' disabled={w.busy} onClick={() => void edit(recent)}>{tr('编辑副本')} →</Button>
     </View>}
-    {w.value && <RoleLibrary roles={w.value.roles} active={active} busy={w.busy || !!copyFields} copying={copying} search={search} setSearch={setSearch}
+    {w.value && <RoleLibrary roles={w.value.roles} active={active} busy={w.busy || !!copyFields} copyBlocked={!!unconfirmedCopy} copying={copying} search={search} setSearch={setSearch}
       edit={edit} duplicate={duplicate} exportFile={exportRole} switchTo={useRole} reload={() => void w.refresh()}/>}
     <Text className='settings-footnote'>{tr('点角色名称查看设置。切换角色仅对当前设备生效。')}</Text>
     {copyPending && <CopyProgress/>}
