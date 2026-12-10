@@ -67,6 +67,9 @@ type Role struct {
 // null to clear a previously bound knowledge base, and omitempty would
 // silently drop that signal (indistinguishable from "field not provided").
 type AgentConfig struct {
+	ASR           json.RawMessage   `json:"asr,omitempty"`
+	Voiceprint    json.RawMessage   `json:"voiceprint,omitempty"`
+	EnableEmotion *bool             `json:"enable_emotion,omitempty"`
 	Video         *RoleVideoConfig  `json:"video,omitempty"`
 	Prompt        string            `json:"prompt,omitempty"`
 	WelcomeText   *string           `json:"welcome_text,omitempty"`
@@ -491,7 +494,10 @@ func (c *AgentAPIClient) doCreate(ctx context.Context, path string, input RoleIn
 	if err != nil {
 		return nil, fmt.Errorf("agent: marshal input: %w", err)
 	}
+	return c.postRole(ctx, path, body)
+}
 
+func (c *AgentAPIClient) postRole(ctx context.Context, path string, body []byte) (*Role, error) {
 	urlStr := strings.TrimRight(c.cfg.BaseURL, "/") + path
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, urlStr, bytes.NewReader(body))
 	if err != nil {

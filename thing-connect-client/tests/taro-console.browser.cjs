@@ -16,6 +16,8 @@ async function verify(browser, width) {
   let unavailable = true;
   let deviceReads = 0, sharedReads = 0, contactReads = 0;
   let deletedRoles = 0, savedRoles = 0;
+  let importedRole;
+  const roleFile = JSON.stringify({ version: 1, role: { name: '原样导入', user_params: { literal: '9007199254740993' } }, resources: [] });
   let submitted;
   let registration;
   const phoneRequests = new Map();
@@ -329,6 +331,12 @@ async function verify(browser, width) {
         }
         if (pathname.includes('/conversations')) data = { items: [], page: 1, has_more: false };
         if (pathname === '/v1/ai/roles') data = { items: [{ id: 'test-role', name: '测试角色' }, { id: 'spare', name: '备用角色' }] };
+        if (pathname === '/v1/ai/roles/test-role/export') data = { document: roleFile };
+        if (pathname === '/v1/ai/roles/import') {
+          assert.equal(route.request().method(), 'POST');
+          importedRole = route.request().postDataJSON();
+          data = { id: 'file-copy', name: '原样导入' };
+        }
         if (pathname === '/v1/ai/roles/spare' && route.request().method() === 'DELETE') deletedRoles++;
         if (pathname === '/v1/ai/roles/test-role') {
           if (route.request().method() === 'PUT') {
@@ -428,6 +436,20 @@ async function verify(browser, width) {
     await page.locator('.taro-model__confirm').click();
     await deleteSpare.waitFor({ state: 'hidden' });
     assert.equal(deletedRoles, 1);
+    if (width === 390) {
+      await page.getByRole('button', { name: '导出角色配置 · 测试角色' }).click();
+      const downloaded = page.waitForEvent('download');
+      await page.locator('.taro-model__confirm').click();
+      const file = await downloaded;
+      assert.equal(file.suggestedFilename(), 'ai-role-test-role.json');
+      assert.equal(fs.readFileSync(await file.path(), 'utf8'), roleFile);
+      await page.getByRole('button', { name: '导入角色', exact: true }).click();
+      await page.locator('input[type=file]').setInputFiles({ name: 'role.json', mimeType: 'application/json', buffer: Buffer.from(roleFile) });
+      await page.getByText('将创建新角色：原样导入', {exact:true}).waitFor();
+      await page.getByRole('button', {name:'导入为新角色', exact:true}).click();
+      await page.locator('.settings-link').filter({ hasText: '原样导入' }).waitFor();
+      assert.deepEqual(importedRole, { document: roleFile, credentials: {} });
+    }
     await page.locator('.settings-link').filter({ hasText: '测试角色' }).click();
     const saveRole = page.getByRole('button', { name: '保存角色' });
     await saveRole.waitFor();

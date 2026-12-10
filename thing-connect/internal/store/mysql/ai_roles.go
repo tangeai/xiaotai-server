@@ -10,6 +10,7 @@ import (
 	"github.com/jmoiron/sqlx"
 	"sort"
 	"thing-connect/internal/ai"
+	"thing-connect/internal/ai/rolefiles"
 	"time"
 )
 
@@ -32,7 +33,15 @@ func (s *aiRoleLifecycleStore) executor(ctx context.Context) roleExecutor {
 	return s.db
 }
 
-func NewRoleLifecycleStore(db *sqlx.DB) ai.RoleLifecycleStore { return &aiRoleLifecycleStore{db: db} }
+func NewRoleLifecycleStore(db *sqlx.DB) *aiRoleLifecycleStore { return &aiRoleLifecycleStore{db: db} }
+
+var _ ai.RoleLifecycleStore = (*aiRoleLifecycleStore)(nil)
+var _ rolefiles.Roles = (*aiRoleLifecycleStore)(nil)
+
+func (s *aiRoleLifecycleStore) RegisterImportedRole(ctx context.Context, user int64, role string) error {
+	_, err := s.executor(ctx).ExecContext(ctx, `INSERT INTO ai_user_role (user_id, role_id) VALUES (?, ?)`, user, role)
+	return err
+}
 func (s *aiRoleLifecycleStore) WithAccount(ctx context.Context, user int64, fn func(context.Context) error) error {
 	return s.withLocks(ctx, []string{fmt.Sprintf("tc:ai-role:%d", user)}, fn)
 }

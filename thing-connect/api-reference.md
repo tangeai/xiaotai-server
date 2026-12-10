@@ -3436,6 +3436,8 @@ H5 智能体管理页面由 user-server 的 `GET /agent?device_id=xxx` 提供。
 | [查询默认角色](#get-v1airolesdefault) | Web（含小程序内嵌页面） | GET | `/v1/ai/roles/default` | 必需：用户 JWT（user_jwt） |
 | [创建角色](#post-v1airoles) | Web（含小程序内嵌页面） | POST | `/v1/ai/roles` | 必需：用户 JWT（user_jwt） |
 | [查询角色](#get-v1airolesid) | Web（含小程序内嵌页面） | GET | `/v1/ai/roles/:id` | 必需：用户 JWT（user_jwt） |
+| [导出角色配置](#get-v1airolesidexport) | Web、小程序 | GET | `/v1/ai/roles/:id/export` | 必需：用户 JWT（user_jwt） |
+| [导入角色配置](#post-v1airolesimport) | Web、小程序 | POST | `/v1/ai/roles/import` | 必需：用户 JWT（user_jwt） |
 | [更新角色](#put-v1airolesid) | Web（含小程序内嵌页面） | PUT | `/v1/ai/roles/:id` | 必需：用户 JWT（user_jwt） |
 | [删除角色](#delete-v1airolesid) | Web（含小程序内嵌页面） | DELETE | `/v1/ai/roles/:id` | 必需：用户 JWT（user_jwt） |
 | [查询设备角色](#get-v1aidevicedevice_idrole) | Web（含小程序内嵌页面） | GET | `/v1/ai/device/:device_id/role` | 必需：用户 JWT（user_jwt） |
@@ -3570,6 +3572,9 @@ H5 智能体管理页面由 user-server 的 `GET /agent?device_id=xxx` 提供。
 | `ali_memory` | object | 可选，记忆配置 |
 | `ali_memory.enable` | boolean | 记忆开关 |
 | `video.enable` | boolean | 视频识别开关；`custom-compose` 使用，`false` 明确关闭，未设置时沿用基础配置。抽帧间隔及图片数量由云端统一管理 |
+| `asr.hotwords` | string[] | 角色级 ASR 热词；空数组清除原有热词 |
+| `voiceprint.enable` | boolean | `custom-compose` 的目标说话人声纹识别开关 |
+| `enable_emotion` | boolean | 情感表达开关；`false` 明确关闭 |
 | `mcp_tools` | string[] | 可选，绑定的 MCP 工具 ID |
 | `device_plugins` | string[] | 可选，绑定的设备插件 ID |
 
@@ -4006,6 +4011,44 @@ H5 智能体管理页面由 user-server 的 `GET /agent?device_id=xxx` 提供。
 ```
 
 **完整请求与返回字段**：见 [AI 资源字段](#ai-资源字段)中的角色请求体、嵌套配置与角色返回对象。创建成功后若详情读取失败，`data` 只保证包含 `id`，客户端可通过详情接口重试读取。
+
+<a id="get-v1airolesidexport"></a>
+
+#### 导出角色配置
+
+**接口**：`GET /v1/ai/roles/:id/export`
+
+**调用方**：Web、小程序。
+
+**鉴权**：`Authorization: Bearer <user_jwt>`（用户 JWT）。
+
+| 路径参数 | 说明 |
+|---|---|
+| `id` | 当前账号拥有的角色 ID |
+
+用户只能导出自己拥有的角色。成功返回 HTTP 200，`data.document` 是可直接保存为文件的 UTF-8 JSON 文本，最大 256 KiB。
+
+文件包含 `version: 1`、`role`、`resources`，以及需要重新填写的 `credential_fields`。角色配置包括名称、地域、头像、继承、提示词、欢迎语、视频、ASR 热词、声纹、情感、长期记忆设置、服务配置和自定义参数。文件包含应用 MCP 的启用状态与运行配置、设备插件的指令和参数定义，以及父角色、全局 MCP、知识库的引用。设备绑定、会话、已保存的长期记忆和凭据不随文件迁移。
+
+无权导出返回 HTTP 403、`code=40300`。角色不存在返回 HTTP 404、`code=40400`。角色正在删除或处理返回 HTTP 409、`code=40900`。依赖无法解析或文件超过限制时返回 HTTP 400、`code=40000`。云服务故障返回 HTTP 502、`code=50200`。
+
+<a id="post-v1airolesimport"></a>
+
+#### 导入角色配置
+
+**接口**：`POST /v1/ai/roles/import`
+
+**调用方**：Web、小程序。
+
+**鉴权**：`Authorization: Bearer <user_jwt>`（用户 JWT）。
+
+导入请求的 `Content-Type` 为 `application/json`。请求体提交 `document` 原文。若文件声明 `credential_fields`，用 `credentials` 对象按字段路径单独提交凭据，例如 `{"/service_config/config/api_key":"<重新输入的密钥>"}`。已配置授权的应用 MCP 继续使用目标账号可访问的工具凭据。知识库文档由其索引管理。
+
+导入创建独立的角色 ID。父角色、MCP、插件和知识库必须在当前应用存在且对账号可用，导入前会核查 MCP、插件和知识库快照。目标资源变化时请核对资源并重新导出。移除副本上的资源关联仅影响副本，修改共用资源定义会影响引用该资源的角色。
+
+成功返回 HTTP 200，`data` 包含新角色的 `id` 和 `name`。文件、凭据或依赖校验失败返回 HTTP 400、`code=40000`。账号操作冲突返回 HTTP 409、`code=40900`。云服务故障返回 HTTP 502、`code=50200`。
+
+若提示云端创建结果或清理结果待确认，请联系管理员核对后再导入。
 
 <a id="get-v1airolesid"></a>
 

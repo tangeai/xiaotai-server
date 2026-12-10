@@ -2,13 +2,14 @@ import { tr, usePageLanguage } from '../../platform/translate';
 import { RoleEditor } from './editor';
 import Taro from '@tarojs/taro';
 import { Button } from '../../platform/button';
-import { Text, View } from '@tarojs/components';
-import { useEffect, useState } from 'react';
-import { Action, DevicePageHeading, SearchField, Notice } from '../../components/ui';
+import { Text, Textarea, View } from '@tarojs/components';
+import { useEffect, useRef, useState } from 'react';
+import { Action, DevicePageHeading, Field, SearchField, Notice } from '../../components/ui';
 import { useDeviceWorkspace } from '../../hooks/device-workspace';
 import { request } from '../../services/api';
 import { devicesChanged } from '../../services/device-events';
 import { draftOf, rolePayload, roleRegionLabel, type Role, type RoleDraft, type Voice } from '../../domain/roles';
+import { chooseChatRoleFile, previewRoleFile, roleFileCredentialLabel, roleFileLimit, roleFileResources, roleFileScope, saveRoleFile, type RoleFile } from './role-file';
 interface Entry extends Role { id: string; preset?: boolean; unavailable?: boolean }
 interface Binding { role_id: string; default_role_id: string }
 interface Choices { assigned_name?: string; default_name?: string; using_default: boolean }
@@ -16,6 +17,9 @@ interface Workspace { roles: Entry[]; binding: Binding; voices: Voice[]; choices
 export default function Roles() {
   usePageLanguage();
   const [selected, setSelected] = useState<Entry>(), [draft, setDraft] = useState<RoleDraft>(), [search, setSearch] = useState('');
+  const [importing, setImporting] = useState(false), [roleFile, setRoleFile] = useState<RoleFile>();
+  const [credentials, setCredentials] = useState<Record<string, string>>({});
+  const fileInput = useRef<HTMLInputElement>(null);
   const w = useDeviceWorkspace<Workspace>(async (id, device) => {
     if (device.share_id) {
       return {roles:[],binding:{role_id:'',default_role_id:''},voices:[],choices:await request<Choices>(url(id)+'/choices')};
@@ -84,6 +88,41 @@ export default function Roles() {
       if (!answer.confirm || !w.alive.current) return;
       await request(url(w.device!.device_id), role.preset ? 'DELETE' : 'PUT', role.preset ? undefined : { role_id: role.id });
       w.commit({ ...w.value!, binding: { ...w.value!.binding, role_id: role.preset ? '' : role.id } }); devicesChanged();
+    });
+  }
+  async function exportRole(role: Entry) {
+    await w.run(async () => {
+      const answer = await Taro.showModal({ title: tr('导出角色配置'), content: tr(roleFileScope), confirmText: tr('导出') });
+      if (!answer.confirm || !w.alive.current) return;
+      const { document } = await request<{ document: string }>('/v1/ai/roles/' + encodeURIComponent(role.id) + '/export', 'GET', undefined, undefined, 30000);
+      if (w.alive.current) await saveRoleFile(document, role.id);
+    });
+  }
+  function closeImport() {
+    setImporting(false);
+    setRoleFile(undefined);
+    setCredentials({});
+    w.setError('');
+  }
+  function chooseImportFile() {
+    if (process.env.TARO_ENV === 'h5') { fileInput.current?.click(); return; }
+    void w.run(async () => {
+      setRoleFile(undefined);
+      setCredentials({});
+      const document = await chooseChatRoleFile();
+      if (document && w.alive.current) setRoleFile(previewRoleFile(document));
+    });
+  }
+  async function importRole() {
+    if (!roleFile || !w.value) return;
+    await w.run(async () => {
+      const copy = await request<Entry>('/v1/ai/roles/import', 'POST', { document: roleFile.document, credentials }, undefined, 40000);
+      w.commit({ ...w.value!, roles: [...w.value!.roles, copy] });
+      if (w.alive.current) {
+        closeImport();
+        setSearch('');
+        void Taro.showToast({ title: tr('已导入为新角色'), icon: 'success' });
+      }
     });
   }
   async function remove(role: Entry) {
@@ -169,7 +208,40 @@ export default function Roles() {
     {w.error && <Action disabled={w.busy} onClick={() => void w.refresh()}>{tr("重新加载角色列表")}</Action>}
     <SearchField value={search} onChange={setSearch} placeholder={tr("搜索角色名称")} />
     <View className='settings-section'>
-      <View className='row between settings-section-title'><Text>{tr("我的角色")}{w.value ? ' · ' + filteredRoles.length : ''}</Text><Action disabled={w.busy || !w.value} onClick={() => void edit()}>{tr("＋ 创建角色")}</Action></View>
+      <View className='row between settings-section-title'>
+        <Text>{tr("我的角色")}{w.value ? ' · ' + filteredRoles.length : ''}</Text>
+        <View className='row'>
+          <Action disabled={w.busy || !w.value} onClick={() => setImporting(true)}>{tr('导入角色')}</Action>
+          <Action disabled={w.busy || !w.value} onClick={() => { closeImport(); void edit(); }}>{tr("＋ 创建角色")}</Action>
+        </View>
+      </View>
+      {importing && <View className='card settings-list'>
+        <Notice>{tr(roleFileScope)}</Notice>
+        <Notice>{tr(roleFileResources)}</Notice>
+        {roleFile && <Notice>{tr('将创建新角色：') + roleFile.name}</Notice>}
+        {roleFile?.credentialFields.map(path => path.endsWith('/private_key')
+          ? <View className='field' key={path}><Text className='label'>{tr(roleFileCredentialLabel(path))}</Text><Textarea className='textarea' ariaLabel={tr(roleFileCredentialLabel(path))} value={credentials[path] || ''} disabled={w.busy}
+            onInput={event => setCredentials(current => ({ ...current, [path]: event.detail.value }))} maxlength={-1} /></View>
+          : <Field key={path} label={tr(roleFileCredentialLabel(path))} value={credentials[path] || ''} disabled={w.busy} password
+            onChange={value => setCredentials(current => ({ ...current, [path]: value }))} />)}
+        {process.env.TARO_ENV === 'h5' && <input ref={fileInput} type='file' accept='.json,application/json' hidden onChange={event => {
+          const file = event.currentTarget.files?.[0];
+          event.currentTarget.value = '';
+          if (!file) return;
+          void w.run(async () => {
+            setRoleFile(undefined);
+            setCredentials({});
+            if (file.size > roleFileLimit) throw new Error('角色配置文件超过 256 KiB');
+            const preview = previewRoleFile(await file.text());
+            if (w.alive.current) setRoleFile(preview);
+          });
+        }} />}
+        <View className='row'>
+          <Action disabled={w.busy} onClick={chooseImportFile}>{tr('选择 JSON 文件')}</Action>
+          <Action primary disabled={w.busy || !roleFile || roleFile.credentialFields.some(path => !credentials[path]?.trim())} onClick={() => void importRole()}>{tr('导入为新角色')}</Action>
+          <Action disabled={w.busy} onClick={closeImport}>{tr('取消')}</Action>
+        </View>
+      </View>}
       <View className='card settings-list role-list'>
         {w.value && !filteredRoles.length && <View className='empty'>{search.trim() ? tr("没有匹配的角色") : tr("暂无角色")}</View>}
         {filteredRoles.map(role => <View className={role.id === active ? 'settings-row role-current' : 'settings-row'} key={role.id}>
@@ -179,6 +251,7 @@ export default function Roles() {
           </Button>
           {role.unavailable && <Action disabled={w.busy} onClick={() => void w.refresh()}>{tr("重试加载")}</Action>}
           {role.id === active ? <Text className='settings-current'>{tr("✓ 当前使用")}</Text> : !role.unavailable && <Action disabled={w.busy} onClick={() => void useRole(role)}>{tr("使用角色")}</Action>}
+          {!role.preset && !role.unavailable && <Action disabled={w.busy} onClick={() => void exportRole(role)} ariaLabel={tr('导出角色配置') + ' · ' + (role.name || tr('未命名角色'))}>{tr('导出')}</Action>}
           {!role.preset && role.id !== active && <Button className='role-list-delete' disabled={w.busy}
             ariaLabel={tr("删除角色") + ' · ' + (role.name || tr("未命名角色"))} onClick={() => void remove(role)}>{tr("删除")}</Button>}
         </View>)}

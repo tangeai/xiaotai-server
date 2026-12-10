@@ -294,6 +294,9 @@ func sensitiveBodyPath(path string) bool {
 	if strings.HasPrefix(path, "/v1/ai/device/") && strings.Contains(path, "/conversations") {
 		return true
 	}
+	if strings.HasPrefix(path, "/v1/ai/roles/") && strings.HasSuffix(path, "/export") {
+		return true
+	}
 	if path == "/v1/call/device/info" || path == "/v1/call/device/connection/claim" || path == "/v1/user/device/watch" || strings.HasPrefix(path, "/v1/device/watch/") || path == "/v1/user/device/shares" || strings.HasPrefix(path, "/v1/user/device/shares/") {
 		return true
 	}
@@ -301,7 +304,7 @@ func sensitiveBodyPath(path string) bool {
 		return true
 	}
 	switch path {
-	case "/v1/user/register", "/v1/user/register/verify-code",
+	case "/v1/ai/roles/import", "/v1/user/register", "/v1/user/register/verify-code",
 		"/v1/voip/user/shared-call-ticket",
 		"/v1/admin/auth/login",
 		"/v1/admin/auth/mfa/verify",
@@ -337,7 +340,7 @@ func redactValue(value any) {
 func isSensitiveKey(key string) bool {
 	normalized := strings.ToLower(strings.TrimSpace(key))
 	normalized = strings.ReplaceAll(normalized, "-", "_")
-	for _, fragment := range []string{"password", "secret", "token", "recovery_code", "mfa_code", "device_key", "internal_key", "authorization", "otpauth_uri"} {
+	for _, fragment := range []string{"password", "secret", "token", "api_key", "private_key", "recovery_code", "mfa_code", "device_key", "internal_key", "authorization", "otpauth_uri"} {
 		if strings.Contains(normalized, fragment) {
 			return true
 		}

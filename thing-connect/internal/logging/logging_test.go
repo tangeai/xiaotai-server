@@ -105,6 +105,15 @@ func TestConversationBodiesAreNotLogged(t *testing.T) {
 	}
 }
 
+func TestRoleFileDocumentsAndCredentialsAreNotLogged(t *testing.T) {
+	for _, path := range []string{"/v1/ai/roles/import", "/v1/ai/roles/role-id/export"} {
+		payload := `{"document":"private role prompt","credentials":{"/service_config/config/api_key":"service credential"}}`
+		if got := bodyForLog(path, payload); got != "[REDACTED]" {
+			t.Fatal(path, got)
+		}
+	}
+}
+
 func TestOTADownloadURLsAreOmittedFromBodyLogs(t *testing.T) {
 	for _, path := range []string{"/v1/device/ota/check", "/v1/admin/ota/releases", "/admin/v1/ota/files"} {
 		if got := bodyForLog(path, `{"url":"https://cdn.example.test/ota?signature=private"}`); got != "[REDACTED]" {

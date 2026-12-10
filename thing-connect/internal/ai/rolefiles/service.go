@@ -1,0 +1,324 @@
+package rolefiles
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"reflect"
+	"slices"
+	"time"
+
+	"thing-connect/internal/ai"
+)
+
+type Kind string
+
+const (
+	Role      Kind = "role"
+	MCP       Kind = "mcp"
+	Global    Kind = "global_mcp"
+	Plugin    Kind = "device_plugin"
+	Knowledge Kind = "kb"
+)
+
+var (
+	ErrUnavailable       = errors.New("AI 云服务暂不可用")
+	ErrRejected          = errors.New("AI 云服务未接受角色配置，请检查服务配置、模型和音色")
+	ErrMissingRole       = errors.New("角色不存在")
+	ErrCleanup           = errors.New("角色导入失败，未能确认云端清理，请联系管理员")
+	ErrCreateUnconfirmed = errors.New("云端未确认角色创建结果，请联系管理员核对后重试")
+)
+
+type InputError struct{ message string }
+
+func (e *InputError) Error() string { return e.message }
+func invalid(message string) error  { return &InputError{message} }
+
+type Cloud interface {
+	ReadRoleFileRecord(context.Context, Kind, string) (json.RawMessage, error)
+	CreateRoleFromFile(context.Context, json.RawMessage) (string, error)
+	RemoveRoleFromFile(context.Context, string) error
+}
+
+type Roles interface {
+	WithAccount(context.Context, int64, func(context.Context) error) error
+	CheckRole(context.Context, int64, string, bool) error
+	RegisterImportedRole(context.Context, int64, string) error
+}
+
+type Resources interface {
+	Exists(ctx context.Context, userID int64, kind, id string) (bool, error)
+}
+
+type Service struct {
+	cloud       Cloud
+	roles       Roles
+	resources   Resources
+	defaultRole string
+	defaults    map[Kind][]string
+}
+
+func New(cloud Cloud, roles Roles, resources Resources, defaultRole string, defaults map[Kind][]string) *Service {
+	return &Service{cloud: cloud, roles: roles, resources: resources, defaultRole: defaultRole, defaults: defaults}
+}
+
+func (s *Service) Export(ctx context.Context, user int64, id string) (Document, error) {
+	if !idPattern.MatchString(id) {
+		return Document{}, invalid("角色 ID 无效")
+	}
+	var doc Document
+	err := s.roles.WithAccount(ctx, user, func(ctx context.Context) error {
+		if err := s.roles.CheckRole(ctx, user, id, false); err != nil {
+			return err
+		}
+		record, err := s.read(ctx, Role, id)
+		if err != nil {
+			return err
+		}
+		if record == nil {
+			return ErrMissingRole
+		}
+		role := project(record, roleKeys...)
+		if agent := fields(role["agent_config"]); agent != nil {
+			config := project(agent, agentKeys...)
+			if memory := fields(config["ali_memory"]); memory != nil {
+				config["ali_memory"] = project(memory, "enable")
+			}
+			role["agent_config"] = config
+		}
+		if service := fields(role["service_config"]); service != nil {
+			role["service_config"] = project(service, "name", "type", "config")
+		}
+		if err := validateRole(role); err != nil {
+			return err
+		}
+		var removed []string
+		stripPrivate(role, "", &removed)
+		credentials, err := roleCredentials(role, removed)
+		if err != nil {
+			return err
+		}
+		resources, err := s.resolve(ctx, user, role)
+		if err != nil {
+			return err
+		}
+		doc = Document{Version: Version, Role: role, Resources: resources, Credentials: credentials}
+		return nil
+	})
+	return doc, err
+}
+
+type Imported struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+func (s *Service) Import(ctx context.Context, user int64, data []byte, credentials map[string]string) (Imported, error) {
+	doc, err := parseDocument(data)
+	if err != nil {
+		return Imported{}, err
+	}
+	if err := applyCredentials(doc, credentials); err != nil {
+		return Imported{}, err
+	}
+	payload, err := json.Marshal(doc.Role)
+	if err != nil {
+		return Imported{}, err
+	}
+	var imported Imported
+	err = s.roles.WithAccount(ctx, user, func(ctx context.Context) error {
+		resolved, err := s.resolve(ctx, user, doc.Role)
+		if err != nil {
+			return err
+		}
+		if err := compareResources(doc.Resources, resolved); err != nil {
+			return err
+		}
+		id, err := s.cloud.CreateRoleFromFile(ctx, payload)
+		if err != nil {
+			return err
+		}
+		if !idPattern.MatchString(id) {
+			return fmt.Errorf("%w: cloud returned an invalid role ID", ErrCreateUnconfirmed)
+		}
+		// Once the cloud acknowledges creation, finish registration even if the
+		// browser disconnects. Account locking stays held until registration
+		// or compensation completes.
+		commitCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 8*time.Second)
+		defer cancel()
+		if err = s.roles.RegisterImportedRole(commitCtx, user, id); err != nil {
+			if s.roles.CheckRole(commitCtx, user, id, false) == nil {
+				imported = Imported{ID: id, Name: str(doc.Role["name"])}
+				return nil
+			}
+			cleanupCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			defer stop()
+			var cleanupErr error
+			for attempt := 0; attempt < 3 && cleanupCtx.Err() == nil; attempt++ {
+				cleanupErr = s.cloud.RemoveRoleFromFile(cleanupCtx, id)
+				if cleanupErr == nil {
+					return err
+				}
+			}
+			return fmt.Errorf("imported role %s: %w", id, errors.Join(ErrCleanup, err, cleanupErr))
+		}
+		imported = Imported{ID: id, Name: str(doc.Role["name"])}
+		return nil
+	})
+	return imported, err
+}
+
+func compareResources(expected, actual []Resource) error {
+	if len(expected) != len(actual) {
+		return invalid("文件的资源配置清单和角色关联不一致，请重新导出角色")
+	}
+	byID := make(map[resourceKey]Resource, len(expected))
+	for _, resource := range expected {
+		byID[resourceKey{resource.Kind, resource.ID}] = resource
+	}
+	for _, resource := range actual {
+		previous, ok := byID[resourceKey{resource.Kind, resource.ID}]
+		if !ok || !reflect.DeepEqual(previous.Data, resource.Data) {
+			return dependency(resource.Kind, resource.ID, "与文件中的设置不一致，请核对资源后重新导出角色")
+		}
+	}
+	return nil
+}
+
+type resourceKey struct {
+	kind Kind
+	id   string
+}
+
+func (s *Service) resolve(ctx context.Context, user int64, role object) ([]Resource, error) {
+	agent := fields(role["agent_config"])
+	refs := []resourceKey{}
+	if id := str(role["parent_role_id"]); id != "" {
+		refs = append(refs, resourceKey{Role, id})
+	}
+	if index := agent["ali_rag"]; index != nil {
+		id := str(fields(index)["index_id"])
+		if id == "" {
+			return nil, invalid("知识库关联缺少索引 ID")
+		}
+		refs = append(refs, resourceKey{Knowledge, id})
+	}
+	for _, list := range []struct {
+		field string
+		kind  Kind
+	}{{"mcp_tools", MCP}, {"device_plugins", Plugin}} {
+		if agent[list.field] == nil {
+			continue
+		}
+		ids, ok := agent[list.field].([]any)
+		if !ok {
+			return nil, invalid("MCP 工具和设备插件关联须使用 ID 列表")
+		}
+		for _, value := range ids {
+			refs = append(refs, resourceKey{list.kind, str(value)})
+		}
+	}
+	resolved := make([]Resource, 0, len(refs))
+	seen := make(map[resourceKey]bool, len(refs))
+	for _, ref := range refs {
+		if seen[ref] {
+			continue
+		}
+		seen[ref] = true
+		resource, err := s.resolveOne(ctx, user, ref)
+		if err != nil {
+			return nil, err
+		}
+		resolved = append(resolved, resource)
+	}
+	return resolved, nil
+}
+
+func (s *Service) resolveOne(ctx context.Context, user int64, ref resourceKey) (Resource, error) {
+	kind, id := ref.kind, ref.id
+	if !idPattern.MatchString(id) {
+		return Resource{}, invalid("角色关联包含无效的资源 ID")
+	}
+	if kind == Role {
+		if id != s.defaultRole {
+			err := s.roles.CheckRole(ctx, user, id, false)
+			if errors.Is(err, ai.ErrRoleForbidden) || errors.Is(err, ai.ErrRoleDeleting) {
+				return Resource{}, dependency(kind, id, "不可访问，请先取得父角色的使用权限")
+			}
+			if err != nil {
+				return Resource{}, err
+			}
+		}
+	} else if !slices.Contains(s.defaults[kind], id) {
+		owned, err := s.resources.Exists(ctx, user, string(kind), id)
+		if err != nil {
+			return Resource{}, err
+		}
+		if !owned {
+			if kind != MCP {
+				return Resource{}, dependency(kind, id, "不可访问，请检查资源是否存在及其归属")
+			}
+			kind = Global
+		}
+	}
+	record, err := s.read(ctx, kind, id)
+	if err != nil {
+		return Resource{}, fmt.Errorf("%s: %w", resourceLabel(kind), err)
+	}
+	if record == nil {
+		return Resource{}, dependency(kind, id, "不可用，请检查资源是否存在及其归属")
+	}
+	var snapshot object
+	switch kind {
+	case Role:
+		if str(record["parent_role_id"]) != "" {
+			return Resource{}, dependency(kind, id, "存在上级角色，请选择一级父角色")
+		}
+	case MCP:
+		snapshot = project(record, "enabled", "config")
+	case Global:
+		snapshot = project(record, "name", "description")
+	case Plugin:
+		snapshot = project(record, "name", "action", "description", "input_params", "return_params")
+	case Knowledge:
+		snapshot = project(record, "name", "description", "document_ids")
+	}
+	var removed []string
+	stripPrivate(snapshot, "", &removed)
+	if len(snapshot) == 0 {
+		snapshot = nil
+	}
+	return Resource{Kind: kind, ID: id, Data: snapshot}, nil
+}
+
+func (s *Service) read(ctx context.Context, kind Kind, id string) (object, error) {
+	data, err := s.cloud.ReadRoleFileRecord(ctx, kind, id)
+	if err != nil || len(data) == 0 {
+		return nil, err
+	}
+	record, err := decodeRecord(data)
+	if err != nil {
+		return nil, fmt.Errorf("%w: invalid resource data", ErrUnavailable)
+	}
+	return record, nil
+}
+
+func resourceLabel(kind Kind) string {
+	switch kind {
+	case Role:
+		return "父角色"
+	case MCP, Global:
+		return "MCP 工具"
+	case Plugin:
+		return "设备插件"
+	case Knowledge:
+		return "知识库"
+	default:
+		return "资源"
+	}
+}
+
+func dependency(kind Kind, id, message string) error {
+	return invalid(fmt.Sprintf("%s %s %s", resourceLabel(kind), id, message))
+}

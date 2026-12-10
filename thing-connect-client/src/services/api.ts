@@ -51,12 +51,12 @@ export function signOut() {
     Taro.removeStorageSync('token');
   }
 }
-export async function request<T>(path: string, method: 'GET' | 'POST' | 'PUT' | 'DELETE' = 'GET', data?: object, headers?: Record<string, string>): Promise<T> {
+export async function request<T>(path: string, method: 'GET' | 'POST' | 'PUT' | 'DELETE' = 'GET', data?: object, headers?: Record<string, string>, timeout = 15000): Promise<T> {
   const requestToken = token();
   const isPublic = publicPaths.has(path.split('?')[0]);
   try {
     const response = await Taro.request({
-      url: API_ORIGIN.replace(/\/$/, '') + path, method, data, timeout: 15000,
+      url: API_ORIGIN.replace(/\/$/, '') + path, method, data, timeout,
       header: { ...headers, 'content-type': 'application/json', ...(!isPublic && requestToken ? { Authorization: `Bearer ${requestToken}` } : {}) },
     });
     const result = decodeResponse<T>(response.statusCode, response.data, path.startsWith('/v1/voip/') ? 0 : 200);

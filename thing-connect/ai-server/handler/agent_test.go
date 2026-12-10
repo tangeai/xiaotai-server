@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"thing-connect/internal/ai/rolefiles"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -25,6 +26,7 @@ import (
 // ── Mock implementations ──
 
 type mockAgentAPI struct {
+	rolefiles.Cloud
 	roles            map[string]*tirtcapi.Role
 	voices           []tirtcapi.VoiceInfo
 	getRoleErr       error
