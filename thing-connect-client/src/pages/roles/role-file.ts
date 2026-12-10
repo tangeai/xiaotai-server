@@ -1,4 +1,5 @@
 import Taro from '@tarojs/taro';
+import { ApiError } from '../../services/api';
 
 export const roleFileLimit = 256 * 1024;
 export const roleFileScope = '文件保留角色配置及关联资源设置。长期记忆只迁移配置，已保存的记忆、设备绑定、会话和密钥不包含在文件中。';
@@ -13,13 +14,13 @@ export interface RoleFile {
 export function previewRoleFile(document: string): RoleFile {
   let data: { version?: unknown; role?: { name?: unknown }; credential_fields?: unknown };
   try { data = JSON.parse(document); }
-  catch { throw new Error('请选择有效的角色 JSON 配置文件'); }
+  catch { throw new ApiError(-1, '请选择有效的角色 JSON 配置文件'); }
   if (data?.version !== 1 || typeof data.role?.name !== 'string') {
-    throw new Error('请选择版本为 1 的角色 JSON 配置文件');
+    throw new ApiError(-1, '请选择版本为 1 的角色 JSON 配置文件');
   }
   const fields = data.credential_fields ?? [];
   if (!Array.isArray(fields) || fields.some(path => typeof path !== 'string' || !/^\/service_config\/config\/(?:api_key|private_key|(?:asr|llm|tts)\/provider_params\/api_key)$/.test(path))) {
-    throw new Error('配置文件包含无法识别的服务凭据字段');
+    throw new ApiError(-1, '配置文件包含无法识别的服务凭据字段');
   }
   return { document, name: data.role.name, credentialFields: [...new Set<string>(fields)] };
 }
@@ -42,11 +43,11 @@ export async function chooseChatRoleFile(): Promise<string | undefined> {
     result = await Taro.chooseMessageFile({ count: 1, type: 'file', extension: ['json'] });
   } catch (e) {
     if (cancelled(e)) return undefined;
-    throw new Error('选择文件失败，请从微信聊天文件中重新选择');
+    throw new ApiError(-1, '选择文件失败，请从微信聊天文件中重新选择');
   }
   const file = result.tempFiles[0];
   if (!file) return undefined;
-  if (file.size > roleFileLimit) throw new Error('角色配置文件超过 256 KiB');
+  if (file.size > roleFileLimit) throw new ApiError(-1, '角色配置文件超过 256 KiB');
   return Taro.getFileSystemManager().readFileSync(file.path, 'utf8') as string;
 }
 
@@ -69,7 +70,7 @@ export async function saveRoleFile(document: string, id: string): Promise<void> 
   try {
     await Taro.shareFileMessage({ filePath: path, fileName: name });
   } catch (e) {
-    if (!cancelled(e)) throw new Error('导出分享失败，请重试或使用网页下载');
+    if (!cancelled(e)) throw new ApiError(-1, '导出分享失败，请重试或使用网页下载');
   } finally {
     fs.unlink({ filePath: path });
   }

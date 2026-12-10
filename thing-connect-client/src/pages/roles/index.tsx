@@ -6,7 +6,7 @@ import { Text, Textarea, View } from '@tarojs/components';
 import { useEffect, useRef, useState } from 'react';
 import { Action, DevicePageHeading, Field, SearchField, Notice } from '../../components/ui';
 import { useDeviceWorkspace } from '../../hooks/device-workspace';
-import { request } from '../../services/api';
+import { ApiError, request } from '../../services/api';
 import { devicesChanged } from '../../services/device-events';
 import { draftOf, rolePayload, roleRegionLabel, type Role, type RoleDraft, type Voice } from '../../domain/roles';
 import { chooseChatRoleFile, previewRoleFile, roleFileCredentialLabel, roleFileLimit, roleFileResources, roleFileScope, saveRoleFile, type RoleFile } from './role-file';
@@ -17,6 +17,7 @@ interface Workspace { roles: Entry[]; binding: Binding; voices: Voice[]; choices
 export default function Roles() {
   usePageLanguage();
   const [selected, setSelected] = useState<Entry>(), [draft, setDraft] = useState<RoleDraft>(), [search, setSearch] = useState('');
+  const [menu, setMenu] = useState<Entry>();
   const [importing, setImporting] = useState(false), [roleFile, setRoleFile] = useState<RoleFile>();
   const [credentials, setCredentials] = useState<Record<string, string>>({});
   const fileInput = useRef<HTMLInputElement>(null);
@@ -204,42 +205,51 @@ export default function Roles() {
   </View>;
   return <View className='page content-page settings-page'>
     <View className='row'><DevicePageHeading title='AI 角色' device={w.device} /></View>
-    <Notice error>{w.error}</Notice><Notice>{w.busy && !w.value ? tr("正在加载角色…") : ''}</Notice>
-    {w.error && <Action disabled={w.busy} onClick={() => void w.refresh()}>{tr("重新加载角色列表")}</Action>}
+    {!importing && <Notice error>{w.error}</Notice>}<Notice>{w.busy && !w.value ? tr("正在加载角色…") : ''}</Notice>
+    {!importing && w.error && <Action disabled={w.busy} onClick={() => void w.refresh()}>{tr("重新加载角色列表")}</Action>}
     <SearchField value={search} onChange={setSearch} placeholder={tr("搜索角色名称")} />
     <View className='settings-section'>
-      <View className='row between settings-section-title'>
+      <View className='row between settings-section-title role-section-title'>
         <Text>{tr("我的角色")}{w.value ? ' · ' + filteredRoles.length : ''}</Text>
         <View className='row'>
-          <Action disabled={w.busy || !w.value} onClick={() => setImporting(true)}>{tr('导入角色')}</Action>
-          <Action disabled={w.busy || !w.value} onClick={() => { closeImport(); void edit(); }}>{tr("＋ 创建角色")}</Action>
+          <Action secondary disabled={w.busy || !w.value} onClick={() => { w.setError(''); setImporting(true); }}>{tr('导入角色')}</Action>
+          <Action primary disabled={w.busy || !w.value} onClick={() => void edit()}>{tr("＋ 创建角色")}</Action>
         </View>
       </View>
-      {importing && <View className='card settings-list'>
-        <Notice>{tr(roleFileScope)}</Notice>
-        <Notice>{tr(roleFileResources)}</Notice>
-        {roleFile && <Notice>{tr('将创建新角色：') + roleFile.name}</Notice>}
-        {roleFile?.credentialFields.map(path => path.endsWith('/private_key')
-          ? <View className='field' key={path}><Text className='label'>{tr(roleFileCredentialLabel(path))}</Text><Textarea className='textarea' ariaLabel={tr(roleFileCredentialLabel(path))} value={credentials[path] || ''} disabled={w.busy}
-            onInput={event => setCredentials(current => ({ ...current, [path]: event.detail.value }))} maxlength={-1} /></View>
-          : <Field key={path} label={tr(roleFileCredentialLabel(path))} value={credentials[path] || ''} disabled={w.busy} password
-            onChange={value => setCredentials(current => ({ ...current, [path]: value }))} />)}
-        {process.env.TARO_ENV === 'h5' && <input ref={fileInput} type='file' accept='.json,application/json' hidden onChange={event => {
-          const file = event.currentTarget.files?.[0];
-          event.currentTarget.value = '';
-          if (!file) return;
-          void w.run(async () => {
-            setRoleFile(undefined);
-            setCredentials({});
-            if (file.size > roleFileLimit) throw new Error('角色配置文件超过 256 KiB');
-            const preview = previewRoleFile(await file.text());
-            if (w.alive.current) setRoleFile(preview);
-          });
-        }} />}
-        <View className='row'>
-          <Action disabled={w.busy} onClick={chooseImportFile}>{tr('选择 JSON 文件')}</Action>
-          <Action primary disabled={w.busy || !roleFile || roleFile.credentialFields.some(path => !credentials[path]?.trim())} onClick={() => void importRole()}>{tr('导入为新角色')}</Action>
-          <Action disabled={w.busy} onClick={closeImport}>{tr('取消')}</Action>
+      {importing && <View className='mask' onClick={() => { if (!w.busy) closeImport(); }}>
+        <View className='sheet role-file-sheet' role='dialog' ariaLabel={tr('导入角色')} onClick={event => event.stopPropagation()}>
+          <View className='role-file-header'>
+            <Text className='title'>{tr('导入角色')}</Text>
+            <Button className='role-more-button' ariaLabel={tr('关闭')} disabled={w.busy} onClick={closeImport}>×</Button>
+          </View>
+          <View className='role-file-body'>
+            <Action secondary disabled={w.busy} onClick={chooseImportFile}>{tr('选择 JSON 文件')}</Action>
+            {roleFile && <Text className='role-file-preview'>{tr('将创建新角色：') + roleFile.name}</Text>}
+            <Notice error>{w.error}</Notice>
+            {roleFile?.credentialFields.map(path => path.endsWith('/private_key')
+              ? <View className='field' key={path}><Text className='label'>{tr(roleFileCredentialLabel(path))}</Text><Textarea className='textarea' ariaLabel={tr(roleFileCredentialLabel(path))} value={credentials[path] || ''} disabled={w.busy}
+                onInput={event => setCredentials(current => ({ ...current, [path]: event.detail.value }))} maxlength={-1} /></View>
+              : <Field key={path} label={tr(roleFileCredentialLabel(path))} value={credentials[path] || ''} disabled={w.busy} password
+                onChange={value => setCredentials(current => ({ ...current, [path]: value }))} />)}
+            {process.env.TARO_ENV === 'h5' && <input ref={fileInput} type='file' accept='.json,application/json' hidden onChange={event => {
+              const file = event.currentTarget.files?.[0];
+              event.currentTarget.value = '';
+              if (!file) return;
+              void w.run(async () => {
+                setRoleFile(undefined);
+                setCredentials({});
+                if (file.size > roleFileLimit) throw new ApiError(-1, '角色配置文件超过 256 KiB');
+                const preview = previewRoleFile(await file.text());
+                if (w.alive.current) setRoleFile(preview);
+              });
+            }} />}
+            <Text className='muted'>{tr(roleFileScope)}</Text>
+            <Text className='muted'>{tr(roleFileResources)}</Text>
+          </View>
+          <View className='role-file-footer'>
+            <Action secondary disabled={w.busy} onClick={closeImport}>{tr('取消')}</Action>
+            <Action primary disabled={w.busy || !roleFile || roleFile.credentialFields.some(path => !credentials[path]?.trim())} onClick={() => void importRole()}>{tr('导入为新角色')}</Action>
+          </View>
         </View>
       </View>}
       <View className='card settings-list role-list'>
@@ -247,16 +257,30 @@ export default function Roles() {
         {filteredRoles.map(role => <View className={role.id === active ? 'settings-row role-current' : 'settings-row'} key={role.id}>
           <Button className='settings-link' disabled={w.busy || role.unavailable} onClick={() => void edit(role)}>
             <View className='settings-copy'><Text className='role-name'>{role.name || tr("未命名角色")}</Text><Text className='settings-detail'>{role.preset ? tr("默认角色 · ") : ''}{tr(roleRegionLabel(role.region))}{role.unavailable ? tr(" · 暂不可用") : ''}</Text></View>
-            <View className='settings-chevron' ariaHidden />
           </Button>
           {role.unavailable && <Action disabled={w.busy} onClick={() => void w.refresh()}>{tr("重试加载")}</Action>}
           {role.id === active ? <Text className='settings-current'>{tr("✓ 当前使用")}</Text> : !role.unavailable && <Action disabled={w.busy} onClick={() => void useRole(role)}>{tr("使用角色")}</Action>}
-          {!role.preset && !role.unavailable && <Action disabled={w.busy} onClick={() => void exportRole(role)} ariaLabel={tr('导出角色配置') + ' · ' + (role.name || tr('未命名角色'))}>{tr('导出')}</Action>}
-          {!role.preset && role.id !== active && <Button className='role-list-delete' disabled={w.busy}
-            ariaLabel={tr("删除角色") + ' · ' + (role.name || tr("未命名角色"))} onClick={() => void remove(role)}>{tr("删除")}</Button>}
+          {!role.preset && (!role.unavailable || role.id !== active) && <Button className='role-more-button' disabled={w.busy}
+            ariaLabel={tr('更多操作') + ' · ' + (role.name || tr('未命名角色'))} onClick={() => setMenu(role)}>⋯</Button>}
         </View>)}
       </View>
       <Text className='settings-footnote'>{tr("点角色名称查看设置。切换角色仅对当前设备生效。")}</Text>
     </View>
+    {menu && <View className='mask' onClick={() => setMenu(undefined)}>
+      <View className='device-more-sheet' role='dialog' ariaLabel={tr('更多操作')} onClick={event => event.stopPropagation()}>
+        <View className='device-more-header'><Text className='device-more-title'>{tr('更多操作')}</Text>
+          <Text className='device-more-subtitle'>{menu.name || tr('未命名角色')}</Text>
+        </View>
+        <View className='device-more-scroll'>
+          {!menu.unavailable && <View className='device-menu-list'><Button className='device-menu-item' onClick={() => { setMenu(undefined); void exportRole(menu); }}>
+            <Text className='device-menu-title'>{tr('导出角色配置')}</Text>
+          </Button></View>}
+          {menu.id !== active && <View className='device-menu-danger'><Button className='device-menu-item is-danger' onClick={() => { setMenu(undefined); void remove(menu); }}>
+            <Text className='device-menu-title'>{tr('删除角色')}</Text>
+          </Button></View>}
+        </View>
+        <View className='device-more-footer'><Button className='device-more-cancel' onClick={() => setMenu(undefined)}>{tr('取消')}</Button></View>
+      </View>
+    </View>}
   </View>;
 }
