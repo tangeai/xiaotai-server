@@ -496,7 +496,7 @@ export default function Roles() {
   </View>;
   return <View className='page content-page settings-page library-page'>
     <View className='library-hero'><DevicePageHeading title='AI 角色' device={w.device}/>
-      <Button className='library-create' disabled={w.busy || !w.value || !!copyFields} onClick={() => void edit()}>{tr('＋ 创建角色')}</Button>
+      <Button className='action primary library-create' disabled={w.busy || !w.value || !!copyFields} onClick={() => void edit()}>{tr('＋ 创建角色')}</Button>
     </View>
     {!copyFields && <Notice error>{w.error}</Notice>}<Notice error>{w.value?.voiceError}</Notice>
     <Notice>{w.busy && !w.value ? tr('正在加载角色…') : ''}</Notice>
@@ -509,7 +509,7 @@ export default function Roles() {
     </View>}
     {recent && <View className='library-feedback' aria-live='polite'>
       <Text>{tr('已创建「{name}」').replace('{name}', () => recent.name || '')}</Text>
-      <Button className='library-edit-copy' disabled={w.busy} onClick={() => void edit(recent)}>{tr('编辑副本')} →</Button>
+      <Button className='action library-edit-copy' disabled={w.busy} onClick={() => void edit(recent)}>{tr('编辑副本')} →</Button>
     </View>}
     {w.value && <RoleLibrary roles={w.value.roles} active={active} busy={w.busy || !!copyFields} copyBlocked={!!unconfirmedCopy} copying={copying} search={search} setSearch={setSearch}
       edit={edit} duplicate={duplicate} exportFile={exportRole} switchTo={useRole} reload={() => void w.refresh()}/>}
