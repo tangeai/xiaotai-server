@@ -310,6 +310,12 @@ Redis 保存设备在线状态和待写入 MySQL 的连接记录，选型和配�
 | 持久化 | 开启 AOF 或 RDB 加 AOF | 主备切换和重启后保留待写记录 |
 | 内存淘汰 | `noeviction`，为在线 key 留足内存 | 在线 key 被淘汰会让设备显示离线；待写记录被淘汰会丢失上线 IP |
 
+#### Redis 升级核对顺序
+
+1. **升级前记录运行状态。** 核对运行实例的 `redis_version`、AOF/RDB 开关、生效配置及服务管理器实际使用的启动命令。备份配置和持久化数据，确认备份可恢复。[Redis 持久化与备份](https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/)
+2. **启动后核对版本和数据。** 用 `INFO server` 核对实际服务进程版本，从启动日志确认预期的 AOF 加载成功，再用 `INFO persistence` 确认 `aof_enabled:1` 和 `loading:0`。systemd 单元使用 `Type=notify` 时，使用支持 systemd 通知的 Redis 二进制，保持前台运行（`daemonize no`），启用就绪通知（`supervised systemd`）。[Redis 配置参考](https://raw.githubusercontent.com/redis/redis/7.4.12/redis.conf)
+3. **按依赖顺序恢复业务。** Redis 就绪后先启动 Admin，等配置服务 `/health/ready` 通过，再启动已启用的业务服务并检查各自的 `/health/ready`。启用微信 VoIP 时按下节用访客呼叫完成验收。[业务服务启动顺序](#42-在服务器预检并启动业务服务)
+
 #### 微信访客呼叫首次授权返回 `errcode: 10`
 
 访客从小程序呼叫分享设备时，`voip-server` 在首次房间授权的微信 `join_voip_room` 回调中用 `SET KEEPTTL` 将短期呼叫凭证绑定到房间并保留原过期时间。Redis 5.x 不支持该选项，写入失败可使回调返回 `errcode: 10`。设备主人发起呼叫或设备反向呼叫访客仍可能正常。[Redis SET 命令说明](https://redis.io/docs/latest/commands/set/)
