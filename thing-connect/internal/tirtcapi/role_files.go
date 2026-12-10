@@ -13,6 +13,22 @@ import (
 	"thing-connect/internal/ai/rolefiles"
 )
 
+// ListDevicePluginNames projects the current application's directory to
+// display metadata. The caller authorizes each binding before using it.
+func (c *AgentAPIClient) ListDevicePluginNames(ctx context.Context) (map[string]string, error) {
+	items, err := c.ListDevicePlugins(ctx)
+	if err != nil {
+		return nil, err
+	}
+	names := make(map[string]string, len(items))
+	for _, item := range items {
+		if item.AppID == "" || item.AppID == c.cfg.AppID {
+			names[item.ID] = item.Name
+		}
+	}
+	return names, nil
+}
+
 // ReadRoleFileRecord preserves cloud JSON values that the editor's compact
 // DTOs omit. It runs only after authorization in the role file workflow.
 func (c *AgentAPIClient) ReadRoleFileRecord(ctx context.Context, kind rolefiles.Kind, id string) (json.RawMessage, error) {

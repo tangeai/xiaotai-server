@@ -37,6 +37,19 @@ async function verify(browser, width) {
   let targetRole = { id: "file-target", name: "待覆盖角色", region: "sg01", agent_config: { prompt: "保存前的原始内容" } };
   const plugin = {kind:'device_plugin',id:'plugin-id-only',config:{name:'设置屏幕亮度',action:'set_brightness',description:'调节亮度',input_params:[{name:'level',type:'integer',required:true,default_value:'50'}]}};
   const fileSettings = { name: "原样导入", region: "sg01", agent_config: { prompt: "文件中的角色设定", device_plugins:[plugin.id] }, service_config: { name:"default", type:"custom-compose" } };
+  const importedPluginRefs = [{ id: plugin.id, name: plugin.config.name }];
+  const boundPlugins = Array.from({ length: 13 }, (_, i) => ({
+    id: 'bound-plugin-' + i, name: i < 2 ? '同名插件' : '设备操作 ' + (i + 1),
+  }));
+  const boundPluginIDs = boundPlugins.map(plugin => plugin.id);
+  const pluginReads = [];
+  const legacyPluginReads = [];
+  const pluginGroup = page.locator('.role-resource-group').filter({ has: page.locator('.resource-disclosure').filter({hasText:'设备插件'}) });
+  async function showPlugins() {
+    await page.getByRole('button', { name: '扩展能力', exact: true }).click();
+    await pluginGroup.locator('.resource-disclosure').click();
+    await pluginGroup.locator('.role-resource-item').first().waitFor();
+  }
   const roleFile = JSON.stringify({ version: 1, role: { name: '原样导入', user_params: { literal: '9007199254740993' }, agent_config:fileSettings.agent_config }, resources: [plugin] });
   let submitted;
   let registration;
@@ -57,7 +70,7 @@ async function verify(browser, width) {
     name, scheme_id: String(index + 1), scheme_version: 1, output_mode: 'text_audio'
   }));
   let enabledSchemes = [...schemes];
-  let roleConfig = {};
+  let roleConfig = { agent_config: { device_plugins: boundPluginIDs } };
   const savedIntervals = [];
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
@@ -460,8 +473,9 @@ async function verify(browser, width) {
             : { document: roleFile, credentials: {} });
           data = blockedRoleDraft && !removal ? {
             ...fileSettings,
+            device_plugin_refs: importedPluginRefs,
             resource_issues: [{ kind:'mcp', id:'preset-app', name:'应用工具', message:'MCP 工具 preset-app 不可访问' }],
-          } : fileSettings;
+          } : { ...fileSettings, device_plugin_refs: importedPluginRefs };
         }
         if (pathname === "/v1/ai/roles/import") {
           assert.equal(route.request().method(), "POST");
@@ -484,8 +498,16 @@ async function verify(browser, width) {
           }
         }
         if (["/v1/ai/roles/file-copy/export","/v1/ai/roles/file-target/export"].includes(pathname)) data = {document:roleFile};
-        if (pathname === "/v1/ai/roles/file-copy") data = { ...fileSettings, id: "file-copy", name: "保存后的新角色" };
-        if (pathname === "/v1/ai/roles/file-target") data = targetRole;
+        if (pathname === "/v1/ai/roles/file-copy") data = { ...fileSettings, device_plugin_refs: importedPluginRefs, id: "file-copy", name: "保存后的新角色" };
+        if (pathname === "/v1/ai/roles/file-target") data = overwrittenRole ? { ...targetRole, device_plugin_refs: importedPluginRefs } : targetRole;
+        if (pathname === '/v1/ai/roles/quick-0') data = { ...quickCopies[0], agent_config: { device_plugins: boundPluginIDs } };
+        if (pathname.startsWith('/v1/ai/roles/quick-0/plugins/')) {
+          const id = pathname.split('/').at(-1);
+          assert.equal(route.request().method(), 'GET');
+          legacyPluginReads.push(id);
+          data = boundPlugins.find(plugin => plugin.id === id);
+          assert.ok(data);
+        }
         if (pathname === "/v1/ai/roles/file-target/import") {
           assert.equal(route.request().method(), "PUT");
           if (++overwriteAttempts === 1) return route.fulfill({ status: 400, json: { code: 40000, msg: "角色关联资源不可用" } });
@@ -504,6 +526,15 @@ async function verify(browser, width) {
             roleConfig = route.request().postDataJSON();
           }
           data = { ...roleConfig, id: 'test-role', name: '测试角色' };
+          if (route.request().method() === 'GET') data.device_plugin_refs = [
+            ...boundPlugins.slice(0, -1), { id: boundPluginIDs.at(-1), name: boundPluginIDs.at(-1) },
+          ];
+        }
+        if (pathname.startsWith('/v1/ai/roles/test-role/plugins/')) {
+          const id = pathname.split('/').at(-1);
+          pluginReads.push(id);
+          if (id === boundPluginIDs.at(-1)) return route.fulfill({ status: 403, json: { code: 40300, msg: '插件不可用' } });
+          data = { name: '同名插件', action: 'same_action', description: id === boundPluginIDs[0] ? '第一项说明' : '第二项说明' };
         }
         if (pathname.endsWith('/config')) {
           if (route.request().method() === 'PUT') {
@@ -720,6 +751,14 @@ async function verify(browser, width) {
       page.off('request',countCreate);
       assert.equal(await page.evaluate(() => window.dispatchEvent(new Event('beforeunload', {cancelable:true}))), true);
       assert.equal(quickCopies.length, 2);
+      await page.getByRole('button', { name: '预设助手副本', exact: true }).click();
+      assert.deepEqual(legacyPluginReads, []);
+      await showPlugins();
+      assert.match(await pluginGroup.locator('.resource-disclosure').innerText(), /已选\s*13/);
+      await pluginGroup.getByText(boundPlugins.at(-1).name, { exact: true }).waitFor();
+      assert.deepEqual(await pluginGroup.locator('.role-tool-name').allTextContents(), boundPlugins.map(plugin => plugin.name));
+      assert.deepEqual([...legacyPluginReads].sort(), [...boundPluginIDs].sort());
+      await page.getByRole('button', { name: '返回角色列表' }).click();
 
       await page.getByRole('button', { name: '创建副本 · 备用角色', exact: true }).click();
       const credentialsSheet = page.locator('.sheet').filter({ hasText: '请填写副本使用的服务凭据。' });
@@ -929,6 +968,9 @@ async function verify(browser, width) {
       assert.deepEqual(create ? importedRole : overwrittenRole, {
         document:roleFile, credentials:{}, edits:[{path:["name"],value:create?"保存后的新角色":"保存时修改的名字"}],
       });
+      await showPlugins();
+      await pluginGroup.getByText(plugin.config.name, { exact: true }).waitFor();
+      assert.equal(await pluginGroup.getByText(plugin.id, { exact: true }).count(), 0);
       assert.equal(bindingWrites,previousBindings);
       await returnToRoles();
       await roleRow.getByText("✓ 使用中").waitFor();
@@ -958,7 +1000,10 @@ async function verify(browser, width) {
     }
     const savedTools = page.waitForRequest(req => req.method() === 'PUT' && req.url().endsWith('/v1/ai/roles/test-role'));
     await saveRole.click();
-    assert.deepEqual((await savedTools).postDataJSON().agent_config.mcp_tools, ['music']);
+    const savedRolePayload = (await savedTools).postDataJSON();
+    assert.deepEqual(savedRolePayload.agent_config.mcp_tools, ['music']);
+    assert.deepEqual(savedRolePayload.agent_config.device_plugins, boundPluginIDs);
+    assert.equal(savedRolePayload.device_plugin_refs, undefined);
     await page.reload();
     await page.locator('.settings-link').filter({ hasText: '测试角色' }).click();
     await page.locator('.tabs taro-button-core').filter({ hasText: '扩展能力' }).click();
@@ -971,6 +1016,21 @@ async function verify(browser, width) {
     await page.getByText('地图工具详情', { exact: true }).waitFor({ state: 'hidden' });
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
     await page.locator('.resource-disclosure').filter({ hasText: '设备插件' }).click();
+    assert.match(await pluginGroup.locator('.resource-disclosure').innerText(), /已选\s*13/);
+    const pluginRows = pluginGroup.locator('.role-resource-item');
+    assert.deepEqual(await pluginRows.locator('.role-tool-name').allTextContents(), [
+      ...boundPlugins.slice(0, -1).map(plugin => plugin.name), '插件名称暂不可用',
+    ]);
+    for (let i = 0; i < boundPluginIDs.length; i++) {
+      assert.ok(await pluginRows.nth(i).getByRole('checkbox').isChecked());
+    }
+    const sameNames = pluginGroup.getByRole('button', { name: '查看插件配置 · 同名插件', exact: true });
+    for (const [index, description] of ['第一项说明', '第二项说明'].entries()) {
+      await sameNames.nth(index).click();
+      await page.getByText(description, { exact: true }).waitFor();
+      await page.getByRole('dialog', { name: '同名插件' }).getByRole('button', { name: '关闭' }).click();
+    }
+    assert.deepEqual(pluginReads, [boundPluginIDs.at(-1), ...boundPluginIDs.slice(0, 2)]);
     await page.getByRole('button', {name:'新建设备插件'}).click();
     for (const add of await page.locator('.sheet').getByText('添加参数', {exact:true}).all()) await add.click();
     const params = page.locator('.sheet .role-param-card');
@@ -991,6 +1051,14 @@ async function verify(browser, width) {
     }
     await page.locator('.sheet').getByText('关闭', {exact:true}).click();
     await page.locator('.taro-model__confirm').click();
+    await pluginRows.nth(1).getByRole('checkbox').click();
+    assert.match(await pluginGroup.locator('.resource-disclosure').innerText(), /已选\s*12/);
+    assert.deepEqual(pluginReads, [boundPluginIDs.at(-1), ...boundPluginIDs.slice(0, 2)]);
+    const savedWithoutSecondPlugin = page.waitForRequest(req => req.method() === 'PUT' && req.url().endsWith('/v1/ai/roles/test-role'));
+    await saveRole.click();
+    assert.deepEqual((await savedWithoutSecondPlugin).postDataJSON().agent_config.device_plugins,
+      boundPluginIDs.filter(id => id !== boundPluginIDs[1]));
+    await page.getByText('角色已保存', { exact: true }).waitFor();
     const brand = await page.locator('.console-brand').boundingBox();
     const menu = await page.locator('.console-nav summary').boundingBox();
     assert.ok(brand && menu && brand.x + brand.width <= menu.x && menu.x + menu.width <= width);

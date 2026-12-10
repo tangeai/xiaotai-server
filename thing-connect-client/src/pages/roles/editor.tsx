@@ -154,7 +154,7 @@ export function RoleEditor({ role, draft, voices, busy, patch, filePlugins }: {
       <View className='role-extension-resources'>
       <RoleResources kind='knowledge' selected={draft.knowledge ? [draft.knowledge] : []} change={ids=>patch({knowledge:ids[0] || ''})} disabled={disabled} readonly={readonly}/>
       <RoleResources kind='mcp' selected={draft.mcp} change={mcp=>patch({mcp})} disabled={disabled} readonly={readonly}/>
-      <RoleResources kind='plugins' roleId={role.id} filePlugins={filePlugins} selected={draft.plugins} names={role.device_plugin_refs} change={plugins=>patch({plugins})} disabled={disabled} readonly={readonly}/>
+      <RoleResources kind='plugins' roleId={role.id} savedPluginIDs={role.agent_config?.device_plugins} filePlugins={filePlugins} selected={draft.plugins} names={role.device_plugin_refs} change={plugins=>patch({plugins})} disabled={disabled} readonly={readonly}/>
       {role.id && <ConfigDetails title={tr("已保存的角色配置")} value={{id: role.id, name: role.name, region: role.region, avatar: role.avatar, parent_role_id: role.parent_role_id, agent_config: role.agent_config, service_config: role.service_config, user_params: role.user_params}}/>}
     </View></View>}
     {picker && <Sheet title={tr("选择角色类型")} busy={busy} onClose={() => { stop(); setPreviewError(''); setPicker(false); }}><SearchField placeholder={tr("搜索角色类型或声音")} value={query} onChange={value => { stop(); setQuery(value); }} /><Notice error>{previewError}</Notice>{available.map(item => {

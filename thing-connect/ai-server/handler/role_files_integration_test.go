@@ -210,6 +210,11 @@ func TestRoleFileRoundTripWithMySQL(t *testing.T) {
 		strings.Contains(preview.Body.String(), "target-secret") || !strings.Contains(export("file-copy"), "仅副本的提示词") {
 		t.Fatal("preview wrote role settings or returned private values", preview.Code, createPreview.Code, created, updates)
 	}
+	for _, body := range [][]byte{preview.Body.Bytes(), createPreview.Body.Bytes()} {
+		if !strings.Contains(string(body), `"device_plugin_refs":[{"id":"file-plugin","name":"灯"}]`) {
+			t.Fatalf("preview omitted verified plugin name: %s", body)
+		}
+	}
 	for _, tc := range []struct {
 		path, body, jwt string
 		status          int
@@ -325,6 +330,8 @@ func TestDefaultRoleFileRoundTripWithMySQL(t *testing.T) {
 				return
 			}
 			_, _ = io.WriteString(w, `{"code":200,"data":{"name":"设备插件","action":"switch"}}`)
+		case r.Method == http.MethodGet && r.URL.Path == "/ai/aigcrtc/device/plugins":
+			_, _ = io.WriteString(w, `{"code":200,"data":{"items":[{"id":"preset-plugin","name":"设备插件","action":"switch"}]}}`)
 		case r.Method == http.MethodGet && r.URL.Path == cloudRoles+"/"+copyID && copyConfig != nil:
 			role := string(copyConfig)
 			if danglingCopy.Load() {
@@ -541,6 +548,10 @@ func TestDefaultRoleFileRoundTripWithMySQL(t *testing.T) {
 	if result.Code != http.StatusOK || !strings.Contains(result.Body.String(), copyID) ||
 		!strings.Contains(string(copyConfig), "copy-secret") || export(copyID) != document {
 		t.Fatalf("imported role differs from the default role configuration: HTTP %d", result.Code)
+	}
+	if detail := doRequest(router, http.MethodGet, "/v1/ai/roles/"+copyID, "", token); detail.Code != http.StatusOK ||
+		!strings.Contains(detail.Body.String(), `"device_plugin_refs":[{"id":"preset-plugin","name":"设备插件"}]`) {
+		t.Fatalf("copy detail omitted plugin name: %s", detail.Body.String())
 	}
 	for _, check := range []struct {
 		method, resource, payload string

@@ -3,15 +3,109 @@ package handler
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"thing-connect/internal/model"
 	"thing-connect/internal/tirtcapi"
 )
+
+func TestOwnedRolePluginNames(t *testing.T) {
+	const cloudRoles = "/ai/aigcrtc/roles/"
+	const cloudPlugins = "/ai/aigcrtc/device/plugins"
+	var ids []string
+	var items []tirtcapi.DevicePlugin
+	for i := 0; i < 13; i++ {
+		id := fmt.Sprintf("bound-%02d", i)
+		ids = append(ids, id)
+		items = append(items, tirtcapi.DevicePlugin{ID: id, AppID: "fixture", Name: "同名插件", Action: "same-action"})
+	}
+	items = append(items,
+		tirtcapi.DevicePlugin{ID: "private", Name: "另一个账号的插件"},
+		tirtcapi.DevicePlugin{ID: "foreign", AppID: "other-app", Name: "其他应用插件"},
+		tirtcapi.DevicePlugin{ID: "unbound", Name: "未绑定的插件"},
+	)
+	bindings := append(slices.Clone(ids), "bound-00", "missing", "private", "foreign", "ungranted")
+	var catalogReads atomic.Int32
+	var unavailable atomic.Bool
+	cloud := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var data any
+		switch r.URL.Path {
+		case cloudRoles + "custom":
+			data = &tirtcapi.Role{ID: "custom", AgentConfig: &tirtcapi.AgentConfig{DevicePlugins: bindings}}
+		case cloudRoles + "default":
+			data = &tirtcapi.Role{ID: "default", AgentConfig: &tirtcapi.AgentConfig{DevicePlugins: append(slices.Clone(ids), "missing", "private", "foreign")}}
+		case cloudPlugins:
+			catalogReads.Add(1)
+			if unavailable.Load() {
+				w.WriteHeader(http.StatusBadGateway)
+				return
+			}
+			data = map[string]any{"items": items}
+		default:
+			t.Errorf("unexpected cloud request: %s", r.URL.Path)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"code": 200, "data": data})
+	}))
+	defer cloud.Close()
+	resourceStore := &mockUserResourceStore{rows: map[string][]model.UserResource{
+		"2:device_plugin": {{UserID: 2, Type: model.ResourceTypeDevicePlugin, ResourceID: "private"}},
+	}}
+	api := tirtcapi.NewAgentAPIClient(tirtcapi.AgentAPIConfig{BaseURL: cloud.URL, AppID: "fixture"}, cloud.Client())
+	router := setupTestRouter(&AgentHandler{
+		agentAPI: api, defaultRoleID: "default", userResourceStore: resourceStore,
+		userRoleStore: &mockUserRoleStore{roles: map[int64][]string{1: {"custom"}}},
+	})
+	for _, failing := range []bool{false, true} {
+		unavailable.Store(failing)
+		w := doRequest(router, http.MethodGet, "/v1/ai/roles/custom", "", makeToken(1))
+		var response struct{ Data roleWithPluginRefs }
+		if w.Code != http.StatusOK || w.Header().Get("Cache-Control") != "no-store" || json.Unmarshal(w.Body.Bytes(), &response) != nil {
+			t.Fatalf("role detail: %d %s", w.Code, w.Body.String())
+		}
+		if !slices.Equal(response.Data.AgentConfig.DevicePlugins, bindings) {
+			t.Fatalf("metadata lookup changed role bindings: %v", response.Data.AgentConfig.DevicePlugins)
+		}
+		refs := response.Data.DevicePluginRefs
+		if len(refs) != 15 {
+			t.Fatalf("expected 13 named bindings and 2 unresolved refs: %#v", refs)
+		}
+		for i, id := range append(slices.Clone(ids), "missing", "foreign") {
+			want := ""
+			if i < len(ids) && !failing {
+				want = "同名插件"
+			}
+			if refs[i].ID != id || refs[i].Name != want {
+				t.Fatalf("binding %s metadata: %#v", id, refs[i])
+			}
+		}
+	}
+	for _, check := range []struct {
+		url    string
+		user   int64
+		status int
+	}{
+		{"/v1/ai/plugins", 1, http.StatusOK},
+		{"/v1/ai/plugins/bound-00", 1, http.StatusForbidden},
+		{"/v1/ai/roles/custom", 2, http.StatusForbidden},
+	} {
+		w := doRequest(router, http.MethodGet, check.url, "", makeToken(check.user))
+		if w.Code != check.status || strings.Contains(w.Body.String(), "bound-00") {
+			t.Fatalf("role display metadata changed access to %s: %d %s", check.url, w.Code, w.Body.String())
+		}
+	}
+	if catalogReads.Load() != 2 {
+		t.Fatalf("expected one cloud catalog read per authorized role read, got %d", catalogReads.Load())
+	}
+}
 
 func TestDefaultRolePluginNames(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
