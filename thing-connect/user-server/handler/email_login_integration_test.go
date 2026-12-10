@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strings"
 	"testing"
 	"time"
@@ -41,18 +42,21 @@ func TestEmailLoginFailureBudgetWithMySQLAndRedis(t *testing.T) {
 	}
 	suffix := uuid.NewString()
 	email, unknown := suffix+"@example.test", suffix+"-unknown@example.test"
-	source := fmt.Sprintf("2001:db8:%s:%s::1", suffix[:4], suffix[4:8])
-	otherSource := fmt.Sprintf("2001:db8:%s:%s::2", suffix[:4], suffix[4:8])
+	// The requests use an expanded hextet to exercise address normalization.
+	source := fmt.Sprintf("2001:0db8:%s:%s::1", suffix[:4], suffix[4:8])
+	otherSource := fmt.Sprintf("2001:0db8:%s:%s::2", suffix[:4], suffix[4:8])
+	sourceKeyIP := netip.MustParseAddr(source).String()
+	otherSourceKeyIP := netip.MustParseAddr(otherSource).String()
 	accounts := mysql.NewUserStore(db)
 	id, err := accounts.CreateUser(ctx, email, string(hash), 1, source)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer db.Exec("DELETE FROM users WHERE id=?", id)
-	ipKey := "login:email:failures:ip:" + source
-	accountKey := "login:email:failures:account-source:" + fmt.Sprintf("%x", sha256.Sum256([]byte(email+"\x00"+source)))
-	defer rdb.Del(ctx, ipKey, accountKey, "login:email:failures:ip:"+otherSource,
-		"login:email:failures:account-source:"+fmt.Sprintf("%x", sha256.Sum256([]byte(unknown+"\x00"+otherSource))))
+	ipKey := "login:email:failures:ip:" + sourceKeyIP
+	accountKey := "login:email:failures:account-source:" + fmt.Sprintf("%x", sha256.Sum256([]byte(email+"\x00"+sourceKeyIP)))
+	defer rdb.Del(ctx, ipKey, accountKey, "login:email:failures:ip:"+otherSourceKeyIP,
+		"login:email:failures:account-source:"+fmt.Sprintf("%x", sha256.Sum256([]byte(unknown+"\x00"+otherSourceKeyIP))))
 
 	s := &Server{userSvc: service.NewUserService(accounts, mysql.NewCacheStore(rdb), captcha.DevVerifier{}, mailer.DisabledMailer{}, cfg.JWTSecret, service.DefaultServiceConfig())}
 	service.RegisterErrors()
