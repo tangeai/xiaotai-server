@@ -12,11 +12,19 @@ import { PluginDocumentation } from './plugin-documentation';
 import { RoleEditControl } from './readonly-control';
 
 type Reference = { id: string; name?: string; enabled?: boolean };
-type Props = { kind: Kind; selected: string[]; change(ids: string[]): void; disabled: boolean; readonly: boolean; names?: Reference[]; roleId?: string; filePlugins?: PluginSnapshot[] };
+type Props = { kind: Kind; selected: string[]; change(ids: string[]): void; disabled: boolean; readonly: boolean; names?: Reference[]; roleId?: string; savedPluginIDs?: string[]; filePlugins?: PluginSnapshot[] };
 
-export function RoleResources({ kind, selected, change, disabled, readonly, names = [], roleId, filePlugins }: Props) {
+function pluginNameFor(id: string, name?: string) {
+  const label = typeof name === 'string' ? name.trim() : '';
+  return label === id ? '' : label;
+}
+
+export function RoleResources({ kind, selected, change, disabled, readonly, names, roleId, savedPluginIDs, filePlugins }: Props) {
   const [expanded, setExpanded] = useState(false);
+  const [opened, setOpened] = useState(false);
   const [owned,setOwned]=useState<Reference[]>([]), [shared,setShared]=useState<Reference[]>([]);
+  const [catalogReady, setCatalogReady] = useState(false);
+  const [legacyNames, setLegacyNames] = useState<Map<string, string>>(() => new Map());
   const [error,setError]=useState(''), [busy,setBusy]=useState(false), [editing,setEditing]=useState<{id?:string}>();
   const [detail, setDetail] = useState<{name?: string; description?: string; id: string}>();
   const [pluginDetail, setPluginDetail] = useState<PluginConfig>();
@@ -49,9 +57,35 @@ export function RoleResources({ kind, selected, change, disabled, readonly, name
       const results=await Promise.allSettled(reads);
       for(const result of results) if(result.status==='rejected') throw result.reason;
     } catch(e) {if(alive.current)setError(errorText(e));}
-    finally {locked.current=false;if(alive.current)setBusy(false);}
+    finally {locked.current=false;if(alive.current){setCatalogReady(true);setBusy(false);}}
   }
   useEffect(()=>{alive.current=true;if (!readonly || kind !== 'plugins') void load();return ()=>{alive.current=false;};},[]);
+  useEffect(() => {
+    setLegacyNames(new Map());
+    if (kind !== 'plugins' || !opened || !roleId || !savedPluginIDs || filePlugins || (!readonly && !catalogReady)) return;
+    const known = new Set([...owned, ...(names || [])].filter(ref => pluginNameFor(ref.id, ref.name)).map(ref => ref.id));
+    const missing = [...new Set(savedPluginIDs)].filter(id => !known.has(id));
+    const endpoint = '/v1/ai/roles/' + encodeURIComponent(roleId) + '/plugins/';
+    let cancelled = false;
+    async function readMissingNames() {
+      for (let offset = 0; offset < missing.length && !cancelled; offset += 4) {
+        const found = await Promise.allSettled(missing.slice(offset, offset + 4).map(async id => {
+          const detail = await request<PluginConfig>(endpoint + encodeURIComponent(id), 'GET', undefined, undefined, 5000);
+          return [id, pluginNameFor(id, detail?.name)] as const;
+        }));
+        if (cancelled) return;
+        setLegacyNames(previous => {
+          const next = new Map(previous);
+          for (const result of found) {
+            if (result.status === 'fulfilled' && result.value[1]) next.set(...result.value);
+          }
+          return next;
+        });
+      }
+    }
+    void readMissingNames();
+    return () => { cancelled = true; };
+  }, [kind, opened, roleId, savedPluginIDs, filePlugins, readonly, catalogReady, owned, names]);
   async function remove(item:Reference) {
     if(locked.current || disabled)return;
     locked.current=true;setBusy(true);setError('');
@@ -87,10 +121,11 @@ export function RoleResources({ kind, selected, change, disabled, readonly, name
     if (choice.tapIndex === 0) setEditing({ id: item.id });
     else if (choice.tapIndex === 1) await remove(item);
   }
-  const catalog=new Map([...names,...shared,...owned].map(r=>[r.id,r]));
-  const ids=readonly ? selected : [...new Set([...catalog.keys(),...selected])];
+  const catalog = new Map([...shared, ...owned].map(ref => [ref.id, ref]));
+  const boundNames = new Map(names?.map(ref => [ref.id, ref.name]));
+  const ids = [...new Set(readonly ? selected : [...catalog.keys(), ...selected])];
   return <View className={'card role-resource-group' + (kind === 'mcp' ? ' role-tool-list' : '')}>
-    <Button className='resource-disclosure' aria-expanded={expanded} onClick={() => setExpanded(open => !open)}>
+    <Button className='resource-disclosure' aria-expanded={expanded} onClick={() => { setOpened(true); setExpanded(open => !open); }}>
       <Text className='resource-title'>{title}</Text><Text className='resource-summary'>{tr("已选")} {selected.length}</Text>
       <View className={'settings-chevron' + (expanded ? ' disclosure-open' : '')} ariaHidden />
     </Button>
@@ -102,7 +137,8 @@ export function RoleResources({ kind, selected, change, disabled, readonly, name
       const toolLink = kind === 'mcp' && item && (manageable || shared.some(tool => tool.id === id));
       const snapshot = filePlugins?.find(plugin => plugin.id === id)?.config;
       const useRole = !!roleId && on && !filePlugins && !inCatalog;
-      const pluginName = snapshot?.name || item?.name || id;
+      const pluginName = [item?.name, boundNames.get(id), snapshot?.name, legacyNames.get(id)]
+        .map(name => pluginNameFor(id, name)).find(Boolean) || tr('插件名称暂不可用');
       const label = kind === 'plugins' ? pluginName : item?.name || id;
       return <View className='role-resource-item' key={id}>
         <View className='row between'>

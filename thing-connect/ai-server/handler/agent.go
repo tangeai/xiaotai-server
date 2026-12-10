@@ -338,7 +338,16 @@ func (h *AgentHandler) getRole(c *gin.Context) {
 		failAIUpstream(c, "查询角色", err)
 		return
 	}
-	apiresp.OK(c, role)
+	c.Header("Cache-Control", "no-store")
+	if role == nil {
+		apiresp.OK(c, role)
+		return
+	}
+	refs := []ai.PluginRef{}
+	if role.AgentConfig != nil && h.userResourceStore != nil {
+		refs = h.roleFileService(runtime).BoundPluginNames(c.Request.Context(), currentUserID(c), role.AgentConfig.DevicePlugins)
+	}
+	apiresp.OK(c, roleWithPluginRefs{role, refs})
 }
 
 func (h *AgentHandler) updateRole(c *gin.Context) {
@@ -501,10 +510,12 @@ func (h *AgentHandler) readDefaultRole(c *gin.Context, runtime agentRuntime) {
 		public.AgentConfig = &behavior
 		pluginIDs = behavior.DevicePlugins
 	}
-	apiresp.OK(c, struct {
-		*tirtcapi.Role
-		DevicePluginRefs []ai.PluginRef `json:"device_plugin_refs"`
-	}{&public, ai.ResolvePluginNames(c.Request.Context(), runtime.api, pluginIDs)})
+	apiresp.OK(c, roleWithPluginRefs{&public, ai.ResolvePluginNames(c.Request.Context(), runtime.api, pluginIDs)})
+}
+
+type roleWithPluginRefs struct {
+	*tirtcapi.Role
+	DevicePluginRefs []ai.PluginRef `json:"device_plugin_refs"`
 }
 
 // ── Device-role binding ──

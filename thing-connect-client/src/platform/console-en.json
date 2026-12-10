@@ -421,7 +421,7 @@
   "点角色名称查看设置。切换角色仅对当前设备生效。": "Select a name to view its settings. Switching roles affects only this device.",
   "查看插件配置": "View plugin configuration",
   "重新加载插件配置": "Reload plugin configuration",
-  "设备插件名称待确认": "Plugin name unavailable",
+  "插件名称暂不可用": "Plugin name unavailable",
   "选填": "Optional",
   "枚举值": "Allowed values",
   "无": "None",

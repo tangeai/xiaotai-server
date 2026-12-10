@@ -42,6 +42,7 @@ func invalid(message string) error  { return &InputError{message: message} }
 
 type Cloud interface {
 	ReadRoleFileRecord(context.Context, Kind, string) (json.RawMessage, error)
+	ListDevicePluginNames(context.Context) (map[string]string, error)
 	CreateRoleFromFile(context.Context, json.RawMessage) (string, error)
 	UpdateRoleFromFile(context.Context, string, json.RawMessage) (json.RawMessage, error)
 	RemoveRoleFromFile(context.Context, string) error
@@ -263,16 +264,17 @@ func (s *Service) Import(ctx context.Context, user int64, data []byte, credentia
 func (s *Service) Preview(ctx context.Context, user int64, id string, data []byte, credentials map[string]string, remove []ResourceRef) (map[string]any, error) {
 	var role object
 	err := s.roles.WithAccount(ctx, user, func(ctx context.Context) error {
-		var issues []ResourceIssue
-		doc, err := s.validateImport(ctx, user, id, data, credentials, nil, remove, &issues)
+		preview := importPreview{pluginRefs: []ai.PluginRef{}}
+		doc, err := s.validateImport(ctx, user, id, data, credentials, nil, remove, &preview)
 		if err != nil {
 			return err
 		}
 		role = doc.Role
 		var removed []string
 		stripPrivate(role, "", &removed)
-		if len(issues) != 0 {
-			role["resource_issues"] = issues
+		role["device_plugin_refs"] = preview.pluginRefs
+		if len(preview.issues) != 0 {
+			role["resource_issues"] = preview.issues
 		}
 		return nil
 	})
@@ -304,7 +306,12 @@ func (s *Service) Overwrite(ctx context.Context, user int64, id string, data []b
 	return updated, err
 }
 
-func (s *Service) validateImport(ctx context.Context, user int64, id string, data []byte, credentials map[string]string, edits []Edit, remove []ResourceRef, previewIssues *[]ResourceIssue) (Document, error) {
+type importPreview struct {
+	issues     []ResourceIssue
+	pluginRefs []ai.PluginRef
+}
+
+func (s *Service) validateImport(ctx context.Context, user int64, id string, data []byte, credentials map[string]string, edits []Edit, remove []ResourceRef, preview *importPreview) (Document, error) {
 	if id != "" {
 		if !idPattern.MatchString(id) {
 			return Document{}, invalid("角色 ID 无效")
@@ -342,7 +349,7 @@ func (s *Service) validateImport(ctx context.Context, user int64, id string, dat
 		}
 	}
 	bindings := s.defaultBindings(ctx)
-	if err := s.validateResources(ctx, user, &doc, remove, previewIssues, bindings); err != nil {
+	if err := s.validateResources(ctx, user, &doc, remove, preview, bindings); err != nil {
 		return Document{}, err
 	}
 	for _, edit := range edits {
@@ -361,7 +368,7 @@ func (s *Service) validateImport(ctx context.Context, user int64, id string, dat
 	return doc, nil
 }
 
-func (s *Service) validateResources(ctx context.Context, user int64, doc *Document, remove []ResourceRef, previewIssues *[]ResourceIssue, bindings defaultBindings) error {
+func (s *Service) validateResources(ctx context.Context, user int64, doc *Document, remove []ResourceRef, preview *importPreview, bindings defaultBindings) error {
 	refs, err := resourceRefs(doc.Role)
 	if err != nil {
 		return err
@@ -396,13 +403,13 @@ func (s *Service) validateResources(ctx context.Context, user int64, doc *Docume
 		resource, err := s.resolveOne(ctx, user, resourceKey{previous.Kind, ref.id}, true, bindings)
 		if err != nil {
 			var issue *InputError
-			if previewIssues != nil && errors.As(err, &issue) && issue.unavailable {
+			if preview != nil && errors.As(err, &issue) && issue.unavailable {
 				name := str(previous.Data["name"])
 				if previous.Kind == MCP {
 					name = str(fields(previous.Data["config"])["name"])
 				}
 				name, _ = publicURL(name)
-				*previewIssues = append(*previewIssues, ResourceIssue{ResourceRef{previous.Kind, ref.id}, name, issue.Error()})
+				preview.issues = append(preview.issues, ResourceIssue{ResourceRef{previous.Kind, ref.id}, name, issue.Error()})
 				continue
 			}
 			return err
@@ -413,6 +420,9 @@ func (s *Service) validateResources(ctx context.Context, user int64, doc *Docume
 		}
 		if !reflect.DeepEqual(previous.Data, resource.Data) {
 			return dependency(previous.Kind, ref.id, "与文件中的设置不一致，请核对资源后重新导出角色")
+		}
+		if preview != nil && resource.Kind == Plugin {
+			preview.pluginRefs = append(preview.pluginRefs, ai.PluginRef{ID: ref.id, Name: str(resource.Data["name"])})
 		}
 	}
 	if len(omitted) != 0 {

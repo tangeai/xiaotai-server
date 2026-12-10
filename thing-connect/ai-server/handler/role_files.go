@@ -23,6 +23,10 @@ func (h *AgentHandler) roleFiles(c *gin.Context, runtime agentRuntime) *rolefile
 		apiresp.Fail(c, http.StatusServiceUnavailable, 503, "角色文件服务暂不可用")
 		return nil
 	}
+	return h.roleFileService(runtime)
+}
+
+func (h *AgentHandler) roleFileService(runtime agentRuntime) *rolefiles.Service {
 	defaults := make(map[rolefiles.Kind][]string, len(runtime.defaultResources))
 	for kind, refs := range runtime.defaultResources {
 		for _, resource := range refs {

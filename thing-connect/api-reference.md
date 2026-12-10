@@ -3895,7 +3895,7 @@ H5 智能体管理页面由 user-server 的 `GET /agent?device_id=xxx` 提供。
 
 **返回字段**：`data` 为角色返回对象，完整字段见 [AI 资源字段](#ai-资源字段)。
 
-`data.device_plugin_refs` 为默认角色已关联设备插件的只读名称列表，元素包含 `id` 和 `name`，按关联顺序去重。无关联时返回 `[]`；插件不存在、名称查询失败或超时时保留 `id`，`name` 为空字符串，客户端可用 ID 兜底显示。名称查询失败不影响角色详情成功返回。此列表仅用于展示，不授予插件详情访问、修改或删除权限；`agent_config.device_plugins` 仍为原始 ID 数组。
+`data.device_plugin_refs` 为默认角色已关联设备插件的只读名称列表，元素包含 `id` 和 `name`，按关联顺序去重。无关联时返回 `[]`。插件不存在、名称查询失败或超时时保留 `id`，`name` 为空字符串。名称查询结果独立于角色详情状态以及插件详情、修改和删除权限。关联 ID 来自 `agent_config.device_plugins`。
 
 **请求参数**：无。
 
@@ -4080,6 +4080,8 @@ H5 智能体管理页面由 user-server 的 `GET /agent?device_id=xxx` 提供。
 
 请求体使用[导入角色配置](#post-v1airolesimport)的 `document` 和 `credentials`，可选 `remove_resources` 接收用户明确选择移除的文件关联，每项包含 `kind` 和 `id`，格式与文件清单一致。成功返回 HTTP 200，`data` 是供客户端填充草稿的角色配置，凭据字段已移除。关联资源缺失或账号无权访问时，`data.resource_issues` 列出 `kind`、`id`、可选文件内名称 `name` 和 `message`，客户端保留原关联并禁止保存。在草稿获取资源访问权限后可以重新校验，也可显式移除选定关联再校验。资源配置与文件不符时返回 HTTP 400，上游服务故障时返回 HTTP 502。用户点「保存」时，客户端提交原始文件、草稿编辑和同一份 `remove_resources`，服务端重新验证剩余关联。预览中的移除只影响当前草稿。
 
+`data.device_plugin_refs` 提供已通过校验的插件显示名称，格式与[查询角色](#get-v1airolesid)相同。
+
 <a id="post-v1airolesidimportpreview"></a>
 
 #### 预览现有角色草稿
@@ -4145,6 +4147,7 @@ H5 智能体管理页面由 user-server 的 `GET /agent?device_id=xxx` 提供。
     "app_id": "2818153", // 只读，云端应用 ID
     "user_id": "cloud_user_example", // 只读，云端用户 ID，与本站数字用户 ID 区分
     "parent_role_id": "fin_parent_example", // 可选，继承的父角色 ID
+    "device_plugin_refs": [{ "id": "plg_001", "name": "设置音量" }], // 只读，已关联且已授权的插件名称
     "agent_config": { // 可选，角色行为配置
       "prompt": "你是一个智能助手，请用简体中文回答。", // 可选，角色提示词
       "welcome_text": "你好！有什么可以帮你？", // 可选，开场白
@@ -4185,6 +4188,8 @@ H5 智能体管理页面由 user-server 的 `GET /agent?device_id=xxx` 提供。
 ```
 
 **返回字段**：`data` 为角色返回对象，完整字段及嵌套配置见 [AI 资源字段](#ai-资源字段)。
+
+`data.device_plugin_refs` 提供已关联且当前账号有权使用的设备插件显示名称，每项包含 `id` 和 `name`，按关联顺序去重。目录缺少对应记录或暂不可读时，已确认授权的插件名称为空字符串。权限未通过或无法确认的插件省略名称引用。客户端可用已授权目录按 ID 补名，仍缺名称时显示「插件名称暂不可用」。请始终以 `agent_config.device_plugins` 中的 ID 作为关联和保存依据，保留名称缺失的绑定。配置说明权限见[查询角色已关联的设备插件说明](#get-v1airolesidpluginsplugin_id)。
 
 **空结果**：本地所有权校验通过后，若云端角色已不存在并返回空数据，本接口仍为 HTTP 200 + `code=200`，`data=null`。这与默认角色接口的 HTTP 404 不同。
 

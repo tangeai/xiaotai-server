@@ -206,7 +206,10 @@ export default function Roles() {
         setFileDraft(undefined);
         devicesChanged();
         void Taro.showToast({ title: tr('角色已保存'), icon: 'success' });
-        if (selected.id && result) { setSelected(saved); setDraft(draftOf(saved)); }
+        if (selected.id && result) {
+          const details = { device_plugin_refs: fileDraft.source.device_plugin_refs, ...saved };
+          setSelected(details); setDraft(draftOf(details));
+        }
         else await showRole(saved);
         return;
       }
