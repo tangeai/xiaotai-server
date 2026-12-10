@@ -1,16 +1,17 @@
 import { tr, usePageLanguage } from '../../platform/translate';
+import { CopyProgress } from './copy-progress';
+import { RoleLibrary, type RoleEntry as Entry } from './role-library';
 import { RoleEditor } from './editor';
 import Taro from '@tarojs/taro';
 import { Button } from '../../platform/button';
 import { Checkbox, CheckboxGroup, ScrollView, Text, Textarea, View } from '@tarojs/components';
 import { useEffect, useRef, useState } from 'react';
-import { Action, DevicePageHeading, Field, SearchField, Notice } from '../../components/ui';
+import { Action, DevicePageHeading, Field, Sheet, Notice } from '../../components/ui';
 import { useDeviceWorkspace } from '../../hooks/device-workspace';
 import { ApiError, errorText, request } from '../../services/api';
 import { devicesChanged } from '../../services/device-events';
-import { draftOf, rolePayload, roleRegionLabel, type Role, type RoleDraft, type Voice } from '../../domain/roles';
+import { draftOf, rolePayload, type Role, type RoleDraft, type Voice } from '../../domain/roles';
 import { chooseChatRoleFile, importedRoleName, previewRoleFile, roleFileCredentialLabel, roleFileEdits, roleFileLimit, roleFileResources, roleFileScope, saveRoleFile, type RoleFile, type RoleFileDraft, type RoleResourceRef, type RoleResourceIssue } from './role-file';
-interface Entry extends Role { id: string; preset?: boolean; unavailable?: boolean }
 interface Binding { role_id: string; default_role_id: string }
 interface Choices { assigned_name?: string; default_name?: string; using_default: boolean }
 interface Workspace { roles: Entry[]; binding: Binding; voices: Voice[]; voiceError?: string; choices?: Choices }
@@ -55,9 +56,52 @@ export default function Roles() {
   }, true);
   function url(id: string) { return '/v1/ai/device/' + encodeURIComponent(id) + '/role'; }
   const active = w.value?.binding.role_id || w.value?.binding.default_role_id;
-  const filteredRoles = (w.value?.roles || [])
-    .filter(role => (role.name || '').toLowerCase().includes(search.trim().toLowerCase()))
-    .sort((first, second) => Number(second.id === active) - Number(first.id === active));
+  const [copying, setCopying] = useState('');
+  const [copyFields, setCopyFields] = useState<{ source: Entry; file: RoleFile }>();
+  const [recentID, setRecentID] = useState('');
+  const copyPending = !!copying || (!!copyFields && w.busy);
+  const recent = w.value?.roles.find(role => role.id === recentID);
+
+  async function createCopy(source: Entry, file: RoleFile, keys: Record<string, string>) {
+    if (!w.value) return;
+    const name = importedRoleName(file.name, new Set(w.value.roles.map(role => role.name || '')));
+    const result = await request<{ id: string; name: string }>('/v1/ai/roles/import', 'POST', {
+      document: file.document, credentials: keys, edits: [{ path: ['name'], value: name }],
+    }, undefined, 40000);
+    if (!w.alive.current) return;
+    if (!result?.id) throw new ApiError(-1, '未能确认副本是否创建，请重新加载角色列表核对');
+    const savedName = result.name || name;
+    const copy: Entry = { id: result.id, name: savedName, region: source.region, avatar: source.avatar };
+    const roles = [...w.value.roles];
+    roles.splice(roles.findIndex(role => role.id === source.id) + 1, 0, copy);
+    w.commit({ ...w.value, roles });
+    if (!savedName.toLowerCase().includes(search.trim().toLowerCase())) setSearch('');
+    setCopyFields(undefined);
+    setCredentials({});
+    setRecentID(copy.id);
+    devicesChanged();
+  }
+
+  async function duplicate(role: Entry) {
+    if (role.unavailable) return;
+    await w.run(async () => {
+      setCopying(role.id);
+      setRecentID('');
+      try {
+        const result = await request<{ document: string }>('/v1/ai/roles/' + encodeURIComponent(role.id) + '/export', 'GET', undefined, undefined, 40000);
+        if (!w.alive.current) return;
+        const file = previewRoleFile(result.document);
+        if (file.credentialFields.length) {
+          setCredentials({});
+          setCopyFields({ source: role, file });
+        } else {
+          await createCopy(role, file, {});
+        }
+      } finally {
+        if (w.alive.current) setCopying('');
+      }
+    });
+  }
   async function showRole(role: Entry = { id: '', name: '' }) {
     let full = role;
     if (role.id && !role.preset) {
@@ -122,7 +166,7 @@ export default function Roles() {
       const id = result.id || selected.id;
       if (!id) throw new Error('保存结果暂不可用，请重新加载角色列表');
       const saved: Entry = { ...selected, ...payload, ...result, id };
-      w.commit({ ...w.value!, roles: [...w.value!.roles.filter(r => r.id !== id), saved] }); devicesChanged();
+      w.commit({ ...w.value!, roles: selected.id ? w.value!.roles.map(r => r.id === id ? saved : r) : [...w.value!.roles, saved] }); devicesChanged();
       if (w.alive.current) { setSelected(saved); setDraft(draftOf(saved)); void Taro.showToast({ title: tr("角色已保存"), icon: 'success' }); }
     });
   }
@@ -132,10 +176,10 @@ export default function Roles() {
   async function useRole(role: Entry) {
     if (!w.device || !w.value || role.unavailable) return;
     await w.run(async () => {
-      const answer = await Taro.showModal({ title: tr("切换 AI 角色"), content: `为此设备使用“${role.name || '未命名角色'}”？`, confirmText: tr("使用角色") });
+      const answer = await Taro.showModal({ title: tr("切换 AI 角色"), content: `为此设备使用“${role.name || '未命名角色'}”？`, confirmText: tr("切换") });
       if (!answer.confirm || !w.alive.current) return;
       await request(url(w.device!.device_id), role.preset ? 'DELETE' : 'PUT', role.preset ? undefined : { role_id: role.id });
-      w.commit({ ...w.value!, binding: { ...w.value!.binding, role_id: role.preset ? '' : role.id } }); devicesChanged();
+      w.commit({ ...w.value!, binding: { ...w.value!.binding, role_id: role.preset ? '' : role.id } }); setRecentID(''); devicesChanged();
     });
   }
   async function exportRole(role: Entry) {
@@ -245,15 +289,15 @@ export default function Roles() {
   }
   useEffect(() => {
     if (process.env.TARO_ENV === 'h5') {
-      if (!dirty) return;
+      if (!dirty && !copyPending) return;
       const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ''; };
       window.addEventListener('beforeunload', warn);
       return () => window.removeEventListener('beforeunload', warn);
     }
-    if (dirty) void Taro.enableAlertBeforeUnload({ message: tr('角色修改尚未保存，确定离开？') });
+    if (copyPending || dirty) void Taro.enableAlertBeforeUnload({ message: tr(copyPending ? '正在创建副本，确定离开？' : '角色修改尚未保存，确定离开？') });
     else void Taro.disableAlertBeforeUnload();
     return () => { void Taro.disableAlertBeforeUnload(); };
-  }, [dirty]);
+  }, [dirty, copyPending]);
   useEffect(() => {
     if (process.env.TARO_ENV !== 'h5' || !importing) return;
     const handleEscape = (event: KeyboardEvent) => {
@@ -282,7 +326,7 @@ export default function Roles() {
     if (!name) return;
     const snapshot = w.value, device = w.device;
     await w.run(async () => {
-      const answer = await Taro.showModal({ title: tr("切换 AI 角色"), content: `为此设备使用“${name}”？`, confirmText: tr("使用角色") });
+      const answer = await Taro.showModal({ title: tr("切换 AI 角色"), content: `为此设备使用“${name}”？`, confirmText: tr("切换") });
       if (!answer.confirm || !w.alive.current) return;
       await request(url(device.device_id) + '/choices', 'PUT', { mode });
       w.commit({ ...snapshot, choices: { ...choices, using_default: mode === 'default' } });
@@ -296,13 +340,13 @@ export default function Roles() {
     {choices && <View className='card settings-list role-list'>
       {choices.assigned_name && <View className='settings-row'>
         <Text className='role-name'>{choices.assigned_name}</Text>
-        {choices.using_default ? <Action disabled={w.busy} onClick={() => void choose('assigned')}>{tr('使用角色')}</Action> :
-          <Text className='settings-current'>{tr('✓ 当前使用')}</Text>}
+        {choices.using_default ? <Action disabled={w.busy} onClick={() => void choose('assigned')}>{tr('切换')}</Action> :
+          <Text className='settings-current'>{tr('✓ 使用中')}</Text>}
       </View>}
       {choices.default_name && <View className='settings-row'>
         <Text className='role-name'>{choices.default_name}</Text>
-        {choices.using_default ? <Text className='settings-current'>{tr('✓ 当前使用')}</Text> :
-          <Action disabled={w.busy} onClick={() => void choose('default')}>{tr('使用角色')}</Action>}
+        {choices.using_default ? <Text className='settings-current'>{tr('✓ 使用中')}</Text> :
+          <Action disabled={w.busy} onClick={() => void choose('default')}>{tr('切换')}</Action>}
       </View>}
       {!choices.assigned_name && !choices.default_name && <Notice>{tr('当前角色暂不可用')}</Notice>}
     </View>}
@@ -378,11 +422,7 @@ export default function Roles() {
           </>}
           <Notice error>{w.error}</Notice>
           {!!roleFile?.credentialFields.length && <Text className='label'>{tr('需要重新填写的服务凭据')}</Text>}
-          {roleFile?.credentialFields.map(path => path.endsWith('/private_key')
-            ? <View className='field' key={path}><Text className='label'>{tr(roleFileCredentialLabel(path))}</Text><Textarea className='textarea' ariaLabel={tr(roleFileCredentialLabel(path))} value={credentials[path] || ''} disabled={w.busy}
-              onInput={event => setCredentials(current => ({ ...current, [path]: event.detail.value }))} maxlength={-1} /></View>
-            : <Field key={path} label={tr(roleFileCredentialLabel(path))} value={credentials[path] || ''} disabled={w.busy} password
-              onChange={value => setCredentials(current => ({ ...current, [path]: value }))} />)}
+          {roleFile && <CredentialInputs file={roleFile} values={credentials} setValues={setCredentials} disabled={w.busy}/>}
           {credentialsMissing && <Text className='muted'>{tr('填写全部服务凭据后才能导入')}</Text>}
           {process.env.TARO_ENV === 'h5' && <input ref={fileInput} type='file' accept='.json,application/json' hidden onChange={event => {
             const file = event.currentTarget.files?.[0];
@@ -406,30 +446,44 @@ export default function Roles() {
       </View>
     </View>}
   </View>;
-  return <View className='page content-page settings-page'>
-    <View className='row'><DevicePageHeading title='AI 角色' device={w.device} /></View>
-    <Notice error>{w.error}</Notice><Notice error>{w.value?.voiceError}</Notice>
-    <Notice>{w.busy && !w.value ? tr("正在加载角色…") : ''}</Notice>
-    {(w.error || w.value?.voiceError) && <Action disabled={w.busy} onClick={() => void w.refresh()}>{tr("重新加载角色列表")}</Action>}
-    <SearchField value={search} onChange={setSearch} placeholder={tr("搜索角色名称")} />
-    <View className='settings-section'>
-      <View className='row between settings-section-title'><Text>{tr("我的角色")}{w.value ? ' · ' + filteredRoles.length : ''}</Text><Action disabled={w.busy || !w.value} onClick={() => void edit()}>{tr("＋ 创建角色")}</Action></View>
-      <View className='card settings-list role-list'>
-        {w.value && !filteredRoles.length && <View className='empty'>{search.trim() ? tr("没有匹配的角色") : tr("暂无角色")}</View>}
-        {filteredRoles.map(role => <View className={role.id === active ? 'settings-row role-current' : 'settings-row'} key={role.id}>
-          <Button className='settings-link' disabled={w.busy || role.unavailable} onClick={() => void edit(role)}>
-            <View className='settings-copy'><Text className='role-name'>{role.name || tr("未命名角色")}</Text><Text className='settings-detail'>{role.preset ? tr("默认角色 · ") : ''}{tr(roleRegionLabel(role.region))}{role.unavailable ? tr(" · 暂不可用") : ''}</Text></View>
-            <View className='settings-chevron' ariaHidden />
-          </Button>
-          {role.unavailable ? <Action disabled={w.busy} onClick={() => void w.refresh()}>{tr("重试加载")}</Action> :
-            <View className='role-row-actions'>
-              <Button className='role-list-export' disabled={w.busy}
-                ariaLabel={tr('导出角色配置') + ' · ' + (role.name || tr('未命名角色'))} onClick={() => void exportRole(role)}>{tr('导出')}</Button>
-              {role.id === active ? <Text className='settings-current'>{tr("✓ 当前使用")}</Text> : <Action disabled={w.busy} onClick={() => void useRole(role)}>{tr("使用角色")}</Action>}
-            </View>}
-        </View>)}
-      </View>
-      <Text className='settings-footnote'>{tr("点角色名称查看设置。切换角色仅对当前设备生效。")}</Text>
+  return <View className='page content-page settings-page library-page'>
+    <View className='library-hero'><DevicePageHeading title='AI 角色' device={w.device}/>
+      <Button className='library-create' disabled={w.busy || !w.value || !!copyFields} onClick={() => void edit()}>{tr('＋ 创建角色')}</Button>
     </View>
+    {!copyFields && <Notice error>{w.error}</Notice>}<Notice error>{w.value?.voiceError}</Notice>
+    <Notice>{w.busy && !w.value ? tr('正在加载角色…') : ''}</Notice>
+    {(w.error || w.value?.voiceError) && !copyFields && <Action disabled={w.busy} onClick={() => void w.refresh()}>{tr('重新加载角色列表')}</Action>}
+    {recent && <View className='library-feedback' aria-live='polite'>
+      <Text>{tr('已创建「{name}」').replace('{name}', () => recent.name || '')}</Text>
+      <Button className='library-edit-copy' disabled={w.busy} onClick={() => void edit(recent)}>{tr('编辑副本')} →</Button>
+    </View>}
+    {w.value && <RoleLibrary roles={w.value.roles} active={active} busy={w.busy || !!copyFields} copying={copying} search={search} setSearch={setSearch}
+      edit={edit} duplicate={duplicate} exportFile={exportRole} switchTo={useRole} reload={() => void w.refresh()}/>}
+    <Text className='settings-footnote'>{tr('点角色名称查看设置。切换角色仅对当前设备生效。')}</Text>
+    {copyPending && <CopyProgress/>}
+    {copyFields && <Sheet title={tr('创建副本')} busy={w.busy} onClose={() => { setCopyFields(undefined); setCredentials({}); w.setError(''); }}>
+      <Text>{tr('请填写副本使用的服务凭据。')}</Text>
+      <CredentialInputs file={copyFields.file} values={credentials} setValues={setCredentials} disabled={w.busy}/>
+      <Notice error>{w.error}</Notice>
+      <Action primary disabled={w.busy || copyFields.file.credentialFields.some(key => !credentials[key]?.trim())}
+        onClick={() => void w.run(() => createCopy(copyFields.source, copyFields.file, credentials))}>{tr('创建副本')}</Action>
+    </Sheet>}
   </View>;
+}
+
+function CredentialInputs({ file, values, setValues, disabled }: {
+  file: RoleFile; values: Record<string, string>; setValues: React.Dispatch<React.SetStateAction<Record<string, string>>>; disabled: boolean;
+}) {
+  return <>{file.credentialFields.map(path => {
+    const label = tr(roleFileCredentialLabel(path));
+    const value = values[path] || '';
+    const onChange = (next: string) => setValues(current => ({ ...current, [path]: next }));
+    return path.endsWith('/private_key')
+      ? <View className='field' key={path}>
+        <Text className='label'>{label}</Text>
+        <Textarea className='textarea' ariaLabel={label} value={value} disabled={disabled}
+          onInput={event => onChange(event.detail.value)} maxlength={-1}/>
+      </View>
+      : <Field key={path} label={label} value={value} disabled={disabled} password onChange={onChange}/>;
+  })}</>;
 }

@@ -433,5 +433,20 @@
   "无需输入参数": "No input parameters",
   "无返回字段": "No return fields",
   "展开说明": "Show full description",
-  "收起说明": "Show less"
+  "收起说明": "Show less",
+  "我的角色": "My roles",
+  "角色名称": "Role name",
+  "配置操作": "Configuration",
+  "自建角色": "Custom role",
+  "创建副本": "Duplicate",
+  "创建中…": "Creating…",
+  "切换": "Switch",
+  "✓ 使用中": "✓ In use",
+  "切换到{name}": "Switch to {name}",
+  "已创建「{name}」": "Created “{name}”",
+  "编辑副本": "Edit copy",
+  "未能确认副本是否创建，请重新加载角色列表核对": "Reload the list to check whether the copy was created.",
+  "请填写副本使用的服务凭据。": "Enter the service credentials for this copy.",
+  "正在创建副本…": "Creating a copy…",
+  "正在创建副本，确定离开？": "A copy is being created. Leave this page?"
 }

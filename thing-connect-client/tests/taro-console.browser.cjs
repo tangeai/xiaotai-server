@@ -17,12 +17,16 @@ async function verify(browser, width) {
   let deviceReads = 0, sharedReads = 0, contactReads = 0;
   let deletedRoles = 0, savedRoles = 0;
   let importedRole, overwrittenRole;
+  const quickCopies = [];
   let importAttempts = 0, overwriteAttempts = 0, bindingWrites = 0;
   let defaultRoleAvailable = true;
   let blockedRoleDraft = false;
   const voiceError = '查询音色列表失败：AI 云服务暂不可用，请稍后重试';
   const defaultRole = { id: 'test-default', name: '预设助手', region: 'cn01', agent_config: { ali_memory: { enable: true } } };
   const defaultFile = JSON.stringify({ version: 1, role: { name: defaultRole.name, agent_config: defaultRole.agent_config }, resources: [] });
+  const credentialPath = '/service_config/config/llm/provider_params/api_key';
+  const credentialFile = JSON.stringify({ version: 1, role: { name: '备用角色' }, credential_fields: [credentialPath] });
+  let credentialCopyAttempts = 0;
   let targetRole = { id: "file-target", name: "待覆盖角色", region: "sg01", agent_config: { prompt: "保存前的原始内容" } };
   const plugin = {kind:'device_plugin',id:'plugin-id-only',config:{name:'设置屏幕亮度',action:'set_brightness',description:'调节亮度',input_params:[{name:'level',type:'integer',required:true,default_value:'50'}]}};
   const fileSettings = { name: "原样导入", region: "sg01", agent_config: { prompt: "文件中的角色设定", device_plugins:[plugin.id] }, service_config: { name:"default", type:"custom-compose" } };
@@ -426,6 +430,7 @@ async function verify(browser, width) {
         if (pathname === '/v1/ai/roles/default') data = defaultRoleAvailable ? defaultRole : { ...defaultRole, id: 'changed-default' };
         if (pathname === '/v1/ai/voices' && width === 390) return route.fulfill({ status: 502, json: { code: 50200, msg: voiceError } });
         if (pathname === '/v1/ai/roles/test-default/export') data = { document: defaultFile };
+        if (pathname === '/v1/ai/roles/spare/export') data = { document: credentialFile };
         if (pathname === '/v1/ai/roles/test-role/export') data = { document: roleFile };
         if (pathname.endsWith("/device/fixture/role")) {
           if (route.request().method() === "GET" && width === 390) data = { role_id: '', default_role_id: defaultRole.id };
@@ -445,9 +450,23 @@ async function verify(browser, width) {
         }
         if (pathname === "/v1/ai/roles/import") {
           assert.equal(route.request().method(), "POST");
-          importAttempts++;
-          importedRole = route.request().postDataJSON();
-          data = { id: "file-copy", name: "保存后的新角色" };
+          const payload = route.request().postDataJSON();
+          if (payload.document === defaultFile) {
+            const name = payload.edits[0].value;
+            assert.deepEqual(payload, {document: defaultFile, credentials: {}, edits: [{path: ["name"], value: name}]});
+            data = {id: "quick-" + quickCopies.length, name};
+            quickCopies.push(data);
+          } else if (payload.document === credentialFile) {
+            assert.deepEqual(payload, { document: credentialFile, credentials: { [credentialPath]: 'fixture-credential' }, edits: [{ path: ['name'], value: '备用角色副本' }] });
+            if (++credentialCopyAttempts === 1) {
+              return route.fulfill({ status: 502, json: { code: 50200, msg: '副本创建测试失败' } });
+            }
+            data = { id: 'credential-copy', name: '备用角色副本' };
+          } else {
+            importAttempts++;
+            importedRole = payload;
+            data = { id: "file-copy", name: "保存后的新角色" };
+          }
         }
         if (["/v1/ai/roles/file-copy/export","/v1/ai/roles/file-target/export"].includes(pathname)) data = {document:roleFile};
         if (pathname === "/v1/ai/roles/file-copy") data = { ...fileSettings, id: "file-copy", name: "保存后的新角色" };
@@ -593,9 +612,83 @@ async function verify(browser, width) {
       defaultRoleAvailable = true;
       await page.getByText('重试加载', { exact: true }).click();
       await roleExport.waitFor();
+      const bindingsBeforeCopies = bindingWrites;
+      const duplicate = page.getByRole("button", {name: "创建副本 · 预设助手", exact:true});
+      // Hold both network phases to verify that controls cannot be activated behind the modal.
+      const dialog = page.getByRole('dialog', {name:'正在创建副本…'});
+      let releaseExport, releaseImport;
+      const exportGate = new Promise(resolve => { releaseExport = resolve; });
+      const importGate = new Promise(resolve => { releaseImport = resolve; });
+      const exp = '**/v1/ai/roles/test-default/export', imp = '**/v1/ai/roles/import';
+      const pauseExport = async route => { await exportGate; await route.fallback(); };
+      const failImport = async route => {
+        await importGate;
+        await route.fulfill({ status: 502, json: {code:50200, msg:'副本创建测试失败'} });
+      };
+      await page.route(exp, pauseExport);
+      await page.route(imp, failImport);
+      const nav = await page.locator('.console-nav a[href="/devices"]').first().boundingBox();
+      const trigger = await duplicate.boundingBox();
+      const startingURL = page.url();
+      let importWrites = 0;
+      const countCreate = r => { if (new URL(r.url()).pathname === '/v1/ai/roles/import' && r.method() === 'POST') importWrites++; };
+      page.on('request', countCreate);
+      await duplicate.click();
+      await dialog.waitFor();
+      await page.mouse.click(trigger.x+trigger.width/2, trigger.y+trigger.height/2);
+      await page.mouse.click(nav.x+nav.width/2, nav.y+nav.height/2);
+      await page.keyboard.press('Tab');
+      await page.keyboard.press('Escape');
+      assert.equal(page.url(), startingURL);
+      assert.ok(await dialog.isVisible());
+      assert.equal(await page.evaluate(() => document.querySelector('dialog:modal') !== null), true);
+      const outline = await dialog.evaluate(el => {
+        el.focus();
+        const style = getComputedStyle(el);
+        return [style.outlineStyle, style.borderTopWidth];
+      });
+      assert.deepEqual(outline, ['none','0px']);
+      const send = page.waitForRequest(r => new URL(r.url()).pathname === '/v1/ai/roles/import');
+      releaseExport();
+      await send;
+      assert.ok(await dialog.isVisible());
+      assert.equal(await page.evaluate(() => window.dispatchEvent(new Event('beforeunload', {cancelable:true}))), false);
+      releaseImport();
+      await page.getByText('副本创建测试失败', {exact:true}).waitFor();
+      await dialog.waitFor({state:'hidden'});
+      assert.equal(importWrites,1);
+      await page.unroute(exp, pauseExport);
+      await page.unroute(imp, failImport);
+      for (const name of ["预设助手副本", "预设助手副本2"]) {
+        await duplicate.click();
+        await page.getByText("已创建「" + name + "」", {exact:true}).waitFor();
+        await dialog.waitFor({state:'hidden'});
+        await page.getByRole("button", {name, exact:true}).waitFor();
+      }
+      assert.equal(importWrites,3);
+      page.off('request',countCreate);
+      assert.equal(await page.evaluate(() => window.dispatchEvent(new Event('beforeunload', {cancelable:true}))), true);
+      assert.equal(quickCopies.length, 2);
+
+      await page.getByRole('button', { name: '创建副本 · 备用角色', exact: true }).click();
+      const credentialsSheet = page.locator('.sheet').filter({ hasText: '请填写副本使用的服务凭据。' });
+      const submitCopy = credentialsSheet.getByRole('button', { name: '创建副本', exact: true });
+      const keyInput = credentialsSheet.locator('input[type="password"]');
+      await keyInput.waitFor();
+      assert.ok(await submitCopy.isDisabled());
+      assert.equal(credentialCopyAttempts, 0);
+      await keyInput.fill('fixture-credential');
+      await submitCopy.click();
+      await credentialsSheet.getByText('副本创建测试失败', { exact: true }).waitFor();
+      assert.equal(await keyInput.inputValue(), 'fixture-credential');
+      await submitCopy.click();
+      await credentialsSheet.waitFor({ state: 'hidden' });
+      await page.getByText('已创建「备用角色副本」', { exact: true }).waitFor();
+      assert.equal(credentialCopyAttempts, 2);
+      assert.equal(bindingWrites, bindingsBeforeCopies);
     }
     assert.equal(await page.getByRole("button", {name:/删除角色/}).count(),0);
-    await page.locator(".settings-link").filter({hasText:"备用角色"}).click();
+    await page.getByRole('button', { name: '备用角色', exact: true }).click();
     const spareName = page.locator(".role-identity input").first();
     await spareName.fill("未保存的备用名称");
     const deleteSpare = page.getByRole("button", { name: "删除角色", exact:true });
@@ -626,9 +719,9 @@ async function verify(browser, width) {
       assert.ok(metrics.w >= 44 && metrics.h >= 44 && metrics.dx <= 2 && metrics.dy <= 2, JSON.stringify(metrics));
     }
     if ([320, 390, 1440].includes(width)) {
-      await roleRow.getByRole("button", { name: "使用角色" }).click();
+      await roleRow.getByRole("button", { name: "切换到测试角色" }).click();
       await page.locator(".taro-model__confirm").click();
-      await roleRow.getByText("✓ 当前使用").waitFor();
+      await roleRow.getByText("✓ 使用中").waitFor();
       const previousBindings = bindingWrites;
       await exportCurrent.click();
       const downloaded = page.waitForEvent("download");
@@ -727,7 +820,7 @@ async function verify(browser, width) {
       });
       assert.equal(bindingWrites,previousBindings);
       await returnToRoles();
-      await roleRow.getByText("✓ 当前使用").waitFor();
+      await roleRow.getByText("✓ 使用中").waitFor();
     }
     await selectSource();
     const saveRole = page.getByRole('button', { name: '保存角色' });
