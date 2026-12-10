@@ -294,7 +294,8 @@ func sensitiveBodyPath(path string) bool {
 	if strings.HasPrefix(path, "/v1/ai/device/") && strings.Contains(path, "/conversations") {
 		return true
 	}
-	if strings.HasPrefix(path, "/v1/ai/roles/") && strings.HasSuffix(path, "/export") {
+	if strings.HasPrefix(path, "/v1/ai/roles/") && (strings.HasSuffix(path, "/export") ||
+		strings.HasSuffix(path, "/import") || strings.HasSuffix(path, "/import/preview")) {
 		return true
 	}
 	if path == "/v1/call/device/info" || path == "/v1/call/device/connection/claim" || path == "/v1/user/device/watch" || strings.HasPrefix(path, "/v1/device/watch/") || path == "/v1/user/device/shares" || strings.HasPrefix(path, "/v1/user/device/shares/") {
@@ -304,7 +305,7 @@ func sensitiveBodyPath(path string) bool {
 		return true
 	}
 	switch path {
-	case "/v1/ai/roles/import", "/v1/user/register", "/v1/user/register/verify-code",
+	case "/v1/user/register", "/v1/user/register/verify-code",
 		"/v1/voip/user/shared-call-ticket",
 		"/v1/admin/auth/login",
 		"/v1/admin/auth/mfa/verify",

@@ -57,23 +57,74 @@ func (h *AgentHandler) importRoleFile(c *gin.Context) {
 	if service == nil {
 		return
 	}
-	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 2<<20)
-	var input struct {
-		Document    string            `json:"document"`
-		Credentials map[string]string `json:"credentials"`
-	}
-	decoder := json.NewDecoder(c.Request.Body)
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&input); err != nil || decoder.Decode(new(any)) != io.EOF {
-		apiresp.BadParam(c, "请提交有效的角色 JSON 配置文件")
+	input, ok := readRoleFileInput(c)
+	if !ok {
 		return
 	}
-	role, err := service.Import(c.Request.Context(), currentUserID(c), []byte(input.Document), input.Credentials)
+	role, err := service.Import(c.Request.Context(), currentUserID(c), []byte(input.Document), input.Credentials, input.Edits)
 	if err != nil {
 		roleFileError(c, err)
 		return
 	}
 	apiresp.OK(c, role)
+}
+
+func (h *AgentHandler) overwriteRoleFile(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	service := h.roleFiles(c)
+	if service == nil {
+		return
+	}
+	input, ok := readRoleFileInput(c)
+	if !ok {
+		return
+	}
+	role, err := service.Overwrite(c.Request.Context(), currentUserID(c), c.Param("id"), []byte(input.Document), input.Credentials, input.Edits)
+	if err != nil {
+		roleFileError(c, err)
+		return
+	}
+	apiresp.OK(c, role)
+}
+
+func (h *AgentHandler) previewRoleFile(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	service := h.roleFiles(c)
+	if service == nil {
+		return
+	}
+	input, ok := readRoleFileInput(c)
+	if !ok {
+		return
+	}
+	if len(input.Edits) != 0 {
+		apiresp.BadParam(c, "角色文件预览只接受文件原文和服务凭据")
+		return
+	}
+	role, err := service.Preview(c.Request.Context(), currentUserID(c), c.Param("id"), []byte(input.Document), input.Credentials)
+	if err != nil {
+		roleFileError(c, err)
+		return
+	}
+	apiresp.OK(c, role)
+}
+
+type roleFileInput struct {
+	Document    string            `json:"document"`
+	Credentials map[string]string `json:"credentials"`
+	Edits       []rolefiles.Edit  `json:"edits,omitempty"`
+}
+
+func readRoleFileInput(c *gin.Context) (roleFileInput, bool) {
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 2<<20)
+	var input roleFileInput
+	decoder := json.NewDecoder(c.Request.Body)
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&input); err != nil || decoder.Decode(new(any)) != io.EOF {
+		apiresp.BadParam(c, "请提交有效的角色 JSON 配置文件")
+		return roleFileInput{}, false
+	}
+	return input, true
 }
 
 func roleFileError(c *gin.Context, err error) {
@@ -85,6 +136,9 @@ func roleFileError(c *gin.Context, err error) {
 		apiresp.BadParam(c, rolefiles.ErrRejected.Error())
 	case errors.Is(err, rolefiles.ErrMissingRole):
 		apiresp.Fail(c, http.StatusNotFound, 40400, rolefiles.ErrMissingRole.Error())
+	case errors.Is(err, rolefiles.ErrUpdateUnconfirmed):
+		slog.WarnContext(c.Request.Context(), "role file update unconfirmed", "err", err)
+		apiresp.Fail(c, http.StatusBadGateway, 50200, rolefiles.ErrUpdateUnconfirmed.Error())
 	case errors.Is(err, rolefiles.ErrUnavailable), errors.Is(err, rolefiles.ErrCleanup), errors.Is(err, rolefiles.ErrCreateUnconfirmed):
 		slog.WarnContext(c.Request.Context(), "role file operation failed", "err", err)
 		message := rolefiles.ErrUnavailable.Error()

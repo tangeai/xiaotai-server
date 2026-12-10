@@ -106,7 +106,7 @@ func TestConversationBodiesAreNotLogged(t *testing.T) {
 }
 
 func TestRoleFileDocumentsAndCredentialsAreNotLogged(t *testing.T) {
-	for _, path := range []string{"/v1/ai/roles/import", "/v1/ai/roles/role-id/export"} {
+	for _, path := range []string{"/v1/ai/roles/import", "/v1/ai/roles/role-id/export", "/v1/ai/roles/role-id/import"} {
 		payload := `{"document":"private role prompt","credentials":{"/service_config/config/api_key":"service credential"}}`
 		if got := bodyForLog(path, payload); got != "[REDACTED]" {
 			t.Fatal(path, got)

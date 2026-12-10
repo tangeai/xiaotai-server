@@ -76,7 +76,8 @@ func TestRoleFileRoundTripWithMySQL(t *testing.T) {
 		"/ai/aigcrtc/knowledge/indexes/file-kb":  json.RawMessage(`{"index_id":"file-kb","name":"知识库","description":"","document_ids":["file-document"]}`),
 	}
 	const copyPath = "/ai/aigcrtc/roles/file-copy"
-	var created, deleted int
+	var created, deleted, updates int
+	updateStatus := http.StatusOK
 	cloud := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.Method {
@@ -101,6 +102,12 @@ func TestRoleFileRoundTripWithMySQL(t *testing.T) {
 			if r.URL.Path != copyPath {
 				t.Error("editor wrote to the source role")
 			}
+			updates++
+			if updateStatus != http.StatusOK {
+				w.WriteHeader(updateStatus)
+				_, _ = io.WriteString(w, `{"msg":"private upstream response"}`)
+				return
+			}
 			records[r.URL.Path], _ = io.ReadAll(r.Body)
 			_, _ = io.WriteString(w, `{"code":200,"data":null}`)
 		case http.MethodDelete:
@@ -113,7 +120,7 @@ func TestRoleFileRoundTripWithMySQL(t *testing.T) {
 	}))
 	t.Cleanup(cloud.Close)
 	client := tirtcapi.NewAgentAPIClient(tirtcapi.AgentAPIConfig{BaseURL: cloud.URL, AppID: "fixture"}, cloud.Client())
-	h := NewAgentHandler(client, bindings, roleStore, resourceStore, "", "", nil, nil)
+	h := NewAgentHandler(client, bindings, roleStore, resourceStore, "file-default", "", nil, nil)
 	ownership := mysql.NewRoleLifecycleStore(db)
 	h.SetRoleFileStore(ownership)
 	router := setupTestRouter(h)
@@ -194,6 +201,76 @@ func TestRoleFileRoundTripWithMySQL(t *testing.T) {
 	if result.Code != http.StatusOK || !strings.Contains(export("file-copy"), "仅副本的提示词") || export("file-source") != original {
 		t.Fatal("editing the copy did not isolate it from the source", result.Code)
 	}
+
+	overwritePath := "/v1/ai/roles/file-copy/import"
+	preview := doRequest(router, http.MethodPost, overwritePath+"/preview", importPayload(credentials), token)
+	createPreview := doRequest(router, http.MethodPost, importPath+"/preview", importPayload(credentials), token)
+	if preview.Code != http.StatusOK || createPreview.Code != http.StatusOK || created != 2 || updates != 1 ||
+		strings.Contains(preview.Body.String(), "target-secret") || !strings.Contains(export("file-copy"), "仅副本的提示词") {
+		t.Fatal("preview wrote role settings or returned private values", preview.Code, createPreview.Code, created, updates)
+	}
+	for _, tc := range []struct {
+		path, body, jwt string
+		status          int
+	}{
+		{overwritePath, importPayload(nil), token, http.StatusBadRequest},
+		{overwritePath, importPayload(credentials), makeToken(owner + 1), http.StatusForbidden},
+		{"/v1/ai/roles/file-default/import", importPayload(credentials), token, http.StatusForbidden},
+	} {
+		if bad := doRequest(router, http.MethodPut, tc.path, tc.body, tc.jwt); bad.Code != tc.status || updates != 1 {
+			t.Fatalf("unauthorized or incomplete overwrite: HTTP %d, want %d; writes %d", bad.Code, tc.status, updates)
+		}
+	}
+	if _, err := db.ExecContext(ctx, `UPDATE ai_user_role SET deleting=1 WHERE user_id=? AND role_id=?`, owner, "file-copy"); err != nil {
+		t.Fatal(err)
+	}
+	if lost := doRequest(router, http.MethodPut, overwritePath, importPayload(credentials), token); lost.Code != http.StatusConflict || updates != 1 {
+		t.Fatal("deleting role accepted overwrite", lost.Code, updates)
+	}
+	if _, err := db.ExecContext(ctx, `UPDATE ai_user_role SET deleting=0 WHERE user_id=? AND role_id=?`, owner, "file-copy"); err != nil {
+		t.Fatal(err)
+	}
+	noBindingChange := func() {
+		t.Helper()
+		if active, err := bindings.GetDeviceRole(ctx, "source-device"); err != nil || active != "file-source" {
+			t.Fatal("file overwrite changed the device binding", active, err)
+		}
+	}
+	for _, upstream := range []int{http.StatusBadRequest, http.StatusServiceUnavailable} {
+		updateStatus = upstream
+		failed := doRequest(router, http.MethodPut, overwritePath, importPayload(credentials), token)
+		want := http.StatusBadRequest
+		if upstream == http.StatusServiceUnavailable {
+			want = http.StatusBadGateway
+		}
+		if failed.Code != want || strings.Contains(failed.Body.String(), "private upstream") || !strings.Contains(export("file-copy"), "仅副本的提示词") {
+			t.Fatal("failed overwrite changed settings or exposed upstream response", failed.Code, want)
+		}
+		noBindingChange()
+	}
+	updateStatus = http.StatusOK
+	editedFile := strings.Replace(original, `"region": "sg01",`, "", 1)
+	if editedFile == original {
+		t.Fatal("fixture did not contain a region")
+	}
+	apply, err := json.Marshal(map[string]any{
+		"document": editedFile, "credentials": credentials,
+		"edits": []rolefiles.Edit{{Path: []string{"name"}, Value: json.RawMessage(`"核对后保存的名字"`)}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved := doRequest(router, http.MethodPut, overwritePath, string(apply), token)
+	if saved.Code != http.StatusOK || updates != 4 {
+		t.Fatalf("overwrite did not make exactly one successful write: HTTP %d, writes %d", saved.Code, updates)
+	}
+	if got := export("file-copy"); !strings.Contains(got, "核对后保存的名字") || !strings.Contains(got, `"region": "sg01"`) || !strings.Contains(got, "9007199254740993") {
+		t.Fatal("overwrite lost the final edit, existing region or precise JSON value")
+	}
+	if export("file-source") != original {
+		t.Fatal("overwriting the copy changed the source")
+	}
+	noBindingChange()
 }
 
 type failingRoleFileOwnership struct{ rolefiles.Roles }

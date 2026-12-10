@@ -1,5 +1,6 @@
 import Taro from '@tarojs/taro';
 import { ApiError } from '../../services/api';
+import { rolePayload, type Role, type RoleDraft, type Voice } from '../../domain/roles';
 
 export const roleFileLimit = 256 * 1024;
 export const roleFileScope = '文件保留角色配置及关联资源设置。长期记忆只迁移配置，已保存的记忆、设备绑定、会话和密钥不包含在文件中。';
@@ -9,6 +10,38 @@ export interface RoleFile {
   document: string;
   name: string;
   credentialFields: string[];
+}
+
+export interface RoleFileDraft {
+  file: RoleFile;
+  credentials: Record<string, string>;
+  source: Role;
+  initial: RoleDraft;
+}
+
+type FileEdit = { path: string[]; value?: unknown };
+
+function record(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function collectEdits(before: unknown, after: unknown, path: string[], edits: FileEdit[]) {
+  if (record(before) && record(after)) {
+    for (const key of new Set([...Object.keys(before), ...Object.keys(after)])) {
+      collectEdits(before[key], after[key], [...path, key], edits);
+    }
+  } else if (JSON.stringify(before) !== JSON.stringify(after)) {
+    edits.push({ path, value: after });
+  }
+}
+
+export function roleFileEdits(file: RoleFileDraft, draft: RoleDraft, voices: Voice[]): FileEdit[] {
+  const before = rolePayload(file.source, file.initial, voices);
+  const after = rolePayload(file.source, draft, voices);
+  if (!file.source.id && !file.source.region) delete before.region;
+  const edits: FileEdit[] = [];
+  collectEdits(before, after, [], edits);
+  return edits;
 }
 
 export function previewRoleFile(document: string): RoleFile {
@@ -51,7 +84,7 @@ export async function chooseChatRoleFile(): Promise<string | undefined> {
   return Taro.getFileSystemManager().readFileSync(file.path, 'utf8') as string;
 }
 
-export async function saveRoleFile(document: string, id: string): Promise<void> {
+export async function saveRoleFile(document: string, id: string): Promise<'downloaded' | 'shared' | 'cancelled'> {
   const name = 'ai-role-' + id + '.json';
   if (process.env.TARO_ENV === 'h5') {
     const url = URL.createObjectURL(new Blob([document], { type: 'application/json' }));
@@ -62,15 +95,17 @@ export async function saveRoleFile(document: string, id: string): Promise<void> 
     anchor.click();
     anchor.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
-    return;
+    return 'downloaded';
   }
   const fs = Taro.getFileSystemManager();
   const path = Taro.env.USER_DATA_PATH + '/' + name;
   fs.writeFileSync(path, document, 'utf8');
   try {
     await Taro.shareFileMessage({ filePath: path, fileName: name });
+    return 'shared';
   } catch (e) {
-    if (!cancelled(e)) throw new ApiError(-1, '导出分享失败，请重试或使用网页下载');
+    if (cancelled(e)) return 'cancelled';
+    throw new ApiError(-1, '导出分享失败，请重试或使用网页下载');
   } finally {
     fs.unlink({ filePath: path });
   }

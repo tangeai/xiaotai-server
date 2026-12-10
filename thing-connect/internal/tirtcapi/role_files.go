@@ -1,6 +1,7 @@
 package tirtcapi
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -81,4 +82,28 @@ func (c *AgentAPIClient) RemoveRoleFromFile(ctx context.Context, id string) erro
 		return rolefiles.ErrUnavailable
 	}
 	return nil
+}
+
+func (c *AgentAPIClient) UpdateRoleFromFile(ctx context.Context, id string, body json.RawMessage) (json.RawMessage, error) {
+	if _, err := c.putRole(ctx, rolesPath+"/"+id, body); err != nil {
+		var httpErr *HTTPError
+		var putErr *rolePutError
+		if errors.As(err, &httpErr) && httpErr.Rejected() ||
+			errors.As(err, &putErr) && (putErr.code == http.StatusBadRequest || putErr.code == http.StatusUnprocessableEntity) {
+			return nil, rolefiles.ErrRejected
+		}
+		return nil, rolefiles.ErrUpdateUnconfirmed
+	}
+	record, err := c.ReadRoleFileRecord(ctx, rolefiles.Role, id)
+	if err != nil || len(record) == 0 {
+		return json.RawMessage("null"), nil
+	}
+	var role Role
+	decoder := json.NewDecoder(bytes.NewReader(record))
+	decoder.UseNumber()
+	if err := decoder.Decode(&role); err != nil {
+		return json.RawMessage("null"), nil
+	}
+	role.ID = id
+	return json.Marshal(role)
 }

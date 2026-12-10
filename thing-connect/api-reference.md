@@ -3442,6 +3442,9 @@ H5 智能体管理页面由 user-server 的 `GET /agent?device_id=xxx` 提供。
 | [查询角色](#get-v1airolesid) | Web（含小程序内嵌页面） | GET | `/v1/ai/roles/:id` | 必需：用户 JWT（user_jwt） |
 | [导出角色配置](#get-v1airolesidexport) | Web、小程序 | GET | `/v1/ai/roles/:id/export` | 必需：用户 JWT（user_jwt） |
 | [导入角色配置](#post-v1airolesimport) | Web、小程序 | POST | `/v1/ai/roles/import` | 必需：用户 JWT（user_jwt） |
+| [预览新角色草稿](#post-v1airolesimportpreview) | Web、小程序 | POST | `/v1/ai/roles/import/preview` | 必需：用户 JWT（user_jwt） |
+| [预览现有角色草稿](#post-v1airolesidimportpreview) | Web、小程序 | POST | `/v1/ai/roles/:id/import/preview` | 必需：用户 JWT（user_jwt） |
+| [保存现有角色的导入草稿](#put-v1airolesidimport) | Web、小程序 | PUT | `/v1/ai/roles/:id/import` | 必需：用户 JWT（user_jwt） |
 | [更新角色](#put-v1airolesid) | Web（含小程序内嵌页面） | PUT | `/v1/ai/roles/:id` | 必需：用户 JWT（user_jwt） |
 | [删除角色](#delete-v1airolesid) | Web（含小程序内嵌页面） | DELETE | `/v1/ai/roles/:id` | 必需：用户 JWT（user_jwt） |
 | [查询设备角色](#get-v1aidevicedevice_idrole) | Web（含小程序内嵌页面） | GET | `/v1/ai/device/:device_id/role` | 必需：用户 JWT（user_jwt） |
@@ -4048,11 +4051,59 @@ H5 智能体管理页面由 user-server 的 `GET /agent?device_id=xxx` 提供。
 
 导入请求的 `Content-Type` 为 `application/json`。请求体提交 `document` 原文。若文件声明 `credential_fields`，用 `credentials` 对象按字段路径单独提交凭据，例如 `{"/service_config/config/api_key":"<重新输入的密钥>"}`。已配置授权的应用 MCP 继续使用目标账号可访问的工具凭据。知识库文档由其索引管理。
 
+客户端在用户保存时可以传 `edits`，其中每条包含 `path`（从角色对象出发的字段名数组，如 `["agent_config","prompt"]`）和可选的 `value`。省略 `value` 表示清除字段，显式 `null` 表示写入 JSON null。服务端依据文件原文应用草稿编辑，核验资源访问权限与凭据。
+
 导入创建独立的角色 ID。父角色、MCP、插件和知识库必须在当前应用存在且对账号可用，导入前会核查 MCP、插件和知识库快照。目标资源变化时请核对资源并重新导出。移除副本上的资源关联仅影响副本，修改共用资源定义会影响引用该资源的角色。
 
 成功返回 HTTP 200，`data` 包含新角色的 `id` 和 `name`。文件、凭据或依赖校验失败返回 HTTP 400、`code=40000`。账号操作冲突返回 HTTP 409、`code=40900`。云服务故障返回 HTTP 502、`code=50200`。
 
 若提示云端创建结果或清理结果待确认，请联系管理员核对后再导入。
+
+<a id="post-v1airolesimportpreview"></a>
+
+#### 预览新角色草稿
+
+**接口**：`POST /v1/ai/roles/import/preview`
+
+**调用方**：Web、小程序。
+
+**鉴权**：用户 JWT。
+
+请求体使用[导入角色配置](#post-v1airolesimport)的 `document` 和 `credentials`。成功返回 HTTP 200，`data` 是供客户端填充草稿的角色配置，凭据字段已移除。预览只校验文件和资源引用。客户端在用户点「保存」时调用导入接口创建角色。
+
+<a id="post-v1airolesidimportpreview"></a>
+
+#### 预览现有角色草稿
+
+**接口**：`POST /v1/ai/roles/:id/import/preview`
+
+**调用方**：Web、小程序。
+
+**鉴权**：用户 JWT。目标须是当前账号拥有且可编辑的角色。
+
+| 路径参数 | 说明 |
+|---|---|
+| `id` | 当前账号拥有的角色 ID |
+
+请求及返回与[预览新角色草稿](#post-v1airolesimportpreview)相同。服务端还核对目标角色及地域。预览期间，其他客户端继续读到已保存的配置。
+
+<a id="put-v1airolesidimport"></a>
+
+#### 保存现有角色的导入草稿
+
+**接口**：`PUT /v1/ai/roles/:id/import`
+
+**调用方**：Web、小程序。
+
+**鉴权**：用户 JWT。目标须是当前账号拥有且可编辑的角色。
+
+| 路径参数 | 说明 |
+|---|---|
+| `id` | 当前账号拥有的角色 ID |
+
+请求体与[导入角色配置](#post-v1airolesimport)一致。以文件和 `edits` 的最终内容全量替换可迁移配置。角色 ID、地域、设备绑定、会话及已保存的长期记忆由原角色保留。文件地域须与目标角色相同，省略时沿用目标地域。
+
+成功返回 HTTP 200。可读取的角色详情位于 `data`。写入已确认但详情暂不可读时，使用[查询角色](#get-v1airolesid)重试读取。文件、关联资源或地域错误返回 HTTP 400、`code=40000`。无权修改、角色不存在或删除中分别返回 HTTP 403、404、409。云端结果未确认时返回 HTTP 502、`code=50200`，可查询当前配置或重试同一保存请求。
 
 <a id="get-v1airolesid"></a>
 

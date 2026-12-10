@@ -28,6 +28,7 @@ var (
 	ErrMissingRole       = errors.New("角色不存在")
 	ErrCleanup           = errors.New("角色导入失败，未能确认云端清理，请联系管理员")
 	ErrCreateUnconfirmed = errors.New("云端未确认角色创建结果，请联系管理员核对后重试")
+	ErrUpdateUnconfirmed = errors.New("云端未确认覆盖结果，可直接重试，或重新打开角色核对")
 )
 
 type InputError struct{ message string }
@@ -38,6 +39,7 @@ func invalid(message string) error  { return &InputError{message} }
 type Cloud interface {
 	ReadRoleFileRecord(context.Context, Kind, string) (json.RawMessage, error)
 	CreateRoleFromFile(context.Context, json.RawMessage) (string, error)
+	UpdateRoleFromFile(context.Context, string, json.RawMessage) (json.RawMessage, error)
 	RemoveRoleFromFile(context.Context, string) error
 }
 
@@ -114,25 +116,15 @@ type Imported struct {
 	Name string `json:"name"`
 }
 
-func (s *Service) Import(ctx context.Context, user int64, data []byte, credentials map[string]string) (Imported, error) {
-	doc, err := parseDocument(data)
-	if err != nil {
-		return Imported{}, err
-	}
-	if err := applyCredentials(doc, credentials); err != nil {
-		return Imported{}, err
-	}
-	payload, err := json.Marshal(doc.Role)
-	if err != nil {
-		return Imported{}, err
-	}
+func (s *Service) Import(ctx context.Context, user int64, data []byte, credentials map[string]string, edits []Edit) (Imported, error) {
 	var imported Imported
-	err = s.roles.WithAccount(ctx, user, func(ctx context.Context) error {
-		resolved, err := s.resolve(ctx, user, doc.Role)
+	err := s.roles.WithAccount(ctx, user, func(ctx context.Context) error {
+		doc, err := s.validateImport(ctx, user, "", data, credentials, edits)
 		if err != nil {
 			return err
 		}
-		if err := compareResources(doc.Resources, resolved); err != nil {
+		payload, err := json.Marshal(doc.Role)
+		if err != nil {
 			return err
 		}
 		id, err := s.cloud.CreateRoleFromFile(ctx, payload)
@@ -167,6 +159,107 @@ func (s *Service) Import(ctx context.Context, user int64, data []byte, credentia
 		return nil
 	})
 	return imported, err
+}
+
+// Preview returns file settings for an editor draft without writing the role.
+func (s *Service) Preview(ctx context.Context, user int64, id string, data []byte, credentials map[string]string) (map[string]any, error) {
+	var role object
+	err := s.roles.WithAccount(ctx, user, func(ctx context.Context) error {
+		doc, err := s.validateImport(ctx, user, id, data, credentials, nil)
+		if err != nil {
+			return err
+		}
+		role = doc.Role
+		var removed []string
+		stripPrivate(role, "", &removed)
+		return nil
+	})
+	return role, err
+}
+
+func (s *Service) Overwrite(ctx context.Context, user int64, id string, data []byte, credentials map[string]string, edits []Edit) (json.RawMessage, error) {
+	var updated json.RawMessage
+	err := s.roles.WithAccount(ctx, user, func(ctx context.Context) error {
+		doc, err := s.validateImport(ctx, user, id, data, credentials, edits)
+		if err != nil {
+			return err
+		}
+		agent := fields(doc.Role["agent_config"])
+		if agent == nil {
+			agent = object{}
+			doc.Role["agent_config"] = agent
+		}
+		if _, ok := agent["ali_rag"]; !ok {
+			agent["ali_rag"] = nil
+		}
+		payload, err := json.Marshal(doc.Role)
+		if err != nil {
+			return err
+		}
+		updated, err = s.cloud.UpdateRoleFromFile(ctx, id, payload)
+		return err
+	})
+	return updated, err
+}
+
+func (s *Service) validateImport(ctx context.Context, user int64, id string, data []byte, credentials map[string]string, edits []Edit) (Document, error) {
+	if id != "" {
+		if !idPattern.MatchString(id) {
+			return Document{}, invalid("角色 ID 无效")
+		}
+		if id == s.defaultRole {
+			return Document{}, ai.ErrRoleForbidden
+		}
+		if err := s.roles.CheckRole(ctx, user, id, false); err != nil {
+			return Document{}, err
+		}
+	}
+	doc, err := parseDocument(data)
+	if err != nil {
+		return Document{}, err
+	}
+	if id != "" {
+		if str(doc.Role["parent_role_id"]) == id {
+			return Document{}, invalid("父角色不能指向当前角色")
+		}
+		current, err := s.read(ctx, Role, id)
+		if err != nil {
+			return Document{}, err
+		}
+		if current == nil {
+			return Document{}, ErrMissingRole
+		}
+		region := str(current["region"])
+		if provided := str(doc.Role["region"]); provided != "" && provided != region {
+			return Document{}, invalid("文件角色的地域与当前角色不同。请在「＋ 创建角色」中从文件导入新角色。")
+		}
+		if region == "" {
+			delete(doc.Role, "region")
+		} else {
+			doc.Role["region"] = region
+		}
+	}
+	resolved, err := s.resolve(ctx, user, doc.Role)
+	if err != nil {
+		return Document{}, err
+	}
+	if err := compareResources(doc.Resources, resolved); err != nil {
+		return Document{}, err
+	}
+	for _, edit := range edits {
+		if id != "" && len(edit.Path) == 1 && edit.Path[0] == "region" {
+			return Document{}, invalid("现有角色的地域不能修改")
+		}
+	}
+	if err := prepareEdits(&doc, edits, credentials); err != nil {
+		return Document{}, err
+	}
+	if len(edits) > 0 {
+		if _, err := s.resolve(ctx, user, doc.Role); err != nil {
+			return Document{}, err
+		}
+	}
+	return doc, nil
 }
 
 func compareResources(expected, actual []Resource) error {
