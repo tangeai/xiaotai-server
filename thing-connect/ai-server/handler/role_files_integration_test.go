@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"thing-connect/internal/ai/rolefiles"
@@ -271,6 +272,241 @@ func TestRoleFileRoundTripWithMySQL(t *testing.T) {
 		t.Fatal("overwriting the copy changed the source")
 	}
 	noBindingChange()
+}
+
+func TestDefaultRoleFileRoundTripWithMySQL(t *testing.T) {
+	db := testenv.OpenDBOrSkip(t, testenv.LoadConfigOrSkip(t, "../../tests/testdata/config.yaml"))
+	t.Cleanup(func() { _ = db.Close() })
+	if err := migrate.Migrate(db); err != nil {
+		t.Fatal(err)
+	}
+	const user int64 = 87122
+	const roleID, copyID = "preset-file-source", "preset-file-copy"
+	const cloudRoles = "/ai/aigcrtc/roles"
+	original := json.RawMessage(`{"id":"preset-file-source","app_id":"cloud-only","name":"预设角色","region":"cn01",
+	  "agent_config":{"prompt":"原始设定","ali_memory":{"enable":true},"video":{"enable":false},
+	    "mcp_tools":["preset-global","preset-app"],"device_plugins":["preset-plugin"]},
+	  "service_config":{"name":"语音服务","type":"custom-compose","config":{"llm":{"provider":"ali-llm","provider_params":{"model":"qwen3.5-flash","api_key":"preset-secret"}}}},
+	  "user_params":{"description":"只读角色"}}`)
+	var copyConfig json.RawMessage
+	var blockedPreview, resourceFailure, wrongApp, unlinked atomic.Bool
+	cloud := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == cloudRoles+"/"+roleID:
+			role := string(original)
+			if unlinked.Load() {
+				role = strings.Replace(role, `["preset-global","preset-app"]`, `["preset-global"]`, 1)
+				role = strings.Replace(role, `"device_plugins":["preset-plugin"]`, `"device_plugins":[]`, 1)
+			}
+			_, _ = fmt.Fprintf(w, `{"code":200,"data":%s}`, role)
+		case r.Method == http.MethodGet && r.URL.Path == "/ai/aigcrtc/app-mcp/tools/preset-global":
+			http.NotFound(w, r)
+		case r.Method == http.MethodGet && r.URL.Path == "/ai/aigcrtc/mcp/tools/preset-global":
+			_, _ = io.WriteString(w, `{"code":200,"data":{"name":"公共工具"}}`)
+		case r.Method == http.MethodGet && r.URL.Path == "/ai/aigcrtc/app-mcp/tools/preset-app":
+			if blockedPreview.Load() {
+				t.Error("preview or save read the unowned application MCP configuration")
+			}
+			if resourceFailure.Load() {
+				_, _ = io.WriteString(w, `{"code":500,"msg":"upstream resource store is unavailable"}`)
+				return
+			}
+			_, _ = io.WriteString(w, `{"code":200,"data":{"enabled":true,"config":{"name":"应用工具","url":"https://example.test/mcp?key=preset-url-secret&lang=zh"}}}`)
+		case r.Method == http.MethodGet && r.URL.Path == "/ai/aigcrtc/device/plugins/preset-plugin":
+			if blockedPreview.Load() {
+				t.Error("preview or save read a plugin owned by another account")
+			}
+			if wrongApp.Load() {
+				_, _ = io.WriteString(w, `{"code":200,"data":{"app_id":"another-app","name":"设备插件","action":"switch"}}`)
+				return
+			}
+			_, _ = io.WriteString(w, `{"code":200,"data":{"name":"设备插件","action":"switch"}}`)
+		case r.Method == http.MethodGet && r.URL.Path == cloudRoles+"/"+copyID && copyConfig != nil:
+			_, _ = fmt.Fprintf(w, `{"code":200,"data":%s}`, copyConfig)
+		case r.Method == http.MethodPost && r.URL.Path == cloudRoles:
+			body, err := io.ReadAll(r.Body)
+			if err != nil {
+				t.Error(err)
+			}
+			copyConfig = body
+			_, _ = fmt.Fprintf(w, `{"code":200,"data":{"id":%q}}`, copyID)
+		default:
+			t.Errorf("unexpected cloud request %s %s", r.Method, r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(cloud.Close)
+	client := tirtcapi.NewAgentAPIClient(tirtcapi.AgentAPIConfig{BaseURL: cloud.URL, AppID: "fixture"}, cloud.Client())
+	roleStore := mysql.NewUserRoleStore(db)
+	ctx := context.Background()
+	t.Cleanup(func() {
+		_ = roleStore.RemoveUserRole(ctx, user, roleID)
+		_ = roleStore.RemoveUserRole(ctx, user, copyID)
+	})
+	resources := mysql.NewUserResourceStore(db)
+	for kind, id := range map[string]string{model.ResourceTypeMCP: "preset-app", model.ResourceTypeDevicePlugin: "preset-plugin"} {
+		kind, id := kind, id
+		if err := resources.Remove(ctx, user, kind, id); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = resources.Remove(ctx, user+1, kind, id) })
+		if err := resources.Add(ctx, user+1, kind, id, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h := NewAgentHandler(client, mysql.NewRoleBindingStore(db), roleStore, resources, "previous-default", "", nil, nil)
+	h.SetRuntime(client, roleID, nil, nil)
+	h.SetRoleFileStore(mysql.NewRoleLifecycleStore(db))
+	router := setupTestRouter(h)
+	token := makeToken(user)
+	export := func(id string) string {
+		t.Helper()
+		result := doRequest(router, http.MethodGet, "/v1/ai/roles/"+id+"/export", "", token)
+		var envelope struct {
+			Data struct{ Document string }
+		}
+		if result.Code != http.StatusOK || result.Header().Get("Cache-Control") != "no-store" ||
+			json.Unmarshal(result.Body.Bytes(), &envelope) != nil || envelope.Data.Document == "" {
+			t.Fatalf("export failed with HTTP %d: %s", result.Code, result.Body.String())
+		}
+		return envelope.Data.Document
+	}
+	if detail := doRequest(router, http.MethodGet, "/v1/ai/roles/default", "", token); detail.Code != http.StatusOK || !strings.Contains(detail.Body.String(), roleID) {
+		t.Fatal("configured default role cannot be viewed", detail.Code)
+	}
+	for _, check := range []struct {
+		path, authorization string
+		status              int
+	}{
+		{"/v1/ai/roles/" + roleID + "/export", "", http.StatusUnauthorized},
+		{"/v1/ai/roles/previous-default/export", token, http.StatusForbidden},
+	} {
+		if result := doRequest(router, http.MethodGet, check.path, "", check.authorization); result.Code != check.status {
+			t.Errorf("GET %s returned %d, want %d", check.path, result.Code, check.status)
+		}
+	}
+	document := export(roleID)
+	if strings.Contains(document, "preset-secret") || strings.Contains(document, "cloud-only") ||
+		strings.Contains(document, "preset-url-secret") || !strings.Contains(document, "https://example.test/mcp?lang=zh") ||
+		!strings.Contains(document, "/service_config/config/llm/provider_params/api_key") {
+		t.Fatal("default role export did not filter credentials and metadata")
+	}
+	body, err := json.Marshal(map[string]any{
+		"document": document, "credentials": map[string]string{"/service_config/config/llm/provider_params/api_key": "copy-secret"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result := doRequest(router, http.MethodGet, "/v1/ai/mcp/app-tools/preset-app", "", token); result.Code != http.StatusForbidden {
+		t.Fatal("default export made the unfiltered app MCP detail accessible", result.Code)
+	}
+	blockedPreview.Store(true)
+	preview := doRequest(router, http.MethodPost, "/v1/ai/roles/import/preview", string(body), token)
+	var previewEnvelope struct {
+		Data struct {
+			ResourceIssues []rolefiles.ResourceIssue  `json:"resource_issues"`
+			Agent          map[string]json.RawMessage `json:"agent_config"`
+		}
+	}
+	if preview.Code != http.StatusOK || json.Unmarshal(preview.Body.Bytes(), &previewEnvelope) != nil ||
+		len(previewEnvelope.Data.ResourceIssues) != 2 ||
+		string(previewEnvelope.Data.Agent["mcp_tools"]) != `["preset-global","preset-app"]` ||
+		string(previewEnvelope.Data.Agent["device_plugins"]) != `["preset-plugin"]` ||
+		strings.Contains(preview.Body.String(), "copy-secret") {
+		t.Fatalf("blocked draft should retain associations and report both issues: HTTP %d", preview.Code)
+	}
+	if blocked := doRequest(router, http.MethodPost, "/v1/ai/roles/import", string(body), token); blocked.Code != http.StatusBadRequest || copyConfig != nil {
+		t.Fatal("unavailable references should block creation", blocked.Code)
+	}
+	removal, err := json.Marshal(map[string]any{
+		"document": document, "credentials": map[string]string{"/service_config/config/llm/provider_params/api_key": "copy-secret"},
+		"remove_resources": []rolefiles.ResourceRef{{Kind: rolefiles.MCP, ID: "preset-app"}, {Kind: rolefiles.Plugin, ID: "preset-plugin"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	removed := doRequest(router, http.MethodPost, "/v1/ai/roles/import/preview", string(removal), token)
+	if removed.Code != http.StatusOK || strings.Contains(removed.Body.String(), "resource_issues") ||
+		strings.Contains(removed.Body.String(), "preset-app") || strings.Contains(removed.Body.String(), "preset-plugin") ||
+		!strings.Contains(removed.Body.String(), "preset-global") || copyConfig != nil {
+		t.Fatalf("explicit removal should keep available resources without writing: HTTP %d", removed.Code)
+	}
+	blockedPreview.Store(false)
+	h.SetRuntime(client, roleID, nil, map[string][]model.ResourceRef{
+		model.ResourceTypeMCP:          {{ID: "preset-app"}},
+		model.ResourceTypeDevicePlugin: {{ID: "preset-plugin"}},
+	})
+	unlinked.Store(true)
+	if shared := doRequest(router, http.MethodPost, "/v1/ai/roles/import/preview", string(body), token); shared.Code != http.StatusOK ||
+		strings.Contains(shared.Body.String(), "resource_issues") || copyConfig != nil {
+		t.Fatal("explicit sharing should remain effective without a default role binding", shared.Code)
+	}
+	h.SetRuntime(client, roleID, nil, nil)
+	for kind, id := range map[string]string{model.ResourceTypeMCP: "preset-app", model.ResourceTypeDevicePlugin: "preset-plugin"} {
+		if err := resources.Remove(ctx, user+1, kind, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if absent := doRequest(router, http.MethodPost, "/v1/ai/roles/import/preview", string(body), token); absent.Code != http.StatusOK ||
+		!strings.Contains(absent.Body.String(), "resource_issues") || copyConfig != nil {
+		t.Fatal("a file cannot restore authorization for detached resources", absent.Code)
+	}
+	unlinked.Store(false)
+	if added := doRequest(router, http.MethodPost, "/v1/ai/roles/import/preview", string(body), token); added.Code != http.StatusOK ||
+		strings.Contains(added.Body.String(), "resource_issues") || copyConfig != nil {
+		t.Fatal("new default attachments should be effective on the next preview", added.Code)
+	}
+	unlinked.Store(true)
+	if detached := doRequest(router, http.MethodPost, "/v1/ai/roles/import", string(body), token); detached.Code != http.StatusBadRequest || copyConfig != nil {
+		t.Fatal("a successful preview cannot authorize a resource detached before save", detached.Code)
+	}
+	unlinked.Store(false)
+	wrongApp.Store(true)
+	if foreign := doRequest(router, http.MethodPost, "/v1/ai/roles/import", string(body), token); foreign.Code != http.StatusBadRequest || copyConfig != nil {
+		t.Fatal("a resource scoped to a different application should block creation", foreign.Code)
+	}
+	wrongApp.Store(false)
+	resourceFailure.Store(true)
+	if failed := doRequest(router, http.MethodPost, "/v1/ai/roles/import/preview", string(body), token); failed.Code != http.StatusBadGateway ||
+		strings.Contains(failed.Body.String(), "upstream resource store") {
+		t.Fatal("a real upstream failure should be a redacted 502", failed.Code)
+	}
+	resourceFailure.Store(false)
+	credentialsMissing, err := json.Marshal(map[string]any{"document": document})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if missing := doRequest(router, http.MethodPost, "/v1/ai/roles/import/preview", string(credentialsMissing), token); missing.Code != http.StatusBadRequest ||
+		!strings.Contains(missing.Body.String(), "重新填写") || copyConfig != nil {
+		t.Fatal("required credentials must be provided before loading the draft", missing.Code)
+	}
+	result := doRequest(router, http.MethodPost, "/v1/ai/roles/import", string(body), token)
+	if result.Code != http.StatusOK || !strings.Contains(result.Body.String(), copyID) ||
+		!strings.Contains(string(copyConfig), "copy-secret") || export(copyID) != document {
+		t.Fatalf("imported role differs from the default role configuration: HTTP %d", result.Code)
+	}
+	if result := doRequest(router, http.MethodGet, "/v1/ai/roles/"+copyID+"/export", "", makeToken(user+1)); result.Code != http.StatusForbidden {
+		t.Fatal("another account could export the private copy", result.Code)
+	}
+	// Even a stale ownership row for the configured default cannot make it writable.
+	if err := roleStore.AddUserRole(ctx, user, roleID); err != nil {
+		t.Fatal(err)
+	}
+	for _, operation := range []struct{ method, suffix, payload string }{
+		{http.MethodPut, "", string(original)},
+		{http.MethodDelete, "", ""},
+		{http.MethodPut, "/import", string(body)},
+		{http.MethodPost, "/import/preview", string(body)},
+	} {
+		result := doRequest(router, operation.method, "/v1/ai/roles/"+roleID+operation.suffix, operation.payload, token)
+		if result.Code != http.StatusForbidden || !strings.Contains(result.Body.String(), `"code":40300`) {
+			t.Errorf("%s %s returned %d, want 403", operation.method, operation.suffix, result.Code)
+		}
+	}
+	if export(roleID) != document {
+		t.Fatal("original default role changed")
+	}
 }
 
 type failingRoleFileOwnership struct{ rolefiles.Roles }

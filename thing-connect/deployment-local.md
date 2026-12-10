@@ -1,5 +1,13 @@
 # 本地开发联调部署
 
+## Mac 两容器 Compose 联调入口
+
+本机现有两容器 Compose 环境使用 [http://dev.xiaotai.chat:8080/](http://dev.xiaotai.chat:8080/) 作为统一试用入口。打开[用户登录](http://dev.xiaotai.chat:8080/login)后，从设备列表进入功能页。交付功能直链时沿用同一域名与端口，例如带设备 ID 的 `http://dev.xiaotai.chat:8080/agent?device_id=<设备ID>`。
+
+验收对外功能时，通过该入口检查登录、页面操作和 API 响应。临时端口用于隔离开发验证和故障定位。下文 Linux / WSL 脚本生成的独立 Nginx 入口也适用于单独搭建的联调环境。
+
+## Linux / WSL 脚本部署
+
 [`scripts/deploy-local.sh`](scripts/deploy-local.sh) 将本地工作区部署到 `/opt/thing-connect`。
 默认从本地工作区打包，可以包含未提交的修改。脚本在独立快照中构建服务清单中的服务和 Web，不修改开发仓库的
 Git 索引，也不拉取远程代码。它使用现有 Web 安装器创建数据库结构，使用

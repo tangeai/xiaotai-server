@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"sync"
 	"time"
 
 	"thing-connect/internal/ai"
@@ -31,10 +32,13 @@ var (
 	ErrUpdateUnconfirmed = errors.New("云端未确认覆盖结果，可直接重试，或重新打开角色核对")
 )
 
-type InputError struct{ message string }
+type InputError struct {
+	message     string
+	unavailable bool
+}
 
 func (e *InputError) Error() string { return e.message }
-func invalid(message string) error  { return &InputError{message} }
+func invalid(message string) error  { return &InputError{message: message} }
 
 type Cloud interface {
 	ReadRoleFileRecord(context.Context, Kind, string) (json.RawMessage, error)
@@ -51,6 +55,7 @@ type Roles interface {
 
 type Resources interface {
 	Exists(ctx context.Context, userID int64, kind, id string) (bool, error)
+	HasOtherOwner(ctx context.Context, userID int64, kind, id string) (bool, error)
 }
 
 type Service struct {
@@ -71,8 +76,10 @@ func (s *Service) Export(ctx context.Context, user int64, id string) (Document, 
 	}
 	var doc Document
 	err := s.roles.WithAccount(ctx, user, func(ctx context.Context) error {
-		if err := s.roles.CheckRole(ctx, user, id, false); err != nil {
-			return err
+		if id != s.defaultRole {
+			if err := s.roles.CheckRole(ctx, user, id, false); err != nil {
+				return err
+			}
 		}
 		record, err := s.read(ctx, Role, id)
 		if err != nil {
@@ -101,7 +108,7 @@ func (s *Service) Export(ctx context.Context, user int64, id string) (Document, 
 		if err != nil {
 			return err
 		}
-		resources, err := s.resolve(ctx, user, role)
+		resources, err := s.resolve(ctx, user, role, id == s.defaultRole, s.defaultBindings(ctx))
 		if err != nil {
 			return err
 		}
@@ -116,10 +123,21 @@ type Imported struct {
 	Name string `json:"name"`
 }
 
-func (s *Service) Import(ctx context.Context, user int64, data []byte, credentials map[string]string, edits []Edit) (Imported, error) {
+type ResourceRef struct {
+	Kind Kind   `json:"kind"`
+	ID   string `json:"id"`
+}
+
+type ResourceIssue struct {
+	ResourceRef
+	Name    string `json:"name,omitempty"`
+	Message string `json:"message"`
+}
+
+func (s *Service) Import(ctx context.Context, user int64, data []byte, credentials map[string]string, edits []Edit, remove []ResourceRef) (Imported, error) {
 	var imported Imported
 	err := s.roles.WithAccount(ctx, user, func(ctx context.Context) error {
-		doc, err := s.validateImport(ctx, user, "", data, credentials, edits)
+		doc, err := s.validateImport(ctx, user, "", data, credentials, edits, remove, nil)
 		if err != nil {
 			return err
 		}
@@ -162,25 +180,29 @@ func (s *Service) Import(ctx context.Context, user int64, data []byte, credentia
 }
 
 // Preview returns file settings for an editor draft without writing the role.
-func (s *Service) Preview(ctx context.Context, user int64, id string, data []byte, credentials map[string]string) (map[string]any, error) {
+func (s *Service) Preview(ctx context.Context, user int64, id string, data []byte, credentials map[string]string, remove []ResourceRef) (map[string]any, error) {
 	var role object
 	err := s.roles.WithAccount(ctx, user, func(ctx context.Context) error {
-		doc, err := s.validateImport(ctx, user, id, data, credentials, nil)
+		var issues []ResourceIssue
+		doc, err := s.validateImport(ctx, user, id, data, credentials, nil, remove, &issues)
 		if err != nil {
 			return err
 		}
 		role = doc.Role
 		var removed []string
 		stripPrivate(role, "", &removed)
+		if len(issues) != 0 {
+			role["resource_issues"] = issues
+		}
 		return nil
 	})
 	return role, err
 }
 
-func (s *Service) Overwrite(ctx context.Context, user int64, id string, data []byte, credentials map[string]string, edits []Edit) (json.RawMessage, error) {
+func (s *Service) Overwrite(ctx context.Context, user int64, id string, data []byte, credentials map[string]string, edits []Edit, remove []ResourceRef) (json.RawMessage, error) {
 	var updated json.RawMessage
 	err := s.roles.WithAccount(ctx, user, func(ctx context.Context) error {
-		doc, err := s.validateImport(ctx, user, id, data, credentials, edits)
+		doc, err := s.validateImport(ctx, user, id, data, credentials, edits, remove, nil)
 		if err != nil {
 			return err
 		}
@@ -202,7 +224,7 @@ func (s *Service) Overwrite(ctx context.Context, user int64, id string, data []b
 	return updated, err
 }
 
-func (s *Service) validateImport(ctx context.Context, user int64, id string, data []byte, credentials map[string]string, edits []Edit) (Document, error) {
+func (s *Service) validateImport(ctx context.Context, user int64, id string, data []byte, credentials map[string]string, edits []Edit, remove []ResourceRef, previewIssues *[]ResourceIssue) (Document, error) {
 	if id != "" {
 		if !idPattern.MatchString(id) {
 			return Document{}, invalid("角色 ID 无效")
@@ -239,11 +261,8 @@ func (s *Service) validateImport(ctx context.Context, user int64, id string, dat
 			doc.Role["region"] = region
 		}
 	}
-	resolved, err := s.resolve(ctx, user, doc.Role)
-	if err != nil {
-		return Document{}, err
-	}
-	if err := compareResources(doc.Resources, resolved); err != nil {
+	bindings := s.defaultBindings(ctx)
+	if err := s.validateResources(ctx, user, &doc, remove, previewIssues, bindings); err != nil {
 		return Document{}, err
 	}
 	for _, edit := range edits {
@@ -255,28 +274,97 @@ func (s *Service) validateImport(ctx context.Context, user int64, id string, dat
 		return Document{}, err
 	}
 	if len(edits) > 0 {
-		if _, err := s.resolve(ctx, user, doc.Role); err != nil {
+		if _, err := s.resolve(ctx, user, doc.Role, false, bindings); err != nil {
 			return Document{}, err
 		}
 	}
 	return doc, nil
 }
 
-func compareResources(expected, actual []Resource) error {
-	if len(expected) != len(actual) {
+func (s *Service) validateResources(ctx context.Context, user int64, doc *Document, remove []ResourceRef, previewIssues *[]ResourceIssue, bindings defaultBindings) error {
+	refs, err := resourceRefs(doc.Role)
+	if err != nil {
+		return err
+	}
+	if len(doc.Resources) != len(refs) {
 		return invalid("文件的资源配置清单和角色关联不一致，请重新导出角色")
 	}
-	byID := make(map[resourceKey]Resource, len(expected))
-	for _, resource := range expected {
-		byID[resourceKey{resource.Kind, resource.ID}] = resource
+	byID := make(map[resourceKey]Resource, len(doc.Resources))
+	for _, resource := range doc.Resources {
+		key := roleResourceKey(resource.Kind, resource.ID)
+		if _, duplicate := byID[key]; duplicate {
+			return invalid("文件的资源配置清单和角色关联不一致，请重新导出角色")
+		}
+		byID[key] = resource
 	}
-	for _, resource := range actual {
-		previous, ok := byID[resourceKey{resource.Kind, resource.ID}]
-		if !ok || !reflect.DeepEqual(previous.Data, resource.Data) {
-			return dependency(resource.Kind, resource.ID, "与文件中的设置不一致，请核对资源后重新导出角色")
+	omitted := make(map[resourceKey]bool, len(remove))
+	for _, item := range remove {
+		key := roleResourceKey(item.Kind, item.ID)
+		if previous, ok := byID[key]; !ok || previous.Kind != item.Kind || !idPattern.MatchString(item.ID) {
+			return invalid("要移除的关联须来自当前角色文件")
+		}
+		omitted[key] = true
+	}
+	for _, ref := range refs {
+		previous, ok := byID[ref]
+		if !ok {
+			return invalid("文件的资源配置清单和角色关联不一致，请重新导出角色")
+		}
+		if omitted[ref] {
+			continue
+		}
+		resource, err := s.resolveOne(ctx, user, resourceKey{previous.Kind, ref.id}, false, true, bindings)
+		if err != nil {
+			var issue *InputError
+			if previewIssues != nil && errors.As(err, &issue) && issue.unavailable {
+				name := str(previous.Data["name"])
+				if previous.Kind == MCP {
+					name = str(fields(previous.Data["config"])["name"])
+				}
+				name, _ = publicURL(name)
+				*previewIssues = append(*previewIssues, ResourceIssue{ResourceRef{previous.Kind, ref.id}, name, issue.Error()})
+				continue
+			}
+			return err
+		}
+		if !reflect.DeepEqual(previous.Data, resource.Data) {
+			return dependency(previous.Kind, ref.id, "与文件中的设置不一致，请核对资源后重新导出角色")
 		}
 	}
+	if len(omitted) != 0 {
+		removeRoleResources(doc, omitted)
+	}
 	return nil
+}
+
+func roleResourceKey(kind Kind, id string) resourceKey {
+	if kind == Global {
+		kind = MCP
+	}
+	return resourceKey{kind, id}
+}
+
+func removeRoleResources(doc *Document, omitted map[resourceKey]bool) {
+	doc.Resources = slices.DeleteFunc(doc.Resources, func(resource Resource) bool {
+		return omitted[roleResourceKey(resource.Kind, resource.ID)]
+	})
+	if omitted[resourceKey{Role, str(doc.Role["parent_role_id"])}] {
+		doc.Role["parent_role_id"] = ""
+	}
+	agent := fields(doc.Role["agent_config"])
+	if omitted[resourceKey{Knowledge, str(fields(agent["ali_rag"])["index_id"])}] {
+		agent["ali_rag"] = nil
+	}
+	for _, list := range []struct {
+		field string
+		kind  Kind
+	}{{"mcp_tools", MCP}, {"device_plugins", Plugin}} {
+		if ids, ok := agent[list.field].([]any); ok {
+			agent[list.field] = slices.DeleteFunc(ids, func(id any) bool {
+				return omitted[resourceKey{list.kind, str(id)}]
+			})
+		}
+	}
 }
 
 type resourceKey struct {
@@ -284,7 +372,7 @@ type resourceKey struct {
 	id   string
 }
 
-func (s *Service) resolve(ctx context.Context, user int64, role object) ([]Resource, error) {
+func resourceRefs(role object) ([]resourceKey, error) {
 	agent := fields(role["agent_config"])
 	refs := []resourceKey{}
 	if id := str(role["parent_role_id"]); id != "" {
@@ -312,14 +400,55 @@ func (s *Service) resolve(ctx context.Context, user int64, role object) ([]Resou
 			refs = append(refs, resourceKey{list.kind, str(value)})
 		}
 	}
-	resolved := make([]Resource, 0, len(refs))
+	unique := make([]resourceKey, 0, len(refs))
 	seen := make(map[resourceKey]bool, len(refs))
 	for _, ref := range refs {
 		if seen[ref] {
 			continue
 		}
 		seen[ref] = true
-		resource, err := s.resolveOne(ctx, user, ref)
+		unique = append(unique, ref)
+	}
+	return unique, nil
+}
+
+type defaultBindings func() ([]resourceKey, error)
+
+func (s *Service) defaultBindings(ctx context.Context) defaultBindings {
+	return sync.OnceValues(func() ([]resourceKey, error) {
+		if s.defaultRole == "" {
+			return nil, nil
+		}
+		record, err := s.read(ctx, Role, s.defaultRole)
+		if err != nil {
+			return nil, fmt.Errorf("读取当前默认角色关联: %w", err)
+		}
+		return resourceRefs(record)
+	})
+}
+
+func (s *Service) canReuseDefaultBinding(ctx context.Context, user int64, ref resourceKey, bindings defaultBindings) (bool, error) {
+	if ref.kind != MCP && ref.kind != Plugin {
+		return false, nil
+	}
+	refs, err := bindings()
+	if err != nil || !slices.Contains(refs, ref) {
+		return false, err
+	}
+	// The configured role authorizes reusing the binding. A resource mapped
+	// to a different account still requires an explicit sharing grant.
+	private, err := s.resources.HasOtherOwner(ctx, user, string(ref.kind), ref.id)
+	return !private && err == nil, err
+}
+
+func (s *Service) resolve(ctx context.Context, user int64, role object, exportingDefault bool, bindings defaultBindings) ([]Resource, error) {
+	refs, err := resourceRefs(role)
+	if err != nil {
+		return nil, err
+	}
+	resolved := make([]Resource, 0, len(refs))
+	for _, ref := range refs {
+		resource, err := s.resolveOne(ctx, user, ref, exportingDefault, false, bindings)
 		if err != nil {
 			return nil, err
 		}
@@ -328,7 +457,7 @@ func (s *Service) resolve(ctx context.Context, user int64, role object) ([]Resou
 	return resolved, nil
 }
 
-func (s *Service) resolveOne(ctx context.Context, user int64, ref resourceKey) (Resource, error) {
+func (s *Service) resolveOne(ctx context.Context, user int64, ref resourceKey, exportingDefault, declaredKind bool, bindings defaultBindings) (Resource, error) {
 	kind, id := ref.kind, ref.id
 	if !idPattern.MatchString(id) {
 		return Resource{}, invalid("角色关联包含无效的资源 ID")
@@ -337,30 +466,44 @@ func (s *Service) resolveOne(ctx context.Context, user int64, ref resourceKey) (
 		if id != s.defaultRole {
 			err := s.roles.CheckRole(ctx, user, id, false)
 			if errors.Is(err, ai.ErrRoleForbidden) || errors.Is(err, ai.ErrRoleDeleting) {
-				return Resource{}, dependency(kind, id, "不可访问，请先取得父角色的使用权限")
+				return Resource{}, unavailableResource(kind, id, "不可访问，请先取得父角色的使用权限")
 			}
 			if err != nil {
 				return Resource{}, err
 			}
 		}
-	} else if !slices.Contains(s.defaults[kind], id) {
+	}
+	reuseBinding := false
+	if kind != Role && kind != Global && (!exportingDefault || kind == Knowledge) && !slices.Contains(s.defaults[kind], id) {
 		owned, err := s.resources.Exists(ctx, user, string(kind), id)
 		if err != nil {
 			return Resource{}, err
 		}
 		if !owned {
-			if kind != MCP {
-				return Resource{}, dependency(kind, id, "不可访问，请检查资源是否存在及其归属")
+			reuseBinding, err = s.canReuseDefaultBinding(ctx, user, ref, bindings)
+			if err != nil {
+				return Resource{}, err
 			}
-			kind = Global
+			if !reuseBinding {
+				if kind != MCP || declaredKind {
+					return Resource{}, unavailableResource(kind, id, "不可访问，请检查资源是否存在及其归属")
+				}
+				kind = Global
+			}
 		}
 	}
 	record, err := s.read(ctx, kind, id)
+	// Only the configured default role can authorize a snapshot of its attached
+	// tools and plugins. Application MCP detail confirms a missing ID with 404.
+	if (exportingDefault || (reuseBinding && !declaredKind)) && kind == MCP && err == nil && record == nil {
+		kind = Global
+		record, err = s.read(ctx, kind, id)
+	}
 	if err != nil {
 		return Resource{}, fmt.Errorf("%s: %w", resourceLabel(kind), err)
 	}
 	if record == nil {
-		return Resource{}, dependency(kind, id, "不可用，请检查资源是否存在及其归属")
+		return Resource{}, unavailableResource(kind, id, "不可用，请检查资源是否存在及其归属")
 	}
 	var snapshot object
 	switch kind {
@@ -414,4 +557,8 @@ func resourceLabel(kind Kind) string {
 
 func dependency(kind Kind, id, message string) error {
 	return invalid(fmt.Sprintf("%s %s %s", resourceLabel(kind), id, message))
+}
+
+func unavailableResource(kind Kind, id, message string) error {
+	return &InputError{message: fmt.Sprintf("%s %s %s", resourceLabel(kind), id, message), unavailable: true}
 }

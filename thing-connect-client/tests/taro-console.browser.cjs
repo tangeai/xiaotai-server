@@ -18,9 +18,15 @@ async function verify(browser, width) {
   let deletedRoles = 0, savedRoles = 0;
   let importedRole, overwrittenRole;
   let importAttempts = 0, overwriteAttempts = 0, bindingWrites = 0;
+  let defaultRoleAvailable = true;
+  let blockedRoleDraft = false;
+  const voiceError = '查询音色列表失败：AI 云服务暂不可用，请稍后重试';
+  const defaultRole = { id: 'test-default', name: '预设助手', region: 'cn01', agent_config: { ali_memory: { enable: true } } };
+  const defaultFile = JSON.stringify({ version: 1, role: { name: defaultRole.name, agent_config: defaultRole.agent_config }, resources: [] });
   let targetRole = { id: "file-target", name: "待覆盖角色", region: "sg01", agent_config: { prompt: "保存前的原始内容" } };
-  const fileSettings = { name: "原样导入", region: "sg01", agent_config: { prompt: "文件中的角色设定" }, service_config: { name:"default", type:"custom-compose" } };
-  const roleFile = JSON.stringify({ version: 1, role: { name: '原样导入', user_params: { literal: '9007199254740993' } }, resources: [] });
+  const plugin = {kind:'device_plugin',id:'plugin-id-only',config:{name:'设置屏幕亮度',action:'set_brightness',description:'调节亮度',input_params:[{name:'level',type:'integer',required:true,default_value:'50'}]}};
+  const fileSettings = { name: "原样导入", region: "sg01", agent_config: { prompt: "文件中的角色设定", device_plugins:[plugin.id] }, service_config: { name:"default", type:"custom-compose" } };
+  const roleFile = JSON.stringify({ version: 1, role: { name: '原样导入', user_params: { literal: '9007199254740993' }, agent_config:fileSettings.agent_config }, resources: [plugin] });
   let submitted;
   let registration;
   const phoneRequests = new Map();
@@ -417,12 +423,25 @@ async function verify(browser, width) {
         }
         if (pathname.includes('/conversations')) data = { items: [], page: 1, has_more: false };
         if (pathname === '/v1/ai/roles') data = { items: [{ id: 'test-role', name: '测试角色' }, { id: 'spare', name: '备用角色' }, targetRole, ...(importedRole ? [{id:"file-copy", name:"保存后的新角色"}] : [])] };
+        if (pathname === '/v1/ai/roles/default') data = defaultRoleAvailable ? defaultRole : { ...defaultRole, id: 'changed-default' };
+        if (pathname === '/v1/ai/voices' && width === 390) return route.fulfill({ status: 502, json: { code: 50200, msg: voiceError } });
+        if (pathname === '/v1/ai/roles/test-default/export') data = { document: defaultFile };
         if (pathname === '/v1/ai/roles/test-role/export') data = { document: roleFile };
-        if (pathname.endsWith("/device/fixture/role") && route.request().method() !== "GET") bindingWrites++;
+        if (pathname.endsWith("/device/fixture/role")) {
+          if (route.request().method() === "GET" && width === 390) data = { role_id: '', default_role_id: defaultRole.id };
+          if (route.request().method() !== "GET") bindingWrites++;
+        }
         if (pathname.endsWith("/import/preview")) {
           assert.equal(route.request().method(), "POST");
-          assert.deepEqual(route.request().postDataJSON(), { document: roleFile, credentials: {} });
-          data = fileSettings;
+          const payload = route.request().postDataJSON();
+          const removal = payload.remove_resources;
+          assert.deepEqual(payload, removal
+            ? { document: roleFile, credentials: {}, remove_resources: [{ kind:'mcp', id:'preset-app' }] }
+            : { document: roleFile, credentials: {} });
+          data = blockedRoleDraft && !removal ? {
+            ...fileSettings,
+            resource_issues: [{ kind:'mcp', id:'preset-app', name:'应用工具', message:'MCP 工具 preset-app 不可访问' }],
+          } : fileSettings;
         }
         if (pathname === "/v1/ai/roles/import") {
           assert.equal(route.request().method(), "POST");
@@ -430,6 +449,7 @@ async function verify(browser, width) {
           importedRole = route.request().postDataJSON();
           data = { id: "file-copy", name: "保存后的新角色" };
         }
+        if (["/v1/ai/roles/file-copy/export","/v1/ai/roles/file-target/export"].includes(pathname)) data = {document:roleFile};
         if (pathname === "/v1/ai/roles/file-copy") data = { ...fileSettings, id: "file-copy", name: "保存后的新角色" };
         if (pathname === "/v1/ai/roles/file-target") data = targetRole;
         if (pathname === "/v1/ai/roles/file-target/import") {
@@ -533,6 +553,47 @@ async function verify(browser, width) {
     await page.locator('.device-feature-links taro-button-core').filter({ hasText: 'AI 角色' }).click();
     await page.waitForURL(url => url.pathname === '/agent' && url.searchParams.get('device_id') === 'fixture');
     await page.reload();
+    if (width === 390) {
+      const roleExport = page.getByRole('button', { name: '导出角色配置 · 预设助手' });
+      await page.getByText(voiceError, { exact: true }).waitFor();
+      await roleExport.click();
+      const download = page.waitForEvent('download');
+      await page.locator('.taro-model__confirm').click();
+      const file = await download;
+      assert.equal(file.suggestedFilename(), 'ai-role-test-default.json');
+      assert.equal(fs.readFileSync(await file.path(), 'utf8'), defaultFile);
+      await page.locator('.settings-link').filter({ hasText: '预设助手' }).click();
+      const toast = page.getByText('默认角色不可编辑', { exact: true }).filter({ visible: true });
+      const readonlyWrites = [];
+      const recordWrite = r => { if (r.method() !== 'GET' && new URL(r.url()).pathname.startsWith('/v1/ai/')) readonlyWrites.push(r.url()); };
+      page.on('request', recordWrite);
+      const name = page.locator('.role-identity input').first();
+      await page.getByRole('button', { name: '智能体名称 · 预设助手' }).click();
+      await toast.waitFor();
+      assert.equal(await toast.count(), 1);
+      assert.equal(await name.inputValue(), defaultRole.name);
+      await toast.waitFor({ state: 'hidden' });
+      await page.getByRole('button', { name: '模型与记忆', exact: true }).click();
+      const memory = page.getByRole('button', { name: '长期记忆 · 已开启' });
+      const memorySwitch = page.locator('.role-toggle input[type=checkbox]');
+      await memorySwitch.waitFor();
+      assert.ok(await memorySwitch.isChecked());
+      await memory.click();
+      await toast.waitFor();
+      assert.equal(await toast.count(), 1);
+      assert.ok(await memorySwitch.isChecked());
+      assert.equal(await page.getByRole('button', { name: /^(保存角色|删除角色|导入角色配置)$/ }).count(), 0);
+      await page.getByRole('button', { name: '返回角色列表' }).click();
+      page.off('request', recordWrite);
+      assert.deepEqual(readonlyWrites, []);
+      defaultRoleAvailable = false;
+      await page.reload();
+      await page.getByText('重试加载', { exact: true }).waitFor();
+      assert.equal(await roleExport.count(), 0);
+      defaultRoleAvailable = true;
+      await page.getByText('重试加载', { exact: true }).click();
+      await roleExport.waitFor();
+    }
     assert.equal(await page.getByRole("button", {name:/删除角色/}).count(),0);
     await page.locator(".settings-link").filter({hasText:"备用角色"}).click();
     const spareName = page.locator(".role-identity input").first();
@@ -597,6 +658,15 @@ async function verify(browser, width) {
         await panel.waitFor({state:"hidden"});
         await page.getByText("已导入到草稿，点击「保存」后生效。", {exact:true}).waitFor();
         assert.equal(await prompt.inputValue(), "文件中的角色设定");
+        assert.equal(await nameField.inputValue(), "原样导入副本");
+        await page.getByRole('button',{name:'扩展能力'}).click();
+        await page.locator('.resource-disclosure').filter({hasText:'设备插件'}).click();
+        await page.getByRole('button',{name:'查看插件配置 · 设置屏幕亮度'}).click();
+        const configPanel = page.locator('.sheet').filter({has:page.getByText('set_brightness',{exact:true})});
+        await configPanel.getByText('set_brightness',{exact:true}).waitFor();
+        await configPanel.getByText('默认值 · 50',{exact:true}).waitFor();
+        await configPanel.getByRole('button',{name:'关闭'}).click();
+        await page.getByRole('button',{name:'角色',exact:true}).click();
       };
       await startImport.click();
       await panel.getByText(create ? "导入会填充新角色的草稿，点击「保存」后创建角色。" : "导入会覆盖当前编辑的角色配置，点击「保存」后生效。", {exact:true}).waitFor();
@@ -608,6 +678,31 @@ async function verify(browser, width) {
       await panel.getByRole("button", {name:"取消",exact:true}).click();
       await panel.waitFor({state:"hidden"});
       assert.equal(await nameField.inputValue(),create ? "" : "待覆盖角色");
+      if (width === 390) {
+        blockedRoleDraft = true;
+        await startImport.click();
+        await input.setInputFiles({name:"role.json",mimeType:"application/json",buffer:Buffer.from(roleFile)});
+        await preview.click();
+        await panel.waitFor({state:"hidden"});
+        await page.getByText('有 1 项关联资源不可用', {exact:true}).waitFor();
+        assert.equal(await page.getByText('MCP 工具 preset-app 不可访问', {exact:true}).count(), 0);
+        assert.equal(await prompt.inputValue(), "文件中的角色设定");
+        assert.ok(await page.getByRole('button', {name:'保存角色'}).isDisabled());
+        await nameField.fill('保留这次草稿的名字');
+        await page.getByRole('button',{name:'查看并处理资源'}).click();
+        await page.getByText('MCP 工具 preset-app 不可访问', {exact:true}).waitFor();
+        await page.locator('.role-resource-issue taro-checkbox-core').click();
+        await page.getByRole('button',{name:'从草稿移除关联'}).click();
+        await page.locator('.taro-model__confirm').click();
+        await page.getByText('有 1 项关联资源不可用', {exact:true}).waitFor({state:'hidden'});
+        assert.equal(await nameField.inputValue(), '保留这次草稿的名字');
+        assert.ok(await page.getByRole('button', {name:'保存角色'}).isEnabled());
+        await page.getByRole('button', {name:'保存角色'}).click();
+        await page.getByText('保存会替换现有角色的配置及关联资源，并影响正在使用它的设备。', {exact:true}).waitFor();
+        await page.locator('.taro-model__cancel').click();
+        assert.equal(importAttempts + overwriteAttempts, 0);
+        blockedRoleDraft = false;
+      }
       await fillFromFile();
       assert.equal(importAttempts+overwriteAttempts,0);
       const persisted = await page.evaluate(async () => (await (await fetch("/v1/ai/roles/file-target")).json()).data);
@@ -754,6 +849,10 @@ async function verify(browser, width) {
       if (route === '/recognition') {
         await page.getByText('请在微信小程序中授权接收此设备的异常提醒。').waitFor();
         const header = page.locator('.scheme-header');
+        const count = header.locator('.scheme-count');
+        const usage = page.locator('.recognition-usage-value');
+        assert.equal(await count.innerText(), '已开 2');
+        assert.equal(await usage.innerText(), '8 / 100 次');
         const sort = header.getByRole('button', { name: '排序' });
         await sort.waitFor();
         for (const label of ['.reminder-heading', '.scheme-count']) {
@@ -768,12 +867,15 @@ async function verify(browser, width) {
         await sort.click();
         await header.getByRole('button', { name: '完成' }).click();
         const switches = page.locator('.scheme-row').getByRole('checkbox');
-        for (const enable of [false, true]) {
+        for (const [index, checked] of [[0, [false, true]], [1, [false, false]], [1, [false, true]], [0, [true, true]]]) {
           const response = page.waitForResponse(r => r.request().method() === 'PUT' && r.url().endsWith('/config'));
-          await switches.first().click();
+          await switches.nth(index).click();
           await response;
-          await sort.waitFor({ state: enable ? 'visible' : 'hidden' });
-          assert.deepEqual(await switches.evaluateAll(items => items.map(item => item.checked)), [enable, true]);
+          const enabledCount = checked.filter(Boolean).length;
+          await count.filter({ hasText: new RegExp(`^已开 ${enabledCount}$`) }).waitFor();
+          await sort.waitFor({ state: enabledCount > 1 ? 'visible' : 'hidden' });
+          assert.deepEqual(await switches.evaluateAll(items => items.map(item => item.checked)), checked);
+          assert.equal(await usage.innerText(), '8 / 100 次');
           assert.match(await page.locator('.scheme-row').first().innerText(), /婴儿哭声检测/);
         }
         assert.deepEqual(enabledSchemes.map(item => item.scheme_id), ['2', '1']);

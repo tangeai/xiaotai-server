@@ -216,7 +216,7 @@ func publicURL(text string) (string, bool) {
 	query := parsed.Query()
 	changed := parsed.User != nil
 	for key := range query {
-		if credentialKey(key) || strings.HasPrefix(strings.ToLower(key), "x-amz-") || strings.HasPrefix(strings.ToLower(key), "x-oss-") {
+		if credentialKey(key) || strings.EqualFold(key, "key") || strings.HasPrefix(strings.ToLower(key), "x-amz-") || strings.HasPrefix(strings.ToLower(key), "x-oss-") {
 			query.Del(key)
 			changed = true
 		}

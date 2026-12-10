@@ -61,7 +61,7 @@ func (h *AgentHandler) importRoleFile(c *gin.Context) {
 	if !ok {
 		return
 	}
-	role, err := service.Import(c.Request.Context(), currentUserID(c), []byte(input.Document), input.Credentials, input.Edits)
+	role, err := service.Import(c.Request.Context(), currentUserID(c), []byte(input.Document), input.Credentials, input.Edits, input.RemoveResources)
 	if err != nil {
 		roleFileError(c, err)
 		return
@@ -79,7 +79,7 @@ func (h *AgentHandler) overwriteRoleFile(c *gin.Context) {
 	if !ok {
 		return
 	}
-	role, err := service.Overwrite(c.Request.Context(), currentUserID(c), c.Param("id"), []byte(input.Document), input.Credentials, input.Edits)
+	role, err := service.Overwrite(c.Request.Context(), currentUserID(c), c.Param("id"), []byte(input.Document), input.Credentials, input.Edits, input.RemoveResources)
 	if err != nil {
 		roleFileError(c, err)
 		return
@@ -98,10 +98,10 @@ func (h *AgentHandler) previewRoleFile(c *gin.Context) {
 		return
 	}
 	if len(input.Edits) != 0 {
-		apiresp.BadParam(c, "角色文件预览只接受文件原文和服务凭据")
+		apiresp.BadParam(c, "角色文件预览只接受文件原文、服务凭据和要移除的资源")
 		return
 	}
-	role, err := service.Preview(c.Request.Context(), currentUserID(c), c.Param("id"), []byte(input.Document), input.Credentials)
+	role, err := service.Preview(c.Request.Context(), currentUserID(c), c.Param("id"), []byte(input.Document), input.Credentials, input.RemoveResources)
 	if err != nil {
 		roleFileError(c, err)
 		return
@@ -110,9 +110,10 @@ func (h *AgentHandler) previewRoleFile(c *gin.Context) {
 }
 
 type roleFileInput struct {
-	Document    string            `json:"document"`
-	Credentials map[string]string `json:"credentials"`
-	Edits       []rolefiles.Edit  `json:"edits,omitempty"`
+	Document        string                  `json:"document"`
+	Credentials     map[string]string       `json:"credentials"`
+	Edits           []rolefiles.Edit        `json:"edits,omitempty"`
+	RemoveResources []rolefiles.ResourceRef `json:"remove_resources,omitempty"`
 }
 
 func readRoleFileInput(c *gin.Context) (roleFileInput, bool) {
