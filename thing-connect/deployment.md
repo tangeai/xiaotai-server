@@ -40,14 +40,14 @@ flowchart TB
 
     subgraph Dependencies["需要准备的基础设施"]
         direction LR
-        MySQL[("MySQL 8<br/>持久化数据")]
+        MySQL[("MySQL 8.0+<br/>持久化数据")]
         Redis[("Redis 7+<br/>缓存与状态")]
         MQTT[("MQTT Broker<br/>设备长连接")]
     end
 
     Services --> MySQL
     Services --> Redis
-    Services <-->|"Device / User / VoIP / Call / Recognition"| MQTT
+    Services <-->|"MQTT 3.1.1 · Device / User / VoIP / Call / Recognition"| MQTT
 ```
 
 | 组件 | 用途 | 注意事项 |
@@ -64,13 +64,13 @@ flowchart TB
 - **动态配置**：MQTT、TiRTC 和普通业务配置通过 Admin 发布并存入 MySQL。业务服务启动时读取阻断配置，运行期间按注册表的 reload 策略应用更新。
 - **启动业务服务**：管理员完成必填配置后，登录服务器执行 Admin 页面给出的 `service-local.sh` 命令。
 
-安装前只需准备 Linux 应用服务器、MySQL 8、Redis 7+，以及首个管理员的邮箱和密码。MQTT、TiRTC、SMTP、人机验证、微信、AI 资源、Nginx、HTTPS 证书和生产进程托管都在 Admin 安装完成后配置。
+Admin 初装需要 Linux 应用服务器、MySQL 8.0+、Redis 7+，以及首个管理员的邮箱和密码。MQTT Broker 是 Device 和 User 启动及设备接入的必需依赖，也供启用的 VoIP、Call、Recognition 使用。MQTT、TiRTC、SMTP、人机验证、微信、AI 资源、Nginx、HTTPS 证书和生产进程托管都在 Admin 安装完成后配置。
 
 ### 部署顺序
 
 | 顺序 | 操作 | 完成标志 |
 |---|---|---|
-| 1 | 按[安装前准备](#2-安装前准备)准备工具链、MySQL 8、Redis 和数据库账号 | 工具版本正确，数据库与 Redis 连接检查通过 |
+| 1 | 按[安装前准备](#2-安装前准备)准备工具链、MySQL、Redis 和数据库账号 | 依赖版本符合要求，数据库与 Redis 连接检查通过 |
 | 2 | 按 [3.1](#31-下载并运行安装脚本) 运行 `install.sh`；Ubuntu 可加 `--install-deps` 准备工具链 | 终端输出安装地址和一次性令牌 |
 | 3 | 打开 `http://服务器IP:9000/admin/`，按 [3.2](#32-完成-web-安装) 检查连接并确认安装 | 安装成功，可以进入 Admin 登录页 |
 | 4 | 登录 Admin、绑定 TOTP，按 [4.1](#41-在-admin-发布启动必需配置) 发布 `common/tirtc` 及 Device、User 的 MQTT 配置 | 基础用户服务的必填配置已发布 |
@@ -278,6 +278,12 @@ MySQL 和 Redis 可以与应用同机或独立部署。上述工具命令和 `--
 
 ### 2.4 验证 Redis
 
+连接部署使用的 Redis 实例，确认 `PING` 返回 `PONG`，并读取 `INFO server` 的 `redis_version` 核对 Redis 7+ 要求。[Redis CLI 文档](https://redis.io/docs/latest/develop/tools/cli/)
+
+排查微信通话时，查看运行中的 `voip-server` 通过 `-c` 加载的 YAML。未指定 `-c` 时读取进程工作目录下的 `config.yaml`。标准部署的配置位于 `/opt/thing-connect/config-current/voip-server/config.yaml`，进程目录下的配置链接也指向该文件。
+
+用该配置的 `redis.addr` 主机和端口替换示例值，按 `redis.password` 输入密码。从能访问同一地址的网络环境执行，容器内的地址按服务所在网络解析。
+
 ```bash
 (
   set -Eeuo pipefail
@@ -285,9 +291,13 @@ MySQL 和 Redis 可以与应用同机或独立部署。上述工具命令和 `--
   export REDIS_PORT=6379
   read -srp "Redis 密码（无密码直接回车）: " REDISCLI_AUTH
   echo
-  export REDISCLI_AUTH
+  if [ -n "$REDISCLI_AUTH" ]; then
+    export REDISCLI_AUTH
+  else
+    unset REDISCLI_AUTH
+  fi
   redis-cli -h "$REDIS_HOST" -p "$REDIS_PORT" PING
-  unset REDISCLI_AUTH
+  redis-cli -h "$REDIS_HOST" -p "$REDIS_PORT" INFO server | grep '^redis_version:'
 )
 ```
 
@@ -300,15 +310,37 @@ Redis 保存设备在线状态和待写入 MySQL 的连接记录，选型和配�
 | 持久化 | 开启 AOF 或 RDB 加 AOF | 主备切换和重启后保留待写记录 |
 | 内存淘汰 | `noeviction`，为在线 key 留足内存 | 在线 key 被淘汰会让设备显示离线；待写记录被淘汰会丢失上线 IP |
 
+#### Redis 升级核对顺序
+
+1. **升级前记录运行状态。** 核对运行实例的 `redis_version`、AOF/RDB 开关、生效配置及服务管理器实际使用的启动命令。备份配置和持久化数据，确认备份可恢复。[Redis 持久化与备份](https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/)
+2. **启动后核对版本和数据。** 用 `INFO server` 核对实际服务进程版本，从启动日志确认预期的 AOF 加载成功，再用 `INFO persistence` 确认 `aof_enabled:1` 和 `loading:0`。systemd 单元使用 `Type=notify` 时，使用支持 systemd 通知的 Redis 二进制，保持前台运行（`daemonize no`），启用就绪通知（`supervised systemd`）。[Redis 配置参考](https://raw.githubusercontent.com/redis/redis/7.4.12/redis.conf)
+3. **按依赖顺序恢复业务。** Redis 就绪后先启动 Admin，等配置服务 `/health/ready` 通过，再启动已启用的业务服务并检查各自的 `/health/ready`。启用微信 VoIP 时按下节用访客呼叫完成验收。[业务服务启动顺序](#42-在服务器预检并启动业务服务)
+
+#### 微信访客呼叫首次授权返回 `errcode: 10`
+
+访客从小程序呼叫分享设备时，`voip-server` 在首次房间授权的微信 `join_voip_room` 回调中用 `SET KEEPTTL` 将短期呼叫凭证绑定到房间并保留原过期时间。Redis 5.x 不支持该选项，写入失败可使回调返回 `errcode: 10`。设备主人发起呼叫或设备反向呼叫访客仍可能正常。[Redis SET 命令说明](https://redis.io/docs/latest/commands/set/)
+
+1. 按本节命令核对 `voip-server` 实际连接的 Redis 版本。若不符合 Redis 7+ 要求，升级或迁移共享 Redis，并确认 Admin 和所有已启用业务服务连接到符合要求的同一实例和 DB。Redis 7.4.12 已通过访客微信呼叫实机恢复验证，无需更新小程序。切换后用访客身份重新发起微信通话，确认设备收到来电并能接通。
+2. 按请求时间检查 `voip-server` 日志中 `voip notify rejected` 的 `stage` 和 `reason`。上述写入失败对应 `authorize_room` 和 `dependency_error`。其他授权依赖故障、回调去重失败、TiRTC 令牌获取或 MQTT 下发失败也可返回该错误码。
+
 ### 2.5 MQTT 与 TiRTC 凭据
 
 两者都在 Admin 安装完成后配置，此处只需提前准备，均没有可运行默认值。
+
+| Broker 能力 | 部署要求 |
+|---|---|
+| MQTT 协议 | 业务服务的客户端默认使用 MQTT 3.1.1。Broker 须在该协议下支持 QoS 1 发布与订阅、通配订阅和 `$share` 共享订阅 |
+| 在线事件 | Broker 须发布 Device 使用的 EMQX 格式 `$SYS` 连接和断开事件，见[设备在线状态消费与升级验收](#设备在线状态消费与升级验收) |
+| 认证与授权 | 设备使用 JWT，业务服务使用专用账号。按身份配置 Topic ACL，公网设备接入须启用 TLS。见[设备 MQTT 认证与授权](#设备-mqtt-认证与授权) |
+| HTTP 管理接口 | [EMQX v5 HTTP 管理接口](#device-broker-api)用于在线状态自动核对，Device 单实例可选配，多实例部署必须配置 |
+
+EMQX 5.8.9 用于本地两容器联调。项目未声明统一的 Broker 产品最低版本，选用其他版本或产品时按上表逐项验收。
 
 - **MQTT**：Device、User、VoIP、Call、Recognition 各用一套。
   - Username 模式结合进程的 `SERVICE_INSTANCE_ID` 生成实际 ClientID。
   - 固定 ClientID 不能由多个服务或副本共用。
   - 使用 `mqtts://` 时，应用服务器的系统信任库须能验证 Broker 证书链。
-  - 服务启动前做一次连接认证检查，不订阅消息、不写 Redis；失败时服务保持停止。
+  - 启动预检验证 Broker 连接认证。Device 还验证必需共享订阅的授权，预检使用临时会话且不写 Redis。预检失败时服务保持停止。
 - **TiRTC**：App ID、Access Key ID 和 Secret Key ID。User、VoIP、AI、Call 启动前要求该配置已由 Admin 发布。
 
 ## 3. 首次安装
