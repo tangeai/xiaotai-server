@@ -24,9 +24,9 @@ interface Props {
 
 export function RoleLibrary({ roles, active, busy, copyBlocked, copying, search, setSearch, edit, duplicate, exportFile, switchTo, reload }: Props) {
   const visible = roles.filter(role => (role.name || '').toLowerCase().includes(search.trim().toLowerCase()));
-  return <View className='role-library role-list'>
+  return <View className='card role-library role-list'>
     <View className='library-toolbar'>
-      <Text className='library-caption'>{tr('我的角色')} <Text className='library-count'>{visible.length}</Text></Text>
+      <Text className='library-caption'>{tr('我的角色')} <Text className='library-count muted'>{visible.length}</Text></Text>
       <SearchField value={search} onChange={setSearch} placeholder={tr('搜索角色名称')}/>
     </View>
     <View className='library-columns' ariaHidden>
@@ -41,24 +41,24 @@ export function RoleLibrary({ roles, active, busy, copyBlocked, copying, search,
         <Button className='settings-link library-identity' disabled={busy || role.unavailable} ariaLabel={name} onClick={() => edit(role)}>
           <RoleAvatar role={role}/>
           <View className='library-text'><Text className='role-name'>{name}</Text>
-            <Text className='library-meta'>{tr(role.preset ? '默认角色' : '自建角色')} · {tr(roleRegionLabel(role.region))}{role.unavailable && tr(' · 暂不可用')}</Text>
+            <Text className='settings-detail'>{tr(role.preset ? '默认角色' : '自建角色')} · {tr(roleRegionLabel(role.region))}{role.unavailable && tr(' · 暂不可用')}</Text>
           </View>
         </Button>
         <View className='role-row-actions library-actions'>
           {!role.unavailable && <>
-            <Button className='library-command' disabled={busy || copyBlocked} ariaLabel={tr('创建副本') + ' · ' + name} onClick={() => duplicate(role)}>
+            <Button className='action library-command' disabled={busy || copyBlocked} ariaLabel={tr('创建副本') + ' · ' + name} onClick={() => duplicate(role)}>
               <View className='library-copy-icon' ariaHidden/><Text>{tr(copying === role.id ? '创建中…' : '创建副本')}</Text>
             </Button>
             <View className='library-divider' ariaHidden/>
-            <Button className='library-command' disabled={busy} ariaLabel={tr('导出角色配置') + ' · ' + name} onClick={() => exportFile(role)}>
+            <Button className='action library-command' disabled={busy} ariaLabel={tr('导出角色配置') + ' · ' + name} onClick={() => exportFile(role)}>
               <Text className='library-export-icon' ariaHidden>↓</Text><Text>{tr('导出')}</Text>
             </Button>
           </>}
         </View>
         <View className='library-state'>
-          {role.unavailable ? <Button className='library-switch' disabled={busy} onClick={reload}>{tr('重试加载')}</Button>
+          {role.unavailable ? <Button className='action secondary library-switch' disabled={busy} onClick={reload}>{tr('重试加载')}</Button>
             : role.id === active ? <Text className='library-using'>{tr('✓ 使用中')}</Text>
-            : <Button className='library-switch' ariaLabel={tr('切换到{name}').replace('{name}', () => name)} disabled={busy} onClick={() => switchTo(role)}>{tr('切换')}</Button>}
+            : <Button className='action secondary library-switch' ariaLabel={tr('切换到{name}').replace('{name}', () => name)} disabled={busy} onClick={() => switchTo(role)}>{tr('切换')}</Button>}
         </View>
       </View>;
     })}
@@ -69,7 +69,7 @@ function RoleAvatar({ role }: { role: RoleEntry }) {
   const [failed, setFailed] = useState('');
   const image = role.avatar || (role.preset ? robot : '');
   const initial = Array.from(role.name?.trim() || '·')[0];
-  return <View className={'library-avatar tone-' + ((role.id.charCodeAt(0) || 0) % 3)} ariaHidden>
+  return <View className='library-avatar' ariaHidden>
     {image && image !== failed ? <Image src={image} mode='aspectFit' onError={() => setFailed(image)}/> : <Text>{initial}</Text>}
   </View>;
 }

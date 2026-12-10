@@ -99,6 +99,8 @@ body,.taro_page { background:#f4f6f5 }
 .device-page-heading {flex:1;min-width:0}
 .device-page-heading .title {font-size:22PX;line-height:1.35}
 .device-page-context {display:block;margin-top:4PX;color:#58675f;font-size:14PX;overflow-wrap:anywhere}
+.library-page .device-page-heading .title {font-size:36px;line-height:1.4}
+.library-page .device-page-context {font-size:26px;color:#686b74}
 .page.bind-page .tabs .action,.page.room-page .tabs .action,.device-info-scroll .tabs .action {background:transparent;color:#526159}
 .page.bind-page .tabs .primary,.page.room-page .tabs .primary,.device-info-scroll .tabs .primary {background:white;color:#174b34;box-shadow:0 1PX 4PX #23392a20}
 .page .code-input {max-width:326PX}
