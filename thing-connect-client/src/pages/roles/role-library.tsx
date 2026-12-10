@@ -29,7 +29,11 @@ export function RoleLibrary({ roles, active, busy, copyBlocked, copying, search,
       <Text className='library-caption'>{tr('我的角色')} <Text className='library-count'>{visible.length}</Text></Text>
       <SearchField value={search} onChange={setSearch} placeholder={tr('搜索角色名称')}/>
     </View>
-    <View className='library-columns' ariaHidden><Text>{tr('角色名称')}</Text><Text>{tr('配置操作')}</Text><Text>{tr('当前设备')}</Text></View>
+    <View className='library-columns' ariaHidden>
+      <Text>{tr('角色名称')}</Text>
+      <Text>{tr('配置操作')}</Text>
+      <Text className='library-column-device'>{tr('当前设备')}</Text>
+    </View>
     {!visible.length && <View className='empty'>{tr(search.trim() ? '没有匹配的角色' : '暂无角色')}</View>}
     {visible.map(role => {
       const name = role.name || tr('未命名角色');

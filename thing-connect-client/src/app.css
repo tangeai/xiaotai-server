@@ -535,7 +535,7 @@ page,.h5-body,body{margin:0;background:#f7f7f7;color:#191919;font-family:-apple-
 .library-toolbar .search-bar{box-sizing:border-box;min-width:0;width:208PX;max-width:60%;margin:0;border:1PX solid #dbe3dd;background:#fcfdfb;border-radius:7PX;font-size:13PX}
 .library-page .library-row,.library-columns{display:grid;grid-template-columns:minmax(0,1fr) 170PX 76PX;align-items:center;gap:12PX;padding:0 18PX}
 .library-columns{min-height:32PX;color:#596d60;font-size:12PX;background:#f6f8f5;border-block:1PX solid #dce5de}
-.library-columns> :last-child{text-align:center}
+.library-column-device{text-align:center}
 .library-page .library-row{position:relative;min-height:80PX;border-bottom:1PX solid #e4ebe5}
 .library-page .library-row:last-child{border-bottom:0}
 .library-current{background:#f3f8f3}
