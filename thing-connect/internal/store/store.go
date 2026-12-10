@@ -154,9 +154,8 @@ type UserRoleStore interface {
 }
 
 // UserResourceStore tracks cloud resources (MCP / device plugin / knowledge
-// base / uploaded knowledge file) created by a user. Strictly private: every
-// method is scoped by userID, so a user can only see and mutate their own
-// resources. Resource config lives in the tange cloud; name is cached locally
+// base / uploaded knowledge file) created by a user. Resource reads and
+// mutations are scoped to the owner. Resource config lives in the tange cloud; name is cached locally
 // for list rendering.
 type UserResourceStore interface {
 	// Add records a resource creation. A duplicate (user_id,type,resource_id) is
@@ -174,4 +173,6 @@ type UserResourceStore interface {
 	// Exists reports whether userID owns a resource of typ with the given id.
 	// Used for ownership checks on update/delete/get-detail.
 	Exists(ctx context.Context, userID int64, typ, resourceID string) (bool, error)
+	// HasOtherOwner detects private ownership without returning owner data.
+	HasOtherOwner(ctx context.Context, userID int64, typ, resourceID string) (bool, error)
 }

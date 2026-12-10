@@ -1,4 +1,5 @@
 import Taro from '@tarojs/taro';
+import { tr } from '../../platform/translate';
 import { ApiError } from '../../services/api';
 import { rolePayload, type Role, type RoleDraft, type Voice } from '../../domain/roles';
 
@@ -10,13 +11,33 @@ export interface RoleFile {
   document: string;
   name: string;
   credentialFields: string[];
+  plugins: PluginSnapshot[];
 }
+
+export type PluginParameter = { name?: string; type?: string; description?: string; default_value?: string; required?: boolean; enum?: string[] };
+export type PluginConfig = { name?: string; description?: string; action?: string; input_params?: PluginParameter[]; return_params?: PluginParameter[] };
+export type PluginSnapshot = { id: string; config: PluginConfig };
+
+export function importedRoleName(name: string, taken: Set<string>): string {
+  const suffixLabel = tr('副本');
+  const base = name.trim().replace(/(?:副本| Copy)(?:[0-9]+)?$/, '');
+  for (let copy = 1; ; copy++) {
+    const suffix = copy === 1 ? suffixLabel : suffixLabel + copy;
+    const candidate = Array.from(base).slice(0, 64 - suffix.length).join('') + suffix;
+    if (candidate !== name && !taken.has(candidate)) return candidate;
+  }
+}
+
+export type RoleResourceRef = { kind: 'role' | 'mcp' | 'global_mcp' | 'device_plugin' | 'kb'; id: string };
+export type RoleResourceIssue = RoleResourceRef & { name?: string; message: string };
 
 export interface RoleFileDraft {
   file: RoleFile;
   credentials: Record<string, string>;
   source: Role;
   initial: RoleDraft;
+  resourceIssues?: RoleResourceIssue[];
+  removeResources?: RoleResourceRef[];
 }
 
 type FileEdit = { path: string[]; value?: unknown };
@@ -45,7 +66,7 @@ export function roleFileEdits(file: RoleFileDraft, draft: RoleDraft, voices: Voi
 }
 
 export function previewRoleFile(document: string): RoleFile {
-  let data: { version?: unknown; role?: { name?: unknown }; credential_fields?: unknown };
+  let data: { version?: unknown; role?: { name?: unknown }; credential_fields?: unknown; resources?: unknown };
   try { data = JSON.parse(document); }
   catch { throw new ApiError(-1, '请选择有效的角色 JSON 配置文件'); }
   if (data?.version !== 1 || typeof data.role?.name !== 'string') {
@@ -55,7 +76,15 @@ export function previewRoleFile(document: string): RoleFile {
   if (!Array.isArray(fields) || fields.some(path => typeof path !== 'string' || !/^\/service_config\/config\/(?:api_key|private_key|(?:asr|llm|tts)\/provider_params\/api_key)$/.test(path))) {
     throw new ApiError(-1, '配置文件包含无法识别的服务凭据字段');
   }
-  return { document, name: data.role.name, credentialFields: [...new Set<string>(fields)] };
+  const plugins: PluginSnapshot[] = [];
+  if (Array.isArray(data.resources)) {
+    for (const resource of data.resources) {
+      if (resource?.kind === 'device_plugin' && typeof resource.id === 'string' && record(resource.config)) {
+        plugins.push({ id: resource.id, config: resource.config });
+      }
+    }
+  }
+  return { document, name: data.role.name, credentialFields: [...new Set<string>(fields)], plugins };
 }
 
 export function roleFileCredentialLabel(path: string): string {

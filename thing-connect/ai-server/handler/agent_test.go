@@ -383,6 +383,19 @@ func (m *mockUserResourceStore) Exists(ctx context.Context, userID int64, typ, r
 	return false, nil
 }
 
+func (m *mockUserResourceStore) HasOtherOwner(_ context.Context, userID int64, typ, resourceID string) (bool, error) {
+	for key, rows := range m.rows {
+		if key != resourceKey(userID, typ) && strings.HasSuffix(key, ":"+typ) {
+			for _, row := range rows {
+				if row.ResourceID == resourceID {
+					return true, nil
+				}
+			}
+		}
+	}
+	return false, nil
+}
+
 // ── Test helpers ──
 
 func setupTestRouter(h *AgentHandler) *gin.Engine {

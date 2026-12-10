@@ -58,6 +58,20 @@ func (c *AgentAPIClient) ReadRoleFileRecord(ctx context.Context, kind rolefiles.
 	if string(envelope.Data) == "null" {
 		return nil, nil //nolint:nilnil // Null data is the cloud's missing-resource contract.
 	}
+	if kind == rolefiles.MCP || kind == rolefiles.Plugin {
+		var scope struct {
+			AppID json.RawMessage `json:"app_id"`
+		}
+		if err := json.Unmarshal(envelope.Data, &scope); err != nil {
+			return nil, rolefiles.ErrUnavailable
+		}
+		appID := strings.Trim(string(scope.AppID), "\"")
+		// Some application-scoped responses omit app_id. The request is
+		// signed for this app. Honor any explicit app binding in the response.
+		if appID != "" && appID != "null" && appID != c.cfg.AppID {
+			return nil, nil //nolint:nilnil // This resource is outside the current application.
+		}
+	}
 	return envelope.Data, nil
 }
 

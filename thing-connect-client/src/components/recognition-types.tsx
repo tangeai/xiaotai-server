@@ -85,7 +85,7 @@ export function RecognitionTypes({ selected, catalog, locked, change }: Props) {
 
   return <View className='card scheme-list'>
     <View className='scheme-header'><Text className='reminder-heading'>{tr("识别类型")}</Text>
-      <Text className='scheme-count'>{tr("已开")} {selected.length} / 8</Text>
+      <Text className='scheme-count'>{tr("已开")} {selected.length}</Text>
       {selected.length > 1 && <Button className='scheme-edit' disabled={locked}
         onClick={() => { cancel(); setEditingOrder(!sorting); }}>{sorting ? tr("完成") : tr("排序")}</Button>}
     </View>

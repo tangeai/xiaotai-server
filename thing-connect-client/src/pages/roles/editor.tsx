@@ -9,11 +9,14 @@ import { resetWelcomeMode, editableProviders, findVoice, llmModels, roleRegionLa
 import { availableRoleTypes, typeVoiceLabel, typeVoicePatch, roleTypePatch, selectedRoleType, type RoleType } from '../../domain/role-types';
 import { speechLevelIndex, speechLevelValues } from '../../domain/tts-config';
 
+import type { PluginSnapshot } from './role-file';
 import { ConfigDetails } from './config-details';
 import { RoleResources } from './resources';
+import { RoleEditControl } from './readonly-control';
 
-export function RoleEditor({ role, draft, voices, busy, patch }: {
+export function RoleEditor({ role, draft, voices, busy, patch, filePlugins }: {
   role: Role & { preset?: boolean }; draft: RoleDraft; voices: Voice[]; busy: boolean;
+  filePlugins?: PluginSnapshot[];
   patch(value: Partial<RoleDraft>): void;
 }) {
   const [section, setSection] = useState('basic'), [types, setTypes] = useState<RoleType[]>([]), [loading, setLoading] = useState(false), [error, setError] = useState('');
@@ -74,36 +77,86 @@ export function RoleEditor({ role, draft, voices, busy, patch }: {
       stop(); setPreviewError(tr("当前环境无法试听，请在手机微信中重试"));
     }
   }
+  const welcomeLabel = tr(draft.welcomeMode === 'ai' ? 'AI 欢迎语提示词' : '开场白');
+  const welcomeValue = draft.welcomeMode === 'ai' ? draft.welcomePrompt : draft.welcome;
   return <>
     {readonly && <Notice>{tr("这是系统预设，只能查看。需要修改时请新建自己的角色。")}</Notice>}
     <View className='tabs'>{[['basic', '角色'], ['model', '模型与记忆'], ['advanced', '扩展能力']].map(([id, label]) => <Action key={id} primary={section === id} disabled={busy} onClick={() => setSection(id)}>{tr(label)}</Action>)}</View>
     <Notice error>{error}</Notice>{!picker && <Notice error>{previewError}</Notice>}
     {section === 'basic' && <View className='card role-form'>
-      <View className='role-identity'><Field label={tr("智能体名称")} value={draft.name} disabled={disabled} onChange={name => patch({ name })} />
+      <View className='role-identity'>
+        <RoleEditControl readonly={readonly} label={tr("智能体名称")} value={draft.name}>
+          <Field label={tr("智能体名称")} value={draft.name} disabled={disabled} onChange={name => patch({ name })} />
+        </RoleEditControl>
       <View className='field role-region'><Text className='label'>{tr("地域")}</Text>
         {role.id ? <Text className='role-region-value'>{tr(roleRegionLabel(draft.region))}</Text> :
           <View className='role-region-options'>{(['cn01', 'sg01'] as const).map(region =>
             <Button key={region} className={'role-region-option' + (draft.region === region ? ' selected' : '')}
               aria-pressed={draft.region === region} disabled={disabled} onClick={() => patch({ region })}>{tr(roleRegionLabel(region))}</Button>)}</View>}
       </View></View>{role.id && <Text className='muted'>{tr("地域不可更改，跨地域请新建角色。")}</Text>}
-      <Field label={tr("角色描述")} value={draft.description} disabled={disabled} onChange={description=>patch({description})}/>
+      <RoleEditControl readonly={readonly} label={tr("角色描述")} value={draft.description}>
+        <Field label={tr("角色描述")} value={draft.description} disabled={disabled} onChange={description=>patch({description})}/>
+      </RoleEditControl>
       {!readonly && <View className='field'><Text className='label'>{tr("角色类型")}</Text><Button className='action role-select' disabled={disabled || loading || !providers.tts} onClick={() => { stop(); setPreviewError(''); setQuery(''); setPicker(true); }}><Text className='role-select-value'>{loading ? tr("正在加载类型…") : chosen?.name || tr("选择角色类型")}</Text><View className='role-select-arrow' /></Button>{chosen && <Text className='muted'>{typeVoiceLabel(chosen, typeVoice)}</Text>}{differentVoice && <View className='row between'><Text>{tr("当前使用 ·")}{voice?.name || draft.voice || tr("基础配置")}</Text>{typeVoice && <Action disabled={disabled || !providers.tts} onClick={() => patch(typeVoicePatch(draft, chosen!))}>{tr("使用类型音色")}</Action>}</View>}{error && <Action onClick={() => void loadTypes()}>{tr("重新加载类型")}</Action>}</View>}
       <View className='row between role-prompt-heading'><Text className='label'>{tr("角色设定")}</Text>{readonly && <Text className='badge'>{tr("只读")}</Text>}{chosen && custom && !readonly && <Button className='action role-restore' disabled={busy} onClick={() => void restore()}>{tr("恢复默认")}</Button>}{chosen && !readonly && <View className='row role-toggle'><Text className='label'>{tr("自定义")}</Text><Switch color={readonly ? '#b8bfbb' : '#07c160'} checked={!!custom} disabled={disabled} onChange={e => { if (e.detail.value) patch({ customPrompt: true }); else void restore(); }} /></View>}</View>
-      <Textarea className='textarea' maxlength={-1} value={draft.prompt} disabled={disabled || !custom} placeholder={tr("选择角色类型带入默认设定，或填写自定义角色设定")} onInput={e => patch({ prompt: e.detail.value, customPrompt: true })} />
+      <RoleEditControl readonly={readonly} label={tr("角色设定")} value={draft.prompt}>
+        <Textarea className='textarea' maxlength={-1} value={draft.prompt} disabled={disabled || !custom} placeholder={tr("选择角色类型带入默认设定，或填写自定义角色设定")} onInput={e => patch({ prompt: e.detail.value, customPrompt: true })} />
+      </RoleEditControl>
       <Button className='role-speech-heading' ariaLabel={speech ? tr("收起语音设置") : tr("展开语音设置")} onClick={() => { stop(); setSpeech(!speech); }}><View className={'role-speech-chevron' + (speech ? ' is-open' : '')} /><Text>{tr("语音设置")}</Text></Button>
       {speech && <><View className='row between'><Text>{tr("当前声音：")}{voice?.name || draft.voice || tr("沿用基础配置")}</Text>{voice?.sample_url && <Action disabled={busy} onClick={() => preview(voice, 'current')}>{playing === 'current' ? tr("停止") : tr("试听")}</Action>}</View>{(['rate', 'pitch'] as const).map(setting => {
         const levels = speechLevelValues(draft.voiceModel || voice?.model || '', setting), labels = setting === 'rate' ? ['慢', '标准', '快'] : ['低', '标准', '高'];
-        return <View className='field' key={setting}><Text className='label'>{setting === 'rate' ? tr("回复速度") : tr("回复音调")}</Text><Slider className='role-speech-slider' min={0} max={2} step={1} value={speechLevelIndex(draft[setting], levels)} disabled={disabled || !providers.tts} activeColor={disabled || !providers.tts ? '#b8bfbb' : '#07c160'} backgroundColor='#e5e9e7' blockSize={20} onChange={e => patch({ [setting]: levels[e.detail.value] })} /><View className='role-speech-scale'>{labels.map(label => <Text key={label}>{tr(label)}</Text>)}</View></View>;
+        const label = tr(setting === 'rate' ? '回复速度' : '回复音调');
+        const index = speechLevelIndex(draft[setting], levels);
+        return <View className='field' key={setting}>
+          <Text className='label'>{label}</Text>
+          <RoleEditControl readonly={readonly} label={label} value={tr(labels[index])}>
+            <Slider className='role-speech-slider' min={0} max={2} step={1} value={index} disabled={disabled || !providers.tts} activeColor={disabled || !providers.tts ? '#b8bfbb' : '#07c160'} backgroundColor='#e5e9e7' blockSize={20} onChange={e => patch({ [setting]: levels[e.detail.value] })} />
+          </RoleEditControl>
+          <View className='role-speech-scale'>{labels.map(label => <Text key={label}>{tr(label)}</Text>)}</View>
+        </View>;
       })}</>}
     </View>}
-    {section === 'model' && <View className='card role-form'><View className='field'><Text className='label'>{tr("模型")}</Text><Picker range={[tr("沿用基础配置"), ...llmModels.map(m => m.id)]} value={Math.max(0, llmModels.findIndex(m => m.id === draft.model) + 1)} disabled={disabled || !providers.llm} onChange={e => patch({ model: Number(e.detail.value) ? llmModels[Number(e.detail.value) - 1].id : '' })}><View className='input role-select'><Text className='role-select-value'>{draft.model || tr("沿用基础配置")}</Text>{!disabled && providers.llm && <View className='role-select-arrow' />}</View></Picker></View><View className='row between role-toggle'><Text className='label'>{tr("长期记忆")}</Text><Switch color={readonly ? '#b8bfbb' : '#07c160'} checked={draft.memory} disabled={disabled} onChange={e => patch({ memory: e.detail.value })} /></View></View>}
-    {section === 'advanced' && <View className='role-extensions'><View className='role-extension-settings'><View className='card role-form'><View className='row between role-toggle'><Text className='label'>{tr("视频识别")}</Text><Switch color={readonly ? '#b8bfbb' : '#07c160'} checked={draft.video === true} disabled={disabled || !providers.custom} onChange={e => patch({ video: e.detail.value })} /></View><Text className='muted'>{tr("允许 AI 理解设备上传的视频画面。")}{draft.video === undefined ? tr("未单独设置，沿用基础配置。") : ''}</Text></View><View className='card role-form'><View className='field role-welcome-field'><Text className='label'>{draft.welcomeMode === 'ai' ? tr("AI 欢迎语提示词") : tr("开场白")}</Text><Textarea className='textarea role-welcome-input' maxlength={-1} value={draft.welcomeMode === 'ai' ? draft.welcomePrompt : draft.welcome} disabled={disabled} onInput={e => patch(draft.welcomeMode === 'ai' ? { welcomePrompt: e.detail.value } : { welcome: e.detail.value })} />
-      <CheckboxGroup className='role-welcome-choice' onChange={e => patch(resetWelcomeMode(e.detail.value.includes('ai')))}><Checkbox value='ai' checked={draft.welcomeMode === 'ai'} disabled={disabled} color='#07c160'>{tr("AI 随机欢迎语")}</Checkbox></CheckboxGroup>
+    {section === 'model' && <View className='card role-form'>
+      <View className='field'>
+        <Text className='label'>{tr("模型")}</Text>
+        <RoleEditControl readonly={readonly} label={tr("模型")} value={draft.model || tr("沿用基础配置")}>
+          <Picker range={[tr("沿用基础配置"), ...llmModels.map(m => m.id)]} value={Math.max(0, llmModels.findIndex(m => m.id === draft.model) + 1)} disabled={disabled || !providers.llm} onChange={e => patch({ model: Number(e.detail.value) ? llmModels[Number(e.detail.value) - 1].id : '' })}>
+            <View className='input role-select'><Text className='role-select-value'>{draft.model || tr("沿用基础配置")}</Text>{!disabled && providers.llm && <View className='role-select-arrow' />}</View>
+          </Picker>
+        </RoleEditControl>
+      </View>
+      <View className='row between role-toggle'>
+        <Text className='label'>{tr("长期记忆")}</Text>
+        <RoleEditControl readonly={readonly} label={tr("长期记忆")} value={draft.memory}>
+          <Switch color={readonly ? '#b8bfbb' : '#07c160'} checked={draft.memory} disabled={disabled} onChange={e => patch({ memory: e.detail.value })} />
+        </RoleEditControl>
+      </View>
+    </View>}
+    {section === 'advanced' && <View className='role-extensions'><View className='role-extension-settings'>
+      <View className='card role-form'>
+        <View className='row between role-toggle'>
+          <Text className='label'>{tr("视频识别")}</Text>
+          <RoleEditControl readonly={readonly} label={tr("视频识别")} value={draft.video === true}>
+            <Switch color={readonly ? '#b8bfbb' : '#07c160'} checked={draft.video === true} disabled={disabled || !providers.custom} onChange={e => patch({ video: e.detail.value })} />
+          </RoleEditControl>
+        </View>
+        <Text className='muted'>{tr("允许 AI 理解设备上传的视频画面。")}{draft.video === undefined ? tr("未单独设置，沿用基础配置。") : ''}</Text>
+      </View>
+      <View className='card role-form'><View className='field role-welcome-field'>
+        <Text className='label'>{welcomeLabel}</Text>
+        <RoleEditControl readonly={readonly} label={welcomeLabel} value={welcomeValue}>
+          <Textarea className='textarea role-welcome-input' maxlength={-1} value={welcomeValue} disabled={disabled} onInput={e => patch(draft.welcomeMode === 'ai' ? { welcomePrompt: e.detail.value } : { welcome: e.detail.value })} />
+        </RoleEditControl>
+        <RoleEditControl readonly={readonly} label={tr("AI 随机欢迎语")} value={draft.welcomeMode === 'ai'}>
+          <CheckboxGroup className='role-welcome-choice' onChange={e => patch(resetWelcomeMode(e.detail.value.includes('ai')))}>
+            <Checkbox value='ai' checked={draft.welcomeMode === 'ai'} disabled={disabled} color='#07c160'>{tr("AI 随机欢迎语")}</Checkbox>
+          </CheckboxGroup>
+        </RoleEditControl>
       <Text className='muted'>{tr("勾选后，输入内容作为 AI 提示词；不勾选时，直接使用输入的文字。勾选或取消勾选都会重置为默认内容。")}</Text><Text className='muted'>{draft.welcomeMode === 'ai' ? tr("提示词必填，每次新会话由 AI 生成欢迎语，内容可能重复。") : tr("留空并保存会清除本角色的欢迎语设置。")}</Text></View></View></View>
       <View className='role-extension-resources'>
       <RoleResources kind='knowledge' selected={draft.knowledge ? [draft.knowledge] : []} change={ids=>patch({knowledge:ids[0] || ''})} disabled={disabled} readonly={readonly}/>
       <RoleResources kind='mcp' selected={draft.mcp} change={mcp=>patch({mcp})} disabled={disabled} readonly={readonly}/>
-      <RoleResources kind='plugins' selected={draft.plugins} names={role.device_plugin_refs} change={plugins=>patch({plugins})} disabled={disabled} readonly={readonly}/>
+      <RoleResources kind='plugins' roleId={role.id} filePlugins={filePlugins} selected={draft.plugins} names={role.device_plugin_refs} change={plugins=>patch({plugins})} disabled={disabled} readonly={readonly}/>
       {role.id && <ConfigDetails title={tr("已保存的角色配置")} value={{id: role.id, name: role.name, region: role.region, avatar: role.avatar, parent_role_id: role.parent_role_id, agent_config: role.agent_config, service_config: role.service_config, user_params: role.user_params}}/>}
     </View></View>}
     {picker && <Sheet title={tr("选择角色类型")} busy={busy} onClose={() => { stop(); setPreviewError(''); setPicker(false); }}><SearchField placeholder={tr("搜索角色类型或声音")} value={query} onChange={value => { stop(); setQuery(value); }} /><Notice error>{previewError}</Notice>{available.map(item => {

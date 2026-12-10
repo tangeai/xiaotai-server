@@ -334,6 +334,11 @@ func (h *AgentHandler) updateRole(c *gin.Context) {
 	if !h.requireOwnedRole(c, roleID) {
 		return
 	}
+	runtime := h.active()
+	if roleID == runtime.defaultRoleID {
+		apiresp.Fail(c, http.StatusForbidden, 40300, "默认角色不能修改")
+		return
+	}
 
 	var input tirtcapi.RoleInput
 	if err := c.ShouldBindJSON(&input); err != nil {
@@ -349,7 +354,7 @@ func (h *AgentHandler) updateRole(c *gin.Context) {
 		return
 	}
 
-	role, err := h.api().UpdateRole(c.Request.Context(), roleID, input)
+	role, err := runtime.api.UpdateRole(c.Request.Context(), roleID, input)
 	if err != nil {
 		failAIUpstreamSubmit(c, "更新角色", err)
 		return

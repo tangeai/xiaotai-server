@@ -80,3 +80,14 @@ func (s *userResourceStore) Exists(ctx context.Context, userID int64, typ, resou
 	}
 	return exists, nil
 }
+
+func (s *userResourceStore) HasOtherOwner(ctx context.Context, userID int64, typ, resourceID string) (bool, error) {
+	var exists bool
+	err := s.db.GetContext(ctx, &exists,
+		`SELECT EXISTS(SELECT 1 FROM ai_user_resource WHERE user_id<>? AND type=? AND resource_id=?)`,
+		userID, typ, resourceID)
+	if err != nil {
+		return false, fmt.Errorf("userResourceStore.HasOtherOwner: %w", err)
+	}
+	return exists, nil
+}

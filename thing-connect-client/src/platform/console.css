@@ -194,3 +194,15 @@ body,.taro_page { background:#f4f6f5 }
 }
 .devices-page .device-share-card .device-head {padding-top:8PX}
 .devices-page .device-shared-links {margin-top:14px}
+
+.page .role-copy-progress[open] {
+  position:fixed;inset:0;display:flex;align-items:center;gap:10PX;
+  margin:auto;padding:14PX 19PX;border:0;border-radius:10PX;
+  background:#29332f;color:white;font:500 15PX/1.5 system-ui,sans-serif;
+}
+/* This modal has no interactive controls. The dialog itself receives focus. */
+.page .role-copy-progress[open]:focus { outline:none }
+.role-copy-progress::backdrop { background:rgba(22,39,30,.18) }
+.role-copy-spinner { box-sizing:border-box;width:17PX;height:17PX;border:2PX solid #ffffff59;border-top-color:white;border-radius:50%;animation:role-copy-spin .8s linear infinite }
+@keyframes role-copy-spin { to { transform:rotate(360deg) } }
+@media(prefers-reduced-motion:reduce) { .role-copy-spinner { animation:none } }
