@@ -334,7 +334,7 @@ EMQX 5.8.9 用于本地两容器联调。项目未声明统一的 Broker 产品�
   - Username 模式结合进程的 `SERVICE_INSTANCE_ID` 生成实际 ClientID。
   - 固定 ClientID 不能由多个服务或副本共用。
   - 使用 `mqtts://` 时，应用服务器的系统信任库须能验证 Broker 证书链。
-  - 服务启动前做一次连接认证检查，不订阅消息、不写 Redis；失败时服务保持停止。
+  - 启动预检验证 Broker 连接认证。Device 还验证必需共享订阅的授权，预检使用临时会话且不写 Redis。预检失败时服务保持停止。
 - **TiRTC**：App ID、Access Key ID 和 Secret Key ID。User、VoIP、AI、Call 启动前要求该配置已由 Admin 发布。
 
 ## 3. 首次安装
