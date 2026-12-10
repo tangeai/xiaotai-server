@@ -1,6 +1,7 @@
 package logging
 
 import (
+	"bytes"
 	"io"
 	"log/slog"
 	"net/http"
@@ -58,6 +59,32 @@ func TestBodyForLogSuppressesSensitiveRoutesAndInvalidJSON(t *testing.T) {
 	}
 	if got := RedactJSON(`not-json-secret`); got != "[UNAVAILABLE]" {
 		t.Fatalf("invalid JSON leaked: %s", got)
+	}
+}
+
+func TestBodyLogSkipsWeChatCallbackAndSharedCallTicket(t *testing.T) {
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(newLoggerWith(&logs, "debug", "json"))
+	defer slog.SetDefault(previous)
+	router := gin.New()
+	router.Use(BodyLog())
+	const body = `{"Payload":"private-callback-content"}`
+	for _, path := range []string{"/v1/voip/notification/fixture-app", "/v1/voip/user/shared-call-ticket"} {
+		router.POST(path, func(c *gin.Context) {
+			got, err := io.ReadAll(c.Request.Body)
+			if err != nil || string(got) != body {
+				t.Fatalf("unexpected request body: %q, %v", got, err)
+			}
+			c.JSON(http.StatusOK, gin.H{"call_id": "private-ticket"})
+		})
+		request := httptest.NewRequest(http.MethodPost, path+"?openid=private-identity", strings.NewReader(body))
+		request.Header.Set("Content-Type", "application/json")
+		response := httptest.NewRecorder()
+		router.ServeHTTP(response, request)
+		if response.Code != http.StatusOK || logs.Len() != 0 {
+			t.Fatalf("sensitive route status=%d logs=%s", response.Code, &logs)
+		}
 	}
 }
 

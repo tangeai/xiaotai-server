@@ -74,7 +74,9 @@ func main() {
 		slog.Error("invalid trusted proxies", "err", err)
 		os.Exit(1)
 	}
-	r.Use(gin.Recovery(), logging.RequestID("voip"), logging.BodyLog(), gin.Logger())
+	r.Use(gin.Recovery(), logging.RequestID("voip"), logging.BodyLog(), gin.LoggerWithConfig(gin.LoggerConfig{
+		Skip: func(c *gin.Context) bool { return logging.IsVoipNotificationPath(c.Request.URL.Path) },
+	}))
 	r.Use(userauth.EnforceState(sqlDB, cfg.JWTSecret))
 	probes := map[string]servicestatus.DependencyProbe{"database": servicestatus.SQLProbe(sqlDB), "redis": servicestatus.RedisProbe(rdb), "mqtt": broker.Ping}
 	servicestatus.RegisterHealth(r, probes)
