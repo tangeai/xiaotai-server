@@ -121,6 +121,11 @@ func newRequestID() string {
 	return hex.EncodeToString(b[:])
 }
 
+// IsVoipNotificationPath identifies the public WeChat callback route.
+func IsVoipNotificationPath(path string) bool {
+	return strings.HasPrefix(path, "/v1/voip/notification/")
+}
+
 // BodyLog is a Gin middleware that logs every request and response at Debug
 // level. Only JSON bodies are eligible and credential-bearing fields are
 // redacted recursively; authentication and configuration bodies are suppressed
@@ -130,7 +135,8 @@ func BodyLog() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		logger := slog.Default()
 		ctx := c.Request.Context()
-		if !logger.Enabled(ctx, slog.LevelDebug) {
+		path := c.Request.URL.Path
+		if !logger.Enabled(ctx, slog.LevelDebug) || IsVoipNotificationPath(path) || path == "/v1/voip/user/shared-call-ticket" {
 			c.Next()
 			return
 		}

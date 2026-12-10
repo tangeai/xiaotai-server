@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -237,9 +238,33 @@ func TestSharedDeviceWeChatAuthorization(t *testing.T) {
 			t.Fatalf("callback room %s error=%v, expected %v", room, err, expected)
 		}
 	}
-	wireCallback := func(identity, room, callID string, expected int, fromMiniProgram ...bool) {
+	postCallback := func(identity, room, payload string, expected int) string {
 		t.Helper()
 		t.Cleanup(func() { _ = rdb.Del(ctx, voipNotificationKey(app, room)).Err() })
+		xml := fmt.Sprintf(`<xml><MsgType>event</MsgType><Event>iot_voip_notify</Event><Action>join_voip_room</Action><FromUserName>%s</FromUserName><Sn>%s</Sn><RoomId>%s</RoomId><Payload><![CDATA[%s]]></Payload></xml>`, identity, device, room, payload)
+		req := httptest.NewRequest(http.MethodPost, "/v1/voip/notification/"+app+"?signature=d4165bffb097ee301b4364296e6a865bd9562417&timestamp=1614900000&nonce=123456", strings.NewReader(xml))
+		res := httptest.NewRecorder()
+		var logs bytes.Buffer
+		previous := slog.Default()
+		slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+		defer slog.SetDefault(previous)
+		router.ServeHTTP(res, req)
+		var response struct {
+			Code int `json:"errcode"`
+		}
+		if err := json.Unmarshal(res.Body.Bytes(), &response); err != nil || response.Code != expected {
+			t.Fatalf("signed callback advertised code %d, expected %d: %s, error=%v", response.Code, expected, res.Body.String(), err)
+		}
+		output := logs.String()
+		for _, secret := range []string{identity, room, payload, device, tokenService.URL, "fixture-token", "fixture-access-token"} {
+			if secret != "" && strings.Contains(output, secret) {
+				t.Fatal("callback log contains private fixture data")
+			}
+		}
+		return output
+	}
+	wireCallback := func(identity, room, callID string, expected int, fromMiniProgram ...bool) string {
+		t.Helper()
 		var payload string
 		var err error
 		if len(fromMiniProgram) != 0 && fromMiniProgram[0] {
@@ -254,15 +279,18 @@ func TestSharedDeviceWeChatAuthorization(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		xml := fmt.Sprintf(`<xml><MsgType>event</MsgType><Event>iot_voip_notify</Event><Action>join_voip_room</Action><Sn>%s</Sn><RoomId>%s</RoomId><Payload><![CDATA[%s]]></Payload></xml>`, device, room, payload)
-		req := httptest.NewRequest(http.MethodPost, "/v1/voip/notification/"+app+"?signature=d4165bffb097ee301b4364296e6a865bd9562417&timestamp=1614900000&nonce=123456", strings.NewReader(xml))
-		res := httptest.NewRecorder()
-		router.ServeHTTP(res, req)
-		var response struct {
-			Code int `json:"errcode"`
+		logs := postCallback(identity, room, payload, expected)
+		if callID != "" && strings.Contains(logs, callID) {
+			t.Fatal("callback log contains the raw ticket")
 		}
-		if err := json.Unmarshal(res.Body.Bytes(), &response); err != nil || response.Code != expected {
-			t.Fatalf("signed callback advertised code %d, expected %d: %s, error=%v", response.Code, expected, res.Body.String(), err)
+		return logs
+	}
+	assertLog := func(logs string, want ...string) {
+		t.Helper()
+		for _, field := range want {
+			if !strings.Contains(logs, field) {
+				t.Fatalf("callback log is missing %s: %s", field, logs)
+			}
 		}
 	}
 	ticket(other, apiresp.ErrForbidden)
@@ -295,8 +323,15 @@ func TestSharedDeviceWeChatAuthorization(t *testing.T) {
 	}
 	login(other, "other")
 	request(http.MethodPost, "/user/shared-call-ticket", userJWT(other), miniTicketBody, apiresp.ErrForbidden)
+	postCallback("owner-openid", "owner-mini-room", `{"room_type":"voice"}`, 0)
+	logs := postCallback("second-openid", "malformed-mini-room", "private-unparseable-payload", wechat.ErrCodeWxaUnexpectedAction)
+	assertLog(logs, `"stage":"authorize_room"`, `"reason":"missing_share_flag"`, `"wechat_errcode":4`, `"payload_encoding":"raw"`, `"payload_parsed":false`)
+	if broker.rooms["owner-mini-room"] != 1 || broker.rooms["malformed-mini-room"] != 0 {
+		t.Fatal("owner call should arrive and malformed visitor callback should be rejected")
+	}
 	miniCall := startMiniCall(second)
-	wireCallback("first-openid", "other-mini-room", miniCall, wechat.ErrCodeWxaUnexpectedAction, true)
+	logs = wireCallback("first-openid", "other-mini-room", miniCall, wechat.ErrCodeWxaUnexpectedAction, true)
+	assertLog(logs, `"reason":"ticket_unavailable_or_mismatch"`, `"payload_parsed":true`, `"call_id_length":32`)
 	wireCallback("second-openid", "mini-room", miniCall, 0, true)
 	wireCallback("second-openid", "mini-room", miniCall, 0, true)
 	wireCallback("second-openid", "different-mini-room", miniCall, wechat.ErrCodeWxaUnexpectedAction, true)
@@ -364,10 +399,12 @@ func TestSharedDeviceWeChatAuthorization(t *testing.T) {
 		t.Fatal("revoked request reached WeChat after getting an access token")
 	}
 	ticket(first, apiresp.ErrForbidden)
+	request(http.MethodPost, "/user/shared-call-ticket", userJWT(first), miniTicketBody, apiresp.ErrForbidden)
 	report(first, "first", apiresp.ErrForbidden)
 	authList(first, 0)
 	wireCallback("first-openid", "late-room", firstCall, wechat.ErrCodeWxaUnexpectedAction)
-	wireCallback("first-openid", "late-mini-room", lateMiniCall, wechat.ErrCodeWxaUnexpectedAction, true)
+	logs = wireCallback("first-openid", "late-mini-room", lateMiniCall, wechat.ErrCodeWxaUnexpectedAction, true)
+	assertLog(logs, `"stage":"authorize_room"`, `"reason":"no_active_contact"`)
 	contacts("owner-openid", "second-openid")
 	var invalidationAge int
 	if err := db.Get(&invalidationAge, `SELECT TIMESTAMPDIFF(SECOND,invalidated_at,CURRENT_TIMESTAMP(6))
@@ -417,7 +454,8 @@ func TestSharedDeviceWeChatAuthorization(t *testing.T) {
 	secondRacingCall := outgoing("second-openid", 0)
 	var leaveResult error
 	duringToken = func() { leaveResult = shareService.LeaveShare(ctx, second, b) }
-	wireCallback("second-openid", "second-race", secondRacingCall, wechat.ErrCodeWxaUnexpectedAction)
+	logs = wireCallback("second-openid", "second-race", secondRacingCall, wechat.ErrCodeWxaUnexpectedAction)
+	assertLog(logs, `"stage":"recheck_room"`, `"reason":"no_active_contact"`)
 	duringToken = nil
 	if leaveResult != nil || broker.rooms["second-race"] != 0 {
 		t.Fatalf("guest leave during token mint must prevent join: %v, %v", leaveResult, broker.rooms)

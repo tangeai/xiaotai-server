@@ -120,6 +120,7 @@
 |---|---|
 | 授权接口未弹窗 | 先查询微信状态；已授权按同步处理，拒绝或关闭时去设置开启，检查票据有效期及 AppID/ModelID |
 | 微信已授权但设备没有联系人 | 检查 `wechat-mini-login` 和 `report-auth` 是否成功，设备是否收到 `callers_update` 后重新拉取联系人 |
+| 小程序提示微信通话发起失败 | 记录页面提示及显示的微信错误码。共享设备还需核对票据请求是否成功，以及 VoIP 服务日志中 `voip notify rejected` 的 `stage`、`reason` 和 `payload_parsed` |
 | 点击呼叫但设备无来电 | 检查正式 MQTT 在线、`profiles.voip`、微信回调路由、`isCloud` 与设备接收 `call_incoming` 的链路 |
 | 设备外呼未弹出来电页 | 核对有效授权、OpenID、AppID、ModelID及外呼结果；HTTP 成功不能代替后续微信回调与媒体验收 |
 | `contain` 看起来与 `fill` 相同 | 检查当前通话方向和手机容器比例，避免设备素材比例覆盖手机容器比例 |

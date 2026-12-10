@@ -177,13 +177,12 @@ func normalizeLegacyVideoFields(params map[string]json.RawMessage) {
 // PostTokenService 向 tirtc-server-api 发起 POST /v1/token/wxvoip。
 func PostTokenService(ctx context.Context, client *http.Client, baseURL, accessID, appID, secretKey string, req TokenWxvoipRequest) (peerID, token string, err error) {
 	start := time.Now()
-	var urlStr string
 	defer func() {
 		durMs := time.Since(start).Milliseconds()
 		if err != nil {
-			slog.WarnContext(ctx, "post token service failed", "url", urlStr, "dur_ms", durMs, "err", err)
+			slog.WarnContext(ctx, "post token service failed", "dur_ms", durMs)
 		} else {
-			slog.InfoContext(ctx, "post token service ok", "url", urlStr, "dur_ms", durMs)
+			slog.InfoContext(ctx, "post token service ok", "dur_ms", durMs)
 		}
 	}()
 
@@ -207,7 +206,7 @@ func PostTokenService(ctx context.Context, client *http.Client, baseURL, accessI
 	}
 
 	path := tokenWxvoipPath
-	urlStr = baseURL + path
+	urlStr := baseURL + path
 
 	signing := time.Now().UTC().Truncate(time.Second)
 	hdr := internaltirtcapi.SignTGV1Request(secretKey, accessID, appID, http.MethodPost, path, "", body, "", signing)
@@ -221,15 +220,6 @@ func PostTokenService(ctx context.Context, client *http.Client, baseURL, accessI
 			reqHTTP.Header.Set(k, vs[0])
 		}
 	}
-
-	// 打印完整 curl 命令，方便手动复现
-	var curlHdrs strings.Builder
-	for k, vs := range reqHTTP.Header {
-		if len(vs) > 0 {
-			curlHdrs.WriteString(fmt.Sprintf(" -H '%s: %s'", k, vs[0]))
-		}
-	}
-	slog.DebugContext(ctx, "post token service req", "url", urlStr, "curl_headers", curlHdrs.String(), "body", string(body))
 
 	res, err := client.Do(reqHTTP)
 	if err != nil {

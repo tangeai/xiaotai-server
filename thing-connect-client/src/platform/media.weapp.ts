@@ -187,6 +187,34 @@ async function authorize(device: Device, session: string) {
   requireSession(session);
   await request('/v1/voip/user/report-auth', 'POST', { device_id: device.device_id, wx_app_id: appId(), wx_model_id: WX_MODEL_ID, wx_open_id: openId, device_name: ticket.device_name, authorization_created: created });
 }
+
+function dialError(error: unknown): ApiError {
+  const code = typeof error === 'object' && error !== null && 'errCode' in error ? error.errCode : undefined;
+  // Only documented wmpf-voip codes are eligible for display. Plugin messages
+  // and nested causes can contain device and account identifiers.
+  let message: string;
+  switch (code) {
+    case 2: case 4: case 13: case 14: case 17: case 22: case 1000: case 1001: case 1004:
+      message = '微信通话配置有误，请联系管理员'; break;
+    case 7: case 8: case 9: case 19: case 20:
+      message = '微信身份或通话授权有误，请重新打开小程序并检查授权'; break;
+    case 12: case 15: case 23: case 24: case 2103:
+      message = '微信通话能力暂不可用，请联系管理员'; break;
+    case 1005: case 2001: case 2100:
+      message = '已有通话正在进行，请结束后重试'; break;
+    case 1006: case 1007: case 1011:
+      message = '当前环境不支持微信通话，请使用最新版手机微信'; break;
+    case 2007: case 2102:
+      message = '微信无法使用麦克风或摄像头，请检查权限后重试'; break;
+    case 1: case 3: case 5: case 1002: case 1003: case 1008:
+    case 2000: case 2002: case 2003: case 2004: case 2005: case 2006: case 2008: case 2009: case 2010: case 2104:
+      message = '微信通话发起失败，请稍后重试'; break;
+    default:
+      return new ApiError(-1, '微信通话发起失败，请重试');
+  }
+  return new ApiError(code, `${message}（微信错误码 ${code}）`);
+}
+
 export async function performMedia(intent: MediaIntent, device: Device, authorization: DeviceAuthorization, onAuthorization?: (auth: DeviceAuthorization) => void): Promise<void> {
   const isCall = intent === 'wechat-voice' || intent === 'wechat-video';
   if (isCall && Taro.getDeviceInfo().platform === 'devtools') throw new ApiError(-1, '开发者工具不支持微信通话，请在手机微信中测试');
@@ -238,7 +266,7 @@ export async function performMedia(intent: MediaIntent, device: Device, authoriz
     const sharedCall = device.share_id ? await request<{ call_id: string; wx_open_id: string }>('/v1/voip/user/shared-call-ticket', 'POST', { device_id: device.device_id, wx_app_id: wxAppID }) : undefined;
     requireSession(session);
     if (device.share_id && (!sharedCall?.call_id || !sharedCall.wx_open_id)) throw new ApiError(-1, '微信通话票据不可用，请重试');
-    const { roomId } = await plugin.callDevice({ sn: device.device_id, modelId: WX_MODEL_ID, roomType: decision.roomType,
+    const callOptions = { sn: device.device_id, modelId: WX_MODEL_ID, roomType: decision.roomType,
       enableCallerCamera: decision.callerCamera, enableListenerCamera: decision.listenerCamera, nickName: '微信用户',
       deviceName: auth.authorizedName || device.device_name, isCloud: true,
       payload: JSON.stringify({
@@ -247,7 +275,13 @@ export async function performMedia(intent: MediaIntent, device: Device, authoriz
         ...(sharedCall && { id: sharedCall.call_id, from: sharedCall.wx_open_id, to: device.device_id, device_share_call: true }),
       }),
       ...downVideoRotationOption(decision.profile.down_video_rotation),
-    });
+    };
+    let roomId: string;
+    try {
+      ({ roomId } = await plugin.callDevice(callOptions));
+    } catch (error) {
+      throw dialError(error);
+    }
     if (!roomId) throw new ApiError(-1, '创建通话失败，请重试');
     if (endedRooms.has(roomId)) throw new ApiError(-1, '通话已结束，请重试');
     if (session !== token()) {

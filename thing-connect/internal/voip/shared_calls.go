@@ -21,6 +21,23 @@ type SharedCalls struct {
 	rooms          SharedRoomStore
 }
 
+type roomAuthorizationRejection string
+
+func (e roomAuthorizationRejection) Error() string { return ErrSharedCallUnavailable.Error() }
+func (e roomAuthorizationRejection) Unwrap() error { return ErrSharedCallUnavailable }
+
+// RoomAuthorizationFailure returns a safe reason for callback logs.
+func RoomAuthorizationFailure(err error) string {
+	var rejection roomAuthorizationRejection
+	if errors.As(err, &rejection) {
+		return string(rejection)
+	}
+	if errors.Is(err, ErrSharedCallUnavailable) {
+		return "authorization_unavailable"
+	}
+	return "dependency_error"
+}
+
 func NewSharedCalls(authorizations AuthorizationStore, attempts SharedCallAttempts, rooms SharedRoomStore) *SharedCalls {
 	if authorizations == nil || attempts == nil || rooms == nil {
 		panic("shared calls require authorization, ticket and room stores")
@@ -71,24 +88,30 @@ func (s *SharedCalls) IssueMiniProgramTicket(ctx context.Context, device, openid
 }
 
 func (s *SharedCalls) AuthorizeRoom(ctx context.Context, device, openid, app, room, callID, from string, shared bool) error {
-	if openid == "" || room == "" || len(room) > 128 {
-		return ErrSharedCallUnavailable
+	if openid == "" {
+		return roomAuthorizationRejection("missing_wechat_identity")
+	}
+	if room == "" || len(room) > 128 {
+		return roomAuthorizationRejection("invalid_room")
 	}
 	contact, err := s.authorizations.FindActiveContact(ctx, device, openid, app)
 	if errors.Is(err, sql.ErrNoRows) {
-		return ErrSharedCallUnavailable
+		return roomAuthorizationRejection("no_active_contact")
 	}
 	if err != nil {
 		return err
 	}
 	if contact.ShareID == 0 {
 		if shared {
-			return ErrSharedCallUnavailable
+			return roomAuthorizationRejection("unexpected_share_flag")
 		}
 		return nil
 	}
-	if !shared || len(callID) != 32 {
-		return ErrSharedCallUnavailable
+	if !shared {
+		return roomAuthorizationRejection("missing_share_flag")
+	}
+	if len(callID) != 32 {
+		return roomAuthorizationRejection("invalid_call_id_length")
 	}
 	expected := sharedCallAttempt(device, openid, app, contact)
 	var matches bool
@@ -97,12 +120,18 @@ func (s *SharedCalls) AuthorizeRoom(ctx context.Context, device, openid, app, ro
 		matches, err = s.attempts.Matches(ctx, callID, expected)
 	case openid:
 		matches, err = s.attempts.BindRoom(ctx, callID, "mini:"+expected, room)
+	default:
+		return roomAuthorizationRejection("caller_mismatch")
 	}
 	if err != nil {
 		return err
 	}
 	if !matches {
-		return ErrSharedCallUnavailable
+		return roomAuthorizationRejection("ticket_unavailable_or_mismatch")
 	}
-	return s.rooms.TrackSharedRoom(ctx, SharedRoom{AppID: app, RoomID: room, DeviceID: device, OpenID: openid, ShareID: contact.ShareID}, contact.ID)
+	err = s.rooms.TrackSharedRoom(ctx, SharedRoom{AppID: app, RoomID: room, DeviceID: device, OpenID: openid, ShareID: contact.ShareID}, contact.ID)
+	if errors.Is(err, ErrSharedCallUnavailable) {
+		return roomAuthorizationRejection("share_or_room_inactive")
+	}
+	return err
 }

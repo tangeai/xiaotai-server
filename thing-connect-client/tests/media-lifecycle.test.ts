@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { loadSource } from './helpers/load-source.ts';
+import { ApiError, errorText } from '../src/domain/http.ts';
 
 type NativeOperation = 'authorize' | 'read-authorizations' | 'login';
 const flush = () => new Promise<void>(resolve => setImmediate(resolve));
@@ -13,6 +14,7 @@ function harness(platform = 'ios') {
   const timers = new Map<number, () => void>();
   let timerID = 0, enterOptions: object | undefined, onloadOptions: object | undefined;
   let callGate: Promise<void> | undefined;
+  let dialFailure: { error: unknown } | undefined;
   let nativeGate: { operation: NativeOperation; resume?: () => void } | undefined;
   let session = 'fixture-session';
   let failNavigation = false, failHangup = false, failCancel = false;
@@ -21,10 +23,14 @@ function harness(platform = 'ios') {
     if (nativeGate?.operation === operation) nativeGate.resume = done;
     else done();
   }
-  class ApiError extends Error { code: number; constructor(code: number, message: string) { super(message); this.code = code; } }
   const plugin = {
     CALL_PAGE_PATH: 'plugin://voip/call',
-    callDevice: async (value: unknown) => { options.push(value); if (callGate) await callGate; return { roomId: 'room-' + ++count }; },
+    callDevice: async (value: unknown) => {
+      options.push(value);
+      if (callGate) await callGate;
+      if (dialFailure) throw dialFailure.error;
+      return { roomId: 'room-' + ++count };
+    },
     forceHangUpVoip(room: string) { hangups.push(room); if (failHangup) throw new Error('hangup failed'); event({ eventName: 'cancelVoip', roomId: room }); },
     setUIConfig(config: object) { ui.push(config); },
     getPluginEnterOptions: () => enterOptions,
@@ -66,6 +72,8 @@ function harness(platform = 'ios') {
     setEnter: (value: object) => { enterOptions = value; },
     setOnload: (value: object) => { onloadOptions = value; },
     setSession: (value: string) => { session = value; },
+    failDial: (error: unknown) => { dialFailure = { error }; },
+    restoreDial: () => { dialFailure = undefined; },
     holdCall: () => { let release!: () => void; callGate = new Promise(resolve => { release = resolve; }); return release; },
     holdNative(operation: NativeOperation) {
       const gate: NonNullable<typeof nativeGate> = { operation };
@@ -261,6 +269,29 @@ test('访客呼叫以本人微信签发票据，挂断提交对应应用和房�
   h.emit({ eventName: 'hangUpVoip', roomId: 'room-1' });
   const cancel = h.requests.find(request => request.path.endsWith('/cancel'));
   assert.deepEqual({ ...cancel?.body }, { device_id: 'fixture-device', wx_room_id: 'room-1', wx_app_id: 'fixture-app' });
+});
+test('拨号插件失败展示安全微信错误，释放拨号状态并允许重试', async () => {
+  const h = harness();
+  h.failDial(Object.assign(new Error('raw private details'), { errCode: 1005, errMsg: 'private-openid', cause: 'private-room' }));
+  await assert.rejects(h.api.performMedia('wechat-voice', device, auth), error => {
+    assert(error instanceof ApiError);
+    assert.equal(error.code, 1005);
+    assert.equal(errorText(error), '已有通话正在进行，请结束后重试（微信错误码 1005）');
+    return true;
+  });
+  for (const error of [{ errCode: 'private-id', errMsg: 'private-details' }, { errCode: 982421 }, undefined]) {
+    h.failDial(error);
+    await assert.rejects(h.api.performMedia('wechat-voice', { ...device, share_id: 'fixture-share' }, auth), failure => {
+      assert(failure instanceof ApiError);
+      assert.equal(failure.code, -1);
+      assert.equal(errorText(failure), '微信通话发起失败，请重试');
+      return true;
+    });
+  }
+  assert.deepEqual(h.navigations, []);
+  h.restoreDial();
+  await h.api.performMedia('wechat-voice', device, auth);
+  assert.equal(h.navigations.length, 1);
 });
 test('旧房间回调不结束新会话，正确挂断释放后可以再呼叫', async () => {
   const h = harness(); await h.api.performMedia('wechat-voice', device, auth);

@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -94,7 +95,8 @@ func (s *Server) notification(c *gin.Context) {
 	cfg := s.Config()
 	app, ok := cfg.WxAppFor(wxAppID)
 	if !ok {
-		c.JSON(200, gin.H{"errcode": 3, "errmsg": "未配置微信应用"})
+		slog.WarnContext(c.Request.Context(), "voip notify rejected", "stage", "resolve_app", "reason", "app_not_configured", "wechat_errcode", wechat.ErrCodeWxaAppNotConfigured)
+		c.JSON(200, gin.H{"errcode": wechat.ErrCodeWxaAppNotConfigured, "errmsg": "未配置微信应用"})
 		return
 	}
 

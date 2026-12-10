@@ -110,26 +110,48 @@ type voipCallPayload struct {
 }
 
 type voipMessage struct {
-	XMLName      xml.Name `xml:"xml"`
-	ToUserName   string
-	FromUserName string
-	CreateTime   int64
-	MsgType      string
-	Event        string
-	Action       string
-	Payload      string
-	RoomID       string `xml:"RoomId"`
-	SessionKey   string
-	ServerToken  string
-	ModelID      string `xml:"ModelId"`
-	Sn           string
-	OpenID       string           `xml:"-"`
-	PayloadData  *voipCallPayload `xml:"-"`
+	XMLName         xml.Name `xml:"xml"`
+	ToUserName      string
+	FromUserName    string
+	CreateTime      int64
+	MsgType         string
+	Event           string
+	Action          string
+	Payload         string
+	RoomID          string `xml:"RoomId"`
+	SessionKey      string
+	ServerToken     string
+	ModelID         string `xml:"ModelId"`
+	Sn              string
+	OpenID          string           `xml:"-"`
+	PayloadData     *voipCallPayload `xml:"-"`
+	payloadEncoding string
 }
 
 func (m *voipMessage) isVoipNotify() bool {
 	return m.MsgType == "event" && m.Event == "iot_voip_notify"
 }
+
+// rejectNotification keeps the response contract and records only fixed labels and
+// structural metadata. Callback fields and downstream errors may contain secrets.
+func rejectNotification(c *gin.Context, msg *voipMessage, code int, message, stage, reason string) {
+	attrs := []slog.Attr{slog.String("stage", stage), slog.String("reason", reason), slog.Int("wechat_errcode", code)}
+	if msg != nil {
+		attrs = append(attrs, slog.Int("payload_bytes", len(msg.Payload)), slog.String("payload_encoding", msg.payloadEncoding),
+			slog.Bool("payload_parsed", msg.PayloadData != nil))
+		if p := msg.PayloadData; p != nil {
+			attrs = append(attrs, slog.Bool("shared_flag", p.Shared), slog.Int("call_id_length", len(p.ID)),
+				slog.Bool("from_matches_wechat_user", p.From != "" && p.From == msg.OpenID),
+				slog.Bool("from_matches_device", p.From != "" && p.From == msg.Sn))
+		}
+	}
+	slog.LogAttrs(c.Request.Context(), slog.LevelWarn, "voip notify rejected", attrs...)
+	c.JSON(200, gin.H{"errcode": code, "errmsg": message})
+}
+
+type roomRecheckError struct{ error }
+
+func (e roomRecheckError) Unwrap() error { return e.error }
 
 // HandleNotification GET|POST /:wx_app_id 微信回调入口。
 // proxyEndpointFor: 返回非空字符串时，将原始请求透传到该 endpoint，不做本地处理。
@@ -142,13 +164,11 @@ func HandleNotification(
 	profiler DeviceProfileGetter,
 	proxyEndpointFor func(deviceID string) string,
 ) {
-	slog.InfoContext(c.Request.Context(), "voip notify received", "wx_app_id", wxAppID, "method", c.Request.Method, "encrypt_type", c.Query("encrypt_type"))
+	slog.InfoContext(c.Request.Context(), "voip notify received", "encrypted", c.Query("encrypt_type") == "aes")
 
 	if echo := c.Query("echostr"); echo != "" {
-		ok := checkSignature(c.Query("signature"), appCfg.Token, c.Query("timestamp"), c.Query("nonce"))
-		slog.InfoContext(c.Request.Context(), "voip notify echostr verify", "wx_app_id", wxAppID, "ok", ok)
-		if !ok {
-			c.JSON(200, gin.H{"errcode": ErrCodeWxaInvalidSignature, "errmsg": "签名无效"})
+		if !checkSignature(c.Query("signature"), appCfg.Token, c.Query("timestamp"), c.Query("nonce")) {
+			rejectNotification(c, nil, ErrCodeWxaInvalidSignature, "签名无效", "verify_endpoint", "invalid_signature")
 			return
 		}
 		c.String(200, echo)
@@ -158,33 +178,29 @@ func HandleNotification(
 	body, readErr := io.ReadAll(io.LimitReader(c.Request.Body, 1<<20))
 	_ = c.Request.Body.Close()
 	if readErr != nil {
-		slog.ErrorContext(c.Request.Context(), "voip notify read body failed", "wx_app_id", wxAppID, "err", readErr)
-		c.JSON(200, gin.H{"errcode": ErrCodeWxaInvalidBody, "errmsg": "读取回调请求体失败"})
+		rejectNotification(c, nil, ErrCodeWxaInvalidBody, "读取回调请求体失败", "read_body", "read_error")
 		return
 	}
 	c.Request.Body = io.NopCloser(bytes.NewReader(body))
-	slog.DebugContext(c.Request.Context(), "voip notify body", "len", len(body), "wx_app_id", wxAppID)
 	if len(bytes.TrimSpace(body)) == 0 {
-		c.JSON(200, gin.H{"errcode": ErrCodeWxaInvalidBody, "errmsg": "回调请求体为空"})
+		rejectNotification(c, nil, ErrCodeWxaInvalidBody, "回调请求体为空", "read_body", "empty_body")
 		return
 	}
 
 	if !checkSignature(c.Query("signature"), appCfg.Token, c.Query("timestamp"), c.Query("nonce")) {
-		slog.WarnContext(c.Request.Context(), "voip notify invalid signature", "wx_app_id", wxAppID)
-		c.JSON(200, gin.H{"errcode": ErrCodeWxaInvalidSignature, "errmsg": "签名无效"})
+		rejectNotification(c, nil, ErrCodeWxaInvalidSignature, "签名无效", "verify_signature", "invalid_signature")
 		return
 	}
 	msg, err := parsePostBody(c.Query("encrypt_type"), body, appCfg, wxAppID, c.Query("msg_signature"), c.Query("timestamp"), c.Query("nonce"))
 	if err != nil {
-		slog.ErrorContext(c.Request.Context(), "voip notify parse body failed", "wx_app_id", wxAppID, "err", err)
-		c.JSON(200, gin.H{"errcode": ErrCodeWxaInvalidBody, "errmsg": "解析回调请求体失败"})
+		rejectNotification(c, nil, ErrCodeWxaInvalidBody, "解析回调请求体失败", "parse_body", "invalid_message")
 		return
 	}
 	msg.OpenID = c.Query("openid")
 	if p := msg.PayloadData; p != nil {
 		if p.From == msg.Sn && p.To != "" {
 			if msg.OpenID != "" && msg.OpenID != p.To {
-				c.JSON(200, gin.H{"errcode": ErrCodeWxaUnexpectedAction, "errmsg": "呼叫接收身份不一致"})
+				rejectNotification(c, msg, ErrCodeWxaUnexpectedAction, "呼叫接收身份不一致", "resolve_identity", "recipient_mismatch")
 				return
 			}
 			msg.OpenID = p.To
@@ -197,33 +213,28 @@ func HandleNotification(
 	if msg.OpenID == "" {
 		msg.OpenID = msg.FromUserName
 	}
-	slog.InfoContext(c.Request.Context(), "voip notify parsed msg",
-		"wx_app_id", wxAppID, "msg_type", msg.MsgType, "event", msg.Event, "action", msg.Action,
-		"sn", msg.Sn, "openid", msg.OpenID, "room_id", msg.RoomID)
 
 	if !msg.isVoipNotify() {
-		slog.InfoContext(c.Request.Context(), "voip notify not voip notify", "wx_app_id", wxAppID, "msg_type", msg.MsgType, "event", msg.Event)
-		c.JSON(200, gin.H{"errcode": ErrCodeWxaUnexpectedEvent, "errmsg": "微信回调事件类型不正确，应为 iot_voip_notify"})
+		rejectNotification(c, msg, ErrCodeWxaUnexpectedEvent, "微信回调事件类型不正确，应为 iot_voip_notify", "validate_message", "unexpected_event")
 		return
 	}
 	uuid := msg.Sn
 	if msg.Action != "join_voip_room" {
-		slog.InfoContext(c.Request.Context(), "voip notify unexpected action", "wx_app_id", wxAppID, "action", msg.Action)
-		c.JSON(200, gin.H{"errcode": ErrCodeWxaUnexpectedAction, "errmsg": "微信回调 action 不正确，应为 join_voip_room"})
+		rejectNotification(c, msg, ErrCodeWxaUnexpectedAction, "微信回调 action 不正确，应为 join_voip_room", "validate_message", "unexpected_action")
 		return
 	}
 	if proxyEndpointFor != nil && (msg.PayloadData == nil || !msg.PayloadData.Shared) {
 		if endpoint := proxyEndpointFor(uuid); endpoint != "" {
-			slog.InfoContext(c.Request.Context(), "voip notify proxying", "sn", uuid, "endpoint", endpoint)
-			proxyNotification(c, endpoint, body)
+			slog.InfoContext(c.Request.Context(), "voip notify proxying")
+			proxyNotification(c, msg, endpoint, body)
 			return
 		}
 	}
 	if err := authorizeRoom(c.Request.Context(), profiler, wxAppID, uuid, msg); err != nil {
 		if errors.Is(err, voip.ErrSharedCallUnavailable) {
-			c.JSON(200, gin.H{"errcode": ErrCodeWxaUnexpectedAction, "errmsg": "微信通话授权已失效"})
+			rejectNotification(c, msg, ErrCodeWxaUnexpectedAction, "微信通话授权已失效", "authorize_room", voip.RoomAuthorizationFailure(err))
 		} else {
-			c.JSON(200, gin.H{"errcode": ErrCodeWxaPushToDeviceFailed, "errmsg": "暂时无法确认微信通话授权"})
+			rejectNotification(c, msg, ErrCodeWxaPushToDeviceFailed, "暂时无法确认微信通话授权", "authorize_room", voip.RoomAuthorizationFailure(err))
 		}
 		return
 	}
@@ -233,55 +244,43 @@ func HandleNotification(
 			c.Request.Context(), wxAppID, msg.RoomID,
 		)
 		if acquireErr != nil {
-			slog.ErrorContext(c.Request.Context(), "voip notify dedupe failed",
-				"wx_app_id", wxAppID, "room_id", msg.RoomID, "err", acquireErr)
-			c.JSON(200, gin.H{"errcode": ErrCodeWxaPushToDeviceFailed, "errmsg": "记录 VoIP 回调处理状态失败"})
+			rejectNotification(c, msg, ErrCodeWxaPushToDeviceFailed, "记录 VoIP 回调处理状态失败", "deduplicate", "reserve_error")
 			return
 		}
 		if !acquired {
-			complete, completeErr := candidate.IsVoipNotificationComplete(
-				c.Request.Context(), wxAppID, msg.RoomID,
-			)
+			complete, completeErr := candidate.IsVoipNotificationComplete(c.Request.Context(), wxAppID, msg.RoomID)
 			if completeErr != nil {
-				slog.ErrorContext(c.Request.Context(), "voip notify dedupe state failed",
-					"wx_app_id", wxAppID, "room_id", msg.RoomID, "err", completeErr)
-				c.JSON(200, gin.H{
-					"errcode": ErrCodeWxaPushToDeviceFailed,
-					"errmsg":  "查询 VoIP 回调处理状态失败",
-				})
+				rejectNotification(c, msg, ErrCodeWxaPushToDeviceFailed, "查询 VoIP 回调处理状态失败", "deduplicate", "read_error")
 				return
 			}
 			if complete {
-				slog.InfoContext(c.Request.Context(), "voip notify completed duplicate ignored",
-					"wx_app_id", wxAppID, "room_id", msg.RoomID)
+				slog.InfoContext(c.Request.Context(), "voip notify completed duplicate ignored")
 				c.JSON(200, gin.H{"errcode": 0, "errmsg": "ok"})
 				return
 			}
-			slog.InfoContext(c.Request.Context(), "voip notify duplicate still processing",
-				"wx_app_id", wxAppID, "room_id", msg.RoomID)
-			c.JSON(200, gin.H{
-				"errcode": ErrCodeWxaPushToDeviceFailed,
-				"errmsg":  "回调仍在处理中，请稍后重试",
-			})
+			rejectNotification(c, msg, ErrCodeWxaPushToDeviceFailed, "回调仍在处理中，请稍后重试", "deduplicate", "in_progress")
 			return
 		}
 		deduper = candidate
 	}
-	slog.InfoContext(c.Request.Context(), "voip notify pushing to device", "sn", uuid, "room_id", msg.RoomID, "openid", msg.OpenID)
 	if err := pushJoinToDevice(c, appCfg, tirtcCfg, wxAppID, uuid, msg, publisher, profiler); err != nil {
 		if deduper != nil {
 			deduper.ReleaseVoipNotification(c.Request.Context(), wxAppID, msg.RoomID)
 		}
-		slog.ErrorContext(c.Request.Context(), "voip notify push to device failed", "sn", uuid, "err", err)
+		var recheck roomRecheckError
 		if errors.Is(err, voip.ErrSharedCallUnavailable) {
-			c.JSON(200, gin.H{"errcode": ErrCodeWxaUnexpectedAction, "errmsg": "微信通话授权已失效"})
+			rejectNotification(c, msg, ErrCodeWxaUnexpectedAction, "微信通话授权已失效", "recheck_room", voip.RoomAuthorizationFailure(err))
+			return
+		}
+		if errors.As(err, &recheck) {
+			rejectNotification(c, msg, ErrCodeWxaPushToDeviceFailed, "向设备下发 VoIP 通知失败", "recheck_room", voip.RoomAuthorizationFailure(err))
 			return
 		}
 		if errors.Is(err, tirtcapi.ErrMediaProfile) || errors.Is(err, deviceprofile.ErrVoIPVideoUnsupported) {
-			c.JSON(200, gin.H{"errcode": ErrCodeWxaPushToDeviceFailed, "errmsg": err.Error()})
+			rejectNotification(c, msg, ErrCodeWxaPushToDeviceFailed, err.Error(), "notify_device", "invalid_media_profile")
 			return
 		}
-		c.JSON(200, gin.H{"errcode": ErrCodeWxaPushToDeviceFailed, "errmsg": "向设备下发 VoIP 通知失败"})
+		rejectNotification(c, msg, ErrCodeWxaPushToDeviceFailed, "向设备下发 VoIP 通知失败", "notify_device", "delivery_error")
 		return
 	}
 	if releaser, ok := profiler.(OutgoingCallGuardReleaser); ok {
@@ -299,12 +298,11 @@ func HandleNotification(
 		); completeErr != nil {
 			// MQTT publish already succeeded. Return success to WeChat so a
 			// transient Redis error does not create a second device session.
-			slog.ErrorContext(c.Request.Context(), "voip notify mark complete failed",
-				"wx_app_id", wxAppID, "room_id", msg.RoomID, "err", completeErr)
+			slog.ErrorContext(c.Request.Context(), "voip notify mark complete failed")
 			deduper.ReleaseVoipNotification(c.Request.Context(), wxAppID, msg.RoomID)
 		}
 	}
-	slog.InfoContext(c.Request.Context(), "voip notify push to device ok", "sn", uuid)
+	slog.InfoContext(c.Request.Context(), "voip notify push to device ok")
 	c.JSON(200, gin.H{"errcode": 0, "errmsg": "ok"})
 }
 
@@ -417,23 +415,19 @@ func wxDecryptMsg(appID, encryptedMsg, encodingAESKey string) (random, rawXMLByt
 func parsePayload(m *voipMessage) error {
 	payload := strings.TrimSpace(m.Payload)
 	if payload == "" {
+		m.payloadEncoding = "none"
 		return nil
 	}
+	m.payloadEncoding = "standard_base64"
 	raw, err := base64.StdEncoding.DecodeString(payload)
 	if err != nil {
-		p := payload
-		if len(p) > 200 {
-			p = p[:200]
-		}
-		slog.Debug("voip notify payload is raw JSON", "payload_bytes", len(p))
+		m.payloadEncoding = "raw"
 		raw = []byte(payload)
 	}
 	var p voipCallPayload
 	if err := json.Unmarshal(raw, &p); err != nil {
-		// payload is a developer-defined pass-through field. Correlation data
-		// is optional, so an older device's arbitrary payload must not prevent
-		// an otherwise valid WeChat room notification from reaching the device.
-		slog.Warn("voip notify payload has no correlation json", "payload", payload, "err", err)
+		// Older devices can send opaque payloads, so only calls that require
+		// correlation data are rejected when it cannot be parsed.
 		return nil
 	}
 	m.PayloadData = &p
@@ -512,8 +506,7 @@ func pushJoinToDevice(c *gin.Context, appCfg WxAppCfg, tirtcCfg TirtcServerCfg, 
 	if m.PayloadData != nil && (m.PayloadData.RoomType == "voice" || m.PayloadData.RoomType == "video") {
 		roomType = m.PayloadData.RoomType
 	} else {
-		slog.InfoContext(ctx, "voip notify room type unknown, using legacy voice fallback",
-			"device_id", deviceID, "room_id", m.RoomID)
+		slog.DebugContext(ctx, "voip notify room type unknown, using legacy voice fallback")
 	}
 	if roomType == "video" {
 		if err := deviceprofile.RequireVoIPVideo(profile); err != nil {
@@ -535,7 +528,7 @@ func pushJoinToDevice(c *gin.Context, appCfg WxAppCfg, tirtcCfg TirtcServerCfg, 
 		WxModelID:      modelID,
 	}
 	if trace, traceErr := buildVoipRotationTrace(deviceID, m, voipReq); traceErr != nil {
-		slog.WarnContext(ctx, "[DEBUG-voip-rotation] token.request trace failed", "err", traceErr)
+		slog.WarnContext(ctx, "[DEBUG-voip-rotation] token.request trace failed")
 	} else {
 		slog.InfoContext(ctx, "[DEBUG-voip-rotation] token.request",
 			"direction", trace.Direction,
@@ -545,22 +538,14 @@ func pushJoinToDevice(c *gin.Context, appCfg WxAppCfg, tirtcCfg TirtcServerCfg, 
 		)
 	}
 
-	slog.InfoContext(ctx, "voip notify calling tirtc token service",
-		"device_id", deviceID,
-		"room_id", m.RoomID,
-		"profile_bytes", len(profileJSON),
-	)
 	peerID, token, err := tirtcapi.PostTokenService(ctx, client, tirtcCfg.BaseURL, tirtcCfg.AccessID, tirtcCfg.AppID, tirtcCfg.SecretKey, voipReq)
 	if err != nil {
-		slog.ErrorContext(ctx, "voip notify tirtc token service failed", "device_id", deviceID, "err", err)
 		return err
 	}
-	slog.InfoContext(ctx, "voip notify tirtc token service ok", "device_id", deviceID, "peer_id", peerID)
 
 	remark, remarkErr := profiler.GetDeviceVoipContactRemark(ctx, deviceID, m.OpenID, wxAppID)
 	if remarkErr != nil {
-		slog.WarnContext(ctx, "voip notify contact remark lookup failed",
-			"device_id", deviceID, "wx_open_id", m.OpenID, "wx_app_id", wxAppID, "err", remarkErr)
+		slog.WarnContext(ctx, "voip notify contact remark lookup failed")
 		remark = ""
 	}
 	push := map[string]any{
@@ -582,7 +567,7 @@ func pushJoinToDevice(c *gin.Context, appCfg WxAppCfg, tirtcCfg TirtcServerCfg, 
 		push["wx_from"] = p.From
 	}
 	if err := authorizeRoom(ctx, profiler, wxAppID, deviceID, m); err != nil {
-		return err
+		return roomRecheckError{err}
 	}
 
 	topic := "device/sn_" + deviceID + "/cmd"
@@ -594,15 +579,14 @@ const localVoipPrefix = "/v1/voip"
 
 // proxyNotification 将原始微信回调请求原样转发给 endpoint，保留 query string。
 // endpoint 已由 ProxyEndpointFor 处理好路径前缀替换，直接拼 /notification/... 部分即可。
-func proxyNotification(c *gin.Context, endpoint string, body []byte) {
+func proxyNotification(c *gin.Context, msg *voipMessage, endpoint string, body []byte) {
 	reqURI := c.Request.URL.RequestURI()
 	reqURI = strings.TrimPrefix(reqURI, localVoipPrefix)
 	target := strings.TrimRight(endpoint, "/") + reqURI
 	slog.DebugContext(c.Request.Context(), "voip notify proxy req", "body_bytes", len(body))
 	req, err := http.NewRequestWithContext(c.Request.Context(), http.MethodPost, target, bytes.NewReader(body))
 	if err != nil {
-		slog.ErrorContext(c.Request.Context(), "voip notify proxy build request failed", "err", err)
-		c.JSON(200, gin.H{"errcode": ErrCodeWxaPushToDeviceFailed, "errmsg": "创建 VoIP 回调代理请求失败"})
+		rejectNotification(c, msg, ErrCodeWxaPushToDeviceFailed, "创建 VoIP 回调代理请求失败", "proxy_notification", "build_request_failed")
 		return
 	}
 	for k, vs := range c.Request.Header {
@@ -612,12 +596,11 @@ func proxyNotification(c *gin.Context, endpoint string, body []byte) {
 	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		slog.ErrorContext(c.Request.Context(), "voip notify proxy request failed", "target", target, "err", err)
-		c.JSON(200, gin.H{"errcode": ErrCodeWxaPushToDeviceFailed, "errmsg": "转发 VoIP 回调代理请求失败"})
+		rejectNotification(c, msg, ErrCodeWxaPushToDeviceFailed, "转发 VoIP 回调代理请求失败", "proxy_notification", "request_failed")
 		return
 	}
 	defer resp.Body.Close()
 	rb, _ := io.ReadAll(resp.Body)
-	slog.InfoContext(c.Request.Context(), "voip notify proxy done", "target", target, "status", resp.StatusCode)
+	slog.InfoContext(c.Request.Context(), "voip notify proxy done", "status", resp.StatusCode)
 	c.Data(resp.StatusCode, resp.Header.Get("Content-Type"), rb)
 }
