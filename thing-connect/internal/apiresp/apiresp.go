@@ -31,6 +31,8 @@ const (
 	CodeCleanupPending      = 6016  // 解绑清理尚未完成
 	CodeUserExists          = 4090  // 账号已注册
 	CodeInvalidCreds        = 4091  // 用户名或密码错误
+	CodeUserNotRegistered   = 4092  // 验证码有效，但帐号尚未注册
+	CodeAccountDisabled     = 4093  // 凭证有效，但帐号已停用
 	CodeDeviceNotFound      = 4040  // 设备不存在
 	CodeVerifyPending       = 40901 // 验证码已在进行中
 	CodeCaptchaFailed       = 40012 // captcha verification failed

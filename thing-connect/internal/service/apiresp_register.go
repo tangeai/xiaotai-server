@@ -23,6 +23,8 @@ func RegisterErrors() {
 	apiresp.RegisterError(ErrUserExists, http.StatusConflict, apiresp.CodeUserExists)
 	apiresp.RegisterError(ErrPhoneExists, http.StatusConflict, apiresp.CodeUserExists)
 	apiresp.RegisterError(ErrInvalidCreds, http.StatusUnauthorized, apiresp.CodeInvalidCreds)
+	apiresp.RegisterError(ErrAccountNotRegistered, http.StatusNotFound, apiresp.CodeUserNotRegistered)
+	apiresp.RegisterError(ErrAccountDisabled, http.StatusForbidden, apiresp.CodeAccountDisabled)
 	apiresp.RegisterError(ErrDeviceNotFound, http.StatusNotFound, apiresp.CodeDeviceNotFound)
 	apiresp.RegisterError(ErrRateLimit, http.StatusTooManyRequests, apiresp.CodeRateLimit)
 	apiresp.RegisterError(ErrVerifyPending, http.StatusConflict, apiresp.CodeVerifyPending)

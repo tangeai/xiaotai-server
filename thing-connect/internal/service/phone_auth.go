@@ -179,8 +179,7 @@ func (s *PhoneAuth) RequestCode(ctx context.Context, purpose PhoneCodePurpose, p
 	return nil
 }
 
-// Run keeps account lookup and delivery off the public request path. Stale
-// requests are dropped and can be retried through the public admission limits.
+// Run delivers admitted requests independently of account status.
 func (s *PhoneAuth) Run(ctx context.Context) {
 	var workers sync.WaitGroup
 	for i := 0; i < 2; i++ {
@@ -288,14 +287,6 @@ func (s *PhoneAuth) deliver(ctx context.Context, job *phoneCodeJob) smslog.Outco
 	if sender == nil || verifier == nil {
 		return smslog.Outcome{Status: smslog.NotSent, Reason: "provider_unavailable"}
 	}
-	user, err := s.accounts.PhoneUser(ctx, job.phone)
-	if err != nil {
-		slog.WarnContext(ctx, "短信验证码账号查询失败")
-		return smslog.Outcome{Status: smslog.NotSent, Reason: "account_lookup_failed"}
-	}
-	if job.purpose == PhoneRegistration && user != nil || job.purpose == PhonePasswordReset && (user == nil || user.Status != 1) {
-		return smslog.Outcome{Status: smslog.NotSent, Reason: "account_ineligible"}
-	}
 	return s.codes.Deliver(ctx, sender, job.purpose, job.phone)
 }
 
@@ -401,10 +392,10 @@ func (s *PhoneAuth) Login(ctx context.Context, phone, password string, tok captc
 	if err := s.verifyHuman(ctx, tok, false); err != nil {
 		return "", 0, err
 	}
-	if err := s.codes.limitIP(ctx, "login", tok.UserIP, 40, phoneSendWindow); err != nil {
+	if err := s.codes.limitIP(ctx, "login", tok.UserIP, loginAttemptsPerIP, loginWindow); err != nil {
 		return "", 0, err
 	}
-	if err := s.codes.limit(ctx, "login:phone:"+s.codes.digest(phone), 10, phoneSendWindow); err != nil {
+	if err := s.codes.limit(ctx, "login:phone:"+s.codes.digest(phone), loginAttemptsPerAccount, loginWindow); err != nil {
 		return "", 0, err
 	}
 	if len(password) == 0 || len(password) > 72 {
@@ -418,8 +409,11 @@ func (s *PhoneAuth) Login(ctx context.Context, phone, password string, tok captc
 	if user != nil {
 		hash = []byte(user.Password)
 	}
-	if bcrypt.CompareHashAndPassword(hash, []byte(password)) != nil || user == nil || user.Status != 1 {
+	if bcrypt.CompareHashAndPassword(hash, []byte(password)) != nil || user == nil {
 		return "", 0, ErrInvalidCreds
+	}
+	if user.Status != 1 {
+		return "", 0, ErrAccountDisabled
 	}
 	return s.users.finishLogin(ctx, user.ID, user.AuthRevision, tok.UserIP)
 }
@@ -436,8 +430,11 @@ func (s *PhoneAuth) ResetPassword(ctx context.Context, phone, password, code, ip
 	if err != nil {
 		return err
 	}
-	if user == nil || user.Status != 1 {
-		return ErrInvalidCode
+	if user == nil {
+		return ErrAccountNotRegistered
+	}
+	if user.Status != 1 {
+		return ErrAccountDisabled
 	}
 	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
 	if err != nil {

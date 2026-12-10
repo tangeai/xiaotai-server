@@ -19,6 +19,11 @@ test('小程序页面请求短信、注册、密码登录、找回并用新密�
   const departures: string[] = [];
   const app: { pendingDeviceShare?: string } = {};
   let password = '';
+  let now = Date.now();
+  let accountStatus: 'registered' | 'missing' | 'disabled' | undefined;
+  class FixtureDate extends Date {
+    static now() { return now; }
+  }
   let hooks: any[] = [];
   let position = 0;
   let onLoad: (options: any) => void = () => {};
@@ -35,6 +40,7 @@ test('小程序页面请求短信、注册、密码登录、找回并用新密�
     getCurrentPages: () => [{ selectComponent: () => miniWrapper }],
     setNavigationBarTitle() {},
     redirectTo: async ({ url }: { url: string }) => { departures.push(url); },
+    navigateTo: async ({ url }: { url: string }) => { departures.push(url); },
     reLaunch: async (options: { url: string }) => { departures.push(options.url); },
     request: async (options: { url: string; data: any; method: string; header: Record<string, string> }) => {
       const path = new URL(options.url).pathname;
@@ -43,7 +49,24 @@ test('小程序页面请求短信、注册、密码登录、找回并用新密�
       const language = options.header['Accept-Language'];
       let status = 200;
       let result: any = { code: 200, data: { token: 'mock-session' } };
-      if (path === '/v1/user/login') {
+      if (accountStatus) {
+        if (path.endsWith('/send-code')) result = { code: 200 };
+        else if (path.endsWith('/login')) {
+          if (accountStatus === 'disabled' && body.password === 'correct-password') {
+            status = 403; result = { code: 4093, msg: '帐号已停用，请联系管理员' };
+          } else {
+            status = 401; result = { code: 4091, msg: '账号或密码凭证无效' };
+          }
+        } else if (body.code !== '012345') {
+          status = 400; result = { code: 40013, msg: '验证码错误或已过期' };
+        } else if (path.endsWith('/register/verify-code')) {
+          status = 409; result = { code: 4090, msg: 'duplicate from server' };
+        } else if (accountStatus === 'disabled') {
+          status = 403; result = { code: 4093, msg: '帐号已停用，请联系管理员' };
+        } else {
+          status = 404; result = { code: 4092, msg: 'missing from server' };
+        }
+      } else if (path === '/v1/user/login') {
         assert.equal(body.email, 'legacy@example.test');
         assert.equal(body.password, 'legacy-password');
       } else if (!fixtureOrigin && body.email === 'english@example.test') {
@@ -109,7 +132,7 @@ test('小程序页面请求短信、注册、密码登录、找回并用新密�
       },
     },
     'react/jsx-runtime': runtime,
-  }, { API_ORIGIN: fixtureOrigin || 'https://fixture.invalid' });
+  }, { API_ORIGIN: fixtureOrigin || 'https://fixture.invalid', Date: FixtureDate });
 
   function* elements(node: unknown): Iterable<Element> {
     if (Array.isArray(node)) {
@@ -174,7 +197,7 @@ test('小程序页面请求短信、注册、密码登录、找回并用新密�
   button('auth-submit');
   await until(() => calls.length === 1);
   assert.deepEqual(JSON.parse(JSON.stringify(calls[0].body)), { phone, captcha: expectedProof });
-  await until(() => screen().some(node => node.props.children === '新用户请查收短信验证码，已注册请直接登录'));
+  await until(() => screen().some(node => node.props.children === '验证码请求已受理，请留意短信'));
   assert.equal(get(node => node.props.className === 'auth-destination').children, phone.slice(3, 6) + '****' + phone.slice(-4));
   assert.equal(get(node => node.props.name === 'code').placeholder, '6 位数字');
   assert.equal(get(node => node.props.name === 'code').focus, true);
@@ -209,6 +232,8 @@ test('小程序页面请求短信、注册、密码登录、找回并用新密�
   assert.ok(screen().some(node => node.props.children === 'Reset password'));
   appLanguage = 'zh_CN';
   await open({ mode: 'reset', channel: 'phone' });
+  assert.equal(get(node => node.props.className === 'auth-inline-button').disabled, true);
+  now += 61000;
   input('identifier', phone); button('auth-inline-button');
   await until(() => calls.length === 6 && !get(node => node.props.className === 'auth-submit').disabled);
   assert.deepEqual(JSON.parse(JSON.stringify(calls[5].body)), { phone, captcha: expectedProof });
@@ -296,4 +321,57 @@ test('小程序页面请求短信、注册、密码登录、找回并用新密�
   await until(() => departures.length === 6);
   assert.equal(departures.at(-1), '/pages/device-share/index');
   assert.equal(app.pendingDeviceShare, 'test-share-token');
+
+  if (fixtureOrigin) return;
+  delete app.pendingDeviceShare;
+  const see = (copy: string) => until(() => screen().some(node => node.props.children === copy));
+  const follow = (copy: string) => get(node => node.type === 'Button' && node.props.children === copy).onClick();
+  for (const identity of ['registered@example.test', '19900000101']) {
+    accountStatus = 'registered';
+    await open({ tab: 'register' });
+    input('identifier', identity); consent(); button('auth-submit');
+    await see('验证账号');
+    input('code', '012345'); button('auth-submit');
+    await see('该帐号已注册，请直接登录');
+    follow('去登录');
+    assert.equal(get(node => node.props.name === 'identifier').value, identity);
+    consent(); input('password', 'wrong-password'); button('auth-submit');
+    await see('账号或密码凭证无效');
+  }
+  for (const identity of ['unregistered@example.test', '19900000102']) {
+    accountStatus = 'missing';
+    await open({ tab: 'login' });
+    input('identifier', identity); consent(); input('password', 'correct-password'); button('auth-submit');
+    await see('账号或密码凭证无效');
+    follow('忘记密码？');
+    assert.equal(departures.at(-1), '/pages/forgot-password/index');
+    await open({ mode: 'reset' });
+    assert.equal(get(node => node.props.name === 'identifier').value, identity);
+    button('auth-inline-button');
+    await see(identity.includes('@') ? '验证码请求已受理，请留意邮箱' : '验证码请求已受理，请留意短信');
+    input('password', 'new-password'); input('confirm', 'new-password');
+    input('code', '111111'); button('auth-submit');
+    await see('验证码错误或已过期');
+    input('code', '012345'); button('auth-submit');
+    await see('该帐号尚未注册，请先注册');
+    follow('去注册');
+    assert.equal(departures.at(-1), '/pages/register/index');
+    await open({ tab: 'register' });
+    assert.equal(get(node => node.props.name === 'identifier').value, identity);
+    assert.ok(get(node => node.props.className === 'auth-submit').disabled);
+  }
+  for (const identity of ['disabled@example.test', '19900000103']) {
+    accountStatus = 'disabled';
+    await open({ tab: 'login' });
+    input('identifier', identity); consent(); input('password', 'wrong-password'); button('auth-submit');
+    await see('账号或密码凭证无效');
+    input('password', 'correct-password'); button('auth-submit');
+    await see('帐号已停用，请联系管理员');
+    await open({ mode: 'reset' });
+    input('identifier', identity); button('auth-inline-button');
+    await see(identity.includes('@') ? '验证码请求已受理，请留意邮箱' : '验证码请求已受理，请留意短信');
+    input('password', 'new-password'); input('confirm', 'new-password');
+    input('code', '012345'); button('auth-submit');
+    await see('帐号已停用，请联系管理员');
+  }
 });

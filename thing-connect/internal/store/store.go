@@ -20,7 +20,7 @@ type UserStore interface {
 	RecordLogin(context.Context, int64, string, time.Time) error
 	GetUserByEmail(ctx context.Context, email string) (*model.User, error)
 	CreateUser(ctx context.Context, email, passwordHash string, bindQuota int, registrationIP string) (int64, error)
-	UpdatePassword(ctx context.Context, userID int64, passwordHash string) error
+	ResetEmailUserPassword(ctx context.Context, userID, revision int64, passwordHash string) (bool, error)
 	GetQuota(ctx context.Context, userID int64) (int, error)
 	GetDeviceList(ctx context.Context, userID int64) ([]model.UserDeviceRow, error)
 	UpdateDeviceName(ctx context.Context, userID int64, deviceID, deviceName string) (bool, error)

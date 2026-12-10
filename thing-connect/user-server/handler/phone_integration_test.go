@@ -155,7 +155,7 @@ func TestPhoneAuthEndToEndWithFakeSMSAndCaptcha(t *testing.T) {
 	phone.UpdateSender(sender)
 	post("/send-code", gin.H{"phone": number}, 400, apiresp.CodeCaptchaFailed)
 	post("/send-code", gin.H{"phone": "0086 199-0000-0123", "captcha": proof}, 200, 200)
-	readMessage := func(purpose service.PhoneCodePurpose) string {
+	readMessage := func(target string, purpose service.PhoneCodePurpose) string {
 		t.Helper()
 		select {
 		case <-published:
@@ -163,12 +163,12 @@ func TestPhoneAuthEndToEndWithFakeSMSAndCaptcha(t *testing.T) {
 			t.Fatal("fake SMS code was not published")
 		}
 		message := <-sender.messages
-		if message.purpose != purpose || message.phone != number || len(message.code) != 6 {
+		if message.purpose != purpose || message.phone != target || len(message.code) != 6 {
 			t.Fatal("unexpected fake SMS destination, purpose or code shape")
 		}
 		return message.code
 	}
-	registration := readMessage(service.PhoneRegistration)
+	registration := readMessage(number, service.PhoneRegistration)
 	post("/password-reset", gin.H{"phone": number, "code": registration, "password": "test-password"}, 400, apiresp.CodeInvalidCode)
 	postWithLanguage("en", "/register", gin.H{"phone": number, "code": registration, "password": "test-password"}, 400, apiresp.CodeEmailRequired)
 	account := post("/register", gin.H{"phone": "19900000123", "code": registration, "password": "test-password"}, 200, 200)
@@ -190,7 +190,7 @@ func TestPhoneAuthEndToEndWithFakeSMSAndCaptcha(t *testing.T) {
 		t.Fatal("profile missing phone")
 	}
 	post("/password-reset/send-code", gin.H{"phone": number, "captcha": miniProof}, 200, 200)
-	reset := readMessage(service.PhonePasswordReset)
+	reset := readMessage(number, service.PhonePasswordReset)
 	post("/password-reset", gin.H{"phone": number, "code": reset, "password": "changed-password"}, 200, 200)
 	post("/password-reset", gin.H{"phone": number, "code": reset, "password": "changed-password"}, 400, apiresp.CodeInvalidCode)
 	if w := me(who["token"]); w.Code != 401 {
@@ -199,21 +199,33 @@ func TestPhoneAuthEndToEndWithFakeSMSAndCaptcha(t *testing.T) {
 	post("/login", gin.H{"phone": number, "password": "test-password", "captcha": miniProof}, 401, apiresp.CodeInvalidCreds)
 	post("/login", gin.H{"phone": number, "password": "changed-password", "captcha": miniProof}, 200, 200)
 	post("/send-code", gin.H{"phone": number, "captcha": proof}, 200, 200)
+	duplicateCode := readMessage(number, service.PhoneRegistration)
+	post("/register/verify-code", gin.H{"phone": number, "code": duplicateCode}, 409, apiresp.CodeUserExists)
 	post("/password-reset/send-code", gin.H{"phone": unregisteredNumber, "captcha": proof}, 200, 200)
+	missingReset := readMessage(unregisteredNumber, service.PhonePasswordReset)
+	wrongReset := "111111"
+	if missingReset == wrongReset {
+		wrongReset = "222222"
+	}
+	post("/password-reset", gin.H{"phone": unregisteredNumber, "code": wrongReset, "password": "changed-password"}, 400, apiresp.CodeInvalidCode)
+	post("/password-reset", gin.H{"phone": unregisteredNumber, "code": missingReset, "password": "changed-password"}, 404, apiresp.CodeUserNotRegistered)
+	if _, err := db.Exec(`UPDATE users SET status=0 WHERE phone=?`, number); err != nil {
+		t.Fatal(err)
+	}
+	post("/login", gin.H{"phone": number, "password": "changed-password", "captcha": miniProof}, 403, apiresp.CodeAccountDisabled)
+	post("/login", gin.H{"phone": number, "password": "wrong-password", "captcha": miniProof}, 401, apiresp.CodeInvalidCreds)
+	post("/password-reset/send-code", gin.H{"phone": number, "captcha": miniProof}, 200, 200)
+	disabledReset := readMessage(number, service.PhonePasswordReset)
+	post("/password-reset", gin.H{"phone": number, "code": disabledReset, "password": "new-password"}, 403, apiresp.CodeAccountDisabled)
 	post("/send-code", gin.H{"phone": "+8619900000125", "captcha": proof}, 200, 200)
 	post("/send-code", gin.H{"phone": "+8619900000126", "captcha": proof}, 200, 200)
 	postWithLanguage("en-AU", "/send-code", gin.H{"phone": stagedNumber, "captcha": miniProof}, 400, apiresp.CodeEmailRequired)
 	postWithLanguage("zh-CN", "/send-code", gin.H{"phone": stagedNumber, "captcha": miniProof}, 200, 200)
-	select {
-	case <-published:
-	case <-time.After(5 * time.Second):
-		t.Fatal("staged registration SMS not published")
-	}
-	staged := <-sender.messages
-	postWithLanguage("en-US", "/register/verify-code", gin.H{"phone": stagedNumber, "code": staged.code}, 400, apiresp.CodeEmailRequired)
-	grant := post("/register/verify-code", gin.H{"phone": stagedNumber, "code": staged.code}, 200, 200)["registration_token"]
+	staged := readMessage(stagedNumber, service.PhoneRegistration)
+	postWithLanguage("en-US", "/register/verify-code", gin.H{"phone": stagedNumber, "code": staged}, 400, apiresp.CodeEmailRequired)
+	grant := post("/register/verify-code", gin.H{"phone": stagedNumber, "code": staged}, 200, 200)["registration_token"]
 	postWithLanguage("en-GB", "/register", gin.H{"phone": stagedNumber, "registration_token": grant, "password": "test-password"}, 400, apiresp.CodeEmailRequired)
-	post("/register/verify-code", gin.H{"phone": stagedNumber, "code": staged.code}, 400, apiresp.CodeInvalidCode)
+	post("/register/verify-code", gin.H{"phone": stagedNumber, "code": staged}, 400, apiresp.CodeInvalidCode)
 	post("/register", gin.H{"phone": number, "registration_token": grant, "password": "test-password"}, 400, apiresp.CodeInvalidCode)
 	post("/register", gin.H{"phone": stagedNumber, "registration_token": grant, "password": "short"}, 400, 40000)
 	post("/register", gin.H{"phone": stagedNumber, "registration_token": grant, "password": "test-password"}, 200, 200)
@@ -235,29 +247,29 @@ func TestPhoneAuthEndToEndWithFakeSMSAndCaptcha(t *testing.T) {
 			WHERE phone_mask IN ('199****0123','199****0124','199****0125','199****0126','199****0127') AND reason<>'processing'`); err != nil {
 			t.Fatal(err)
 		}
-		if finalCount == 7 {
+		if finalCount == 8 {
 			break
 		}
 		time.Sleep(25 * time.Millisecond)
 	}
-	if finalCount != 7 {
-		t.Fatalf("found %d completed SMS log rows, want 7", finalCount)
+	if finalCount != 8 {
+		t.Fatalf("found %d completed SMS log rows, want 8", finalCount)
 	}
 	for _, want := range []struct {
 		phone, purpose, status, reason string
+		count                          int
 	}{
-		{"199****0123", "registration", "accepted", ""},
-		{"199****0123", "password_reset", "accepted", ""},
-		{"199****0123", "registration", "not_sent", "account_ineligible"},
-		{"199****0127", "password_reset", "not_sent", "account_ineligible"},
-		{"199****0125", "registration", "rejected", "provider_permission_denied"},
-		{"199****0126", "registration", "unconfirmed", "submission_unconfirmed"},
-		{"199****0124", "registration", "accepted", ""},
+		{"199****0123", "registration", "accepted", "", 2},
+		{"199****0123", "password_reset", "accepted", "", 2},
+		{"199****0127", "password_reset", "accepted", "", 1},
+		{"199****0125", "registration", "rejected", "provider_permission_denied", 1},
+		{"199****0126", "registration", "unconfirmed", "submission_unconfirmed", 1},
+		{"199****0124", "registration", "accepted", "", 1},
 	} {
 		var count int
 		if err := db.Get(&count, `SELECT COUNT(*) FROM sms_delivery_log
 			WHERE phone_mask=? AND purpose=? AND status=? AND reason=?`,
-			want.phone, want.purpose, want.status, want.reason); err != nil || count != 1 {
+			want.phone, want.purpose, want.status, want.reason); err != nil || count != want.count {
 			t.Fatalf("missing SMS status %s for %s: count=%d err=%v", want.status, want.purpose, count, err)
 		}
 	}

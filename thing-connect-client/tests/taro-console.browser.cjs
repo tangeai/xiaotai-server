@@ -43,6 +43,7 @@ async function verify(browser, width) {
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   async function verifyAuthentication() {
+    await page.clock.install();
     const digits = process.env.PHONE_AUTH_FIXTURE_NUMBER || '1990000012';
     const local = digits + widths.indexOf(width);
     const phone = '+86' + local;
@@ -147,7 +148,7 @@ async function verify(browser, width) {
     await page.locator('.auth-submit').click();
     await page.locator('.auth-destination').getByText(phone.slice(3, 6) + '****' + phone.slice(-4), { exact: true }).waitFor();
     assert.equal(await code.getAttribute('placeholder'), '6 位数字');
-    await page.locator('.auth-feedback').getByText('新用户请查收短信验证码，已注册请直接登录').waitFor();
+    await page.locator('.auth-feedback').getByText('验证码请求已受理，请留意短信').waitFor();
     const captcha = { provider: 'yidun', token: 'fixture-human-proof', metadata: { captcha_id: 'fixture-web-id' } };
     assert.deepEqual(phoneRequests.get('/send-code'), { phone, captcha });
     const registerCode = await readSMS('registration', '012345');
@@ -190,6 +191,8 @@ async function verify(browser, width) {
     assert.equal(await page.locator('.auth-label').first().textContent(), '账号');
     assert.equal(await identifier.getAttribute('placeholder'), '请输入邮箱或手机号');
     await identifier.fill(local);
+    assert.ok(await sendCode.isDisabled());
+    await page.clock.fastForward(61000);
     await sendCode.click();
     await page.locator('.auth-feedback').getByText(/Code requested|留意短信/).waitFor();
     assert.deepEqual(phoneRequests.get('/password-reset/send-code'), { phone, captcha });
@@ -223,6 +226,7 @@ async function verify(browser, width) {
     assert.deepEqual(phoneRequests.get('/login'), { phone, password: 'updated-password', captcha });
 
     if (!authFixture) {
+      await page.clock.fastForward(61000);
       await page.evaluate(() => localStorage.removeItem('token'));
       await page.goto(site + '/register');
       await toggleLanguage('中文');
@@ -238,6 +242,85 @@ async function verify(browser, width) {
       assert.equal(await code.count(), 0);
     }
     assert.deepEqual(errors, []);
+  }
+  async function verifyAccountStatuses() {
+    const credentials = {
+      email: { registered: 'registered@example.test', missing: 'unregistered@example.test', disabled: 'disabled@example.test' },
+      phone: { registered: '19900000101', missing: '19900000102', disabled: '19900000103' },
+    };
+    const normalized = value => value.replace(/^\+86/, '');
+    await page.route(site + '/v1/user/**', async route => {
+      if (route.request().method() !== 'POST') return route.fallback();
+      const { email, phone, code, password } = route.request().postDataJSON();
+      const identity = email || normalized(phone || '');
+      const account = Object.values(credentials).find(values => Object.values(values).includes(identity));
+      if (!account) return route.fallback();
+      const endpoint = new URL(route.request().url()).pathname;
+      const respond = (status, code, msg) => route.fulfill({ status, json: { code, msg } });
+      if (endpoint.endsWith('/send-code')) return respond(200, 200, 'ok');
+      if (endpoint.endsWith('/login')) {
+        if (password === 'fixture-correct' && identity === account.disabled) return respond(403, 4093, '帐号已停用，请联系管理员');
+        return respond(401, 4091, '账号或密码凭证无效');
+      }
+      if (code !== '012345') return respond(400, 40013, '验证码错误或已过期');
+      if (endpoint.endsWith('/register/verify-code')) return respond(409, 4090, 'different server copy');
+      if (identity === account.disabled) return respond(403, 4093, '帐号已停用，请联系管理员');
+      return respond(404, 4092, 'different server copy');
+    });
+    const identifier = page.locator('input[name="identifier"]');
+    const password = page.locator('input[name="password"]');
+    const submit = page.locator('.auth-submit');
+    const feedback = page.locator('.auth-feedback');
+    const code = page.locator('input[name="code"]');
+    const consent = page.locator('.auth-checkbox');
+    await page.evaluate(() => localStorage.removeItem('token'));
+    for (const values of Object.values(credentials)) {
+      await page.goto(site + '/register');
+      await identifier.fill(values.registered);
+      await consent.click();
+      await submit.click();
+      await code.fill('012345');
+      await submit.click();
+      await feedback.getByText('该帐号已注册，请直接登录').waitFor();
+      await page.getByRole('button', {name:'去登录', exact:true}).click();
+      assert.equal(await identifier.inputValue(), values.registered);
+      await consent.click();
+      for (const [account, input, expected] of [
+        [values.registered, 'wrong', '账号或密码凭证无效'],
+        [values.missing, 'fixture-correct', '账号或密码凭证无效'],
+        [values.disabled, 'wrong', '账号或密码凭证无效'],
+        [values.disabled, 'fixture-correct', '帐号已停用，请联系管理员'],
+      ]) {
+        await identifier.fill(account);
+        await password.fill(input);
+        await submit.click();
+        await feedback.getByText(expected, {exact:true}).waitFor();
+      }
+      for (const account of [values.disabled, values.missing]) {
+        await page.goto(site + '/forgot-password');
+        await identifier.fill(account);
+        await page.getByRole('button', {name:'获取验证码', exact:true}).click();
+        await feedback.getByText(/验证码请求已受理/).waitFor();
+        assert.ok(await page.getByRole('button', {name:/稍后重发/}).isDisabled());
+        await password.fill('new-password');
+        await page.locator('input[name="confirm"]').fill('new-password');
+        await code.fill('111111');
+        await submit.click();
+        await feedback.getByText('验证码错误或已过期').waitFor();
+        await code.fill('012345');
+        await submit.click();
+        const missing = account === values.missing;
+        await feedback.getByText(missing ? '该帐号尚未注册，请先注册' : '帐号已停用，请联系管理员').waitFor();
+        if (missing) {
+          await page.getByRole('button', {name:'去注册', exact:true}).click();
+          await page.waitForURL('**/register');
+          assert.equal(await identifier.inputValue(), account);
+          assert.ok(await page.getByRole('button', {name:/稍后重发/}).isDisabled());
+          assert.ok(!page.url().includes(account));
+          assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+        }
+      }
+    }
   }
   try {
     await page.addInitScript(() => {
@@ -696,6 +779,7 @@ async function verify(browser, width) {
     await page.locator('.auth-submit').click();
     await page.waitForURL('**/devices');
     assert.equal(registration.registration_token, 'email-fixture-grant');
+    if (width === 390) await verifyAccountStatuses();
     await page.evaluate(() => localStorage.removeItem('token'));
     await page.goto(site + '/agent?device_id=fixture');
     await page.waitForURL('**/login');

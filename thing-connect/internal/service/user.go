@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -92,6 +93,12 @@ const (
 	defaultEmailSendWindow      = 15 * time.Minute
 	defaultEmailSendMaxPerEmail = 5
 	defaultEmailSendMaxPerIP    = 20
+
+	loginWindow             = 15 * time.Minute
+	loginAttemptsPerIP      = 40
+	loginAttemptsPerAccount = 10
+	// Bcrypt at the same cost as new accounts, used only for absent users.
+	dummyEmailPasswordHash = "$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy"
 )
 
 // PasswordResetMailGate admits at most one pending reset delivery per email
@@ -332,18 +339,9 @@ func (s *UserService) SendPasswordResetCode(ctx context.Context, email, clientIP
 	return nil
 }
 
-// DeliverPasswordResetCode runs only in the in-memory mail worker. Unknown
-// emails are acknowledged without sending any mail. Delivery errors are
-// returned for logging; users may submit a new request to retry.
+// DeliverPasswordResetCode sends an admitted code without checking account status.
 func (s *UserService) DeliverPasswordResetCode(ctx context.Context, email string) error {
 	email = normalizeEmail(email)
-	user, err := s.user.GetUserByEmail(ctx, email)
-	if err != nil {
-		return fmt.Errorf("service.DeliverPasswordResetCode GetUserByEmail: %w", err)
-	}
-	if user == nil {
-		return nil
-	}
 	return s.sendEmailCode(ctx, email, passwordResetCodeKey(email), "password_reset", passwordResetCodeEmail)
 }
 
@@ -554,20 +552,39 @@ func (s *UserService) Login(ctx context.Context, email, password string, tok cap
 	if err := verifyCaptcha(ctx, verifier, tok); err != nil {
 		return "", 0, err
 	}
+	for _, scope := range []struct {
+		key string
+		max int64
+	}{
+		{"login:email:ip:" + canonicalIP(tok.UserIP), loginAttemptsPerIP},
+		{fmt.Sprintf("login:email:account:%x", sha256.Sum256([]byte(email))), loginAttemptsPerAccount},
+	} {
+		attempts, err := s.cache.IncrRateLimitAttempt(ctx, scope.key, loginWindow)
+		if err != nil {
+			return "", 0, fmt.Errorf("email login rate limit: %w", err)
+		}
+		if attempts > scope.max {
+			return "", 0, ErrRateLimit
+		}
+	}
+	if len(password) == 0 || len(password) > 72 {
+		return "", 0, ErrInvalidCreds
+	}
 
 	user, err := s.user.GetUserByEmail(ctx, email)
 	if err != nil {
 		return "", 0, fmt.Errorf("service.Login GetUserByEmail: %w", err)
 	}
-	if user == nil {
-		return "", 0, ErrInvalidCreds
+	hash := dummyEmailPasswordHash
+	if user != nil {
+		hash = user.Password
 	}
-	if err := bcrypt.CompareHashAndPassword([]byte(user.Password), []byte(password)); err != nil {
+	if bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)) != nil || user == nil {
 		return "", 0, ErrInvalidCreds
 	}
 
 	if user.Status != 1 {
-		return "", 0, ErrInvalidCreds
+		return "", 0, ErrAccountDisabled
 	}
 	return s.finishLogin(ctx, user.ID, user.AuthRevision, tok.UserIP)
 }
@@ -590,16 +607,8 @@ func (s *UserService) ResetPassword(ctx context.Context, email, password, code, 
 	if err := s.limitPasswordResetAttempts(ctx, email, clientIP); err != nil {
 		return err
 	}
-	user, err := s.user.GetUserByEmail(ctx, email)
-	if err != nil {
-		return fmt.Errorf("service.ResetPassword GetUserByEmail: %w", err)
-	}
-	if user == nil {
-		return ErrInvalidCode
-	}
-	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
-	if err != nil {
-		return fmt.Errorf("service.ResetPassword bcrypt: %w", err)
+	if len(password) > 72 {
+		return ErrPhonePassword
 	}
 	consumed, err := s.cache.ConsumeEmailCode(ctx, passwordResetCodeKey(email), code)
 	if err != nil {
@@ -608,8 +617,26 @@ func (s *UserService) ResetPassword(ctx context.Context, email, password, code, 
 	if !consumed {
 		return ErrInvalidCode
 	}
-	if err := s.user.UpdatePassword(ctx, user.ID, string(hash)); err != nil {
-		return fmt.Errorf("service.ResetPassword UpdatePassword: %w", err)
+	user, err := s.user.GetUserByEmail(ctx, email)
+	if err != nil {
+		return fmt.Errorf("service.ResetPassword GetUserByEmail: %w", err)
+	}
+	if user == nil {
+		return ErrAccountNotRegistered
+	}
+	if user.Status != 1 {
+		return ErrAccountDisabled
+	}
+	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+	if err != nil {
+		return fmt.Errorf("service.ResetPassword bcrypt: %w", err)
+	}
+	updated, err := s.user.ResetEmailUserPassword(ctx, user.ID, user.AuthRevision, string(hash))
+	if err != nil {
+		return fmt.Errorf("service.ResetPassword ResetEmailUserPassword: %w", err)
+	}
+	if !updated {
+		return ErrInvalidCode
 	}
 	return nil
 }
