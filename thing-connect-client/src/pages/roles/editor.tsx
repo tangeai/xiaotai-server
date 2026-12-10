@@ -12,7 +12,7 @@ import { speechLevelIndex, speechLevelValues } from '../../domain/tts-config';
 import type { PluginSnapshot } from './role-file';
 import { ConfigDetails } from './config-details';
 import { RoleResources } from './resources';
-import { RoleEditControl } from './readonly-control';
+import { ReadonlyRoleText, RoleEditControl } from './readonly-control';
 
 export function RoleEditor({ role, draft, voices, busy, patch, filePlugins }: {
   role: Role & { preset?: boolean }; draft: RoleDraft; voices: Voice[]; busy: boolean;
@@ -99,9 +99,8 @@ export function RoleEditor({ role, draft, voices, busy, patch, filePlugins }: {
       </RoleEditControl>
       {!readonly && <View className='field'><Text className='label'>{tr("角色类型")}</Text><Button className='action role-select' disabled={disabled || loading || !providers.tts} onClick={() => { stop(); setPreviewError(''); setQuery(''); setPicker(true); }}><Text className='role-select-value'>{loading ? tr("正在加载类型…") : chosen?.name || tr("选择角色类型")}</Text><View className='role-select-arrow' /></Button>{chosen && <Text className='muted'>{typeVoiceLabel(chosen, typeVoice)}</Text>}{differentVoice && <View className='row between'><Text>{tr("当前使用 ·")}{voice?.name || draft.voice || tr("基础配置")}</Text>{typeVoice && <Action disabled={disabled || !providers.tts} onClick={() => patch(typeVoicePatch(draft, chosen!))}>{tr("使用类型音色")}</Action>}</View>}{error && <Action onClick={() => void loadTypes()}>{tr("重新加载类型")}</Action>}</View>}
       <View className='row between role-prompt-heading'><Text className='label'>{tr("角色设定")}</Text>{readonly && <Text className='badge'>{tr("只读")}</Text>}{chosen && custom && !readonly && <Button className='action role-restore' disabled={busy} onClick={() => void restore()}>{tr("恢复默认")}</Button>}{chosen && !readonly && <View className='row role-toggle'><Text className='label'>{tr("自定义")}</Text><Switch color={readonly ? '#b8bfbb' : '#07c160'} checked={!!custom} disabled={disabled} onChange={e => { if (e.detail.value) patch({ customPrompt: true }); else void restore(); }} /></View>}</View>
-      <RoleEditControl readonly={readonly} label={tr("角色设定")} value={draft.prompt}>
-        <Textarea className='textarea' maxlength={-1} value={draft.prompt} disabled={disabled || !custom} placeholder={tr("选择角色类型带入默认设定，或填写自定义角色设定")} onInput={e => patch({ prompt: e.detail.value, customPrompt: true })} />
-      </RoleEditControl>
+      {readonly ? <ReadonlyRoleText label={tr('角色设定')} value={draft.prompt} /> :
+        <Textarea className='textarea' maxlength={-1} value={draft.prompt} disabled={disabled || !custom} placeholder={tr("选择角色类型带入默认设定，或填写自定义角色设定")} onInput={e => patch({ prompt: e.detail.value, customPrompt: true })} />}
       <Button className='role-speech-heading' ariaLabel={speech ? tr("收起语音设置") : tr("展开语音设置")} onClick={() => { stop(); setSpeech(!speech); }}><View className={'role-speech-chevron' + (speech ? ' is-open' : '')} /><Text>{tr("语音设置")}</Text></Button>
       {speech && <><View className='row between'><Text>{tr("当前声音：")}{voice?.name || draft.voice || tr("沿用基础配置")}</Text>{voice?.sample_url && <Action disabled={busy} onClick={() => preview(voice, 'current')}>{playing === 'current' ? tr("停止") : tr("试听")}</Action>}</View>{(['rate', 'pitch'] as const).map(setting => {
         const levels = speechLevelValues(draft.voiceModel || voice?.model || '', setting), labels = setting === 'rate' ? ['慢', '标准', '快'] : ['低', '标准', '高'];
@@ -144,9 +143,8 @@ export function RoleEditor({ role, draft, voices, busy, patch, filePlugins }: {
       </View>
       <View className='card role-form'><View className='field role-welcome-field'>
         <Text className='label'>{welcomeLabel}</Text>
-        <RoleEditControl readonly={readonly} label={welcomeLabel} value={welcomeValue}>
-          <Textarea className='textarea role-welcome-input' maxlength={-1} value={welcomeValue} disabled={disabled} onInput={e => patch(draft.welcomeMode === 'ai' ? { welcomePrompt: e.detail.value } : { welcome: e.detail.value })} />
-        </RoleEditControl>
+        {readonly ? <ReadonlyRoleText label={welcomeLabel} value={welcomeValue} welcome /> :
+          <Textarea className='textarea role-welcome-input' maxlength={-1} value={welcomeValue} disabled={disabled} onInput={e => patch(draft.welcomeMode === 'ai' ? { welcomePrompt: e.detail.value } : { welcome: e.detail.value })} />}
         <RoleEditControl readonly={readonly} label={tr("AI 随机欢迎语")} value={draft.welcomeMode === 'ai'}>
           <CheckboxGroup className='role-welcome-choice' onChange={e => patch(resetWelcomeMode(e.detail.value.includes('ai')))}>
             <Checkbox value='ai' checked={draft.welcomeMode === 'ai'} disabled={disabled} color='#07c160'>{tr("AI 随机欢迎语")}</Checkbox>

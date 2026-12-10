@@ -22,7 +22,13 @@ async function verify(browser, width) {
   let defaultRoleAvailable = true;
   let blockedRoleDraft = false;
   const voiceError = '查询音色列表失败：AI 云服务暂不可用，请稍后重试';
-  const defaultRole = { id: 'test-default', name: '预设助手', region: 'cn01', agent_config: { ali_memory: { enable: true } } };
+  const longDefaultText = Array.from({ length: 30 }, (_, i) => `第 ${i + 1} 行默认角色内容，可以完整滚动查看。`).join('\n');
+  const defaultRole = { id: 'test-default', name: '预设助手', region: 'cn01', agent_config: {
+    ali_memory: { enable: true }, prompt: longDefaultText, welcome_text: longDefaultText,
+    mcp_tools: ['unavailable-mcp'], device_plugins: ['default-plugin'],
+  }, device_plugin_refs: [{ id: 'default-plugin', name: '默认插件' }] };
+  let failDefaultExport = false;
+  let requestedDefaultPlugin = 0;
   const defaultFile = JSON.stringify({ version: 1, role: { name: defaultRole.name, agent_config: defaultRole.agent_config }, resources: [] });
   const credentialPath = '/service_config/config/llm/provider_params/api_key';
   const credentialFile = JSON.stringify({ version: 1, role: { name: '备用角色' }, credential_fields: [credentialPath] });
@@ -431,7 +437,14 @@ async function verify(browser, width) {
           ...(credentialCopyAttempts >= 2 ? [credentialCopy] : []), ...(importedRole ? [{id:"file-copy", name:"保存后的新角色"}] : [])] };
         if (pathname === '/v1/ai/roles/default') data = defaultRoleAvailable ? defaultRole : { ...defaultRole, id: 'changed-default' };
         if (pathname === '/v1/ai/voices' && width === 390) return route.fulfill({ status: 502, json: { code: 50200, msg: voiceError } });
-        if (pathname === '/v1/ai/roles/test-default/export') data = { document: defaultFile };
+        if (pathname === '/v1/ai/roles/test-default/export') {
+          if (failDefaultExport) return route.fulfill({ status: 502, json: { code: 50200, msg: 'MCP 工具暂不可用' } });
+          data = { document: defaultFile };
+        }
+        if (pathname === '/v1/ai/roles/test-default/plugins/default-plugin') {
+          requestedDefaultPlugin++;
+          data = { name: '默认插件', action: 'default_action', description: '已授权插件说明' };
+        }
         if (pathname === '/v1/ai/roles/spare/export') data = { document: credentialFile };
         if (pathname === '/v1/ai/roles/test-role/export') data = { document: roleFile };
         if (pathname.endsWith("/device/fixture/role")) {
@@ -594,6 +607,31 @@ async function verify(browser, width) {
       assert.equal(await toast.count(), 1);
       assert.equal(await name.inputValue(), defaultRole.name);
       await toast.waitFor({ state: 'hidden' });
+      async function scrollReadonlyText(panel) {
+        await panel.scrollIntoViewIfNeeded();
+        assert.equal(await panel.locator('textarea, input').count(), 0);
+        assert.equal(await panel.innerText(), longDefaultText);
+        const host = await panel.boundingBox();
+        const x = Math.floor(host.x + host.width / 2);
+        const y = Math.floor(host.y + host.height - 12);
+        const session = await page.context().newCDPSession(page);
+        try {
+          await session.send('Emulation.setTouchEmulationEnabled', { enabled: true });
+          await session.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+          for (let i = 1; i <= 6; i++) {
+            await session.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y: y - i * 10 }] });
+          }
+          await session.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+          await page.waitForFunction(el => [el, ...el.querySelectorAll('*')].some(node => node.scrollTop > 0), await panel.elementHandle());
+        } finally {
+          await session.send('Emulation.setTouchEmulationEnabled', { enabled: false });
+          await session.detach();
+        }
+        await panel.click();
+        await toast.waitFor();
+        await toast.waitFor({ state: 'hidden' });
+      }
+      await scrollReadonlyText(page.locator('.role-readonly-text'));
       await page.getByRole('button', { name: '模型与记忆', exact: true }).click();
       const memory = page.getByRole('button', { name: '长期记忆 · 已开启' });
       const memorySwitch = page.locator('.role-toggle input[type=checkbox]');
@@ -604,6 +642,17 @@ async function verify(browser, width) {
       assert.equal(await toast.count(), 1);
       assert.ok(await memorySwitch.isChecked());
       assert.equal(await page.getByRole('button', { name: /^(保存角色|删除角色|导入角色配置)$/ }).count(), 0);
+      await toast.waitFor({ state: 'hidden' });
+      await page.getByRole('button', { name: '扩展能力', exact: true }).click();
+      await scrollReadonlyText(page.locator('.role-readonly-text'));
+      failDefaultExport = true;
+      await page.locator('.resource-disclosure').filter({ hasText: '设备插件' }).click();
+      assert.equal(requestedDefaultPlugin, 0);
+      await page.getByRole('button', { name: '查看插件配置 · 默认插件' }).click();
+      await page.getByText('已授权插件说明', { exact: true }).waitFor();
+      assert.equal(requestedDefaultPlugin, 1);
+      await page.getByRole('dialog', { name: '默认插件' }).getByRole('button', { name: '关闭' }).click();
+      failDefaultExport = false;
       await page.getByRole('button', { name: '返回角色列表' }).click();
       page.off('request', recordWrite);
       assert.deepEqual(readonlyWrites, []);

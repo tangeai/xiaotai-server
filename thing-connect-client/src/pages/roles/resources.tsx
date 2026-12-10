@@ -7,7 +7,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Action, Notice, Sheet } from '../../components/ui';
 import { errorText, request } from '../../services/api';
 import { ResourceEditor, resourcePaths, resourceTitles, type Kind } from './resource-editor';
-import { previewRoleFile, type PluginConfig, type PluginSnapshot } from './role-file';
+import type { PluginConfig, PluginSnapshot } from './role-file';
 import { PluginDocumentation } from './plugin-documentation';
 import { RoleEditControl } from './readonly-control';
 
@@ -19,26 +19,7 @@ export function RoleResources({ kind, selected, change, disabled, readonly, name
   const [owned,setOwned]=useState<Reference[]>([]), [shared,setShared]=useState<Reference[]>([]);
   const [error,setError]=useState(''), [busy,setBusy]=useState(false), [editing,setEditing]=useState<{id?:string}>();
   const [detail, setDetail] = useState<{name?: string; description?: string; id: string}>();
-  const [snapshots, setSnapshots] = useState<PluginSnapshot[]>([]);
-  const [snapshotError, setSnapshotError] = useState('');
-  const [retry, setRetry] = useState(0);
   const [pluginDetail, setPluginDetail] = useState<PluginConfig>();
-  const [catalogReady, setCatalogReady] = useState(false);
-  const needsSnapshot = kind === 'plugins' && expanded && catalogReady && !filePlugins &&
-    selected.some(id => !owned.some(item => item.id === id));
-  useEffect(() => {
-    let current = true;
-    setSnapshots([]);
-    setSnapshotError('');
-    if (needsSnapshot && roleId) {
-      // The role export contains the authorized, redacted configuration of linked
-      // plugins, including ones outside the user's resource management catalog.
-      request<{ document: string }>('/v1/ai/roles/' + encodeURIComponent(roleId) + '/export', 'GET', undefined, undefined, 40000)
-        .then(result => { if (current) setSnapshots(previewRoleFile(result.document).plugins); })
-        .catch(e => { if (current) setSnapshotError(errorText(e)); });
-    }
-    return () => { current = false; };
-  }, [roleId, needsSnapshot, retry]);
   const alive=useRef(true), locked=useRef(false);
   const title=tr(resourceTitles[kind]), path=resourcePaths[kind];
   async function showGlobalTool(id: string) {
@@ -68,9 +49,9 @@ export function RoleResources({ kind, selected, change, disabled, readonly, name
       const results=await Promise.allSettled(reads);
       for(const result of results) if(result.status==='rejected') throw result.reason;
     } catch(e) {if(alive.current)setError(errorText(e));}
-    finally {locked.current=false;if(alive.current){setBusy(false);setCatalogReady(true);}}
+    finally {locked.current=false;if(alive.current)setBusy(false);}
   }
-  useEffect(()=>{alive.current=true;void load();return ()=>{alive.current=false;};},[]);
+  useEffect(()=>{alive.current=true;if (!readonly || kind !== 'plugins') void load();return ()=>{alive.current=false;};},[]);
   async function remove(item:Reference) {
     if(locked.current || disabled)return;
     locked.current=true;setBusy(true);setError('');
@@ -82,14 +63,15 @@ export function RoleResources({ kind, selected, change, disabled, readonly, name
     } catch(e){if(alive.current)setError(errorText(e));}
     finally {locked.current=false;if(alive.current)setBusy(false);}
   }
-  async function showPlugin(id: string, snapshot?: PluginConfig) {
+  async function showPlugin(id: string, useRole: boolean, snapshot?: PluginConfig) {
     if (snapshot) { setPluginDetail(snapshot); return; }
     if (locked.current) return;
     locked.current = true;
     setBusy(true);
     setError('');
     try {
-      const config = await request<PluginConfig>(path + '/' + encodeURIComponent(id));
+      const endpoint = useRole ? '/v1/ai/roles/' + encodeURIComponent(roleId!) + '/plugins' : path;
+      const config = await request<PluginConfig>(endpoint + '/' + encodeURIComponent(id));
       if (alive.current) setPluginDetail(config);
     } catch (e) {
       if (alive.current) setError(errorText(e));
@@ -106,7 +88,7 @@ export function RoleResources({ kind, selected, change, disabled, readonly, name
     else if (choice.tapIndex === 1) await remove(item);
   }
   const catalog=new Map([...names,...shared,...owned].map(r=>[r.id,r]));
-  const ids=readonly ? selected : [...new Set([...catalog.keys(),...(filePlugins ?? snapshots).map(plugin => plugin.id),...selected])];
+  const ids=readonly ? selected : [...new Set([...catalog.keys(),...selected])];
   return <View className={'card role-resource-group' + (kind === 'mcp' ? ' role-tool-list' : '')}>
     <Button className='resource-disclosure' aria-expanded={expanded} onClick={() => setExpanded(open => !open)}>
       <Text className='resource-title'>{title}</Text><Text className='resource-summary'>{tr("已选")} {selected.length}</Text>
@@ -115,16 +97,18 @@ export function RoleResources({ kind, selected, change, disabled, readonly, name
     {expanded && <>{!readonly && <View className='row role-resource-heading'><Action ariaLabel={tr("新建") + title} disabled={busy || disabled} onClick={()=>setEditing({})}>＋ {tr("新建")}</Action></View>}
     {ids.map(id=>{
       const item=catalog.get(id), on=selected.includes(id);
-      const manageable=!readonly && owned.some(r=>r.id===id);
+      const inCatalog=owned.some(r=>r.id===id);
+      const manageable=!readonly && inCatalog;
       const toolLink = kind === 'mcp' && item && (manageable || shared.some(tool => tool.id === id));
-      const snapshot = (filePlugins ?? snapshots).find(plugin => plugin.id === id)?.config;
-      const pluginName = snapshot?.name || item?.name || tr("设备插件名称待确认");
+      const snapshot = filePlugins?.find(plugin => plugin.id === id)?.config;
+      const useRole = !!roleId && on && !filePlugins && !inCatalog;
+      const pluginName = snapshot?.name || item?.name || id;
       const label = kind === 'plugins' ? pluginName : item?.name || id;
       return <View className='role-resource-item' key={id}>
         <View className='row between'>
           {kind === 'plugins' ? <Button className='settings-link role-tool-link' ariaLabel={tr('查看插件配置') + ' · ' + pluginName}
-            disabled={busy || (!snapshot && !owned.some(plugin => plugin.id === id))}
-            onClick={() => void showPlugin(id, snapshot)}>
+            disabled={busy || (!snapshot && !useRole && !inCatalog)}
+            onClick={() => void showPlugin(id, useRole, snapshot)}>
             <Text className='role-tool-name'>{pluginName}</Text><View className='settings-chevron' ariaHidden />
           </Button> : toolLink ? <Button className='settings-link role-tool-link' disabled={busy || (disabled && !readonly)}
             ariaLabel={(manageable ? tr("管理工具 ") : tr("查看工具 ")) + (item.name || id)}
@@ -141,7 +125,6 @@ export function RoleResources({ kind, selected, change, disabled, readonly, name
       </View>;
     })}
     {!ids.length && !error && <Text className='muted'>{busy?tr("正在加载…"):tr("暂无")+title}</Text>}
-    {snapshotError && <><Notice error>{snapshotError}</Notice><Action onClick={() => setRetry(attempt => attempt + 1)}>{tr('重新加载插件配置')}</Action></>}
     <Notice error>{error}</Notice>{error && <Action disabled={busy} onClick={()=>void load()}>{tr("重新加载")}{title}</Action>}
     {process.env.TARO_ENV === 'h5' && kind === 'knowledge' && selected[0] && <Documents key={selected[0]} index={selected[0]} readonly={readonly || disabled} />}</>}
     {pluginDetail && <PluginDocumentation plugin={pluginDetail} close={() => setPluginDetail(undefined)} />}
