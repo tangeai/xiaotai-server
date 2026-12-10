@@ -193,3 +193,4 @@ body,.taro_page { background:#f4f6f5 }
   border-radius:14PX 0 8PX 0; font-size:11PX; line-height:17PX;
 }
 .devices-page .device-share-card .device-head {padding-top:8PX}
+.devices-page .device-shared-links {margin-top:14px}
