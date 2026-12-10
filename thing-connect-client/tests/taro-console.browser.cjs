@@ -16,7 +16,8 @@ async function verify(browser, width) {
   let unavailable = true;
   let deviceReads = 0, sharedReads = 0, contactReads = 0;
   let deletedRoles = 0, savedRoles = 0;
-  let importedRole;
+  let importedRole, savedCopy;
+  let importAttempts = 0, copyReads = 0;
   const roleFile = JSON.stringify({ version: 1, role: { name: '原样导入', user_params: { literal: '9007199254740993' } }, resources: [] });
   let submitted;
   let registration;
@@ -330,12 +331,18 @@ async function verify(browser, width) {
           data = { interval_seconds: savedIntervals.at(-1) ?? null };
         }
         if (pathname.includes('/conversations')) data = { items: [], page: 1, has_more: false };
-        if (pathname === '/v1/ai/roles') data = { items: [{ id: 'test-role', name: '测试角色' }, { id: 'spare', name: '备用角色' }, { id: 'long-role', name: '一个用于检查窄屏显示和更多菜单的长角色名称'.repeat(2) }] };
+        if (pathname === '/v1/ai/roles') data = { items: [{ id: 'test-role', name: '测试角色' }, { id: 'spare', name: '备用角色' }] };
         if (pathname === '/v1/ai/roles/test-role/export') data = { document: roleFile };
         if (pathname === '/v1/ai/roles/import') {
           assert.equal(route.request().method(), 'POST');
+          if (++importAttempts === 1) return route.fulfill({ status: 400, json: { code: 40000, msg: "角色关联资源不可用" } });
           importedRole = route.request().postDataJSON();
           data = { id: 'file-copy', name: '原样导入' };
+        }
+        if (pathname === "/v1/ai/roles/file-copy") {
+          if (route.request().method() === "PUT") savedCopy = route.request().postDataJSON();
+          else if (++copyReads === 1 && width === 390) return route.fulfill({ status: 502, json: { code: 50200, msg: "角色详情暂不可用" } });
+          data = { id: "file-copy", name: "服务端确认的角色名", region: "sg01", agent_config: { prompt: "读取自新角色的实际设定" }, ...savedCopy };
         }
         if (pathname === '/v1/ai/roles/spare' && route.request().method() === 'DELETE') deletedRoles++;
         if (pathname === '/v1/ai/roles/test-role') {
@@ -427,62 +434,80 @@ async function verify(browser, width) {
     await page.locator('.device-feature-links taro-button-core').filter({ hasText: 'AI 角色' }).click();
     await page.waitForURL(url => url.pathname === '/agent' && url.searchParams.get('device_id') === 'fixture');
     await page.reload();
-    const spareMenu = page.getByRole('button', { name: '更多操作 · 备用角色' });
-    const more = page.getByRole('dialog', { name: '更多操作' });
-    const deleteSpare = more.getByRole('button', { name: '删除角色' });
-    await spareMenu.click();
-    assert.deepEqual(await more.locator('.device-more-scroll').getByRole('button').allTextContents(), ['导出角色配置', '删除角色']);
+    const deleteSpare = page.getByRole("button", { name: "删除角色 · 备用角色" });
     await deleteSpare.click();
-    await page.getByText('确定删除“备用角色”？', { exact: true }).waitFor();
-    await page.locator('.taro-model__cancel').click();
+    await page.getByText("确定删除“备用角色”？", { exact: true }).waitFor();
+    await page.locator(".taro-model__cancel").click();
     assert.equal(deletedRoles, 0);
-    await spareMenu.click();
     await deleteSpare.click();
-    await page.locator('.taro-model__confirm').click();
-    await spareMenu.waitFor({ state: 'hidden' });
+    await page.locator(".taro-model__confirm").click();
+    await deleteSpare.waitFor({ state: "hidden" });
     assert.equal(deletedRoles, 1);
-    const longMenu = page.getByRole('button', { name: /^更多操作 · 一个用于检查/ });
-    await longMenu.click();
-    assert.ok(await more.evaluate(el => el.scrollWidth <= el.clientWidth));
-    assert.ok(await page.locator('.role-list').evaluate(el => el.scrollWidth <= el.clientWidth));
-    await more.getByRole('button', { name: '取消' }).click();
-    if (width === 390) {
-      const roleRow = page.locator('.role-list .settings-row').filter({ has: page.getByText('测试角色', { exact:true }) });
-      await roleRow.getByRole('button', { name: '使用角色' }).click();
-      await page.locator('.taro-model__confirm').click();
-      await roleRow.getByText('✓ 当前使用').waitFor();
-      await roleRow.getByRole('button', { name: '更多操作 · 测试角色' }).click();
-      assert.equal(await more.getByRole('button', { name: '删除角色' }).count(), 0);
-      await more.getByRole('button', { name: '导出角色配置' }).click();
-      const downloaded = page.waitForEvent('download');
-      await page.locator('.taro-model__confirm').click();
+    const exportCurrent = page.getByRole("button", { name: "导出当前角色" });
+    const startImport = page.getByRole("button", { name: "导入角色", exact: true });
+    const selectSource = () => page.locator(".settings-link").filter({ hasText: "测试角色" }).click();
+    const returnToRoles = () => page.getByRole("button", { name:"返回角色列表" }).click();
+    assert.equal(await startImport.count(), 0);
+    assert.equal(await exportCurrent.count(), 0);
+    if (width === 390 || width === 1440) {
+      const roleRow = page.locator(".role-list .settings-row").filter({ has: page.getByText("测试角色", { exact:true }) });
+      await roleRow.getByRole("button", { name: "使用角色" }).click();
+      await page.locator(".taro-model__confirm").click();
+      await roleRow.getByText("✓ 当前使用").waitFor();
+      await selectSource();
+      await exportCurrent.click();
+      const downloaded = page.waitForEvent("download");
+      await page.locator(".taro-model__confirm").click();
       const file = await downloaded;
-      assert.equal(file.suggestedFilename(), 'ai-role-test-role.json');
-      assert.equal(fs.readFileSync(await file.path(), 'utf8'), roleFile);
-      const startImport = page.getByRole('button', { name: '导入角色', exact: true });
-      const panel = page.getByRole('dialog', { name: '导入角色' });
-      const submit = panel.getByRole('button', { name:'导入为新角色', exact:true });
+      assert.equal(file.suggestedFilename(), "ai-role-test-role.json");
+      assert.equal(fs.readFileSync(await file.path(), "utf8"), roleFile);
+      if (width === 1440) {
+        await returnToRoles();
+        await page.getByRole("button", { name: "＋ 创建角色" }).click();
+        assert.equal(await exportCurrent.count(), 0);
+      }
+      const panel = page.getByRole("dialog", { name: "导入角色" });
+      const submit = panel.getByRole("button", { name:"导入为新角色", exact:true });
       await startImport.click();
-      assert.ok(await panel.getByRole('button', { name:'选择 JSON 文件' }).isVisible());
+      assert.ok(await panel.getByRole("button", { name:"选择 JSON 文件" }).isVisible());
       assert.ok(await submit.isDisabled());
-      await panel.getByRole('button', { name:'关闭' }).click();
-      await panel.waitFor({ state: 'hidden' });
+      assert.ok(await panel.evaluate(el => el.scrollWidth <= el.clientWidth));
+      await panel.getByRole("button", { name:"关闭" }).click();
+      await panel.waitFor({ state: "hidden" });
       await startImport.click();
-      await panel.getByRole('button', { name:'取消' }).click();
-      await panel.waitFor({ state: 'hidden' });
+      await panel.getByRole("button", { name:"取消" }).click();
+      await panel.waitFor({ state: "hidden" });
       await startImport.click();
-      await panel.locator('input[type=file]').setInputFiles({ name:'invalid.json', mimeType:'application/json', buffer:Buffer.from('{') });
-      await panel.getByText('请选择有效的角色 JSON 配置文件', { exact:true }).waitFor();
+      await panel.locator("input[type=file]").setInputFiles({ name:"invalid.json", mimeType:"application/json", buffer:Buffer.from("{") });
+      await panel.getByText("请选择有效的角色 JSON 配置文件", { exact:true }).waitFor();
       assert.ok(await submit.isDisabled());
-      await panel.locator('input[type=file]').setInputFiles({ name: 'role.json', mimeType: 'application/json', buffer: Buffer.from(roleFile) });
-      await panel.getByText('将创建新角色：原样导入', {exact:true}).waitFor();
-      assert.equal(await panel.locator('.notice.error').count(), 0);
+      await panel.locator("input[type=file]").setInputFiles({ name: "role.json", mimeType: "application/json", buffer: Buffer.from(roleFile) });
+      await panel.getByText("将创建新角色：原样导入", {exact:true}).waitFor();
       await submit.click();
-      await panel.waitFor({ state: 'hidden' });
-      await page.locator('.settings-link').filter({ hasText: '原样导入' }).waitFor();
+      await panel.getByText("角色关联资源不可用", { exact:true }).waitFor();
+      const currentName = page.locator(".role-identity input").first();
+      assert.equal(await currentName.inputValue(), width === 390 ? "测试角色" : "");
+      await submit.click();
+      await panel.waitFor({ state: "hidden" });
+      if (width === 390) {
+        await page.getByText("角色详情暂不可用", { exact:true }).waitFor();
+        await page.getByRole("button", { name:"重新加载角色详情" }).click();
+      }
+      await page.locator(".role-identity input").first().waitFor();
+      assert.equal(await currentName.inputValue(), "服务端确认的角色名");
+      assert.equal(await page.locator(".role-form textarea").first().inputValue(), "读取自新角色的实际设定");
       assert.deepEqual(importedRole, { document: roleFile, credentials: {} });
+      await currentName.fill("只编辑副本");
+      const copySaved = page.waitForResponse(response => response.url().endsWith("/v1/ai/roles/file-copy") && response.request().method() === "PUT");
+      await page.getByRole("button", { name:"保存角色" }).click();
+      assert.ok((await copySaved).ok());
+      await page.waitForFunction(() => document.querySelector(".role-nav-save").getAttribute("aria-disabled") === "true");
+      assert.equal(savedCopy.name, "只编辑副本");
+      assert.equal(savedRoles, 0);
+      await returnToRoles();
+      await roleRow.getByText("✓ 当前使用").waitFor();
     }
-    await page.locator('.settings-link').filter({ hasText: '测试角色' }).click();
+    await selectSource();
     const saveRole = page.getByRole('button', { name: '保存角色' });
     await saveRole.waitFor();
     assert.equal(await saveRole.isDisabled(), true);
