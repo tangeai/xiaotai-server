@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"unicode/utf8"
@@ -159,6 +160,7 @@ func (h *AgentHandler) Register(r *gin.Engine, jwtSecret string) {
 	auth.POST("/roles/import", h.importRoleFile)
 	auth.POST("/roles/import/preview", h.previewRoleFile)
 	auth.GET("/roles/:id/export", h.exportRoleFile)
+	auth.GET("/roles/:id/plugins/:plugin_id", h.getRolePluginDocumentation)
 	auth.PUT("/roles/:id/import", h.overwriteRoleFile)
 	auth.POST("/roles/:id/import/preview", h.previewRoleFile)
 	auth.GET("/roles/:id", h.getRole)
@@ -248,6 +250,7 @@ func (h *AgentHandler) internalUnbind(c *gin.Context) {
 
 func (h *AgentHandler) listRoles(c *gin.Context) {
 	userID := currentUserID(c)
+	runtime := h.active()
 
 	// Query local index for user's role IDs
 	ids, err := h.userRoleStore.ListUserRoleIDs(c.Request.Context(), userID)
@@ -259,7 +262,11 @@ func (h *AgentHandler) listRoles(c *gin.Context) {
 	// Fetch details from cloud for each role
 	items := make([]*tirtcapi.Role, 0, len(ids))
 	for _, id := range ids {
-		role, err := h.api().GetRole(c.Request.Context(), id)
+		// The default role has its own public detail endpoint.
+		if id == runtime.defaultRoleID {
+			continue
+		}
+		role, err := runtime.api.GetRole(c.Request.Context(), id)
 		if err != nil {
 			// Skip roles that fail to fetch (e.g. deleted on cloud)
 			continue
@@ -285,7 +292,11 @@ func (h *AgentHandler) createRole(c *gin.Context) {
 		return
 	}
 
-	created, err := h.api().CreateRole(c.Request.Context(), input)
+	runtime := h.active()
+	if !h.validateRoleBindings(c, runtime, input) {
+		return
+	}
+	created, err := runtime.api.CreateRole(c.Request.Context(), input)
 	if err != nil {
 		failAIUpstreamSubmit(c, "创建角色", err)
 		return
@@ -298,7 +309,7 @@ func (h *AgentHandler) createRole(c *gin.Context) {
 	}
 
 	// Fetch full details for the response
-	role, err := h.api().GetRole(c.Request.Context(), created.ID)
+	role, err := runtime.api.GetRole(c.Request.Context(), created.ID)
 	if err != nil || role == nil {
 		// Return at least the ID
 		apiresp.OK(c, created)
@@ -317,7 +328,12 @@ func (h *AgentHandler) getRole(c *gin.Context) {
 		return
 	}
 
-	role, err := h.api().GetRole(c.Request.Context(), roleID)
+	runtime := h.active()
+	if roleID == runtime.defaultRoleID {
+		h.readDefaultRole(c, runtime)
+		return
+	}
+	role, err := runtime.api.GetRole(c.Request.Context(), roleID)
 	if err != nil {
 		failAIUpstream(c, "查询角色", err)
 		return
@@ -351,6 +367,9 @@ func (h *AgentHandler) updateRole(c *gin.Context) {
 	}
 	if input.ParentRoleID == roleID {
 		apiresp.BadParam(c, "父角色不能指向当前角色")
+		return
+	}
+	if !h.validateRoleBindings(c, runtime, input) {
 		return
 	}
 
@@ -413,7 +432,11 @@ func (h *AgentHandler) deleteRole(c *gin.Context) {
 }
 
 func (h *AgentHandler) getDefaultRole(c *gin.Context) {
-	runtime := h.active()
+	h.readDefaultRole(c, h.active())
+}
+
+func (h *AgentHandler) readDefaultRole(c *gin.Context, runtime agentRuntime) {
+	c.Header("Cache-Control", "no-store")
 	if runtime.defaultRoleID == "" {
 		apiresp.Fail(c, http.StatusNotFound, 40400, "未配置默认角色")
 		return
@@ -428,14 +451,60 @@ func (h *AgentHandler) getDefaultRole(c *gin.Context) {
 		apiresp.Fail(c, http.StatusNotFound, 40400, "AI 云服务中不存在默认角色")
 		return
 	}
+	public := *role
+	public.Avatar = ""
+	public.UserParams = rolefiles.PublicDefaultUserParams(role.UserParams)
+	if service := role.ServiceConfig; service != nil {
+		config := *service
+		config.Config = rolefiles.PublicDefaultConfig(service.Type, service.Config)
+		public.ServiceConfig = &config
+	}
 	var pluginIDs []string
-	if role.AgentConfig != nil {
-		pluginIDs = role.AgentConfig.DevicePlugins
+	if agent := role.AgentConfig; agent != nil {
+		behavior := *agent
+		behavior.ASR = rolefiles.PublicDefaultASR(agent.ASR)
+		behavior.Voiceprint = rolefiles.PublicDefaultVoiceprint(agent.Voiceprint)
+		visible := func(kind rolefiles.Kind, id string) (bool, error) {
+			shared := slices.ContainsFunc(runtime.defaultResources[string(kind)], func(ref model.ResourceRef) bool { return ref.ID == id })
+			return rolefiles.CanExposeDefaultBinding(c.Request.Context(), h.userResourceStore, currentUserID(c), kind, id, shared)
+		}
+		if agent.AliRAG != nil {
+			allowed, err := visible(rolefiles.Knowledge, agent.AliRAG.IndexID)
+			if err != nil {
+				apiresp.Internal(c, err.Error())
+				return
+			}
+			if !allowed {
+				behavior.AliRAG = nil
+			}
+		}
+		for _, group := range []struct {
+			kind rolefiles.Kind
+			ids  *[]string
+		}{{rolefiles.MCP, &behavior.MCPTools}, {rolefiles.Plugin, &behavior.DevicePlugins}} {
+			var ids []string
+			for _, id := range *group.ids {
+				if id == "" {
+					continue
+				}
+				allowed, err := visible(group.kind, id)
+				if err != nil {
+					apiresp.Internal(c, err.Error())
+					return
+				}
+				if allowed {
+					ids = append(ids, id)
+				}
+			}
+			*group.ids = ids
+		}
+		public.AgentConfig = &behavior
+		pluginIDs = behavior.DevicePlugins
 	}
 	apiresp.OK(c, struct {
 		*tirtcapi.Role
 		DevicePluginRefs []ai.PluginRef `json:"device_plugin_refs"`
-	}{role, ai.ResolvePluginNames(c.Request.Context(), runtime.api, pluginIDs)})
+	}{&public, ai.ResolvePluginNames(c.Request.Context(), runtime.api, pluginIDs)})
 }
 
 // ── Device-role binding ──
@@ -792,10 +861,12 @@ func (h *AgentHandler) getAppMCPTool(c *gin.Context) {
 		return
 	}
 	userID := currentUserID(c)
-	if ok, err := h.canAccess(c.Request.Context(), userID, model.ResourceTypeMCP, id); err != nil {
+	owned, err := h.userResourceStore.Exists(c.Request.Context(), userID, model.ResourceTypeMCP, id)
+	if err != nil {
 		apiresp.Internal(c, err.Error())
 		return
-	} else if !ok {
+	}
+	if !owned && !slices.ContainsFunc(h.defaults(model.ResourceTypeMCP), func(ref model.ResourceRef) bool { return ref.ID == id }) {
 		apiresp.Fail(c, http.StatusForbidden, 40300, "无权访问该资源")
 		return
 	}
@@ -807,6 +878,18 @@ func (h *AgentHandler) getAppMCPTool(c *gin.Context) {
 	if item == nil {
 		apiresp.Fail(c, http.StatusNotFound, 40400, "MCP 工具不存在")
 		return
+	}
+	if !owned && item.Config != nil {
+		c.Header("Cache-Control", "no-store")
+		tool, config := *item, *item.Config
+		config.URL = ""
+		if auth := config.Authentication; auth != nil {
+			publicAuth := *auth
+			publicAuth.BearerToken = ""
+			config.Authentication = &publicAuth
+		}
+		tool.Config = &config
+		item = &tool
 	}
 	apiresp.OK(c, item)
 }

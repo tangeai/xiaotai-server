@@ -11,14 +11,14 @@ import (
 
 	"thing-connect/internal/ai/rolefiles"
 	"thing-connect/internal/apiresp"
+	"thing-connect/internal/tirtcapi"
 )
 
 func (h *AgentHandler) SetRoleFileStore(store rolefiles.Roles) {
 	h.roleFileStore = store
 }
 
-func (h *AgentHandler) roleFiles(c *gin.Context) *rolefiles.Service {
-	runtime := h.active()
+func (h *AgentHandler) roleFiles(c *gin.Context, runtime agentRuntime) *rolefiles.Service {
 	if h.roleFileStore == nil || h.userResourceStore == nil || runtime.api == nil {
 		apiresp.Fail(c, http.StatusServiceUnavailable, 503, "角色文件服务暂不可用")
 		return nil
@@ -32,9 +32,44 @@ func (h *AgentHandler) roleFiles(c *gin.Context) *rolefiles.Service {
 	return rolefiles.New(runtime.api, h.roleFileStore, h.userResourceStore, runtime.defaultRoleID, defaults)
 }
 
+func (h *AgentHandler) validateRoleBindings(c *gin.Context, runtime agentRuntime, input tirtcapi.RoleInput) bool {
+	agent := input.AgentConfig
+	if input.ParentRoleID == "" && (agent == nil || agent.AliRAG == nil && len(agent.MCPTools) == 0 && len(agent.DevicePlugins) == 0) {
+		return true
+	}
+	service := h.roleFiles(c, runtime)
+	if service == nil {
+		return false
+	}
+	data, err := json.Marshal(input)
+	if err != nil {
+		apiresp.BadParam(c, "请提交有效的角色关联")
+		return false
+	}
+	if err := service.ValidateBindings(c.Request.Context(), currentUserID(c), data); err != nil {
+		roleFileError(c, err)
+		return false
+	}
+	return true
+}
+
+func (h *AgentHandler) getRolePluginDocumentation(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	service := h.roleFiles(c, h.active())
+	if service == nil {
+		return
+	}
+	config, err := service.PluginDocumentation(c.Request.Context(), currentUserID(c), c.Param("id"), c.Param("plugin_id"))
+	if err != nil {
+		roleFileError(c, err)
+		return
+	}
+	apiresp.OK(c, config)
+}
+
 func (h *AgentHandler) exportRoleFile(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
-	service := h.roleFiles(c)
+	service := h.roleFiles(c, h.active())
 	if service == nil {
 		return
 	}
@@ -53,7 +88,7 @@ func (h *AgentHandler) exportRoleFile(c *gin.Context) {
 
 func (h *AgentHandler) importRoleFile(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
-	service := h.roleFiles(c)
+	service := h.roleFiles(c, h.active())
 	if service == nil {
 		return
 	}
@@ -71,7 +106,7 @@ func (h *AgentHandler) importRoleFile(c *gin.Context) {
 
 func (h *AgentHandler) overwriteRoleFile(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
-	service := h.roleFiles(c)
+	service := h.roleFiles(c, h.active())
 	if service == nil {
 		return
 	}
@@ -89,7 +124,7 @@ func (h *AgentHandler) overwriteRoleFile(c *gin.Context) {
 
 func (h *AgentHandler) previewRoleFile(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
-	service := h.roleFiles(c)
+	service := h.roleFiles(c, h.active())
 	if service == nil {
 		return
 	}

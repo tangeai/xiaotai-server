@@ -48,6 +48,10 @@ type OnlineChecker interface {
 // Delivery IDs distinguish overlapping sends even if their six-digit codes match.
 type UserCache interface {
 	store.CacheStore
+	// Reserve both failure budgets before checking the password. A nil release
+	// means the request was denied. Release when credentials are verified or
+	// authentication could not run.
+	ReserveEmailLoginAttempt(ctx context.Context, sourceIP, accountSource string, ipMax, accountSourceMax int, window time.Duration) (release func(context.Context) error, err error)
 	SetEmailCodeDelivery(context.Context, string, string, string, time.Duration) error
 	DiscardEmailCodeDelivery(context.Context, string, string) error
 	ConsumeRegistrationEmailCode(ctx context.Context, email, code string, maxAttempts int) (consumed, exhausted bool, err error)
@@ -552,20 +556,14 @@ func (s *UserService) Login(ctx context.Context, email, password string, tok cap
 	if err := verifyCaptcha(ctx, verifier, tok); err != nil {
 		return "", 0, err
 	}
-	for _, scope := range []struct {
-		key string
-		max int64
-	}{
-		{"login:email:ip:" + canonicalIP(tok.UserIP), loginAttemptsPerIP},
-		{fmt.Sprintf("login:email:account:%x", sha256.Sum256([]byte(email))), loginAttemptsPerAccount},
-	} {
-		attempts, err := s.cache.IncrRateLimitAttempt(ctx, scope.key, loginWindow)
-		if err != nil {
-			return "", 0, fmt.Errorf("email login rate limit: %w", err)
-		}
-		if attempts > scope.max {
-			return "", 0, ErrRateLimit
-		}
+	ip := canonicalIP(tok.UserIP)
+	accountSource := fmt.Sprintf("%x", sha256.Sum256([]byte(email+"\x00"+ip)))
+	release, err := s.cache.ReserveEmailLoginAttempt(ctx, ip, accountSource, loginAttemptsPerIP, loginAttemptsPerAccount, loginWindow)
+	if err != nil {
+		return "", 0, fmt.Errorf("email login rate limit: %w", err)
+	}
+	if release == nil {
+		return "", 0, ErrRateLimit
 	}
 	if len(password) == 0 || len(password) > 72 {
 		return "", 0, ErrInvalidCreds
@@ -573,6 +571,7 @@ func (s *UserService) Login(ctx context.Context, email, password string, tok cap
 
 	user, err := s.user.GetUserByEmail(ctx, email)
 	if err != nil {
+		releaseEmailLoginAttempt(ctx, release)
 		return "", 0, fmt.Errorf("service.Login GetUserByEmail: %w", err)
 	}
 	hash := dummyEmailPasswordHash
@@ -583,10 +582,19 @@ func (s *UserService) Login(ctx context.Context, email, password string, tok cap
 		return "", 0, ErrInvalidCreds
 	}
 
+	releaseEmailLoginAttempt(ctx, release)
 	if user.Status != 1 {
 		return "", 0, ErrAccountDisabled
 	}
 	return s.finishLogin(ctx, user.ID, user.AuthRevision, tok.UserIP)
+}
+
+func releaseEmailLoginAttempt(ctx context.Context, release func(context.Context) error) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
+	defer cancel()
+	if err := release(ctx); err != nil {
+		slog.WarnContext(ctx, "email login attempt release failed")
+	}
 }
 
 func (s *UserService) finishLogin(ctx context.Context, userID, revision int64, ip string) (string, int64, error) {

@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -10,8 +11,15 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"thing-connect/internal/ai/rolefiles"
 	"thing-connect/internal/tirtcapi"
 )
+
+type allowedRoleBindingStore struct{ rolefiles.Roles }
+
+func (allowedRoleBindingStore) CheckRole(context.Context, int64, string, bool) error {
+	return nil
+}
 
 // Fixture follows the browser payload and the live cloud validation: TTS model
 // and voice must travel together, independently of the LLM's model.
@@ -45,6 +53,10 @@ func TestRoleTTSHTTPRoundTrip(t *testing.T) {
 				AgentConfig: input.AgentConfig, ServiceConfig: input.ServiceConfig, UserParams: input.UserParams}
 			received := make(chan tirtcapi.RoleInput, 2)
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/parent") {
+					_, _ = io.WriteString(w, `{"code":200,"data":{"name":"父角色"}}`)
+					return
+				}
 				if r.Method == http.MethodGet {
 					if tc.detailFails {
 						w.WriteHeader(http.StatusServiceUnavailable)
@@ -85,7 +97,8 @@ func TestRoleTTSHTTPRoundTrip(t *testing.T) {
 				path += "/role-1"
 			}
 			client := tirtcapi.NewAgentAPIClient(tirtcapi.AgentAPIConfig{BaseURL: srv.URL}, srv.Client())
-			router := setupTestRouter(&AgentHandler{agentAPI: client, userRoleStore: store})
+			router := setupTestRouter(&AgentHandler{agentAPI: client, userRoleStore: store,
+				roleFileStore: allowedRoleBindingStore{}, userResourceStore: &mockUserResourceStore{}})
 			w := doRequest(router, tc.method, path, roleTTSBody, makeToken(1))
 			if result := parseJSON(t, w); w.Code != 200 || result.Code != 200 {
 				t.Fatalf("valid TTS pair failed: HTTP=%d %s", w.Code, w.Body.String())
@@ -127,7 +140,7 @@ func TestRoleTTSHTTPRoundTrip(t *testing.T) {
 func TestRoleCloudValidationFailureDoesNotSaveLocalOwnership(t *testing.T) {
 	for _, missing := range []string{"model", "voice"} {
 		t.Run(missing, func(t *testing.T) {
-			body := roleTTSBody
+			body := strings.Replace(roleTTSBody, `"parent_role_id":"parent",`, "", 1)
 			if missing == "model" {
 				body = strings.Replace(body, `"model":"cosyvoice-v3-flash",`, "", 1)
 			} else {

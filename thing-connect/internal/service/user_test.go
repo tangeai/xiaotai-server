@@ -68,11 +68,13 @@ type fakeCacheStore struct {
 	emailDeliveries       map[string]string
 	emailCodes            map[string]string // email → code
 	passwordResetAttempts map[string]int64
+	emailLoginAttempts    map[string]int
 }
 
 func newFakeCache() *fakeCacheStore {
 	return &fakeCacheStore{
 		emailDeliveries: map[string]string{}, deviceCodes: map[string]string{}, emailCodes: map[string]string{}, passwordResetAttempts: map[string]int64{},
+		emailLoginAttempts: map[string]int{},
 	}
 }
 
@@ -149,6 +151,20 @@ func (f *fakeCacheStore) DelEmailCode(_ context.Context, email string) error {
 func (f *fakeCacheStore) IncrRateLimitAttempt(_ context.Context, scope string, _ time.Duration) (int64, error) {
 	f.passwordResetAttempts[scope]++
 	return f.passwordResetAttempts[scope], nil
+}
+func (f *fakeCacheStore) ReserveEmailLoginAttempt(_ context.Context, ip, accountSource string, ipMax, accountSourceMax int, _ time.Duration) (func(context.Context) error, error) {
+	source := "ip:" + ip
+	account := "account-source:" + accountSource
+	if f.emailLoginAttempts[source] >= ipMax || f.emailLoginAttempts[account] >= accountSourceMax {
+		return nil, nil
+	}
+	f.emailLoginAttempts[source]++
+	f.emailLoginAttempts[account]++
+	return func(context.Context) error {
+		f.emailLoginAttempts[source]--
+		f.emailLoginAttempts[account]--
+		return nil
+	}, nil
 }
 func (f *fakeCacheStore) SetNonce(_ context.Context, _ string, _ time.Duration) (bool, error) {
 	return true, nil
@@ -346,19 +362,33 @@ func TestEmailLoginRateLimitsBeforeLookup(t *testing.T) {
 	ctx := context.Background()
 	const ip = "192.0.2.4"
 	const email = "a@b.com"
+	const password = "fixture password"
+	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.MinCost)
+	if err != nil {
+		t.Fatal(err)
+	}
 	cache := newFakeCache()
-	store := &fakeUserStore{user: &model.User{ID: 1, Status: 1}}
+	store := &fakeUserStore{user: &model.User{ID: 1, Status: 1, Password: string(hash)}}
 	svc := newSvc(store, cache, false)
+	for i := 0; i < loginAttemptsPerIP+1; i++ {
+		if _, _, err := svc.Login(ctx, email, password, captcha.CaptchaToken{UserIP: ip}); err != nil {
+			t.Fatalf("successful login %d consumed failure budget: %v", i+1, err)
+		}
+	}
 	for i := 0; i < loginAttemptsPerAccount; i++ {
 		if _, _, err := svc.Login(ctx, email, "wrong", captcha.CaptchaToken{UserIP: ip}); !errors.Is(err, ErrInvalidCreds) {
 			t.Fatalf("attempt %d: %v", i+1, err)
 		}
 	}
 	store.lookupEmail = ""
-	if _, _, err := svc.Login(ctx, " A@B.COM ", "wrong", captcha.CaptchaToken{UserIP: "192.0.2.5"}); !errors.Is(err, ErrRateLimit) || store.lookupEmail != "" {
-		t.Fatalf("account limit: %v, lookup: %q", err, store.lookupEmail)
+	if _, _, err := svc.Login(ctx, " A@B.COM ", "wrong", captcha.CaptchaToken{UserIP: "::ffff:" + ip}); !errors.Is(err, ErrRateLimit) || store.lookupEmail != "" {
+		t.Fatalf("account and source limit: %v, lookup: %q", err, store.lookupEmail)
 	}
-	cache.passwordResetAttempts["login:email:ip:"+ip] = loginAttemptsPerIP
+	if _, _, err := svc.Login(ctx, email, password, captcha.CaptchaToken{UserIP: "192.0.2.5"}); err != nil {
+		t.Fatalf("failures from another source blocked authenticated user: %v", err)
+	}
+	store.lookupEmail = ""
+	cache.emailLoginAttempts["ip:"+ip] = loginAttemptsPerIP
 	if _, _, err := svc.Login(ctx, "other@b.com", "wrong", captcha.CaptchaToken{UserIP: ip}); !errors.Is(err, ErrRateLimit) || store.lookupEmail != "" {
 		t.Fatalf("IP limit: %v, lookup: %q", err, store.lookupEmail)
 	}

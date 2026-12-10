@@ -102,13 +102,28 @@ func (s *Service) Export(ctx context.Context, user int64, id string) (Document, 
 		if err := validateRole(role); err != nil {
 			return err
 		}
+		isDefault := id == s.defaultRole
 		var removed []string
+		if isDefault {
+			removed = filterDefaultRole(role)
+		}
 		stripPrivate(role, "", &removed)
 		credentials, err := roleCredentials(role, removed)
 		if err != nil {
 			return err
 		}
-		resources, err := s.resolve(ctx, user, role, id == s.defaultRole, s.defaultBindings(ctx))
+		bindings := s.defaultBindings(ctx)
+		if isDefault {
+			sourceRefs, err := resourceRefs(role)
+			if err != nil {
+				return err
+			}
+			bindings = func() ([]resourceKey, error) { return sourceRefs, nil }
+			if err := s.omitPrivateDefaultBindings(ctx, user, role, sourceRefs); err != nil {
+				return err
+			}
+		}
+		resources, err := s.resolve(ctx, user, role, bindings)
 		if err != nil {
 			return err
 		}
@@ -116,6 +131,71 @@ func (s *Service) Export(ctx context.Context, user int64, id string) (Document, 
 		return nil
 	})
 	return doc, err
+}
+
+func filterDefaultRole(role object) []string {
+	service := fields(role["service_config"])
+	paths := []string{
+		"/service_config/config/api_key", "/service_config/config/private_key",
+		"/service_config/config/asr/provider_params/api_key",
+		"/service_config/config/llm/provider_params/api_key",
+		"/service_config/config/tts/provider_params/api_key",
+	}
+	var needed []string
+	for _, path := range paths {
+		if config, key := credentialDestination(role, path); config[key] != nil && config[key] != "" {
+			needed = append(needed, path)
+		}
+	}
+	filterDefaultService(service)
+	delete(role, "avatar")
+	if params := fields(role["user_params"]); params != nil {
+		role["user_params"] = PublicDefaultUserParams(params)
+	}
+	agent := fields(role["agent_config"])
+	for key, allowed := range map[string]string{"asr": "hotwords", "voiceprint": "enable", "video": "enable", "ali_rag": "index_id", "ali_memory": "enable"} {
+		if settings := fields(agent[key]); settings != nil {
+			agent[key] = publicFields(settings, allowed)
+		}
+	}
+	return needed
+}
+
+func (s *Service) omitPrivateDefaultBindings(ctx context.Context, user int64, role object, refs []resourceKey) error {
+	omitted := make(map[resourceKey]bool)
+	for _, ref := range refs {
+		if ref.kind != Knowledge && ref.kind != MCP && ref.kind != Plugin {
+			continue
+		}
+		allowed, err := CanExposeDefaultBinding(ctx, s.resources, user, ref.kind, ref.id, slices.Contains(s.defaults[ref.kind], ref.id))
+		if err != nil {
+			return err
+		}
+		if !allowed {
+			omitted[ref] = true
+		}
+	}
+	removeRoleResources(&Document{Role: role}, omitted)
+	return nil
+}
+
+// CanExposeDefaultBinding applies to a resource already linked by the
+// configured default role. Knowledge always requires a direct grant.
+func CanExposeDefaultBinding(ctx context.Context, resources Resources, user int64, kind Kind, id string, shared bool) (bool, error) {
+	if !idPattern.MatchString(id) {
+		return false, nil
+	}
+	if shared {
+		return true, nil
+	}
+	if kind == Knowledge {
+		return resources.Exists(ctx, user, string(kind), id)
+	}
+	private, err := resources.HasOtherOwner(ctx, user, string(kind), id)
+	if err != nil || !private {
+		return !private && err == nil, err
+	}
+	return resources.Exists(ctx, user, string(kind), id)
 }
 
 type Imported struct {
@@ -274,7 +354,7 @@ func (s *Service) validateImport(ctx context.Context, user int64, id string, dat
 		return Document{}, err
 	}
 	if len(edits) > 0 {
-		if _, err := s.resolve(ctx, user, doc.Role, false, bindings); err != nil {
+		if _, err := s.resolve(ctx, user, doc.Role, bindings); err != nil {
 			return Document{}, err
 		}
 	}
@@ -313,7 +393,7 @@ func (s *Service) validateResources(ctx context.Context, user int64, doc *Docume
 		if omitted[ref] {
 			continue
 		}
-		resource, err := s.resolveOne(ctx, user, resourceKey{previous.Kind, ref.id}, false, true, bindings)
+		resource, err := s.resolveOne(ctx, user, resourceKey{previous.Kind, ref.id}, true, bindings)
 		if err != nil {
 			var issue *InputError
 			if previewIssues != nil && errors.As(err, &issue) && issue.unavailable {
@@ -326,6 +406,10 @@ func (s *Service) validateResources(ctx context.Context, user int64, doc *Docume
 				continue
 			}
 			return err
+		}
+		if previous.Kind == MCP {
+			// Version 1 files can contain a legacy MCP address projection.
+			previous.Data = publicMCP(previous.Data)
 		}
 		if !reflect.DeepEqual(previous.Data, resource.Data) {
 			return dependency(previous.Kind, ref.id, "与文件中的设置不一致，请核对资源后重新导出角色")
@@ -423,8 +507,58 @@ func (s *Service) defaultBindings(ctx context.Context) defaultBindings {
 		if err != nil {
 			return nil, fmt.Errorf("读取当前默认角色关联: %w", err)
 		}
-		return resourceRefs(record)
+		var refs []resourceKey
+		agent := fields(record["agent_config"])
+		for field, kind := range map[string]Kind{"mcp_tools": MCP, "device_plugins": Plugin} {
+			ids, _ := agent[field].([]any)
+			for _, id := range ids {
+				refs = append(refs, resourceKey{kind, str(id)})
+			}
+		}
+		return refs, nil
 	})
+}
+
+// ValidateBindings applies the same current resource permissions to ordinary
+// role writes and file writes. The caller keeps the original write payload.
+func (s *Service) ValidateBindings(ctx context.Context, user int64, data json.RawMessage) error {
+	role, err := decodeRecord(data)
+	if err != nil {
+		return invalid("请提交有效的角色关联")
+	}
+	_, err = s.resolve(ctx, user, role, s.defaultBindings(ctx))
+	return err
+}
+
+// PluginDocumentation reads one plugin linked by a role the caller may view.
+// Neither the role's other attachments nor their availability are relevant.
+func (s *Service) PluginDocumentation(ctx context.Context, user int64, roleID, pluginID string) (map[string]any, error) {
+	if !idPattern.MatchString(roleID) || !idPattern.MatchString(pluginID) {
+		return nil, invalid("角色或设备插件 ID 无效")
+	}
+	if roleID != s.defaultRole {
+		if err := s.roles.CheckRole(ctx, user, roleID, false); err != nil {
+			return nil, err
+		}
+	}
+	role, err := s.read(ctx, Role, roleID)
+	if err != nil {
+		return nil, err
+	}
+	if role == nil {
+		return nil, ErrMissingRole
+	}
+	ids, _ := fields(role["agent_config"])["device_plugins"].([]any)
+	if !slices.ContainsFunc(ids, func(value any) bool { return str(value) == pluginID }) {
+		return nil, ai.ErrRoleForbidden
+	}
+	ref := resourceKey{Plugin, pluginID}
+	bindings := s.defaultBindings(ctx)
+	if roleID == s.defaultRole {
+		bindings = func() ([]resourceKey, error) { return []resourceKey{ref}, nil }
+	}
+	plugin, err := s.resolveOne(ctx, user, ref, true, bindings)
+	return plugin.Data, err
 }
 
 func (s *Service) canReuseDefaultBinding(ctx context.Context, user int64, ref resourceKey, bindings defaultBindings) (bool, error) {
@@ -441,14 +575,21 @@ func (s *Service) canReuseDefaultBinding(ctx context.Context, user int64, ref re
 	return !private && err == nil, err
 }
 
-func (s *Service) resolve(ctx context.Context, user int64, role object, exportingDefault bool, bindings defaultBindings) ([]Resource, error) {
+func (s *Service) canAccess(ctx context.Context, user int64, ref resourceKey) (bool, error) {
+	if slices.Contains(s.defaults[ref.kind], ref.id) {
+		return true, nil
+	}
+	return s.resources.Exists(ctx, user, string(ref.kind), ref.id)
+}
+
+func (s *Service) resolve(ctx context.Context, user int64, role object, bindings defaultBindings) ([]Resource, error) {
 	refs, err := resourceRefs(role)
 	if err != nil {
 		return nil, err
 	}
 	resolved := make([]Resource, 0, len(refs))
 	for _, ref := range refs {
-		resource, err := s.resolveOne(ctx, user, ref, exportingDefault, false, bindings)
+		resource, err := s.resolveOne(ctx, user, ref, false, bindings)
 		if err != nil {
 			return nil, err
 		}
@@ -457,7 +598,7 @@ func (s *Service) resolve(ctx context.Context, user int64, role object, exportin
 	return resolved, nil
 }
 
-func (s *Service) resolveOne(ctx context.Context, user int64, ref resourceKey, exportingDefault, declaredKind bool, bindings defaultBindings) (Resource, error) {
+func (s *Service) resolveOne(ctx context.Context, user int64, ref resourceKey, declaredKind bool, bindings defaultBindings) (Resource, error) {
 	kind, id := ref.kind, ref.id
 	if !idPattern.MatchString(id) {
 		return Resource{}, invalid("角色关联包含无效的资源 ID")
@@ -474,8 +615,8 @@ func (s *Service) resolveOne(ctx context.Context, user int64, ref resourceKey, e
 		}
 	}
 	reuseBinding := false
-	if kind != Role && kind != Global && (!exportingDefault || kind == Knowledge) && !slices.Contains(s.defaults[kind], id) {
-		owned, err := s.resources.Exists(ctx, user, string(kind), id)
+	if kind != Role && kind != Global {
+		owned, err := s.canAccess(ctx, user, ref)
 		if err != nil {
 			return Resource{}, err
 		}
@@ -492,10 +633,18 @@ func (s *Service) resolveOne(ctx context.Context, user int64, ref resourceKey, e
 			}
 		}
 	}
+	if kind == Global {
+		private, err := s.resources.HasOtherOwner(ctx, user, string(MCP), id)
+		if err != nil {
+			return Resource{}, err
+		}
+		if private {
+			return Resource{}, unavailableResource(kind, id, "不可访问，请检查资源是否存在及其归属")
+		}
+	}
 	record, err := s.read(ctx, kind, id)
-	// Only the configured default role can authorize a snapshot of its attached
-	// tools and plugins. Application MCP detail confirms a missing ID with 404.
-	if (exportingDefault || (reuseBinding && !declaredKind)) && kind == MCP && err == nil && record == nil {
+	// A default binding can point to either app MCP or global MCP.
+	if reuseBinding && !declaredKind && kind == MCP && err == nil && record == nil {
 		kind = Global
 		record, err = s.read(ctx, kind, id)
 	}
@@ -512,7 +661,7 @@ func (s *Service) resolveOne(ctx context.Context, user int64, ref resourceKey, e
 			return Resource{}, dependency(kind, id, "存在上级角色，请选择一级父角色")
 		}
 	case MCP:
-		snapshot = project(record, "enabled", "config")
+		snapshot = publicMCP(record)
 	case Global:
 		snapshot = project(record, "name", "description")
 	case Plugin:
