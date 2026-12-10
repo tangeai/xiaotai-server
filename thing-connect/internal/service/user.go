@@ -48,8 +48,8 @@ type OnlineChecker interface {
 // Delivery IDs distinguish overlapping sends even if their six-digit codes match.
 type UserCache interface {
 	store.CacheStore
-	// Reserve both failure budgets before checking the password. A nil release
-	// means the request was denied. Release when credentials are verified or
+	// Reserve both failure budgets before checking the password. ErrRateLimit
+	// means admission was denied. Release when credentials are verified or
 	// authentication could not run.
 	ReserveEmailLoginAttempt(ctx context.Context, sourceIP, accountSource string, ipMax, accountSourceMax int, window time.Duration) (release func(context.Context) error, err error)
 	SetEmailCodeDelivery(context.Context, string, string, string, time.Duration) error
@@ -561,9 +561,6 @@ func (s *UserService) Login(ctx context.Context, email, password string, tok cap
 	release, err := s.cache.ReserveEmailLoginAttempt(ctx, ip, accountSource, loginAttemptsPerIP, loginAttemptsPerAccount, loginWindow)
 	if err != nil {
 		return "", 0, fmt.Errorf("email login rate limit: %w", err)
-	}
-	if release == nil {
-		return "", 0, ErrRateLimit
 	}
 	if len(password) == 0 || len(password) > 72 {
 		return "", 0, ErrInvalidCreds

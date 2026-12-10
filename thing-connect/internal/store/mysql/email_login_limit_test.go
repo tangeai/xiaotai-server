@@ -2,6 +2,7 @@ package mysql
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"thing-connect/internal/service"
 	"thing-connect/internal/testenv"
 )
 
@@ -29,6 +31,9 @@ func TestEmailLoginReservationsAreAtomicAndReleaseIsIdempotent(t *testing.T) {
 		go func() {
 			defer racers.Done()
 			release, err := cache.ReserveEmailLoginAttempt(ctx, source, source, 11, 10, time.Minute)
+			if errors.Is(err, service.ErrRateLimit) {
+				return
+			}
 			if err != nil {
 				t.Error(err)
 			} else if release != nil {
@@ -44,6 +49,9 @@ func TestEmailLoginReservationsAreAtomicAndReleaseIsIdempotent(t *testing.T) {
 	reserveOther := func() func(context.Context) error {
 		t.Helper()
 		release, err := cache.ReserveEmailLoginAttempt(ctx, source, other, 11, 10, time.Minute)
+		if errors.Is(err, service.ErrRateLimit) {
+			return nil
+		}
 		if err != nil {
 			t.Fatal(err)
 		}

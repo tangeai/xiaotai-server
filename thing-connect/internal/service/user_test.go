@@ -156,7 +156,7 @@ func (f *fakeCacheStore) ReserveEmailLoginAttempt(_ context.Context, ip, account
 	source := "ip:" + ip
 	account := "account-source:" + accountSource
 	if f.emailLoginAttempts[source] >= ipMax || f.emailLoginAttempts[account] >= accountSourceMax {
-		return nil, nil
+		return nil, ErrRateLimit
 	}
 	f.emailLoginAttempts[source]++
 	f.emailLoginAttempts[account]++

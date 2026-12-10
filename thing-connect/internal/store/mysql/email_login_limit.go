@@ -6,6 +6,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/redis/go-redis/v9"
+
+	"thing-connect/internal/service"
 )
 
 // Count failures and in-flight attempts together. Admission at both scopes is
@@ -40,8 +42,11 @@ func (s *cacheStore) ReserveEmailLoginAttempt(ctx context.Context, ip, accountSo
 	}
 	attempt := id.String()
 	allowed, err := reserveEmailLoginAttempt.Run(ctx, s.rdb, keys, ipMax, accountSourceMax, attempt, window.Milliseconds()).Int()
-	if err != nil || allowed == 0 {
+	if err != nil {
 		return nil, err
+	}
+	if allowed == 0 {
+		return nil, service.ErrRateLimit
 	}
 	return func(ctx context.Context) error {
 		// Removing a specific member is safe after retry or window rollover.
