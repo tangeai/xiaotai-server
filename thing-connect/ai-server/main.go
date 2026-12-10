@@ -100,9 +100,11 @@ func main() {
 	agentClient := tirtcapi.NewAgentAPIClient(agentCfg, &http.Client{Timeout: 10 * time.Second})
 	agentHTTP := aihandler.NewAgentHandler(agentClient, roleStore, userRoleStore, userResourceStore, cfg.TirtcAichat.DefaultRoleID, cfg.Internal.Key, cfg.TirtcAichat.ResourceQuota, cfg.TirtcAichat.DefaultResources)
 	roleCloud := tirtcapi.NewRoleCloudProvider(agentClient)
-	roleLifecycle := ai.NewRoles(mysqlstore.NewRoleLifecycleStore(sqlDB), roleCloud.Snapshot)
+	roleLifecycleStore := mysqlstore.NewRoleLifecycleStore(sqlDB)
+	roleLifecycle := ai.NewRoles(roleLifecycleStore, roleCloud.Snapshot)
 	agentHTTP.SetRoles(roleLifecycle)
 	agentHTTP.SetDeviceRoleSummary(ai.NewDeviceRoleSummary(mysqlstore.NewDeviceAccess(sqlDB)))
+	agentHTTP.SetRoleFileStore(roleLifecycleStore)
 	roleTypes, err := adminclient.NewRoleTypes(cfg.Admin.ServerURL, cfg.Internal.Key)
 	if err != nil {
 		log.Fatalf("role types: %v", err)

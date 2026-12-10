@@ -67,6 +67,9 @@ type Role struct {
 // null to clear a previously bound knowledge base, and omitempty would
 // silently drop that signal (indistinguishable from "field not provided").
 type AgentConfig struct {
+	ASR           json.RawMessage   `json:"asr,omitempty"`
+	Voiceprint    json.RawMessage   `json:"voiceprint,omitempty"`
+	EnableEmotion *bool             `json:"enable_emotion,omitempty"`
 	Video         *RoleVideoConfig  `json:"video,omitempty"`
 	Prompt        string            `json:"prompt,omitempty"`
 	WelcomeText   *string           `json:"welcome_text,omitempty"`
@@ -491,7 +494,10 @@ func (c *AgentAPIClient) doCreate(ctx context.Context, path string, input RoleIn
 	if err != nil {
 		return nil, fmt.Errorf("agent: marshal input: %w", err)
 	}
+	return c.postRole(ctx, path, body)
+}
 
+func (c *AgentAPIClient) postRole(ctx context.Context, path string, body []byte) (*Role, error) {
 	urlStr := strings.TrimRight(c.cfg.BaseURL, "/") + path
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, urlStr, bytes.NewReader(body))
 	if err != nil {
@@ -551,7 +557,38 @@ func (c *AgentAPIClient) doUpdate(ctx context.Context, path string, input RoleIn
 	if err != nil {
 		return nil, fmt.Errorf("agent: marshal input: %w", err)
 	}
+	data, err := c.putRole(ctx, path, body)
+	if err != nil {
+		return nil, err
+	}
+	if len(data) == 0 || string(data) == "null" {
+		return &Role{
+			ID:            path[strings.LastIndex(path, "/")+1:],
+			Name:          input.Name,
+			Avatar:        input.Avatar,
+			ParentRoleID:  input.ParentRoleID,
+			AgentConfig:   input.AgentConfig,
+			ServiceConfig: input.ServiceConfig,
+			UserParams:    input.UserParams,
+		}, nil
+	}
+	var role Role
+	if err := json.Unmarshal(data, &role); err != nil {
+		return nil, fmt.Errorf("agent: parse data: %w", err)
+	}
+	return &role, nil
+}
 
+type rolePutError struct {
+	code    int32
+	message string
+}
+
+func (e *rolePutError) Error() string {
+	return fmt.Sprintf("agent: upstream error code=%d msg=%s", e.code, e.message)
+}
+
+func (c *AgentAPIClient) putRole(ctx context.Context, path string, body []byte) (json.RawMessage, error) {
 	urlStr := strings.TrimRight(c.cfg.BaseURL, "/") + path
 	req, err := http.NewRequestWithContext(ctx, http.MethodPut, urlStr, bytes.NewReader(body))
 	if err != nil {
@@ -579,25 +616,9 @@ func (c *AgentAPIClient) doUpdate(ctx context.Context, path string, input RoleIn
 		return nil, fmt.Errorf("agent: parse response: %w", err)
 	}
 	if wrap.Code != 200 {
-		return nil, fmt.Errorf("agent: upstream error code=%d msg=%s", wrap.Code, wrap.Msg)
+		return nil, &rolePutError{code: wrap.Code, message: wrap.Msg}
 	}
-
-	var role Role
-	if len(wrap.Data) == 0 || string(wrap.Data) == "null" {
-		// Upstream returned success without data; synthesise a minimal role.
-		role = Role{
-			ID:            path[strings.LastIndex(path, "/")+1:],
-			Name:          input.Name,
-			Avatar:        input.Avatar,
-			ParentRoleID:  input.ParentRoleID,
-			AgentConfig:   input.AgentConfig,
-			ServiceConfig: input.ServiceConfig,
-			UserParams:    input.UserParams,
-		}
-	} else if err := json.Unmarshal(wrap.Data, &role); err != nil {
-		return nil, fmt.Errorf("agent: parse data: %w", err)
-	}
-	return &role, nil
+	return wrap.Data, nil
 }
 
 var ErrRoleNotFound = errors.New("cloud role does not exist")

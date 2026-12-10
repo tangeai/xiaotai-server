@@ -101,12 +101,14 @@ func (s *userStore) ResetPhoneUserPassword(ctx context.Context, id, revision int
 	return updated == 1, err
 }
 
-func (s *userStore) UpdatePassword(ctx context.Context, userID int64, passwordHash string) error {
-	if _, err := s.db.ExecContext(ctx,
-		`UPDATE users SET password=?,auth_revision=auth_revision+1 WHERE id=?`, passwordHash, userID); err != nil {
-		return fmt.Errorf("userStore.UpdatePassword: %w", err)
+func (s *userStore) ResetEmailUserPassword(ctx context.Context, userID, revision int64, passwordHash string) (bool, error) {
+	result, err := s.db.ExecContext(ctx,
+		`UPDATE users SET password=?,auth_revision=auth_revision+1 WHERE id=? AND auth_revision=? AND status=1 AND email IS NOT NULL`, passwordHash, userID, revision)
+	if err != nil {
+		return false, err
 	}
-	return nil
+	updated, err := result.RowsAffected()
+	return updated == 1, err
 }
 
 func (s *userStore) GetQuota(ctx context.Context, userID int64) (int, error) {

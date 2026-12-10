@@ -43,6 +43,8 @@ var (
 		"%w：Nonce 已使用，请重新生成随机 Nonce 后重试", ErrSigFail)
 	ErrDeviceReset                = errors.New("设备已恢复出厂重置")
 	ErrUserExists                 = errors.New("该邮箱已注册")
+	ErrAccountNotRegistered       = errors.New("该帐号尚未注册，请先注册")
+	ErrAccountDisabled            = errors.New("帐号已停用，请联系管理员")
 	ErrInvalidCreds               = errors.New("账号或密码凭证无效")
 	ErrDeviceNotFound             = errors.New("未查询到该设备")
 	ErrRateLimit                  = errors.New("请求过于频繁，请稍后再试")

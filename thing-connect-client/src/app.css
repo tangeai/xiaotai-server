@@ -415,8 +415,36 @@ page,.h5-body,body{margin:0;background:#f7f7f7;color:#191919;font-family:-apple-
 .page .role-nav-back{padding-left:2px;gap:8px}
 .role-back-chevron{width:14px;height:14px;border-left:3px solid currentColor;border-bottom:3px solid currentColor;transform:rotate(45deg)}
 
-.page .role-list-delete{flex-shrink:0;width:auto;margin:0;padding:0 8px;min-height:80px;border:0;background:transparent;color:#b43c37;font-size:26px;line-height:80px}
-.role-list-delete:after{border:0}
+.role-row-actions{display:flex;align-items:center;flex-shrink:0;gap:8px}
+.page .role-list .settings-row>.action,.page .role-row-actions .action,.page .role-list-export{display:flex;align-items:center;justify-content:center;flex-shrink:0;min-height:44PX;min-width:44PX;width:auto;margin:0;padding:0 6px;background:transparent;line-height:1.35;white-space:nowrap}
+.page .role-row-actions>.action{min-width:82PX;color:#087a41}
+.page .role-list-export{color:#526159;font-size:26px}
+.role-list-export:after,.role-delete-button:after{border:0}
+.role-row-actions .settings-current{box-sizing:border-box;min-width:82PX;text-align:center;white-space:nowrap}
+.role-delete-section>.card{padding:0;overflow:hidden}
+.page .role-delete-button{display:flex;align-items:center;justify-content:center;min-height:48PX;width:100%;margin:0;background:transparent;color:#b43c37;font-size:28px;line-height:1.35}
+
+.page .role-file-tools{display:flex;flex-direction:row;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;padding:20px}
+.role-file-tools .label{margin:0}
+.role-file-actions,.role-file-picked{display:flex;align-items:center;gap:16px;min-width:0}
+.role-file-picked{justify-content:space-between}
+.page .role-file-reselect{flex-shrink:0;padding:0 6px;background:transparent;color:#087a41}
+.page .role-file-tools .action,.page .role-file-body>.action,.page .role-file-footer>.action{display:flex;align-items:center;justify-content:center;min-height:76px;padding:8px 16px;line-height:1.35;text-align:center;white-space:normal}
+@media(max-width:767PX){
+  .role-file-edit{gap:8px}
+}
+@media(max-width:340PX){
+  .role-file-create .role-file-actions,.role-file-create .role-file-actions>.action{width:100%}
+}
+.page .role-file-close{min-width:68px;padding:0 12px;background:transparent;color:#52635a;font-size:40px;line-height:72px}
+.role-file-sheet{overflow:hidden}
+.role-file-header,.role-file-footer{display:flex;align-items:center;gap:16px;flex-shrink:0}
+.role-file-header{justify-content:space-between}
+.role-file-body{display:flex;flex-direction:column;gap:16px;min-height:0;overflow:auto}
+.role-file-body>.action{align-self:flex-start}
+.role-file-preview,.role-file-body>.notice,.role-file-body>.muted{margin:0;overflow-wrap:anywhere}
+.role-file-preview{font-weight:600}
+.role-file-footer>.action{flex:1;min-width:0;white-space:normal;line-height:1.35;min-height:76px;padding:10px}
 
 .role-region-value{display:flex;align-items:center;min-height:72px;color:#525e56}
 .role-region-options{display:flex;align-items:stretch;min-height:72px;padding:4px;box-sizing:border-box;background:#e8ece9;border-radius:12px}

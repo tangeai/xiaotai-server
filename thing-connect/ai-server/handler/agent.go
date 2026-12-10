@@ -15,6 +15,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"thing-connect/internal/ai"
+	"thing-connect/internal/ai/rolefiles"
 	"thing-connect/internal/ai/roletypes"
 	"thing-connect/internal/apiresp"
 	"thing-connect/internal/model"
@@ -24,6 +25,7 @@ import (
 
 // AgentHandler handles role CRUD (proxied to tange cloud) and device-role binding.
 type AgentHandler struct {
+	roleFileStore     rolefiles.Roles
 	roleTypes         roletypes.Reader
 	roles             ai.RoleOperations
 	roleSummary       *ai.DeviceRoleSummary
@@ -89,6 +91,7 @@ func failAIUpstreamSubmit(c *gin.Context, action string, err error) {
 // agentAPI is the subset of tirtcapi.AgentAPIClient used by AgentHandler.
 type agentAPI interface {
 	ai.PluginNames
+	rolefiles.Cloud
 	GetRole(ctx context.Context, roleID string) (*tirtcapi.Role, error)
 	CreateRole(ctx context.Context, input tirtcapi.RoleInput) (*tirtcapi.Role, error)
 	UpdateRole(ctx context.Context, roleID string, input tirtcapi.RoleInput) (*tirtcapi.Role, error)
@@ -153,6 +156,11 @@ func (h *AgentHandler) Register(r *gin.Engine, jwtSecret string) {
 	auth.GET("/roles", h.listRoles)
 	auth.GET("/roles/default", h.getDefaultRole)
 	auth.POST("/roles", h.createRole)
+	auth.POST("/roles/import", h.importRoleFile)
+	auth.POST("/roles/import/preview", h.previewRoleFile)
+	auth.GET("/roles/:id/export", h.exportRoleFile)
+	auth.PUT("/roles/:id/import", h.overwriteRoleFile)
+	auth.POST("/roles/:id/import/preview", h.previewRoleFile)
 	auth.GET("/roles/:id", h.getRole)
 	auth.PUT("/roles/:id", h.updateRole)
 	auth.DELETE("/roles/:id", h.deleteRole)

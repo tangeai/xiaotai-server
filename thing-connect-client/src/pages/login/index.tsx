@@ -2,6 +2,7 @@ import { activeScannedShare } from '../../platform/share-scan';
 import { sharePage } from '../../domain/device-sharing';
 import { afterBrowserLogin, browserAuthQuery } from '../../platform/console-session';
 import { pageLanguage, translateAuth as translate, useAuthLanguage } from '../../platform/auth-language';
+import { codeCooldown, passAuthAccount, startCodeCooldown, takeAuthAccount } from '../../platform/auth-session';
 import { isEnglish } from '../../domain/language';
 import Taro, { useLoad } from '@tarojs/taro';
 import { Button } from '../../platform/button';
@@ -44,8 +45,9 @@ export function AuthPage({ initialMode }: { initialMode?: Mode } = {}) {
   const [destination, setDestination] = useState('');
   const [password, setPassword] = useState(''), [confirm, setConfirm] = useState(''), [code, setCode] = useState('');
   const [consent, setConsent] = useState(false), [visible, setVisible] = useState(false), [busy, setBusy] = useState(false);
-  const [cooldown, setCooldown] = useState(0), [lastSent, setLastSent] = useState('');
+  const [, tickCooldown] = useState(0);
   const [error, setError] = useState(''), [notice, setNotice] = useState(''), [config, setConfig] = useState<CaptchaConfig>();
+  const [accountMissing, setAccountMissing] = useState(false);
   const [configLoading, setConfigLoading] = useState(true), [configError, setConfigError] = useState('');
   const [focusRequest, setFocusRequest] = useState<{ input: AuthInput } | null>({ input: 'identifier' });
   const captcha = useRef<CaptchaHandle>(null), alive = useRef(true), lock = useRef(false), configPending = useRef(false);
@@ -74,7 +76,6 @@ export function AuthPage({ initialMode }: { initialMode?: Mode } = {}) {
     });
     return () => cancelAnimationFrame(frame);
   }, [focusRequest, busy]);
-  useEffect(() => { if (!cooldown) return; const timer = setTimeout(() => setCooldown(n => Math.max(n - 1, 0)), 1000); return () => clearTimeout(timer); }, [cooldown]);
   async function loadConfig() {
     if (configPending.current) return;
     configPending.current = true; setConfigLoading(true); setConfigError('');
@@ -100,7 +101,10 @@ export function AuthPage({ initialMode }: { initialMode?: Mode } = {}) {
     }
     setMode(nextMode);
 
-    if (nextMode !== 'register') {
+    const passedAccount = takeAuthAccount(nextMode);
+    if (passedAccount !== undefined) {
+      setIdentifier(passedAccount);
+    } else if (nextMode !== 'register') {
       const lastAccount = rememberedAccount();
       if (options.channel !== 'phone' || /^1[3-9]\d{9}$/.test(lastAccount)) setIdentifier(lastAccount);
     }
@@ -120,8 +124,13 @@ export function AuthPage({ initialMode }: { initialMode?: Mode } = {}) {
   const codeStage = registration && step === 'code';
   const passwordStage = registration && step === 'password';
   const sms = looksLikePhone(destination || identifier);
-  const target = sms ? normalizeMainlandPhone(destination || identifier) : (destination || identifier).trim();
-  const wait = target === lastSent ? cooldown : 0;
+  const target = sms ? normalizeMainlandPhone(destination || identifier) : (destination || identifier).trim().toLowerCase();
+  const wait = codeCooldown(target);
+  useEffect(() => {
+    if (!wait) return;
+    const timer = setTimeout(() => tickCooldown(n => n + 1), 1000);
+    return () => clearTimeout(timer);
+  });
   const primaryAction = accountStage ? 'send' : codeStage ? 'verify' : 'submit';
   const primaryLabel = login ? '登录' : mode === 'reset' ? '重置密码' : accountStage ? '发送验证码' : codeStage ? '验证并继续' : '注册并登录';
   const emailOnly = registration && english;
@@ -140,6 +149,7 @@ export function AuthPage({ initialMode }: { initialMode?: Mode } = {}) {
     setCode('');
     setVisible(false);
     setError('');
+    setAccountMissing(false);
     setNotice('');
     setFocusRequest({ input: 'identifier' });
   }
@@ -152,16 +162,17 @@ export function AuthPage({ initialMode }: { initialMode?: Mode } = {}) {
     };
   }
 
-  function switchAuth(next: 'login' | 'register') {
+  function switchAuth(next: 'login' | 'register', account?: string) {
     if (lock.current || mode === next) return;
     startRegistration();
-    setIdentifier(next === 'login' ? rememberedAccount() : '');
+    setIdentifier(account ?? (next === 'login' ? rememberedAccount() : ''));
     setConsent(false);
     setMode(next);
   }
 
-  function navigate(next: Mode) {
+  function navigate(next: Mode, account?: string) {
     if (lock.current) return;
+    if (account) passAuthAccount(next, account);
     const page = next === 'reset' ? 'forgot-password' : next;
     const query = notification.current && next !== 'reset' ? '?notification=' + encodeURIComponent(notification.current) : '';
     if (process.env.TARO_ENV === 'h5') {
@@ -185,7 +196,7 @@ export function AuthPage({ initialMode }: { initialMode?: Mode } = {}) {
         if (input) submitted[key] = input.value;
       }
     }
-    setError(''); setNotice('');
+    setError(''); setNotice(''); setAccountMissing(false);
     const entered = (destination || submitted.identifier).trim();
     const phoneAccount = looksLikePhone(entered);
     const requestLanguage = pageLanguage();
@@ -195,12 +206,12 @@ export function AuthPage({ initialMode }: { initialMode?: Mode } = {}) {
     }
     if (mode !== 'reset' && !consent) { setError(tr("请先阅读并同意用户协议和隐私政策")); return; }
 
-    const account = phoneAccount ? normalizeMainlandPhone(entered) : entered;
+    const account = phoneAccount ? normalizeMainlandPhone(entered) : entered.toLowerCase();
     if (phoneAccount && !account) { setError(tr(login && english ? '请输入有效的账号' : mainlandPhoneHint)); return; }
     if (!phoneAccount && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(account)) {
       setError(tr(emailOnly ? emailRequired : login && english ? '请输入有效的账号' : '请输入有效的邮箱或中国大陆手机号')); return;
     }
-    if (action === 'send' && account === lastSent && cooldown) return;
+    if (action === 'send' && codeCooldown(account)) return;
     if ((action === 'verify' || mode === 'reset' && action === 'submit') && !/^\d{6}$/.test(submitted.code)) {
       setError(tr(phoneAccount ? '请输入 6 位短信验证码' : '请输入 6 位邮箱验证码')); return;
     }
@@ -227,17 +238,15 @@ export function AuthPage({ initialMode }: { initialMode?: Mode } = {}) {
         await request(base + (mode === 'reset' ? '/password-reset/send-code' : '/send-code'), 'POST', payload, headers);
         if (!isCurrent()) return;
         setIdentifier(phoneAccount ? account.slice(3) : account);
-        setLastSent(account);
-        setCooldown(60);
+        startCodeCooldown(account);
         setCode('');
         if (registration) {
           setDestination(account);
           setStep('code');
         }
         setFocusRequest({ input: 'code' });
-        setNotice(tr(phoneAccount
-          ? (registration ? '新用户请查收短信验证码，已注册请直接登录' : '验证码请求已受理，请留意短信')
-          : (mode === 'reset' ? '如该邮箱已注册，验证码将发送至该邮箱' : '验证码已发送，请查看邮箱')));
+        setNotice(tr(phoneAccount ? '验证码请求已受理，请留意短信'
+          : mode === 'reset' ? '验证码请求已受理，请留意邮箱' : '验证码已发送，请查看邮箱'));
       } else if (action === 'verify') {
         const result = await request<{ registration_token: string }>(base + '/register/verify-code', 'POST', { ...identity, code: submitted.code }, headers);
         if (!isCurrent()) return;
@@ -272,7 +281,15 @@ export function AuthPage({ initialMode }: { initialMode?: Mode } = {}) {
     } catch (e) {
       if (isCurrent()) {
         if (registration && e instanceof ApiError && e.code === 4090) {
-          setError(tr('该账号已注册，请登录或找回密码'));
+          startRegistration();
+          setError(tr('该帐号已注册，请直接登录'));
+        } else if (mode === 'reset' && e instanceof ApiError && e.code === 4092) {
+          setAccountMissing(true);
+          setCode('');
+          setError(tr('该帐号尚未注册，请先注册'));
+        } else if (action === 'send' && e instanceof ApiError && e.code === 429) {
+          if (!codeCooldown(account)) startCodeCooldown(account);
+          setError(tr(errorText(e)));
         } else if (passwordStage && e instanceof ApiError && e.code === 40013) {
           startRegistration();
           setError(tr('注册验证已失效，请重新获取验证码'));
@@ -329,7 +346,10 @@ export function AuthPage({ initialMode }: { initialMode?: Mode } = {}) {
           <Text className='auth-label'>{tr(accountLabel)}</Text>
           <Input key='identifier' className='auth-input' name='identifier' {...nativeFocus('identifier')} nativeProps={{ autoComplete: 'username', 'aria-label': tr(accountLabel) }}
             value={identifier} disabled={busy} maxlength={254} placeholder={tr(accountHint)} placeholderClass='auth-placeholder'
-            onInput={e => setIdentifier(e.detail.value)} />
+            onInput={e => {
+              setIdentifier(e.detail.value);
+              if (accountMissing) { setAccountMissing(false); setError(''); }
+            }} />
         </View>}
         {showCode && <View className='auth-field'>
           <Text className='auth-label'>{tr('验证码')}</Text>
@@ -373,10 +393,13 @@ export function AuthPage({ initialMode }: { initialMode?: Mode } = {}) {
       </Button>
       <View className='auth-footer'>
         {login ?
-          <Button className='auth-link auth-footer-button' disabled={busy} onClick={() => navigate('reset')}>{tr('忘记密码？')}</Button>
+          <>
+            <Button className='auth-link auth-footer-button' disabled={busy} onClick={() => navigate('reset', identifier)}>{tr('忘记密码？')}</Button>
+            <Button className='auth-link auth-footer-button' disabled={busy} onClick={() => switchAuth('register', identifier)}>{tr('去注册')}</Button>
+          </>
           : accountStage ? <>
             <Text className='auth-footer-copy'>{tr('已有账号？')}</Text>
-            <Button className='auth-link auth-footer-button' disabled={busy} onClick={() => switchAuth('login')}>{tr('去登录')}</Button>
+            <Button className='auth-link auth-footer-button' disabled={busy} onClick={() => switchAuth('login', identifier)}>{tr('去登录')}</Button>
           </> : registration
           ? <Button className='auth-link auth-footer-button' disabled={busy} onClick={startRegistration}>{tr('更换账号')}</Button>
           : <Button className='auth-link auth-footer-button' disabled={busy} onClick={() => {
@@ -385,6 +408,7 @@ export function AuthPage({ initialMode }: { initialMode?: Mode } = {}) {
               else void Taro.switchTab({ url: '/pages/devices/index' });
             } else navigate('login');
           }}>{tr(mode === 'reset' && token() ? '返回设备列表' : '返回登录')}</Button>}
+        {accountMissing && <Button className='auth-link auth-footer-button' disabled={busy} onClick={() => navigate('register', identifier)}>{tr('去注册')}</Button>}
       </View>
     </View>
   </View>;

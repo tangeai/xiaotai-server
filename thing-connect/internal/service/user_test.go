@@ -46,9 +46,9 @@ func (f *fakeUserStore) CreateUser(_ context.Context, email, _ string, _ int, ip
 	f.registrationIP = ip
 	return f.createID, f.createErr
 }
-func (f *fakeUserStore) UpdatePassword(_ context.Context, _ int64, passwordHash string) error {
+func (f *fakeUserStore) ResetEmailUserPassword(_ context.Context, _, _ int64, passwordHash string) (bool, error) {
 	f.password = passwordHash
-	return f.updatePwdErr
+	return f.updatePwdErr == nil, f.updatePwdErr
 }
 func (f *fakeUserStore) AllocateDevices(_ context.Context, _ int64, _ int) error {
 	return f.allocateErr
@@ -300,6 +300,70 @@ func TestUserService_Login_WrongPassword(t *testing.T) {
 	}
 }
 
+func TestEmailAccountStatusRequiresValidCredentials(t *testing.T) {
+	ctx := context.Background()
+	const email = "account@example.test"
+	const password = "fixture password"
+	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.MinCost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		name      string
+		user      *model.User
+		wantLogin error
+		wantReset error
+	}{
+		{"unregistered", nil, ErrInvalidCreds, ErrAccountNotRegistered},
+		{"disabled", &model.User{ID: 7, Status: 0, Password: string(hash)}, ErrAccountDisabled, ErrAccountDisabled},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			cache := newFakeCache()
+			store := &fakeUserStore{user: test.user}
+			svc := newSvc(store, cache, false)
+			tok := captcha.CaptchaToken{UserIP: "192.0.2.4"}
+			if _, _, err := svc.Login(ctx, email, "wrong password", tok); !errors.Is(err, ErrInvalidCreds) {
+				t.Fatalf("wrong password: %v", err)
+			}
+			if _, _, err := svc.Login(ctx, email, password, tok); !errors.Is(err, test.wantLogin) {
+				t.Fatalf("login: %v", err)
+			}
+			if err := cache.SetEmailCode(ctx, passwordResetCodeKey(email), "012345", time.Minute); err != nil {
+				t.Fatal(err)
+			}
+			store.lookupEmail = ""
+			if err := svc.ResetPassword(ctx, email, "new-password", "012346", tok.UserIP); !errors.Is(err, ErrInvalidCode) || store.lookupEmail != "" {
+				t.Fatalf("invalid reset code: %v, account looked up: %v", err, store.lookupEmail != "")
+			}
+			if err := svc.ResetPassword(ctx, email, "new-password", "012345", tok.UserIP); !errors.Is(err, test.wantReset) || store.password != "" {
+				t.Fatalf("verified reset: %v, password changed: %v", err, store.password != "")
+			}
+		})
+	}
+}
+
+func TestEmailLoginRateLimitsBeforeLookup(t *testing.T) {
+	ctx := context.Background()
+	const ip = "192.0.2.4"
+	const email = "a@b.com"
+	cache := newFakeCache()
+	store := &fakeUserStore{user: &model.User{ID: 1, Status: 1}}
+	svc := newSvc(store, cache, false)
+	for i := 0; i < loginAttemptsPerAccount; i++ {
+		if _, _, err := svc.Login(ctx, email, "wrong", captcha.CaptchaToken{UserIP: ip}); !errors.Is(err, ErrInvalidCreds) {
+			t.Fatalf("attempt %d: %v", i+1, err)
+		}
+	}
+	store.lookupEmail = ""
+	if _, _, err := svc.Login(ctx, " A@B.COM ", "wrong", captcha.CaptchaToken{UserIP: "192.0.2.5"}); !errors.Is(err, ErrRateLimit) || store.lookupEmail != "" {
+		t.Fatalf("account limit: %v, lookup: %q", err, store.lookupEmail)
+	}
+	cache.passwordResetAttempts["login:email:ip:"+ip] = loginAttemptsPerIP
+	if _, _, err := svc.Login(ctx, "other@b.com", "wrong", captcha.CaptchaToken{UserIP: ip}); !errors.Is(err, ErrRateLimit) || store.lookupEmail != "" {
+		t.Fatalf("IP limit: %v, lookup: %q", err, store.lookupEmail)
+	}
+}
+
 func TestUserService_SendCode_CaptchaFail(t *testing.T) {
 	cache := newFakeCache()
 	svc := newSvc(&fakeUserStore{}, cache, true)
@@ -405,8 +469,8 @@ func TestUserService_SendPasswordResetCode(t *testing.T) {
 	if err := unknownSvc.DeliverPasswordResetCode(context.Background(), "missing@b.com"); err != nil {
 		t.Fatalf("unknown email delivery returned error: %v", err)
 	}
-	if len(unknownMailer.sent) != 0 {
-		t.Fatalf("unknown email sent a reset message: %v", unknownMailer.sent)
+	if len(unknownMailer.sent) != 1 || unknownMailer.sent[0] != "missing@b.com" {
+		t.Fatalf("unknown email did not receive a reset code: %v", unknownMailer.sent)
 	}
 }
 
@@ -599,7 +663,7 @@ func TestUserService_SendPasswordResetCode_IPRateLimited(t *testing.T) {
 
 func TestUserService_ResetPassword_Success(t *testing.T) {
 	cache := newFakeCache()
-	user := &fakeUserStore{user: &model.User{ID: 7, Email: "a@b.com", Password: "old"}}
+	user := &fakeUserStore{user: &model.User{ID: 7, Email: "a@b.com", Password: "old", Status: 1}}
 	_ = cache.SetEmailCode(context.Background(), passwordResetCodeKey("a@b.com"), "123456", time.Minute)
 	svc := newSvc(user, cache, false)
 	if err := svc.ResetPassword(context.Background(), " A@B.COM ", "new-pass", "123456", "127.0.0.1"); err != nil {

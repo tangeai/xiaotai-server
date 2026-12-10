@@ -1048,7 +1048,9 @@ int device_sign(const char *device_id, const char *device_key,
 | 40000 | 400 | 请求体 JSON 解析失败或字段校验不通过 |
 | 40012 | 400 | 人机验证失败 |
 | 503 | 503 | 图形验证码服务暂不可用，请稍后重试 |
-| 4091 | 401 | 邮箱或密码错误 |
+| 4091 | 401 | 帐号不存在或密码错误 |
+| 4093 | 403 | 密码正确，但帐号已停用 |
+| 429 | 429 | 同一帐号 15 分钟最多尝试 10 次，同一 IP 最多尝试 40 次 |
 | 50000 | 500 | 服务器内部错误 |
 
 **返回字段说明**
@@ -1078,9 +1080,7 @@ int device_sign(const char *device_id, const char *device_key,
 
 **调用方**：Web、小程序。
 
-发送找回密码的邮箱验证码。为避免泄露邮箱是否已注册，格式正确且通过人机验证的请求均返回成功；只有已注册邮箱会收到邮件。
-
-成功响应表示请求已受理；验证码邮件由后台异步投递，可能有短暂延迟。未收到邮件时可稍后重新发起请求。
+发送找回密码的邮箱验证码。通过格式、人机验证和限频检查后，服务端受理请求并异步发信。邮箱注册状态在提交有效验证码后才返回。未收到邮件时可在冷却结束后重试。
 
 **鉴权**： 无
 
@@ -1196,6 +1196,8 @@ int device_sign(const char *device_id, const char *device_key,
 |------|------|------|
 | 40000 | 400 | 请求体 JSON 解析失败或字段校验不通过 |
 | 40013 | 400 | 验证码无效或已过期 |
+| 4092 | 404 | 验证码有效，但帐号尚未注册 |
+| 4093 | 403 | 验证码有效，但帐号已停用 |
 | 429 | 429 | 同一注册邮箱尝试超过 5 次，或同一 IP 尝试超过 20 次；限制窗口为验证码有效期 |
 | 50000 | 500 | 服务器内部错误 |
 
@@ -1209,7 +1211,7 @@ int device_sign(const char *device_id, const char *device_key,
 
 客户端在注册发码、验码和最终注册请求中通过 `Accept-Language` 声明当前应用语言。首选语言为 `en` 或 `en-*` 时，这三个手机号注册接口返回 HTTP 400、业务码 `40015`，客户端应引导用户使用邮箱。最终注册的 `code` 和 `registration_token` 两种方式均适用。使用标准 `Accept-Language`，按权重从高到低选取第一个可接受语言。格式无效时返回 HTTP 400、业务码 `40000`。中文、其他非英语首选语言及未声明语言的客户端可使用手机号注册。手机号登录与找回密码接受所有语言，继续使用各自的验证方式。
 
-`captcha` 使用[人机验证配置](#get-v1configcaptcha)给出的网易易盾组件，提交 `provider`（`yidun`）、`token` 和 `metadata.captcha_id`。验证码请求成功表示已受理，注册短信发给可注册号码，找回短信发给有效手机号账号。响应不区分号码是否已注册。
+`captcha` 使用[人机验证配置](#get-v1configcaptcha)给出的网易易盾组件，提交 `provider`（`yidun`）、`token` 和 `metadata.captcha_id`。验证码请求成功表示已受理，短信异步发送，请求受理和投递与帐号状态无关。注册或找回时，服务端在验证有效验证码后返回帐号状态。
 
 `code` 为 6 位数字字符串，包含前导零。验证码按用途和号码分别校验，有效期 5 分钟，最多允许 5 次错误尝试，成功后立即作废。注册和找回共用短信频率限制，每个号码至少间隔 60 秒，每 15 分钟最多请求 5 次，同一 IP 最多请求 20 次。密码至少 6 个字符，编码后最多 72 字节。重置密码会使旧登录凭证失效。
 
@@ -1220,7 +1222,9 @@ int device_sign(const char *device_id, const char *device_key,
 | `40013` | 400 | 验证码错误、过期或已使用 |
 | `40014` | 400 | 请输入中国大陆手机号，其他地区请使用邮箱 |
 | `40015` | 400 | 英语注册须使用邮箱 |
-| `4091` | 401 | 账号或密码凭证无效 |
+| `4091` | 401 | 帐号不存在或密码错误 |
+| `4092` | 404 | 找回验证码有效，但帐号尚未注册 |
+| `4093` | 403 | 密码或找回验证码有效，但帐号已停用 |
 | `429` | 429 | 发送或验证请求过多，请稍后重试 |
 | `503` | 503 | 人机验证或短信服务未就绪 |
 | `50000` | 500 | 服务器内部错误 |
@@ -1269,7 +1273,7 @@ int device_sign(const char *device_id, const char *device_key,
 
 **调用方**：Web、小程序。
 
-请求提交 `phone`、`password`、`captcha`。成功返回 HTTP 200 + `200`，`data` 包含用户 JWT `token` 和数字 `user_id`。
+请求提交 `phone`、`password`、`captcha`。同一帐号 15 分钟最多尝试 10 次，同一 IP 最多尝试 40 次。成功返回 HTTP 200 + `200`，`data` 包含用户 JWT `token` 和数字 `user_id`。
 
 <a id="post-v1userphonepassword-resetsend-code"></a>
 
@@ -1289,7 +1293,7 @@ int device_sign(const char *device_id, const char *device_key,
 
 **调用方**：Web、小程序。
 
-请求提交 `phone`、找回短信 `code`、新 `password`。成功返回 HTTP 200 + `200`，省略 `data`。
+请求提交 `phone`、找回短信 `code`、新 `password`。验证码错误、过期或已使用时返回 `40013`；验证码有效时根据帐号状态返回 `4092` 或 `4093`。成功返回 HTTP 200 + `200`，省略 `data`。
 
 ### 用户接口鉴权
 
@@ -3436,6 +3440,11 @@ H5 智能体管理页面由 user-server 的 `GET /agent?device_id=xxx` 提供。
 | [查询默认角色](#get-v1airolesdefault) | Web（含小程序内嵌页面） | GET | `/v1/ai/roles/default` | 必需：用户 JWT（user_jwt） |
 | [创建角色](#post-v1airoles) | Web（含小程序内嵌页面） | POST | `/v1/ai/roles` | 必需：用户 JWT（user_jwt） |
 | [查询角色](#get-v1airolesid) | Web（含小程序内嵌页面） | GET | `/v1/ai/roles/:id` | 必需：用户 JWT（user_jwt） |
+| [导出角色配置](#get-v1airolesidexport) | Web、小程序 | GET | `/v1/ai/roles/:id/export` | 必需：用户 JWT（user_jwt） |
+| [导入角色配置](#post-v1airolesimport) | Web、小程序 | POST | `/v1/ai/roles/import` | 必需：用户 JWT（user_jwt） |
+| [预览新角色草稿](#post-v1airolesimportpreview) | Web、小程序 | POST | `/v1/ai/roles/import/preview` | 必需：用户 JWT（user_jwt） |
+| [预览现有角色草稿](#post-v1airolesidimportpreview) | Web、小程序 | POST | `/v1/ai/roles/:id/import/preview` | 必需：用户 JWT（user_jwt） |
+| [保存现有角色的导入草稿](#put-v1airolesidimport) | Web、小程序 | PUT | `/v1/ai/roles/:id/import` | 必需：用户 JWT（user_jwt） |
 | [更新角色](#put-v1airolesid) | Web（含小程序内嵌页面） | PUT | `/v1/ai/roles/:id` | 必需：用户 JWT（user_jwt） |
 | [删除角色](#delete-v1airolesid) | Web（含小程序内嵌页面） | DELETE | `/v1/ai/roles/:id` | 必需：用户 JWT（user_jwt） |
 | [查询设备角色](#get-v1aidevicedevice_idrole) | Web（含小程序内嵌页面） | GET | `/v1/ai/device/:device_id/role` | 必需：用户 JWT（user_jwt） |
@@ -3570,6 +3579,9 @@ H5 智能体管理页面由 user-server 的 `GET /agent?device_id=xxx` 提供。
 | `ali_memory` | object | 可选，记忆配置 |
 | `ali_memory.enable` | boolean | 记忆开关 |
 | `video.enable` | boolean | 视频识别开关；`custom-compose` 使用，`false` 明确关闭，未设置时沿用基础配置。抽帧间隔及图片数量由云端统一管理 |
+| `asr.hotwords` | string[] | 角色级 ASR 热词；空数组清除原有热词 |
+| `voiceprint.enable` | boolean | `custom-compose` 的目标说话人声纹识别开关 |
+| `enable_emotion` | boolean | 情感表达开关；`false` 明确关闭 |
 | `mcp_tools` | string[] | 可选，绑定的 MCP 工具 ID |
 | `device_plugins` | string[] | 可选，绑定的设备插件 ID |
 
@@ -4006,6 +4018,92 @@ H5 智能体管理页面由 user-server 的 `GET /agent?device_id=xxx` 提供。
 ```
 
 **完整请求与返回字段**：见 [AI 资源字段](#ai-资源字段)中的角色请求体、嵌套配置与角色返回对象。创建成功后若详情读取失败，`data` 只保证包含 `id`，客户端可通过详情接口重试读取。
+
+<a id="get-v1airolesidexport"></a>
+
+#### 导出角色配置
+
+**接口**：`GET /v1/ai/roles/:id/export`
+
+**调用方**：Web、小程序。
+
+**鉴权**：`Authorization: Bearer <user_jwt>`（用户 JWT）。
+
+| 路径参数 | 说明 |
+|---|---|
+| `id` | 当前账号拥有的角色 ID |
+
+用户只能导出自己拥有的角色。成功返回 HTTP 200，`data.document` 是可直接保存为文件的 UTF-8 JSON 文本，最大 256 KiB。
+
+文件包含 `version: 1`、`role`、`resources`，以及需要重新填写的 `credential_fields`。角色配置包括名称、地域、头像、继承、提示词、欢迎语、视频、ASR 热词、声纹、情感、长期记忆设置、服务配置和自定义参数。文件包含应用 MCP 的启用状态与运行配置、设备插件的指令和参数定义，以及父角色、全局 MCP、知识库的引用。设备绑定、会话、已保存的长期记忆和凭据不随文件迁移。
+
+无权导出返回 HTTP 403、`code=40300`。角色不存在返回 HTTP 404、`code=40400`。角色正在删除或处理返回 HTTP 409、`code=40900`。依赖无法解析或文件超过限制时返回 HTTP 400、`code=40000`。云服务故障返回 HTTP 502、`code=50200`。
+
+<a id="post-v1airolesimport"></a>
+
+#### 导入角色配置
+
+**接口**：`POST /v1/ai/roles/import`
+
+**调用方**：Web、小程序。
+
+**鉴权**：`Authorization: Bearer <user_jwt>`（用户 JWT）。
+
+导入请求的 `Content-Type` 为 `application/json`。请求体提交 `document` 原文。若文件声明 `credential_fields`，用 `credentials` 对象按字段路径单独提交凭据，例如 `{"/service_config/config/api_key":"<重新输入的密钥>"}`。已配置授权的应用 MCP 继续使用目标账号可访问的工具凭据。知识库文档由其索引管理。
+
+客户端在用户保存时可以传 `edits`，其中每条包含 `path`（从角色对象出发的字段名数组，如 `["agent_config","prompt"]`）和可选的 `value`。省略 `value` 表示清除字段，显式 `null` 表示写入 JSON null。服务端依据文件原文应用草稿编辑，核验资源访问权限与凭据。
+
+导入创建独立的角色 ID。父角色、MCP、插件和知识库必须在当前应用存在且对账号可用，导入前会核查 MCP、插件和知识库快照。目标资源变化时请核对资源并重新导出。移除副本上的资源关联仅影响副本，修改共用资源定义会影响引用该资源的角色。
+
+成功返回 HTTP 200，`data` 包含新角色的 `id` 和 `name`。文件、凭据或依赖校验失败返回 HTTP 400、`code=40000`。账号操作冲突返回 HTTP 409、`code=40900`。云服务故障返回 HTTP 502、`code=50200`。
+
+若提示云端创建结果或清理结果待确认，请联系管理员核对后再导入。
+
+<a id="post-v1airolesimportpreview"></a>
+
+#### 预览新角色草稿
+
+**接口**：`POST /v1/ai/roles/import/preview`
+
+**调用方**：Web、小程序。
+
+**鉴权**：用户 JWT。
+
+请求体使用[导入角色配置](#post-v1airolesimport)的 `document` 和 `credentials`。成功返回 HTTP 200，`data` 是供客户端填充草稿的角色配置，凭据字段已移除。预览只校验文件和资源引用。客户端在用户点「保存」时调用导入接口创建角色。
+
+<a id="post-v1airolesidimportpreview"></a>
+
+#### 预览现有角色草稿
+
+**接口**：`POST /v1/ai/roles/:id/import/preview`
+
+**调用方**：Web、小程序。
+
+**鉴权**：用户 JWT。目标须是当前账号拥有且可编辑的角色。
+
+| 路径参数 | 说明 |
+|---|---|
+| `id` | 当前账号拥有的角色 ID |
+
+请求及返回与[预览新角色草稿](#post-v1airolesimportpreview)相同。服务端还核对目标角色及地域。预览期间，其他客户端继续读到已保存的配置。
+
+<a id="put-v1airolesidimport"></a>
+
+#### 保存现有角色的导入草稿
+
+**接口**：`PUT /v1/ai/roles/:id/import`
+
+**调用方**：Web、小程序。
+
+**鉴权**：用户 JWT。目标须是当前账号拥有且可编辑的角色。
+
+| 路径参数 | 说明 |
+|---|---|
+| `id` | 当前账号拥有的角色 ID |
+
+请求体与[导入角色配置](#post-v1airolesimport)一致。以文件和 `edits` 的最终内容全量替换可迁移配置。角色 ID、地域、设备绑定、会话及已保存的长期记忆由原角色保留。文件地域须与目标角色相同，省略时沿用目标地域。
+
+成功返回 HTTP 200。可读取的角色详情位于 `data`。写入已确认但详情暂不可读时，使用[查询角色](#get-v1airolesid)重试读取。文件、关联资源或地域错误返回 HTTP 400、`code=40000`。无权修改、角色不存在或删除中分别返回 HTTP 403、404、409。云端结果未确认时返回 HTTP 502、`code=50200`，可查询当前配置或重试同一保存请求。
 
 <a id="get-v1airolesid"></a>
 
@@ -7442,7 +7540,9 @@ DELETE /v1/call/device/contacts?peer_id=TIRZ00000002
 | 4003 | 422 | 设备配额已用完 |
 | 4040 | 404 | 设备不存在或不属于当前用户 |
 | 4090 | 409 | 账号已注册 |
-| 4091 | 401 | 邮箱或密码错误 |
+| 4091 | 401 | 帐号不存在或密码错误 |
+| 4092 | 404 | 找回验证码有效，但帐号尚未注册 |
+| 4093 | 403 | 密码正确，但帐号已停用 |
 | 40000 | 400 | 请求参数错误（JSON 解析失败、必填字段缺失，或 AI 云服务拒绝提交的参数等） |
 | 40012 | 400 | 人机验证失败 |
 | 40013 | 400/404 | 用户注册验证码无效时为 HTTP 400；设备 TTS 验证码无效时为 HTTP 404 |

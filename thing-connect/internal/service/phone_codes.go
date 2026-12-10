@@ -94,7 +94,7 @@ func (s *PhoneCodes) AllowSend(ctx context.Context, phone, clientIP string) erro
 	return nil
 }
 
-// Deliver runs after request admission and any account eligibility checks.
+// Deliver runs after request admission.
 // A pending delivery leaves the last usable code intact until the provider
 // accepts the new one. An expired reservation can never publish a code.
 func (s *PhoneCodes) Deliver(ctx context.Context, sender PhoneCodeSender, purpose PhoneCodePurpose, phone string) smslog.Outcome {
