@@ -1,4 +1,6 @@
 import { tr } from '../platform/translate';
+import { useSheetDismiss } from './use-sheet-dismiss';
+import { CornerClose } from './corner-close';
 import { Button } from '../platform/button';
 import { Input, Text, View } from '@tarojs/components';
 import type { PropsWithChildren } from 'react';
@@ -18,8 +20,18 @@ export function Field({ label, value, onChange, password, numeric, disabled, pla
   return <View className='field'><Text className='label'>{label}</Text><Input className='input field-input' value={value} password={password} type={numeric ? 'number' : 'text'} disabled={disabled} focus={focus} placeholder={placeholder || label} onInput={e => onChange(e.detail.value)} /></View>;
 }
 export function Notice({ children, error }: PropsWithChildren<{ error?: boolean }>) { return children ? <View className={error ? 'notice error' : 'notice'}>{typeof children === 'string' ? tr(children) : children}</View> : null; }
-export function Sheet({ title, onClose, children, busy }: PropsWithChildren<{ title: string; onClose(): void; busy?: boolean }>) {
-  return <View className='mask' onClick={() => { if (!busy) onClose(); }}><View className='sheet' onClick={e => e.stopPropagation()}><Text className='title'>{title}</Text>{children}<Action disabled={busy} onClick={onClose}>{tr("关闭")}</Action></View></View>;
+export function Sheet({ title, onClose, children, busy, dirty = false }: PropsWithChildren<{ title: string; onClose(): void; busy?: boolean; dirty?: boolean }>) {
+  const { dismiss, confirmation } = useSheetDismiss(onClose, dirty, busy);
+  return <View className='mask' onClick={dismiss}>
+    <View className='sheet' role='dialog' ariaLabel={title} onClick={e => e.stopPropagation()}>
+      <View className='sheet-heading'>
+        <Text className='title'>{title}</Text>
+        <CornerClose disabled={busy} onClose={dismiss} />
+      </View>
+      {children}
+      {confirmation}
+    </View>
+  </View>;
 }
 
 export { SearchField } from '../platform/search-field';

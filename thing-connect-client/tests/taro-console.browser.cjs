@@ -566,6 +566,14 @@ async function verify(browser, width) {
     const deviceTitleStyle = await page.locator('.device-list-heading .title').evaluate(typography);
     const addDeviceStyle = await page.locator('.device-list-tools .primary').evaluate(typography);
     const deviceNameStyle = await page.locator('.devices-page .device-name').first().evaluate(typography);
+    const assertTouchTarget = async selector => {
+      const box = await page.locator(selector).first().boundingBox();
+      assert.ok(box && box.width >= 44 && box.height >= 44, selector);
+    };
+    if (width < 800) {
+      await assertTouchTarget('.device-head > .action');
+      await assertTouchTarget('.device-list-tools > .action');
+    }
     assert.equal(await page.locator('.device-count').innerText(), '（1 台）');
     assert.equal(await page.evaluate(() => localStorage.getItem('token')), 'fixture');
     const states = page.locator('.device-list-grid>.card').first();
@@ -621,13 +629,31 @@ async function verify(browser, width) {
       const row = page.locator('.device-info-row').filter({has:page.getByText(label,{exact:true})});
       assert.equal(await row.locator(':scope > *').last().innerText(), width === 320 ? '' : value);
     }
-    await page.locator('.sheet .action').filter({hasText:'关闭'}).click();
+    await page.locator('.sheet').getByRole('button', {name:'关闭', exact:true}).click();
+    if (width === 1440 || width === 390) {
+      const trigger = states.locator('.device-head .action');
+      await trigger.click();
+      await page.locator('.device-menu-item').filter({hasText:'修改设备名称'}).click();
+      const sheet = page.getByRole('dialog', {name:'修改设备名称'});
+      const input = sheet.locator('input');
+      await input.fill('未保存的设备名');
+      await input.press('Escape');
+      const confirmation = page.getByRole('dialog', {name:'放弃修改？'});
+      await confirmation.getByRole('button', {name:'继续编辑'}).click();
+      assert.equal(await input.inputValue(), '未保存的设备名');
+      await sheet.getByRole('button', {name:'关闭'}).click();
+      await confirmation.getByRole('button', {name:'放弃修改',exact:true}).click();
+      await sheet.waitFor({state:'hidden'});
+      assert.ok(await trigger.evaluate(el => el === document.activeElement));
+    }
     await page.locator('.device-feature-links taro-button-core').filter({ hasText: 'AI 角色' }).click();
     await page.waitForURL(url => url.pathname === '/agent' && url.searchParams.get('device_id') === 'fixture');
     await page.reload();
     assert.deepEqual(await page.locator('.library-hero .title').evaluate(typography), deviceTitleStyle);
     assert.deepEqual(await page.locator('.library-create').evaluate(typography), addDeviceStyle);
     assert.deepEqual(await page.locator('.library-identity .role-name').first().evaluate(typography), deviceNameStyle);
+    assert.equal((await page.locator('.web-search-input').evaluate(typography)).fontSize, '16px');
+    if (width < 800) await assertTouchTarget('.library-create');
     if (width === 390) {
       const roleExport = page.getByRole('button', { name: '导出角色配置 · 预设助手' });
       await page.getByText(voiceError, { exact: true }).waitFor();
@@ -939,7 +965,7 @@ async function verify(browser, width) {
       await input.setInputFiles({name:"bad.json",mimeType:"application/json",buffer:Buffer.from("{")});
       await panel.getByText("请选择有效的角色 JSON 配置文件", {exact:true}).waitFor();
       assert.ok(await preview.isDisabled());
-      await panel.getByRole("button", {name:"取消",exact:true}).click();
+      await closeImport.click();
       await panel.waitFor({state:"hidden"});
       assert.equal(await nameField.inputValue(),create ? "" : "待覆盖角色");
       if (width === 390) {
@@ -1039,7 +1065,7 @@ async function verify(browser, width) {
     assert.deepEqual(await rows.locator('input').evaluateAll(items => items.map(item => item.checked)), [false, true, false]);
     await page.locator('.role-tool-link').filter({ hasText: '地图' }).click();
     await page.getByText('地图工具详情', { exact: true }).waitFor();
-    await page.locator('.sheet taro-button-core').filter({ hasText: '关闭' }).click();
+    await page.locator('.sheet').getByRole('button', {name:'关闭', exact:true}).click();
     await page.getByText('地图工具详情', { exact: true }).waitFor({ state: 'hidden' });
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
     await page.locator('.resource-disclosure').filter({ hasText: '设备插件' }).click();
@@ -1077,8 +1103,8 @@ async function verify(browser, width) {
       await input.fill('sample');
       assert.equal(await input.inputValue(), 'sample');
     }
-    await page.locator('.sheet').getByText('关闭', {exact:true}).click();
-    await page.locator('.taro-model__confirm').click();
+    await page.locator('.sheet').getByRole('button', {name:'关闭', exact:true}).click();
+    await page.getByRole('dialog', {name:'放弃修改？'}).getByRole('button', {name:'放弃修改',exact:true}).click();
     await pluginRows.nth(1).getByRole('checkbox').click();
     assert.match(await pluginGroup.locator('.resource-disclosure').innerText(), /已选\s*12/);
     assert.deepEqual(pluginReads, [boundPluginIDs.at(-1), ...boundPluginIDs.slice(0, 2)]);
@@ -1096,6 +1122,12 @@ async function verify(browser, width) {
     for (const route of ['/contacts', '/recognition', '/room', '/history', '/bind', '/account', '/legal?kind=terms']) {
       await page.goto(site + route + (route.includes('?') ? '&' : '?') + 'device_id=fixture');
       await page.locator('.page').waitFor();
+      if (['/contacts', '/recognition', '/room', '/history'].includes(route)) {
+        assert.deepEqual(await page.locator('.device-page-heading .title').evaluate(typography), deviceTitleStyle, route);
+      }
+      if (route === '/contacts') {
+        assert.equal((await page.locator('.web-search-input').evaluate(typography)).fontSize, '16px');
+      }
       if (route === '/room' && width === 390) {
         const formAction = label => page.locator('.room-page .wide .action').filter({ hasText: label });
         await formAction('创建房间').click();

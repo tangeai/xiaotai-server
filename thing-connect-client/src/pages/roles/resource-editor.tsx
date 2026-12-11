@@ -1,5 +1,4 @@
 import { tr } from '../../platform/translate';
-import Taro from '@tarojs/taro';
 import { Input, Picker, Switch, Text, Textarea, View } from '@tarojs/components';
 import { useEffect, useRef, useState } from 'react';
 import { Action, Notice, Sheet } from '../../components/ui';
@@ -65,14 +64,6 @@ export function ResourceEditor({ kind, id, close, saved }: {kind: Kind; id?: str
     finally { locked.current=false; if (alive.current) setBusy(false); }
   }
   useEffect(() => { alive.current=true; if (id) void load(); return () => {alive.current=false;}; }, []);
-  async function dismiss() {
-    if (locked.current) return;
-    if (JSON.stringify(form)!==baseline.current) {
-      const result=await Taro.showModal({title:tr("放弃修改？"),content:tr("该资源尚有未保存的修改。"),confirmText:tr("放弃修改")});
-      if (!result.confirm || !alive.current) return;
-    }
-    close();
-  }
   async function save() {
     if (locked.current || !ready) return;
     const name=(kind==='mcp' ? form.config?.name : form.name)?.trim();
@@ -99,7 +90,7 @@ export function ResourceEditor({ kind, id, close, saved }: {kind: Kind; id?: str
     finally {locked.current=false;if(alive.current)setBusy(false);}
   }
   const mc=form.config || {};
-  return <Sheet title={(id?tr("编辑"):tr("新建"))+resourceTitles[kind]} busy={busy} onClose={() => void dismiss()}>
+  return <Sheet title={(id?tr("编辑"):tr("新建"))+resourceTitles[kind]} busy={busy} dirty={JSON.stringify(form) !== baseline.current} onClose={close}>
     {busy && !ready && <Notice>{tr("正在加载配置…")}</Notice>}
     {ready && <View className='role-resource-group'>
       <Line label={tr("名称")} value={kind==='mcp'?mc.name:form.name} set={name => kind==='mcp'?config({name}):patch({name})}/>

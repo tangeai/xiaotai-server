@@ -8,6 +8,7 @@ import { Button } from '../../platform/button';
 import { Checkbox, CheckboxGroup, ScrollView, Text, Textarea, View } from '@tarojs/components';
 import { useEffect, useRef, useState } from 'react';
 import { Action, DevicePageHeading, Field, Sheet, Notice } from '../../components/ui';
+import { useSheetDismiss } from '../../components/use-sheet-dismiss';
 import { CornerClose } from '../../components/corner-close';
 import { useDeviceWorkspace } from '../../hooks/device-workspace';
 import { ApiError, errorText, request } from '../../services/api';
@@ -349,14 +350,7 @@ export default function Roles() {
     else void Taro.disableAlertBeforeUnload();
     return () => { void Taro.disableAlertBeforeUnload(); };
   }, [dirty, copyPending]);
-  useEffect(() => {
-    if (process.env.TARO_ENV !== 'h5' || !importing) return;
-    const handleEscape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !w.busy) closeImport();
-    };
-    window.addEventListener('keydown', handleEscape);
-    return () => window.removeEventListener('keydown', handleEscape);
-  }, [importing, w.busy]);
+  const { dismiss: dismissImport, confirmation: confirmImport } = useSheetDismiss(closeImport, !!roleFile, w.busy);
   const draftPlugins = fileDraft?.file.plugins.filter(plugin =>
     !fileDraft.resourceIssues?.some(issue => issue.kind === 'device_plugin' && issue.id === plugin.id) &&
     !fileDraft.removeResources?.some(ref => ref.kind === 'device_plugin' && ref.id === plugin.id));
@@ -432,11 +426,12 @@ export default function Roles() {
         <View className='card'><Button className='role-delete-button' disabled={w.busy} onClick={() => void remove(selected)}>{tr('删除角色')}</Button></View>
         <Text className='settings-footnote'>{tr('删除后不能恢复。')}</Text>
       </View>)}
-    {importing && <View className='mask' onClick={() => { if (!w.busy) closeImport(); }}>
+    {importing && <View className='mask' onClick={dismissImport}>
       <View className='sheet role-file-sheet' role='dialog' ariaLabel={tr('导入角色配置')} onClick={event => event.stopPropagation()}>
+        {confirmImport}
         <View className='role-file-header'>
           <Text className='title'>{tr('导入角色配置')}</Text>
-          <CornerClose disabled={w.busy} onClose={closeImport} />
+          <CornerClose disabled={w.busy} onClose={dismissImport} />
         </View>
         <View className='role-file-body'>
           <Text className='muted'>{tr(selected.id ? '导入会覆盖当前编辑的角色配置，点击「保存」后生效。' : '导入会填充新角色的草稿，点击「保存」后创建角色。')}</Text>
@@ -467,7 +462,6 @@ export default function Roles() {
           <Text className='muted'>{tr(roleFileResources)}</Text>
         </View>
         <View className='role-file-footer'>
-          <Action secondary disabled={w.busy} onClick={closeImport}>{tr('取消')}</Action>
           <Action primary disabled={w.busy || !roleFile || credentialsMissing} onClick={() => void importRole()}>{tr(submitting ? '校验中…' : '导入到草稿')}</Action>
         </View>
       </View>
@@ -494,7 +488,7 @@ export default function Roles() {
       edit={edit} duplicate={duplicate} exportFile={exportRole} switchTo={useRole} reload={() => void w.refresh()}/>}
     <Text className='settings-footnote'>{tr('点角色名称查看设置。切换角色仅对当前设备生效。')}</Text>
     {copyPending && <CopyProgress/>}
-    {copyFields && <Sheet title={tr('创建副本')} busy={w.busy} onClose={() => { setCopyFields(undefined); setCredentials({}); w.setError(''); }}>
+    {copyFields && <Sheet title={tr('创建副本')} busy={w.busy} dirty={Object.values(credentials).some(Boolean)} onClose={() => { setCopyFields(undefined); setCredentials({}); w.setError(''); }}>
       <Text>{tr('请填写副本使用的服务凭据。')}</Text>
       <CredentialInputs file={copyFields.file} values={credentials} setValues={setCredentials} disabled={w.busy}/>
       <Notice error>{w.error}</Notice>
