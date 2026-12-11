@@ -1,7 +1,7 @@
 import { tr, usePageLanguage } from '../../platform/translate';
 import { copyAttemptKey, copyWasRejected, readCopyAttempt, writeCopyAttempt } from './copy-attempt';
 import { CopyProgress } from './copy-progress';
-import { RoleLibrary, type RoleEntry as Entry } from './role-library';
+import { RoleLibrary, SharedRoleLibrary, type RoleEntry as Entry, type SharedRoleSummary } from './role-library';
 import { RoleEditor } from './editor';
 import Taro from '@tarojs/taro';
 import { Button } from '../../platform/button';
@@ -15,8 +15,7 @@ import type { Device } from '../../domain/devices';
 import { draftOf, rolePayload, type Role, type RoleDraft, type Voice } from '../../domain/roles';
 import { chooseChatRoleFile, importedRoleName, previewRoleFile, roleFileCredentialLabel, roleFileEdits, roleFileLimit, roleFileResources, roleFileScope, saveRoleFile, type RoleFile, type RoleFileDraft, type RoleResourceRef, type RoleResourceIssue } from './role-file';
 interface Binding { role_id: string; default_role_id: string }
-interface Choices { assigned_name?: string; default_name?: string; using_default: boolean }
-interface Workspace { roles: Entry[]; binding: Binding; voices: Voice[]; voiceError?: string; choices?: Choices }
+interface Workspace { roles: Entry[]; binding: Binding; voices: Voice[]; voiceError?: string; sharedRole?: SharedRoleSummary }
 const resourceKey = (item: RoleResourceRef) => item.kind + '/' + item.id;
 export default function Roles() {
   usePageLanguage();
@@ -31,7 +30,7 @@ export default function Roles() {
   const w = useDeviceWorkspace<Workspace>(readWorkspace, true);
   async function readWorkspace(id: string, device: Device): Promise<Workspace> {
     if (device.share_id) {
-      return {roles:[],binding:{role_id:'',default_role_id:''},voices:[],choices:await request<Choices>(url(id)+'/choices')};
+      return {roles:[],binding:{role_id:'',default_role_id:''},voices:[],sharedRole:await request<SharedRoleSummary>(url(id)+'/summary')};
     }
     const [owned, binding, catalog] = await Promise.all([
       request<{ items: Entry[] }>('/v1/ai/roles'),
@@ -370,44 +369,20 @@ export default function Roles() {
     {w.busy && <Notice>{tr("正在处理…")}</Notice>}
     <Action disabled={w.busy} onClick={() => void edit(selected)}>{tr("重新加载角色详情")}</Action>
   </View>;
-  const choices = w.value?.choices;
-  async function choose(mode: 'default' | 'assigned') {
-    if (!w.device || !w.value || !choices) return;
-    const name = mode === 'default' ? choices.default_name : choices.assigned_name;
-    if (!name) return;
-    const snapshot = w.value, device = w.device;
-    await w.run(async () => {
-      const answer = await Taro.showModal({ title: tr("切换 AI 角色"), content: `为此设备使用“${name}”？`, confirmText: tr("切换") });
-      if (!answer.confirm || !w.alive.current) return;
-      await request(url(device.device_id) + '/choices', 'PUT', { mode });
-      w.commit({ ...snapshot, choices: { ...choices, using_default: mode === 'default' } });
-      devicesChanged();
-    });
-  }
-  if (w.device?.share_id) return <View className='page content-page settings-page'>
-    <DevicePageHeading title='AI 角色' device={w.device} />
+  const sharedRole = w.value?.sharedRole;
+  if (!w.device || w.device.share_id) return <View className='page content-page settings-page library-page'>
+    <View className='library-hero'><DevicePageHeading title='AI 角色' device={w.device} /></View>
     <Notice error>{w.error}</Notice>
-    {w.error && <Action disabled={w.busy} onClick={() => void w.refresh()}>{tr('重试加载')}</Action>}
-    {choices && <View className='card settings-list role-list'>
-      {choices.assigned_name && <View className='settings-row'>
-        <Text className='role-name'>{choices.assigned_name}</Text>
-        {choices.using_default ? <Action disabled={w.busy} onClick={() => void choose('assigned')}>{tr('切换')}</Action> :
-          <Text className='settings-current'>{tr('✓ 使用中')}</Text>}
-      </View>}
-      {choices.default_name && <View className='settings-row'>
-        <Text className='role-name'>{choices.default_name}</Text>
-        {choices.using_default ? <Text className='settings-current'>{tr('✓ 使用中')}</Text> :
-          <Action disabled={w.busy} onClick={() => void choose('default')}>{tr('切换')}</Action>}
-      </View>}
-      {!choices.assigned_name && !choices.default_name && <Notice>{tr('当前角色暂不可用')}</Notice>}
-    </View>}
+    {!sharedRole && !w.error && <Notice>{tr('正在加载角色…')}</Notice>}
+    {w.error && <View className='row'><Action disabled={w.busy} onClick={() => void w.refresh()}>{tr('重试加载')}</Action></View>}
+    {w.device?.share_id && sharedRole && !w.error && <SharedRoleLibrary name={sharedRole.role_name} />}
   </View>;
   if (selected && draft) return <View className={'page content-page settings-page role-editor-page' + (selected.preset ? ' role-readonly' : '')}>
     <View className='role-editor-toolbar'>
       <View className='role-toolbar-leading'><Button className='role-nav-button role-nav-back' ariaLabel={tr("返回角色列表")} disabled={w.busy} onClick={() => void closeEditor()}>
         <View className='role-back-chevron' ariaHidden /><Text>{tr("返回")}</Text>
       </Button></View>
-      <Text className='role-toolbar-title'>{selected.preset ? tr("默认角色") : selected.id ? tr("编辑角色") : tr("创建角色")}</Text>
+      <Text className='title role-toolbar-title'>{selected.preset ? tr("默认角色") : selected.id ? tr("编辑角色") : tr("创建角色")}</Text>
       <View className='role-toolbar-buttons'>{!selected.preset &&
         <Button className='role-nav-button role-nav-save' ariaLabel={tr("保存角色")} disabled={!canSave} hoverClass={canSave ? 'button-hover' : 'none'} onClick={canSave ? save : undefined}>{w.busy ? tr("保存中…") : tr("保存")}</Button>
       }</View>

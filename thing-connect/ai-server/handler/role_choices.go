@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"fmt"
+	"net/http"
 
 	"github.com/gin-gonic/gin"
 
@@ -42,13 +43,5 @@ func (h *AgentHandler) putDeviceRoleChoice(c *gin.Context) {
 		apiresp.BadParam(c, "请选择设备已配置角色或默认角色")
 		return
 	}
-	if h.roleSummary == nil {
-		apiresp.Internal(c, "设备角色暂不可用")
-		return
-	}
-	if err := h.roleSummary.Choose(c.Request.Context(), c.Param("device_id"), currentUserID(c), h.defaultRole(), input.Mode == "default"); err != nil {
-		roleMutationError(c, err)
-		return
-	}
-	apiresp.OK(c, nil)
+	apiresp.Fail(c, http.StatusForbidden, 40300, "请由设备主人在设备页面切换 AI 角色")
 }

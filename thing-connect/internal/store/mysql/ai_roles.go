@@ -353,37 +353,3 @@ func (s DeviceAccess) DeviceRoleForViewer(ctx context.Context, device string, us
 	}
 	return result, err
 }
-
-func (s DeviceAccess) SetDeviceRoleChoice(ctx context.Context, device string, user int64, selection ai.DeviceRoleSelection, useDefault bool) error {
-	tx, err := s.db.BeginTxx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	binding, err := readShareBinding(ctx, tx, device)
-	if errors.Is(err, sql.ErrNoRows) || err == nil && (binding.ID != selection.BindingID || binding.Revision != selection.BindingRevision) {
-		return ai.ErrRoleForbidden
-	}
-	if err != nil {
-		return err
-	}
-	share, err := lockingDeviceShareID(ctx, tx, device, user)
-	if err != nil {
-		return err
-	}
-	if share == 0 || share != selection.ShareID {
-		return ai.ErrRoleForbidden
-	}
-	var current string
-	err = tx.GetContext(ctx, &current, `SELECT role_id FROM ai_device_role WHERE device_id=? AND user_id=? AND binding_revision=? FOR UPDATE`, device, binding.Owner, binding.Revision)
-	if errors.Is(err, sql.ErrNoRows) || err == nil && current != selection.RoleID {
-		return ai.ErrRoleForbidden
-	}
-	if err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx, `UPDATE ai_device_role SET use_default=? WHERE device_id=?`, useDefault, device); err != nil {
-		return err
-	}
-	return tx.Commit()
-}

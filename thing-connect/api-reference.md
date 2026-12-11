@@ -1486,7 +1486,7 @@ Authorization: Bearer <user_jwt>
 
 ### 设备二维码分享
 
-默认领取窗口为 15 分钟，创建时确定截止时间。已领取的访问在撤销、退出、设备绑定失效或相关账号停用前有效。查看页面、预览或未登录扫码均保留邀请，领取由登录后的客户端发起。访客可查看和切换设备可用的 AI 角色、修改设备名称、管理 AI 识别、查看或删除该设备的 AI 对话记录，以及让设备创建、加入或退出多人对讲房间。访客使用本人微信授权发起和接听设备通话，实时查看要求设备上报按连接校验租约的能力。创建分享、管理分享和解绑设备由设备主人执行。
+默认领取窗口为 15 分钟，创建时确定截止时间。已领取的访问在撤销、退出、设备绑定失效或相关账号停用前有效。查看页面、预览或未登录扫码均保留邀请，领取由登录后的客户端发起。访客可查看设备当前使用的 AI 角色名称、修改设备名称、管理 AI 识别、查看或删除该设备的 AI 对话记录，以及让设备创建、加入或退出多人对讲房间。访客使用本人微信授权发起和接听设备通话，实时查看要求设备上报按连接校验租约的能力。创建分享、管理分享和解绑设备由设备主人执行。
 
 下列分享接口均要求用户 JWT，成功返回 HTTP 200 和 `code=200`。常用错误如下。
 
@@ -3450,8 +3450,8 @@ H5 智能体管理页面由 user-server 的 `GET /agent?device_id=xxx` 提供。
 | [删除角色](#delete-v1airolesid) | Web（含小程序内嵌页面） | DELETE | `/v1/ai/roles/:id` | 必需：用户 JWT（user_jwt） |
 | [查询设备角色](#get-v1aidevicedevice_idrole) | Web（含小程序内嵌页面） | GET | `/v1/ai/device/:device_id/role` | 必需：用户 JWT（user_jwt） |
 | [读取设备当前角色名称](#get-device-role-summary) | Web、小程序 | GET | `/v1/ai/device/:device_id/role/summary` | 必需：用户 JWT（user_jwt） |
-| [查询共享设备的可选角色](#get-device-role-choices) | Web、小程序 | GET | `/v1/ai/device/:device_id/role/choices` | 必需：用户 JWT（user_jwt） |
-| [切换共享设备的角色](#put-device-role-choices) | Web、小程序 | PUT | `/v1/ai/device/:device_id/role/choices` | 必需：用户 JWT（user_jwt） |
+| [查询共享设备的当前角色（旧版）](#get-device-role-choices) | Web、小程序 | GET | `/v1/ai/device/:device_id/role/choices` | 必需：用户 JWT（user_jwt） |
+| [共享设备旧版角色切换入口](#put-device-role-choices) | Web、小程序 | PUT | `/v1/ai/device/:device_id/role/choices` | 必需：用户 JWT（user_jwt） |
 | [设置设备角色](#put-v1aidevicedevice_idrole) | Web（含小程序内嵌页面） | PUT | `/v1/ai/device/:device_id/role` | 必需：用户 JWT（user_jwt） |
 | [清除设备角色](#delete-v1aidevicedevice_idrole) | Web（含小程序内嵌页面） | DELETE | `/v1/ai/device/:device_id/role` | 必需：用户 JWT（user_jwt） |
 | [批量绑定角色](#post-v1aidevice-roles) | Web（含小程序内嵌页面） | POST | `/v1/ai/device-roles` | 必需：用户 JWT（user_jwt） |
@@ -4434,7 +4434,7 @@ H5 智能体管理页面由 user-server 的 `GET /agent?device_id=xxx` 提供。
 
 <a id="get-device-role-choices"></a>
 
-#### 查询共享设备的可选角色
+#### 查询共享设备的当前角色（旧版）
 
 **接口**：`GET /v1/ai/device/:device_id/role/choices`
 
@@ -4448,11 +4448,11 @@ H5 智能体管理页面由 user-server 的 `GET /agent?device_id=xxx` 提供。
 |---|---|---|---|
 | `device_id` | string | 是 | 当前账号获分享的设备 ID |
 
-HTTP 200、业务码 200 时返回 `data.using_default`（布尔值），以及可用的 `data.assigned_name`（设备已配置角色名称）和 `data.default_name`（系统默认角色名称）。接口不返回角色 ID 或所有者角色列表。访问已失效时返回 HTTP 403、业务码 40300。
+HTTP 200、业务码 200 时返回 `data.using_default`（布尔值）。当前使用主人配置的角色时，名称通过 `data.assigned_name` 返回。当前使用系统默认角色时，名称通过 `data.default_name` 返回。无可用名称时省略名称字段。访客仅可查看设备当前角色名称，客户端可使用[读取设备当前角色名称](#get-device-role-summary)接口。访问已失效时返回 HTTP 403、业务码 40300。
 
 <a id="put-device-role-choices"></a>
 
-#### 切换共享设备的角色
+#### 共享设备旧版角色切换入口
 
 **接口**：`PUT /v1/ai/device/:device_id/role/choices`
 
@@ -4470,7 +4470,7 @@ HTTP 200、业务码 200 时返回 `data.using_default`（布尔值），以及�
 |---|---|---|---|
 | `mode` | string | 是 | `default` 使用系统默认角色，`assigned` 恢复设备已配置角色 |
 
-HTTP 200、业务码 200 表示成功。两项可选角色必须同时存在且不同。无可选项或访问已失效时返回 HTTP 403、业务码 40300。设备所有者通过设置设备角色接口配置角色。
+格式正确的请求返回 HTTP 403、业务码 40300。格式错误的请求返回 HTTP 400、业务码 40000。设备所有者通过[设置设备角色](#put-v1aidevicedevice_idrole)接口切换角色。
 
 <a id="put-v1aidevicedevice_idrole"></a>
 
