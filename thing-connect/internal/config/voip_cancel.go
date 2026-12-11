@@ -11,8 +11,8 @@ import (
 const VoipCancelConfigKey = "share.cancel"
 const VoipCancelDefaultJSON = `{"enabled":false,"command_devices":[]}`
 
-// A lab-verified pair is required before using the command channel. Versions
-// tested for one model do not opt another model into the rollout.
+// VoipCommandDevice identifies a lab-verified board and firmware pair that
+// can use the command channel.
 type VoipCommandDevice struct {
 	BoardModel      string `json:"board_model" yaml:"board_model"`
 	FirmwareVersion string `json:"firmware_version" yaml:"firmware_version"`
