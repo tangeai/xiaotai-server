@@ -19,7 +19,8 @@ export type ConfigField = {
     | 'tags'
     | 'password'
     | 'resource_refs'
-    | 'navigation_links';
+    | 'navigation_links'
+    | 'voip_command_devices';
   options?: { label: string; value: string }[];
   secret?: boolean;
   providers?: string[];
@@ -150,6 +151,41 @@ function NavigationLinksField({ field }: { field: ConfigField }) {
   );
 }
 
+function VoIPCommandDevicesField({ field }: { field: ConfigField }) {
+  return (
+    <Form.Item label={field.label} extra={field.description}>
+      <Form.List name={['config', ...field.path]}>
+        {(items, { add, remove }) => (
+          <Space direction="vertical" style={{ width: '100%' }}>
+            {items.map(({ key, name }) => (
+              <Space key={key} align="baseline" wrap>
+                <Form.Item
+                  name={[name, 'board_model']}
+                  rules={[{ required: true, whitespace: true }]}
+                >
+                  <Input maxLength={128} placeholder="板型" aria-label="板型" />
+                </Form.Item>
+                <Form.Item
+                  name={[name, 'firmware_version']}
+                  rules={[{ required: true, whitespace: true }]}
+                >
+                  <Input maxLength={128} placeholder="固件版本" aria-label="固件版本" />
+                </Form.Item>
+                <Button icon={<DeleteOutlined />} onClick={() => remove(name)}>
+                  移除
+                </Button>
+              </Space>
+            ))}
+            <Button disabled={items.length >= 100} icon={<PlusOutlined />} onClick={() => add({})}>
+              添加已验证的版本
+            </Button>
+          </Space>
+        )}
+      </Form.List>
+    </Form.Item>
+  );
+}
+
 function ResourceRefsField({ field }: { field: ConfigField }) {
   return (
     <Form.Item label={field.label} extra={field.description}>
@@ -223,6 +259,8 @@ export function FriendlyConfigFields({
         />
       )}
       {visibleFields.map((field) => {
+        if (field.kind === 'voip_command_devices')
+          return <VoIPCommandDevicesField key={field.path.join('.')} field={field} />;
         if (field.kind === 'navigation_links')
           return <NavigationLinksField key={field.path.join('.')} field={field} />;
         if (field.kind === 'resource_refs') {

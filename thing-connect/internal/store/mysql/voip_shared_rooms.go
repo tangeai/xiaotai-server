@@ -52,7 +52,7 @@ func (s *voipSharedRooms) TrackSharedRoom(ctx context.Context, r voip.SharedRoom
 	}
 	var actual voip.SharedRoom
 	err = tx.GetContext(ctx, &actual, `SELECT wx_app_id,room_id,device_id,wx_open_id,share_id FROM voip_shared_rooms
-		WHERE wx_app_id=? AND room_id=? AND ended_at IS NULL AND cancel_pending_since IS NULL`, r.AppID, r.RoomID)
+		WHERE wx_app_id=? AND room_id=? AND ended_at IS NULL AND tracking_closed_at IS NULL AND cancel_pending_since IS NULL`, r.AppID, r.RoomID)
 	if errors.Is(err, sql.ErrNoRows) || err == nil && actual != r {
 		return voip.ErrSharedCallUnavailable
 	}
@@ -73,10 +73,10 @@ const roomRevoked = `(r.cancel_pending_since IS NOT NULL OR i.share_id IS NOT NU
 
 func (s *voipSharedRooms) RequestCancel(ctx context.Context, room voip.SharedRoom) error {
 	result, err := s.db.ExecContext(ctx, `UPDATE voip_shared_rooms
-		SET next_cancel_at=IF(cancel_pending_since IS NULL,CURRENT_TIMESTAMP(6),next_cancel_at),
-			cancel_pending_since=COALESCE(cancel_pending_since,CURRENT_TIMESTAMP(6))
+		SET next_cancel_at=CURRENT_TIMESTAMP(6),cancel_due_at=CURRENT_TIMESTAMP(6),
+			cancel_cause='guest_hangup', cancel_pending_since=COALESCE(cancel_pending_since,CURRENT_TIMESTAMP(6))
 		WHERE wx_app_id=? AND room_id=? AND device_id=? AND wx_open_id=? AND share_id=?
-			AND ended_at IS NULL AND cancel_pending_since IS NULL`,
+			AND ended_at IS NULL AND tracking_closed_at IS NULL AND cancel_pending_since IS NULL`,
 		room.AppID, room.RoomID, room.DeviceID, room.OpenID, room.ShareID)
 	if err != nil {
 		return err
@@ -138,7 +138,7 @@ func (s *voipSharedRooms) Backlog(ctx context.Context) (queuehealth.Backlog, err
 	var b queuehealth.Backlog
 	var age int64
 	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*),COALESCE(MAX(TIMESTAMPDIFF(MICROSECOND,`+roomPendingSince+`,CURRENT_TIMESTAMP(6))),0)
-		FROM voip_shared_rooms r`+roomInvalidation+` WHERE r.ended_at IS NULL AND `+roomRevoked).Scan(&b.Pending, &age)
+		FROM voip_shared_rooms r`+roomInvalidation+` WHERE r.ended_at IS NULL AND r.tracking_closed_at IS NULL AND `+roomRevoked).Scan(&b.Pending, &age)
 	b.OldestAge = time.Duration(age) * time.Microsecond
 	return b, err
 }

@@ -1,5 +1,6 @@
 import { Card, Col, Collapse, Descriptions, Empty, Row, Space, Statistic, Table } from 'antd';
 import { api } from '../api';
+import { VoIPCancellationStatus } from './voip-cancellation-status';
 import {
   RefreshButton,
   formatTime,
@@ -74,6 +75,15 @@ export function OverviewPage() {
                           label: '程序版本',
                           children: <ServiceVersion version={x.version} commit={x.commit} />,
                         },
+                        ...(service.service === 'voip-server' && x.dependencies?.share_call_cancel
+                          ? [
+                              {
+                                key: 'share_call_cancel',
+                                label: '共享通话撤销',
+                                children: <VoIPCancellationStatus instance={x} />,
+                              },
+                            ]
+                          : []),
                         {
                           key: 'revision',
                           label: '各项配置版本',

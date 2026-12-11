@@ -13,7 +13,7 @@ type voipCallGuards struct{ client *redis.Client }
 func NewVoipCallGuards(client *redis.Client) voip.CallGuards { return &voipCallGuards{client: client} }
 
 func (g *voipCallGuards) ReleaseDevice(ctx context.Context, deviceID string, revision int64, contacts []voip.Contact) error {
-	keys := []string{"voip:device-call:" + deviceID}
+	keys := []string{VoipDeviceCallGuardKey(deviceID)}
 	for _, c := range contacts {
 		keys = append(keys, "voip:contact-call:"+c.AppID+":"+c.OpenID)
 	}

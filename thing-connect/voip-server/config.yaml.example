@@ -35,3 +35,9 @@ internal:
   key: "replace-with-an-internal-key-at-least-32-characters" # 须与 admin 及其他服务一致
 admin:
   server_url: "http://127.0.0.1:9000"
+
+# 当 Admin 未发布 voip-server/share.cancel 时使用。所有实例升级后再启用。
+voip:
+  share_cancel:
+    enabled: false
+    command_devices: []

@@ -13,6 +13,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"thing-connect/internal/cache"
 	"thing-connect/internal/deviceprofile"
 	"thing-connect/internal/voip"
 	"thing-connect/voip-server/apiresp"
@@ -129,7 +130,7 @@ const deviceCallGuardTTL = 30 * time.Second
 const contactCallGuardTTL = 30 * time.Second
 
 func deviceCallGuardKey(deviceID string) string {
-	return "voip:device-call:" + deviceID
+	return cache.VoipDeviceCallGuardKey(deviceID)
 }
 
 func contactCallGuardKey(wxAppID, wxOpenID string) string {

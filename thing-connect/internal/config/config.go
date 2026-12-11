@@ -115,7 +115,8 @@ type CallCfg struct {
 
 // VoipCfg configures voip-server specific behavior.
 type VoipCfg struct {
-	ServerURL string `yaml:"server_url"` // user-server → voip-server base URL
+	ShareCancel VoipCancelPolicy `yaml:"share_cancel"`
+	ServerURL   string           `yaml:"server_url"` // user-server → voip-server base URL
 }
 
 // AiCfg configures ai-server specific behavior.

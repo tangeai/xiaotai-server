@@ -169,6 +169,19 @@ MFA 用于登录及首次绑定确认。登录后的管理写操作和恢复码�
 
 `GET /voip/devices/:device_id/profile` 通过 `profile` 和 `attributes` 返回 VoIP 属性，过滤旧固件上报的 `no_video`。设备已经上报时还可返回 `hardware`、`firmware_family`、`firmware_version` 与 `build_number`。
 
+`GET /voip/shared-cancellations` 需要 `voip.app.read`。使用 `cause=revoked|guest_hangup` 筛选权限撤销或访客挂断，默认 `revoked`。使用 `page`、`page_size` 分页，返回 `items`、`total`、`page` 和 `page_size`。各行按开始等待时间倒序排列。
+
+| 字段 | 含义 |
+|---|---|
+| `wx_app_id`、`room_id`、`device_id`、`cause` | 微信应用、房间、设备与取消原因 |
+| `state` | `waiting_online`、`presence_unknown`、`guarded`、`publish_failed`、`dispatching`、`unverified`、`confirmed` 或 `closed` |
+| `dispatches` | 常规投递收到 Broker 确认的次数，最多 3 |
+| `pending_since`、`last_online_at`、`unlinked_ack_at`、`unverified_at` | 首次等待、最后可信连接、最近未关联的设备 MQTT 应答、进入待核实的时间 |
+| `ended_at`、`tracking_closed_at` | 设备结束回执到达时间与调度结束跟踪时间。迟到回执可使两个字段同时存在，此时状态为 `confirmed` |
+| `past_receipt` | 进入待核实且设备在最近 30 天内曾回执，用于排查 |
+
+时间字段使用 RFC 3339。可选时间没有对应证据时返回 `null`。
+
 登录日志和操作日志保留稳定的英文动作码用于筛选与二次开发。`GET /login-logs` 的每条记录包含登录时提交的 `email`；`GET /audit-logs` 的每条记录包含 `admin_user_id` 和当前可查询到的 `email`，账号不存在或已离线清理时 `email` 为空。
 
 `GET /v1/admin/sms-logs` 需要 `sms_log.read` 权限。传入 `date=YYYY-MM-DD` 选择北京时间的查询日期，缺省为当天。支持 `page`、`page_size`，结果按请求时间和记录 ID 从新到旧排列。响应的 `items` 包含 `id`、Unix 毫秒时间 `requested_at_ms`、脱敏号码 `phone_mask`、用途 `purpose`（`registration` 或 `password_reset`）、`status` 和原因码 `reason`。非法日期返回 HTTP 400 + `40000`。

@@ -9,11 +9,21 @@ import (
 	voiphandler "thing-connect/voip-server/handler"
 )
 
-func voipDynamicConfig(client *dynamicconfig.Client, fallbackTiRTC config.TirtcCfg, server *voiphandler.Server) (*dynamicconfig.Client, []dynamicconfig.Ref, error) {
+func voipDynamicConfig(client *dynamicconfig.Client, fallbackTiRTC config.TirtcCfg, cancellation *config.VoipCancelPolicy, server *voiphandler.Server) (*dynamicconfig.Client, []dynamicconfig.Ref, error) {
 	if client == nil {
 		return nil, nil, errors.New("dynamic config client is unavailable")
 	}
 	refs := []dynamicconfig.Ref{
+		{Namespace: "voip-server", Key: config.VoipCancelConfigKey, Reload: "restart", Fallback: json.RawMessage(config.VoipCancelDefaultJSON), Apply: func(snapshot dynamicconfig.Snapshot) error {
+			if snapshot.Revision == 0 {
+				return cancellation.Validate()
+			}
+			policy, err := config.ParseVoipCancelPolicy(snapshot.Value)
+			if err == nil {
+				*cancellation = policy
+			}
+			return err
+		}},
 		{Namespace: "voip-server", Key: "wechat.apps", Apply: func(snapshot dynamicconfig.Snapshot) error {
 			var value struct {
 				DefaultAppID string `json:"default_app_id"`

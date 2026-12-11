@@ -20,7 +20,13 @@ func TestPresenceBatchRedisCompatibility(t *testing.T) {
 	key := "online:" + id
 	t.Cleanup(func() { rdb.Del(ctx, key) })
 	store := cache.PresenceStore{Client: rdb}
-	now := time.Now().UTC()
+	// The expiry assertion uses the Redis clock. Anchor the observation to
+	// that same clock so host/VM skew cannot lengthen the expected TTL.
+	serverTime, err := rdb.Time(ctx).Result()
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := serverTime.UTC()
 	online := presence.Observation{ClientID: id, At: now, ExpiresAt: now.Add(presence.TTL)}
 	if err := store.Project(ctx, []presence.Observation{online}); err != nil {
 		t.Fatal(err)

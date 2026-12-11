@@ -11,6 +11,7 @@ import (
 	"strings"
 	"thing-connect/internal/bindlimit"
 	"thing-connect/internal/brokerapi"
+	"thing-connect/internal/config"
 	"thing-connect/internal/deviceshare"
 	"thing-connect/internal/push"
 	"thing-connect/internal/recognition"
@@ -103,6 +104,10 @@ func DefaultConfigRegistry() *ConfigRegistry {
 		def("user-server", "mqtt.ack_policy", "mqtt", "绑定 MQTT ACK 策略", `{"timeout":"5s"}`, nil, []string{"user-server"}, validateDurationFields("timeout")),
 		testDef(restartDef(blockingDef(def("device-server", "mqtt.connection", "mqtt", "MQTT 连接", `{"broker":"","auth_mode":"username","username":"","client_id":""}`, []string{"password"}, []string{"device-server"}, validateMQTTConnection), "设备服务需要 MQTT 才能维护设备在线状态")), "mqtt"),
 		testDef(restartDef(blockingDef(def("user-server", "mqtt.connection", "mqtt", "MQTT 连接", `{"broker":"","auth_mode":"username","username":"","client_id":""}`, []string{"password"}, []string{"user-server"}, validateMQTTConnection), "用户服务需要 MQTT 才能完成设备绑定消息交互")), "mqtt"),
+		restartDef(def("voip-server", config.VoipCancelConfigKey, "voip", "共享通话撤销调度", config.VoipCancelDefaultJSON, nil, []string{"voip-server"}, func(raw json.RawMessage) error {
+			_, err := config.ParseVoipCancelPolicy(raw)
+			return err
+		})),
 		def("voip-server", "wechat.apps", "wechat", "微信小程序", `{"default_app_id":"","apps":{}}`, []string{"apps.*.secret", "apps.*.token", "apps.*.encoding_aes_key"}, []string{"voip-server"}, validateWechatApps),
 		testDef(restartDef(blockingDef(def("voip-server", "mqtt.connection", "mqtt", "MQTT 连接", `{"broker":"","auth_mode":"username","username":"","client_id":""}`, []string{"password"}, []string{"voip-server"}, validateMQTTConnection), "VoIP 服务启动前必须配置可用的 MQTT 连接")), "mqtt"),
 		def("recognition-server", "recognition.models", "recognition", "千问识别与语音合成", recognitionDefaultJSON(), []string{"api_key"}, []string{"recognition-server"}, func(raw json.RawMessage) error { _, err := recognition.DecodeConfig(raw); return err }),
