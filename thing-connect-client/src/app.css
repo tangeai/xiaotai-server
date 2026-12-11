@@ -27,7 +27,7 @@ page,.h5-body,body{margin:0;background:#f7f7f7;color:#191919;font-family:-apple-
 .device-head{display:flex;gap:16px;align-items:flex-start}
 .device-symbol{width:80px;line-height:80px;text-align:center;background:#f5f5f5;border-radius:16px;color:#888}
 .device-id{display:block;color:#888;font-size:24px;margin-top:6px;overflow-wrap:anywhere;word-break:normal}
-.device-name{font-size:32px;font-weight:600}
+.device-name,.library-text .role-name,.role-editor-page .resource-title,.page.role-editor-page .role-speech-heading{font-size:32px;font-weight:600}
 .online{color:#07c160}
 .offline{color:#999}
 .device-actions{display:flex;gap:16px;margin-top:24px}
@@ -167,7 +167,7 @@ page,.h5-body,body{margin:0;background:#f7f7f7;color:#191919;font-family:-apple-
 .role-identity>.role-region{flex:3 1 160px;min-width:160px}
 @media (max-width:350px){.role-identity>.field{flex-basis:100%}
 }
-.role-speech-heading{display:flex;align-items:center;gap:16px;min-height:80px;border-top:1px solid #edf0ee;font-size:28px;color:#333}
+.role-speech-heading{display:flex;align-items:center;gap:16px;min-height:80px;border-top:1px solid #edf0ee;color:#333}
 .role-speech-hover{opacity:.65}
 .role-speech-chevron{width:12px;height:12px;box-sizing:border-box;border-right:2px solid #888;border-bottom:2px solid #888;transform:rotate(-45deg);margin:0 4px}
 .role-speech-chevron.is-open{transform:rotate(45deg)}
@@ -256,16 +256,23 @@ page,.h5-body,body{margin:0;background:#f7f7f7;color:#191919;font-family:-apple-
 
 .role-editor-page{gap:14px;padding-top:16px;padding-bottom:calc(16px + env(safe-area-inset-bottom))}
 .role-editor-page>.row>.action{line-height:64px}
-.role-editor-page>.tabs .action{line-height:64px}
 .role-editor-page>.role-form{gap:12px;padding:20px}
 .role-editor-page>.role-form .label{margin-bottom:8px}
-.role-editor-page>.role-form .input,.role-editor-page>.role-form .role-select{height:72px;line-height:1.5}
-.role-editor-page>.role-form .muted{font-size:24px;line-height:1.5}
-.role-editor-page>.role-form>.textarea,.role-editor-page>.role-form>.role-edit-control .textarea{height:240px;min-height:240px;line-height:40px;padding:16px;margin-bottom:0}
+.role-editor-page .label{color:#3c4540;font-size:28px;font-weight:500;line-height:1.5}
+.role-editor-page .input,.role-editor-page .textarea,.role-editor-page .role-select,.role-editor-page .role-region-value{font-size:32px;line-height:1.5}
+.role-editor-page .input,.role-editor-page .role-select{height:44PX}
+.role-editor-page .role-region-value{min-height:44PX}
+.role-editor-page .input{padding:0 16px}
+.role-editor-page .textarea{padding:16px}
+.role-editor-page>.role-form>.textarea,.role-editor-page>.role-form>.role-edit-control .textarea{height:240px;min-height:240px;margin-bottom:0}
+.role-editor-page .muted,.role-editor-page .device-context-label,.role-editor-page .resource-summary,.role-editor-page .role-speech-scale{color:#58675f;font-size:26px;line-height:1.6}
 .role-editor-page .role-prompt-heading{gap:8px}
 .role-editor-page .role-prompt-heading>.label,.role-editor-page .role-toggle>.label{margin-bottom:0}
-.role-editor-page .role-prompt-heading .role-restore{margin-left:auto;padding:0 12px;line-height:56px;font-size:24px;color:#078544;background:transparent}
-.role-editor-page>.role-form>.role-speech-heading{min-height:64px;font-size:26px}
+.role-editor-page .role-prompt-heading .role-restore{margin-left:auto;padding:8px 12px;color:#078544;background:transparent}
+.page.role-editor-page>.tabs .action,.page.role-editor-page .role-region-option{display:flex;align-items:center;justify-content:center;min-width:0;min-height:44PX;padding:6px;font-size:28px;line-height:1.4;white-space:normal;overflow-wrap:break-word}
+.page.role-editor-page .role-speech-heading,.page.role-editor-page .resource-disclosure,.page.role-editor-page .role-tool-link,.page.role-editor-page .role-file-tools .action,.page.role-editor-page .role-resource-heading>.action,.page.role-editor-page .role-restore{min-height:44PX;line-height:1.4}
+.page.role-editor-page .role-tool-link{font-size:28px}
+.role-editor-page .role-tool-name{white-space:normal;overflow-wrap:anywhere}
 
 .conversation-content{display:block;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.65}
 
@@ -279,7 +286,7 @@ page,.h5-body,body{margin:0;background:#f7f7f7;color:#191919;font-family:-apple-
 .reminder-heading{font-size:32px;font-weight:600}
 .device-list-header{margin-bottom:24px}
 .device-list-tools{gap:10px;flex-wrap:nowrap}
-.page .device-list-tools>.action{display:flex;align-items:center;justify-content:center;gap:9px;padding:0 16px;font-size:26px;line-height:68px}
+.page .device-list-tools>.action,.page .library-hero>.library-create{display:flex;align-items:center;justify-content:center;gap:9px;padding:0 16px;font-size:26px;line-height:68px}
 .device-add-icon{position:relative;width:24px;height:24px}
 .device-add-icon:before,.device-add-icon:after{content:'';position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);background:currentColor;border-radius:3px}
 .device-add-icon:before{width:24px;height:3px}
@@ -379,7 +386,7 @@ page,.h5-body,body{margin:0;background:#f7f7f7;color:#191919;font-family:-apple-
 
 .role-extension-settings{display:flex;flex-direction:column;gap:22px;min-width:0}
 .role-extension-settings>.card,.role-extension-resources>.card{margin:0}
-.role-resource-heading>.label,.role-extension-settings .role-toggle>.label{margin:0;font-weight:600}
+.role-resource-heading>.label,.role-extension-settings .role-toggle>.label{margin:0}
 .role-editor-page .role-resource-heading>.action{margin:0;background:transparent;color:#087a41;font-size:26px;line-height:72px;padding:0 8px}
 .role-resource-group .role-resource-heading{min-height:72px}
 .role-resource-item .device-page-name,.role-tool-name{min-width:0;overflow-wrap:break-word;word-break:break-word}
@@ -410,10 +417,10 @@ page,.h5-body,body{margin:0;background:#f7f7f7;color:#191919;font-family:-apple-
 .role-editor-toolbar{position:sticky;top:0;z-index:2;display:flex;align-items:center;min-height:88px;background:#f3f4f6;border-bottom:1px solid #dde4df}
 .role-toolbar-leading,.role-toolbar-buttons{flex:1;min-width:0;display:flex;align-items:center}
 .role-toolbar-buttons{justify-content:flex-end;gap:4px}
-.role-toolbar-title{font-size:32px;font-weight:600;line-height:1.3;text-align:center}
-.page .role-nav-button{display:flex;align-items:center;justify-content:center;width:auto;min-width:64px;min-height:84px;padding:0 8px;margin:0;border:0;border-radius:8px;background:transparent;color:#355549;line-height:1.3;font-size:28px;font-weight:500}
+.role-toolbar-title{text-align:center;overflow-wrap:anywhere}
+.page .role-nav-button{display:flex;align-items:center;justify-content:center;width:auto;min-width:44PX;min-height:44PX;padding:0 8px;margin:0;border:0;border-radius:8px;background:transparent;color:#355549;line-height:1.4;font-size:28px;font-weight:500}
 .role-nav-button:after{border:0}
-.page .role-nav-save{box-sizing:border-box;min-width:112px;min-height:68px;padding:0 24px;border-radius:14px;background:#087a41;color:#fff;font-weight:600}
+.page .role-nav-save{box-sizing:border-box;min-width:112px;padding:0 24px;border-radius:14px;background:#087a41;color:#fff;font-weight:600}
 .page .role-nav-save:active{background:#066438}
 .page .role-nav-button[disabled]:not([disabled="false"]){color:#7c847f;background:transparent}
 .page .role-nav-save[disabled]:not([disabled="false"]){background:#e3e9e5;color:#637168}
@@ -528,25 +535,26 @@ page,.h5-body,body{margin:0;background:#f7f7f7;color:#191919;font-family:-apple-
 .library-page .library-hero,.library-toolbar,.library-feedback{display:flex;align-items:center;justify-content:space-between;gap:12PX}
 .library-page .role-library{gap:0;border:1PX solid #e6e6ea}
 .library-hero .device-page-name{min-width:0;overflow-wrap:anywhere}
-.library-page .library-create,.library-page .library-edit-copy,.library-page .library-command,.library-page .library-switch{display:inline-flex;align-items:center;justify-content:center;min-height:44PX;line-height:1.4}
+.library-page .library-edit-copy,.library-page .library-command,.library-page .library-switch{display:inline-flex;align-items:center;justify-content:center;font-size:26px;line-height:1.4}
 .library-page .library-create{flex:none}
-.library-toolbar{padding:13PX 18PX}
-.library-caption{font-size:32px;font-weight:600}
+.library-toolbar{padding:8PX 14PX}
+.library-caption{font-size:28px;font-weight:600}
 .library-count{font-weight:400}
-.library-toolbar .search-bar{min-width:0;width:208PX;max-width:60%;margin:0;min-height:44PX;background:#f5f5f5;font-size:28px}
-.library-page .library-row,.library-columns{display:grid;grid-template-columns:minmax(0,1fr) 170PX 76PX;align-items:center;gap:12PX;padding:0 18PX}
+.library-toolbar .search-bar{min-width:0;width:208PX;max-width:60%;margin:0;background:#f5f5f5;font-size:26px}
+.library-toolbar .search-bar-input{font-size:inherit}
+.library-page .library-row,.library-columns{display:grid;grid-template-columns:minmax(0,1fr) 156PX 68PX;align-items:center;gap:8PX;padding:0 14PX}
 .library-columns{min-height:32PX;color:#686b74;font-size:24px;background:#f5f5f5;border-top:1PX solid #e6e6ea;border-bottom:1PX solid #e6e6ea}
 .library-column-device{text-align:center}
-.library-page .library-row{position:relative;min-height:80PX}
+.library-page .library-row{position:relative;min-height:56PX}
 .library-current{background:#edf8f1}
 .library-current:before{position:absolute;content:"";top:14PX;bottom:14PX;left:0;width:3PX;background:#078544;border-radius:0 3PX 3PX 0}
-.library-page .library-identity{display:flex;gap:10PX;padding:8PX 0;min-height:44PX}
-.library-avatar{display:flex;align-items:center;justify-content:center;flex:none;width:36PX;height:36PX;border-radius:10PX;background:#e5f7ed;color:#078544;font-size:32px;font-weight:600}
-.library-avatar image,.library-avatar taro-image-core{width:28PX;height:28PX}
-.library-text{display:flex;flex-direction:column;min-width:0;gap:2PX}
-.library-text .role-name{font-size:32px;font-weight:600;overflow-wrap:anywhere;word-break:break-word}
+.library-page .library-identity{display:flex;gap:8PX;padding:4PX 0;min-height:40PX;line-height:1.5}
+.library-avatar{display:flex;align-items:center;justify-content:center;flex:none;width:32PX;height:32PX;border-radius:8PX;background:#e5f7ed;color:#078544;font-size:28px;font-weight:600}
+.library-avatar image,.library-avatar taro-image-core{width:24PX;height:24PX}
+.library-text{display:flex;flex-direction:column;min-width:0}
+.library-text .role-name{overflow-wrap:anywhere;word-break:break-word}
 .library-page .library-actions{gap:2PX;flex-wrap:wrap}
-.library-page .library-command,.library-page .library-edit-copy{padding:0 6PX;color:#087a41;background:transparent;font-size:26px}
+.library-page .library-command,.library-page .library-edit-copy{min-height:44PX;padding:0 6PX;color:#2c594a;background:transparent}
 .library-page .library-command{gap:6PX;min-width:44PX}
 .library-divider{width:1PX;height:13PX;background:#e6e6ea}
 .library-copy-icon{box-sizing:border-box;position:relative;width:12PX;height:13PX;margin-right:1PX}
@@ -557,14 +565,19 @@ page,.h5-body,body{margin:0;background:#f7f7f7;color:#191919;font-family:-apple-
 .library-export-icon{font-size:15PX;line-height:13PX;border-bottom:1PX solid currentColor}
 .library-state{display:flex;justify-content:center;align-items:center}
 .library-using{font-size:26px;color:#078544;font-weight:600;white-space:nowrap}
-.library-page .library-switch{min-width:70PX;padding:0 8PX;font-size:26px}
+.library-page .library-switch{min-width:64PX;min-height:68px;padding:0 8PX}
 .library-feedback{padding:2PX 12PX;border:1PX solid #e6e6ea;color:#078544;background:#edf8f1;border-radius:8PX;overflow-wrap:anywhere;word-break:break-word}
 .library-page .library-edit-copy{flex:none}
 @media(max-width:600PX){
-  .library-toolbar{padding:10PX 12PX;border-bottom:1PX solid #e6e6ea}
+  .library-toolbar{padding:6PX 12PX;border-bottom:1PX solid #e6e6ea}
   .library-columns{display:none}
-  .library-page .library-row{grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"identity state" "actions actions";gap:0 6PX;padding:6PX 12PX 2PX}
+  .library-page .library-row{grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"identity state" "actions actions";gap:0 6PX;padding:2PX 12PX}
   .library-page .library-identity{grid-area:identity}
   .library-state{grid-area:state}
-  .library-page .library-actions{grid-area:actions;padding-left:46PX}
+  .library-page .library-actions{grid-area:actions;padding-left:40PX}
 }
+.library-page .shared-role-library .library-row{grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"identity state";gap:8PX;padding:6PX 14PX}
+.shared-role-library .library-text{grid-area:identity}
+.shared-role-library .library-state{grid-area:state}
+.shared-role-library .library-toolbar,.shared-role-unavailable{border-bottom:1PX solid #e6e6ea}
+.shared-role-unavailable{padding:8PX 14PX}

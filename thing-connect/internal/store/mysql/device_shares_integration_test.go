@@ -267,26 +267,26 @@ func TestDeviceShareLifecycle(t *testing.T) {
 	}
 	roleBindings := mysqlstore.NewRoleBindingStore(db)
 	const fallback = "role-default-fixture"
-	visibleChoices, err := summary.Choices(ctx, device, winner, fallback, func(_ context.Context, id string) (string, error) {
-		return map[string]string{"role-fixture": "本机助理", fallback: "默认小钛"}[id], nil
+	visible, err := summary.Choices(ctx, device, winner, fallback, readRoleName)
+	if err != nil || visible.Assigned != "本机助理" || visible.Default != "" || visible.UsingDefault {
+		t.Fatalf("guest must see only the assigned role: %+v, %v", visible, err)
+	}
+	// Existing selections from older clients stay in effect until the owner sets a role.
+	exec(`UPDATE ai_device_role SET use_default=TRUE WHERE device_id=?`, device)
+	visible, err = summary.Choices(ctx, device, winner, fallback, func(_ context.Context, roleID string) (string, error) {
+		if roleID != fallback {
+			t.Fatalf("legacy default selection resolved role ID %q", roleID)
+		}
+		return "默认小钛", nil
 	})
-	if err != nil || visibleChoices.Assigned != "本机助理" || visibleChoices.Default != "默认小钛" || visibleChoices.UsingDefault {
-		t.Fatalf("unexpected choices %+v, %v", visibleChoices, err)
+	if err != nil || visible.Assigned != "" || visible.Default != "默认小钛" || !visible.UsingDefault {
+		t.Fatalf("guest must see only the default role: %+v, %v", visible, err)
 	}
-	if err := summary.Choose(ctx, device, unrelated, fallback, true); !errors.Is(err, ai.ErrRoleForbidden) {
-		t.Fatalf("an unrelated user changed the device role: %v", err)
-	}
-	if err := summary.Choose(ctx, device, winner, fallback, true); err != nil {
-		t.Fatal(err)
-	}
-	if role, err := roleBindings.GetDeviceRole(ctx, device); err != nil || role != "" {
-		t.Fatalf("device role must fall back to default: %q, %v", role, err)
-	}
-	if err := summary.Choose(ctx, device, winner, fallback, false); err != nil {
+	if err := roleBindings.SetDeviceRole(ctx, device, "role-fixture", owner); err != nil {
 		t.Fatal(err)
 	}
 	if role, err := roleBindings.GetDeviceRole(ctx, device); err != nil || role != "role-fixture" {
-		t.Fatalf("device's configured role must be restored: %q, %v", role, err)
+		t.Fatalf("owner must still be able to set the configured role: %q, %v", role, err)
 	}
 	history := conversations.New(access, func() conversations.Cloud { return deviceShareConversationCloud{device: device} }, "device-share-history-test-secret")
 	page, err := history.List(ctx, winner, device, 1, 10)
@@ -324,8 +324,8 @@ func TestDeviceShareLifecycle(t *testing.T) {
 	}); !errors.Is(err, ai.ErrRoleForbidden) {
 		t.Fatalf("role name was released after concurrent revoke: %v", err)
 	}
-	if err := summary.Choose(ctx, device, winner, fallback, true); !errors.Is(err, ai.ErrRoleForbidden) {
-		t.Fatalf("revoked role choices remain writable: %v", err)
+	if _, err := summary.Choices(ctx, device, winner, fallback, readRoleName); !errors.Is(err, ai.ErrRoleForbidden) {
+		t.Fatalf("revoked role names remain readable: %v", err)
 	}
 	if _, err := service.ClaimInvite(ctx, winner, first.Token); !errors.Is(err, deviceshare.ErrUnavailable) {
 		t.Fatalf("revoked invitation could be replayed: %v", err)

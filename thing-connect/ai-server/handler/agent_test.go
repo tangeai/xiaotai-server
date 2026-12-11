@@ -445,6 +445,19 @@ func doRequest(r *gin.Engine, method, path string, body string, token string) *h
 	return w
 }
 
+func TestLegacyDeviceRoleChoiceRejectsSwitches(t *testing.T) {
+	router := setupTestRouter(&AgentHandler{})
+	for _, mode := range []string{"default", "assigned"} {
+		t.Run(mode, func(t *testing.T) {
+			w := doRequest(router, http.MethodPut, "/v1/ai/device/shared-fixture/role/choices", `{"mode":"`+mode+`"}`, makeToken(2))
+			response := parseJSON(t, w)
+			if w.Code != http.StatusForbidden || response.Code != 40300 {
+				t.Fatalf("expected HTTP 403/code 40300, got HTTP %d/code %d: %s", w.Code, response.Code, response.Msg)
+			}
+		})
+	}
+}
+
 func doMultipartFileRequest(
 	t *testing.T,
 	r *gin.Engine,

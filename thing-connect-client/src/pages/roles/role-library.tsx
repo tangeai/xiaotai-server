@@ -7,6 +7,7 @@ import { roleRegionLabel, type Role } from '../../domain/roles';
 import robot from '../../assets/auth/xiaotai-green-small.png';
 
 export interface RoleEntry extends Role { id: string; preset?: boolean; unavailable?: boolean }
+export interface SharedRoleSummary { role_name: string }
 interface Props {
   roles: RoleEntry[];
   active?: string;
@@ -62,6 +63,16 @@ export function RoleLibrary({ roles, active, busy, copyBlocked, copying, search,
         </View>
       </View>;
     })}
+  </View>;
+}
+
+export function SharedRoleLibrary({ name }: { name: string }) {
+  return <View className='card role-library role-list shared-role-library'>
+    <View className='library-toolbar'><Text className='library-caption'>{tr('当前使用的角色')}</Text></View>
+    {name ? <View className='settings-row library-row library-current'>
+      <View className='library-text'><Text className='role-name'>{name}</Text></View>
+      <View className='library-state'><Text className='library-using'>{tr('✓ 使用中')}</Text></View>
+    </View> : <View className='shared-role-unavailable'><Text className='muted'>{tr('当前角色暂不可用')}</Text></View>}
   </View>;
 }
 

@@ -1,11 +1,6 @@
 package ai
 
-import (
-	"context"
-	"fmt"
-)
-
-var ErrRoleChoiceUnavailable = fmt.Errorf("%w: no selectable role for this device", ErrRoleForbidden)
+import "context"
 
 // DeviceRoleSelection identifies which binding and access granted the current
 // role selection. A new share for the same recipient has a different share ID.
@@ -21,11 +16,6 @@ type DeviceRoleSummaryStore interface {
 	DeviceRoleForViewer(context.Context, string, int64) (DeviceRoleSelection, error)
 }
 
-type DeviceRoleChoiceStore interface {
-	DeviceRoleSummaryStore
-	SetDeviceRoleChoice(context.Context, string, int64, DeviceRoleSelection, bool) error
-}
-
 type DeviceRoleSummary struct {
 	store DeviceRoleSummaryStore
 }
@@ -39,6 +29,10 @@ func (s *DeviceRoleSummary) Name(ctx context.Context, device string, user int64,
 	if err != nil {
 		return "", err
 	}
+	return s.readCurrentName(ctx, device, user, selection, fallback, readName)
+}
+
+func (s *DeviceRoleSummary) readCurrentName(ctx context.Context, device string, user int64, selection DeviceRoleSelection, fallback string, readName func(context.Context, string) (string, error)) (string, error) {
 	role := selection.RoleID
 	if role == "" || selection.UseDefault {
 		role = fallback
@@ -77,40 +71,15 @@ func (s *DeviceRoleSummary) Choices(ctx context.Context, device string, viewer i
 	if selected.ShareID == 0 {
 		return result, ErrRoleForbidden
 	}
-	result.UsingDefault = selected.RoleID == "" || selected.UseDefault
-	if selected.RoleID != "" {
-		result.Assigned, err = readName(ctx, selected.RoleID)
-		if err != nil {
-			return result, err
-		}
-	}
-	if fallback != "" && fallback != selected.RoleID {
-		result.Default, err = readName(ctx, fallback)
-		if err != nil {
-			return result, err
-		}
-	}
-	current, err := s.store.DeviceRoleForViewer(ctx, device, viewer)
+	name, err := s.readCurrentName(ctx, device, viewer, selected, fallback, readName)
 	if err != nil {
 		return result, err
 	}
-	if current != selected {
-		return result, ErrRoleForbidden
+	result.UsingDefault = selected.RoleID == "" || selected.UseDefault
+	if result.UsingDefault {
+		result.Default = name
+	} else {
+		result.Assigned = name
 	}
 	return result, nil
-}
-
-func (s *DeviceRoleSummary) Choose(ctx context.Context, device string, viewer int64, fallback string, useDefault bool) error {
-	selected, err := s.store.DeviceRoleForViewer(ctx, device, viewer)
-	if err != nil {
-		return err
-	}
-	if selected.ShareID == 0 || selected.RoleID == "" || fallback == "" || selected.RoleID == fallback {
-		return ErrRoleChoiceUnavailable
-	}
-	writer, ok := s.store.(DeviceRoleChoiceStore)
-	if !ok {
-		return ErrRoleChoiceUnavailable
-	}
-	return writer.SetDeviceRoleChoice(ctx, device, viewer, selected, useDefault)
 }

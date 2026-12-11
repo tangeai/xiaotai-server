@@ -53,8 +53,7 @@ body,.taro_page { background:#f4f6f5 }
 .page button {display:block;font-family:inherit;cursor:pointer;border:0}
 .page button:disabled {cursor:default}
 .page button:focus-visible {outline:2PX solid #11784d;outline-offset:2PX}
-.page .role-speech-heading {display:flex;font-size:inherit;align-items:center}
-
+.page .role-speech-heading {display:flex;align-items:center}
 .page.auth-page {width:100%;max-width:480PX;padding:clamp(20PX,4vh,44PX) clamp(12PX,3vw,28PX) calc(28PX + env(safe-area-inset-bottom));background:transparent}
 .auth-page .auth-panel {padding:18PX clamp(14PX,3vw,24PX) 10PX;border:1PX solid #dce5df;border-radius:16PX;box-shadow:0 6PX 24PX #152c2010}
 .auth-page .auth-heading {padding:0;margin:0 0 16PX;font-size:21PX;line-height:1.35}
@@ -185,6 +184,8 @@ body,.taro_page { background:#f4f6f5 }
 }
 
 .page .role-editor-toolbar{top:0;background:#f4f6f5}
+.page.role-editor-page .role-form .weui-input,.page.role-editor-page .role-form .taro-textarea{font:inherit}
+.page.role-editor-page .role-form .weui-input::placeholder,.page.role-editor-page .role-form .taro-textarea::placeholder{color:#58675f;opacity:1}
 .page .textarea > .taro-textarea {resize:none;overflow-y:auto}
 
 .role-nav-save[aria-disabled='true']{cursor:default;pointer-events:none}

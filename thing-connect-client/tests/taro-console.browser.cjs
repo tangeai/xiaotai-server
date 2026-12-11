@@ -39,7 +39,7 @@ async function verify(browser, width) {
   const fileSettings = { name: "原样导入", region: "sg01", agent_config: { prompt: "文件中的角色设定", device_plugins:[plugin.id] }, service_config: { name:"default", type:"custom-compose" } };
   const importedPluginRefs = [{ id: plugin.id, name: plugin.config.name }];
   const boundPlugins = Array.from({ length: 13 }, (_, i) => ({
-    id: 'bound-plugin-' + i, name: i < 2 ? '同名插件' : '设备操作 ' + (i + 1),
+    id: 'bound-plugin-' + i, name: i < 2 ? '同名插件' : i === 11 ? '设备状态查询和控制插件（包含长名称时也能完整显示）' : '设备操作 ' + (i + 1),
   }));
   const boundPluginIDs = boundPlugins.map(plugin => plugin.id);
   const pluginReads = [];
@@ -559,6 +559,13 @@ async function verify(browser, width) {
     unavailable = false;
     await page.locator('taro-button-core').filter({ hasText: '重新加载设备' }).click();
     await page.getByText('客厅', { exact: true }).waitFor();
+    const typography = node => {
+      const { fontSize, fontWeight, lineHeight } = getComputedStyle(node);
+      return { fontSize, fontWeight, lineHeight };
+    };
+    const deviceTitleStyle = await page.locator('.device-list-heading .title').evaluate(typography);
+    const addDeviceStyle = await page.locator('.device-list-tools .primary').evaluate(typography);
+    const deviceNameStyle = await page.locator('.devices-page .device-name').first().evaluate(typography);
     assert.equal(await page.locator('.device-count').innerText(), '（1 台）');
     assert.equal(await page.evaluate(() => localStorage.getItem('token')), 'fixture');
     const states = page.locator('.device-list-grid>.card').first();
@@ -618,6 +625,9 @@ async function verify(browser, width) {
     await page.locator('.device-feature-links taro-button-core').filter({ hasText: 'AI 角色' }).click();
     await page.waitForURL(url => url.pathname === '/agent' && url.searchParams.get('device_id') === 'fixture');
     await page.reload();
+    assert.deepEqual(await page.locator('.library-hero .title').evaluate(typography), deviceTitleStyle);
+    assert.deepEqual(await page.locator('.library-create').evaluate(typography), addDeviceStyle);
+    assert.deepEqual(await page.locator('.library-identity .role-name').first().evaluate(typography), deviceNameStyle);
     if (width === 390) {
       const roleExport = page.getByRole('button', { name: '导出角色配置 · 预设助手' });
       await page.getByText(voiceError, { exact: true }).waitFor();
@@ -978,6 +988,12 @@ async function verify(browser, width) {
     await selectSource();
     const saveRole = page.getByRole('button', { name: '保存角色' });
     await saveRole.waitFor();
+    assert.deepEqual(await page.locator('.role-toolbar-title').evaluate(typography), deviceTitleStyle);
+    const roleNameInput = page.locator('.role-identity input').first();
+    assert.ok(await roleNameInput.evaluate(node => parseFloat(getComputedStyle(node).fontSize) >= 16));
+    for (const control of await page.locator('.role-nav-button, .role-editor-page > .tabs .action').all()) {
+      assert.ok((await control.boundingBox()).height >= 44);
+    }
     assert.equal(await saveRole.isDisabled(), true);
     const saveBounds = await saveRole.boundingBox();
     await page.mouse.click(saveBounds.x + saveBounds.width / 2, saveBounds.y + saveBounds.height / 2);
@@ -1021,6 +1037,7 @@ async function verify(browser, width) {
     assert.deepEqual(await pluginRows.locator('.role-tool-name').allTextContents(), [
       ...boundPlugins.slice(0, -1).map(plugin => plugin.name), '插件名称暂不可用',
     ]);
+    assert.ok(await pluginRows.nth(11).locator('.role-tool-name').evaluate(node => node.scrollWidth <= node.clientWidth));
     for (let i = 0; i < boundPluginIDs.length; i++) {
       assert.ok(await pluginRows.nth(i).getByRole('checkbox').isChecked());
     }
@@ -1236,6 +1253,47 @@ async function verify(browser, width) {
       }
     }
     assert.equal(submitted.email, 'fixture@example.test');
+    if (width === 320 || width === 390) {
+      const guestDevice = { device_id: 'guest-device', device_name: '客厅共享设备', status: 1, share_id: 'guest-share' };
+      const summaryPath = '/v1/ai/device/guest-device/role/summary';
+      const ownerRequests = [];
+      let roleName = '设备助手';
+      let failure = false;
+      await page.route('**/v1/user/device/list', route => route.fulfill({json: {code: 200, data: []}}));
+      await page.route('**/v1/user/device/shares', route => route.fulfill({json: {code: 200, data: [guestDevice]}}));
+      await page.route('**' + summaryPath, route => {
+        if (failure) return route.fulfill({status: 403, json: {code: 40300, msg: '设备分享访问已失效'}});
+        return route.fulfill({json: {code: 200, data: {role_name: roleName}}});
+      });
+      await page.goto(site + '/devices');
+      await page.locator('.device-list-tools').getByRole('button', {name: /^(刷新|Refresh)$/}).click();
+      const sharedCard = page.locator('.device-share-card').filter({hasText: guestDevice.device_name});
+      await sharedCard.waitFor();
+      page.on('request', req => {
+        const pathname = new URL(req.url()).pathname;
+        if (pathname.startsWith('/v1/ai/') && (pathname !== summaryPath || req.method() !== 'GET')) ownerRequests.push(pathname);
+      });
+      await sharedCard.getByRole('button', {name: /^(AI roles|AI 角色)/i}).click();
+      await page.waitForURL(url => url.pathname === '/agent' && url.searchParams.get('device_id') === guestDevice.device_id);
+      const list = page.locator('.shared-role-library');
+      const active = list.locator('.library-current');
+      await active.getByText('设备助手', {exact:true}).waitFor();
+      assert.equal(await page.locator('.library-create,.library-command,.library-identity[role=button]').count(), 0);
+      assert.equal(await list.getByRole('button').count(), 0);
+      assert.equal(await list.locator('.library-row').count(), 1);
+      failure = true;
+      await page.reload();
+      await page.getByText('设备分享访问已失效', {exact:true}).waitFor();
+      assert.equal(await list.count(), 0);
+      failure = false;
+      roleName = '';
+      await page.getByRole('button', {name: /^(重试加载|Retry)$/}).click();
+      await list.getByText(/^(当前角色暂不可用|This role is currently unavailable\.)$/).waitFor();
+      assert.equal(await list.getByRole('button').count(), 0);
+      assert.equal(await active.count(), 0);
+      assert.ok(await list.evaluate(el => el.scrollWidth <= el.clientWidth));
+      assert.deepEqual(ownerRequests, []);
+    }
     assert.deepEqual(errors, []);
   } finally { await page.close(); }
 }
