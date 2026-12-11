@@ -35,6 +35,10 @@ const server = http.createServer((req, res) => {
   const base='http://127.0.0.1:'+server.address().port;
   const noScriptPage = await browser.newPage({ javaScriptEnabled: false });
   try {
+   const homepage = await noScriptPage.goto(base + '/');
+   assert.equal(homepage.status(), 200);
+   assert.equal(await noScriptPage.locator('#hero-dl-btn').getAttribute('href'),
+    'https://icam-media-cloud-user-public.oss-cn-shenzhen.aliyuncs.com/xiaotai/sim/XiaoTai-Sim-Windows-x64.zip');
    for (const name of ['terms', 'privacy']) {
     const response = await noScriptPage.goto(base + '/static/legal/' + name + '.html');
     assert.equal(response.status(), 200);
@@ -107,10 +111,8 @@ const server = http.createServer((req, res) => {
       if (await page.locator('#source-drawer').isHidden()) await page.locator('#toggle-source').click();
       await page.locator('#drawer-alt').click();
       await page.locator('#open-sim-preview').click();
-      for (const [language, href] of [
-        ['zh-CN', `https://icam-media-cloud-user-public.oss-cn-shenzhen.aliyuncs.com/xiaotai/sim/XiaoTai-Sim-v1.1.5-${releaseName}.zip`],
-        ['en', `https://github.com/tangeai/xiaotai-sim/releases/latest/download/XiaoTai-Sim-${releaseName}.zip`],
-      ]) {
+      const href = `https://icam-media-cloud-user-public.oss-cn-shenzhen.aliyuncs.com/xiaotai/sim/XiaoTai-Sim-${releaseName}.zip`;
+      for (const language of ['zh-CN', 'en']) {
         await page.evaluate(language => WebI18n.setLanguage(language), language);
         assert.equal(await page.locator('#hero-dl-btn').getAttribute('href'), href);
         assert.equal(await page.locator('#sim-preview[open] #sim-preview-download').getAttribute('href'), href);

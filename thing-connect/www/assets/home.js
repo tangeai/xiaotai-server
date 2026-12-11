@@ -241,8 +241,7 @@
   });
 
   const repo = "https://github.com/tangeai/xiaotai-sim";
-  const githubRelease = repo + "/releases/latest/download/";
-  const ossRelease = "https://icam-media-cloud-user-public.oss-cn-shenzhen.aliyuncs.com/xiaotai/sim/XiaoTai-Sim-v1.1.5-";
+  const ossRelease = "https://icam-media-cloud-user-public.oss-cn-shenzhen.aliyuncs.com/xiaotai/sim/XiaoTai-Sim-";
   const clone = `git clone ${repo}.git --depth 1`;
   const sourceUnix = `${clone}
 cd xiaotai-sim/device-sim-py
@@ -253,8 +252,7 @@ python3 -m venv .venv
     win: {
       label: "landing.downloadWin",
       hint: "landing.hintDesktop",
-      href: githubRelease + "XiaoTai-Sim-Windows-x64.zip",
-      chineseHref: ossRelease + "Windows-x64.zip",
+      href: ossRelease + "Windows-x64.zip",
       icon: '<path fill="currentColor" d="M3 5.5 10.8 4.4v7.1H3V5.5Zm8.9-1.3L21 3v8.5h-9.1V4.2ZM3 12.5h7.8v7.1L3 18.5v-6Zm8.9 0H21V21l-9.1-1.2v-7.3Z"/>',
       git: String.raw`${clone}
 cd xiaotai-sim\device-sim-py
@@ -268,8 +266,7 @@ Expand-Archive -Path XiaoTai-Sim.zip -DestinationPath .
     mac: {
       label: "landing.downloadMac",
       hint: "landing.hintDesktop",
-      href: githubRelease + "XiaoTai-Sim-macOS-arm64.zip",
-      chineseHref: ossRelease + "macOS-arm64.zip",
+      href: ossRelease + "macOS-arm64.zip",
       icon: '<path fill="currentColor" d="M16.4 12.6c0-2 1.6-3 1.7-3.1-.9-1.4-2.4-1.6-2.9-1.6-1.2-.1-2.4.7-3 .7-.6 0-1.6-.7-2.6-.7-1.4 0-2.6.8-3.3 2-1.4 2.4-.4 6 1 8 .7 1 1.5 2.1 2.5 2 1 0 1.4-.6 2.6-.6 1.2 0 1.6.6 2.6.6 1.1 0 1.8-1.1 2.4-2 .8-1.1 1.1-2.3 1.1-2.3 0 0-2.1-.8-2.1-3ZM14.3 6.5c.6-.7 1-1.6.9-2.5-.8 0-1.8.5-2.4 1.2-.5.6-1 1.6-.8 2.5.9.1 1.8-.5 2.3-1.2Z"/>',
       git: sourceUnix.replace("python3 -m venv", '"$(brew --prefix python@3.14)/bin/python3.14" -m venv'),
       alt: (href) => String.raw`curl -fL "${href}" -o XiaoTai-Sim.zip && \
@@ -325,7 +322,7 @@ make WERROR=1 && ./device-sim --mac AA:BB:CC:DD:EE:FF`,
   function renderCommands() {
     const linux = platform === "linux";
     const config = platforms[platform];
-    const href = i18n.getLanguage() === "zh-CN" ? config.chineseHref ?? config.href : config.href;
+    const href = config.href;
     const label = t(config.label);
     download.href = href;
     previewDownload.href = href;

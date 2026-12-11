@@ -74,11 +74,9 @@ const featured = Array.from({ length: 7 }, (_, i) => ({
   effect_video_url: i === 0 ? sampleBoard.effect_video_url : '',
   image_url: i === 1 ? missingImage : boardImage,
 }));
-const releaseBase = 'https://github.com/tangeai/xiaotai-sim/releases/latest/download/';
-const windowsZip = releaseBase + 'XiaoTai-Sim-Windows-x64.zip';
-const ossRelease = 'https://icam-media-cloud-user-public.oss-cn-shenzhen.aliyuncs.com/xiaotai/sim/XiaoTai-Sim-v1.1.5-';
-const chineseWindowsZip = ossRelease + 'Windows-x64.zip';
-const chineseMacZip = ossRelease + 'macOS-arm64.zip';
+const ossRelease = 'https://icam-media-cloud-user-public.oss-cn-shenzhen.aliyuncs.com/xiaotai/sim/XiaoTai-Sim-';
+const windowsZip = ossRelease + 'Windows-x64.zip';
+const macZip = ossRelease + 'macOS-arm64.zip';
 
 async function assertNoOverflow(page, description) {
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), description);
@@ -326,8 +324,8 @@ async function testHero(page, base) {
 
 async function testDownloadsAndDialogs(browser, base) {
   for (const [os, platform, expected] of [
-    ['Windows', 'Win32', chineseWindowsZip],
-    ['macOS', 'MacIntel', chineseMacZip],
+    ['Windows', 'Win32', windowsZip],
+    ['macOS', 'MacIntel', macZip],
     ['Linux', 'Linux x86_64', 'https://github.com/tangeai/xiaotai-sim#快速开始'],
   ]) {
     const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, reducedMotion: 'reduce' });
@@ -382,7 +380,7 @@ async function testDownloadsAndDialogs(browser, base) {
       await assertNoOverflow(page, os + ' drawer overflows on mobile');
 
       await page.locator('[data-os="mac"]').click();
-      assert.equal(await download.getAttribute('href'), chineseMacZip);
+      assert.equal(await download.getAttribute('href'), macZip);
       assert(await source.isVisible());
       await page.locator('#drawer-code').click();
       assert(await source.isVisible());
@@ -436,7 +434,7 @@ async function testDownloadsAndDialogs(browser, base) {
     await phone.route('**' + boardImage, route => route.fulfill({ path: root + '/www/assets/images/simulator-desktop.png' }));
     await phone.goto(base + '/');
     await phone.locator('#tab-sim').tap();
-    assert.equal(await phone.locator('#hero-dl-btn').getAttribute('href'), chineseWindowsZip);
+    assert.equal(await phone.locator('#hero-dl-btn').getAttribute('href'), windowsZip);
     assert.match(await phone.locator('#os-hint').innerText(), /请在电脑上打开本页/);
     assert(await phone.locator('.stage-sim-image').evaluate(img => img.decode().then(() => img.naturalWidth > 0)));
     for (const width of [320, 390]) {
