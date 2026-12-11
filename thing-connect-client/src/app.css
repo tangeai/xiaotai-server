@@ -36,6 +36,7 @@ page,.h5-body,body{margin:0;background:#f7f7f7;color:#191919;font-family:-apple-
 .mask{position:fixed;inset:0;background:rgba(0,0,0,.4);z-index:100;display:flex;align-items:flex-end}
 .sheet{box-sizing:border-box;width:100%;max-height:85vh;overflow-y:auto;background:#fff;border-radius:24px 24px 0 0;padding:28px 28px calc(28px + env(safe-area-inset-bottom))}
 .sheet-heading{display:flex;align-items:center;justify-content:space-between;gap:12PX;flex-shrink:0}
+.sheet>.sheet-heading,.sheet>.share-sheet-heading{position:sticky;top:0;z-index:1;background:#fff;flex-shrink:0}
 .sheet-heading>.title,.sheet-heading>.device-more-title{min-width:0;overflow-wrap:anywhere}
 .sheet>.action{width:100%;margin-top:16px}
 .sheet .field{margin:20px 0}
@@ -545,8 +546,6 @@ page,.h5-body,body{margin:0;background:#f7f7f7;color:#191919;font-family:-apple-
 .plugin-doc-meta{display:flex;flex-wrap:wrap;gap:6PX;color:#58665e;font-size:12PX}
 .plugin-doc-note,.plugin-doc-empty{color:#58665e;font-size:13PX}
 @media(min-width:768PX){
-  .plugin-doc-mask{align-items:center}
-  .sheet.plugin-doc{border-radius:12PX}
   .plugin-doc-body,.plugin-doc-header{padding-left:26PX;padding-right:26PX}
   .plugin-doc-row{grid-template-columns:minmax(0,35fr) minmax(0,65fr)}
 }

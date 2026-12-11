@@ -284,7 +284,7 @@ export default function Devices() {
         <DeviceMenuItem icon='exit' danger title={tr('退出分享')} description={tr('退出后，此设备将从你的列表移除')} onClick={() => { const id = menu.share_id!; setMenu(undefined); void leaveShare(id); }} /> :
         <DeviceMenuItem icon='remove' danger title={tr("解绑设备")} description={tr("移除设备，同时清除微信通话和异常提醒授权")} onClick={() => { const device = menu; setMenu(undefined); void unbind(device); }} />}</View>
     </View></View></View>}
-    {editing && <Sheet title={tr(editing.device_name?.trim() ? "修改设备名称" : "设置设备名称")} busy={busy} onClose={() => setEditing(undefined)}><Field label={tr("设备名称")} value={name} onChange={setName} disabled={busy} /><Text className='muted'>{tr("最多 13 个字符，用于设备列表与微信通话授权。")}</Text><Notice error>{editError}</Notice><View className='wide'><Action primary disabled={busy} onClick={() => void rename()}>{tr("保存名称")}</Action></View></Sheet>}
+    {editing && <Sheet title={tr(editing.device_name?.trim() ? "修改设备名称" : "设置设备名称")} busy={busy} dirty={name !== (editing.device_name || '')} onClose={() => setEditing(undefined)}><Field label={tr("设备名称")} value={name} onChange={setName} disabled={busy} /><Text className='muted'>{tr("最多 13 个字符，用于设备列表与微信通话授权。")}</Text><Notice error>{editError}</Notice><View className='wide'><Action primary disabled={busy} onClick={() => void rename()}>{tr("保存名称")}</Action></View></Sheet>}
     {sharePanel && <DeviceSharingPanel {...sharePanel} onClose={() => setSharePanel(undefined)} />}
     {info && <DeviceInfo key={info.device_id} device={info} onClose={() => setInfo(undefined)} />}
   </View>;

@@ -1,4 +1,5 @@
 import { tr } from '../platform/translate';
+import { useSheetDismiss } from './use-sheet-dismiss';
 import { CornerClose } from './corner-close';
 import { Button } from '../platform/button';
 import { Input, Text, View } from '@tarojs/components';
@@ -19,14 +20,16 @@ export function Field({ label, value, onChange, password, numeric, disabled, pla
   return <View className='field'><Text className='label'>{label}</Text><Input className='input field-input' value={value} password={password} type={numeric ? 'number' : 'text'} disabled={disabled} focus={focus} placeholder={placeholder || label} onInput={e => onChange(e.detail.value)} /></View>;
 }
 export function Notice({ children, error }: PropsWithChildren<{ error?: boolean }>) { return children ? <View className={error ? 'notice error' : 'notice'}>{typeof children === 'string' ? tr(children) : children}</View> : null; }
-export function Sheet({ title, onClose, children, busy }: PropsWithChildren<{ title: string; onClose(): void; busy?: boolean }>) {
-  return <View className='mask' onClick={() => { if (!busy) onClose(); }}>
+export function Sheet({ title, onClose, children, busy, dirty = false }: PropsWithChildren<{ title: string; onClose(): void; busy?: boolean; dirty?: boolean }>) {
+  const { dismiss, confirmation } = useSheetDismiss(onClose, dirty, busy);
+  return <View className='mask' onClick={dismiss}>
     <View className='sheet' role='dialog' ariaLabel={title} onClick={e => e.stopPropagation()}>
       <View className='sheet-heading'>
         <Text className='title'>{title}</Text>
-        <CornerClose disabled={busy} onClose={onClose} />
+        <CornerClose disabled={busy} onClose={dismiss} />
       </View>
       {children}
+      {confirmation}
     </View>
   </View>;
 }

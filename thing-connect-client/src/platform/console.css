@@ -96,10 +96,7 @@ body,.taro_page { background:#f4f6f5 }
 .taro_page:has(.page) {background:#f4f6f5}
 .page:not(.auth-page) {min-height:calc(100dvh - 54PX);background:transparent}
 .device-page-heading {flex:1;min-width:0}
-.device-page-heading .title {font-size:22PX;line-height:1.35}
-.device-page-context {display:block;margin-top:4PX;color:#58675f;font-size:14PX;overflow-wrap:anywhere}
-.library-page .device-page-heading .title {font-size:36px;line-height:1.4}
-.library-page .device-page-context {font-size:26px;color:#686b74}
+.device-page-context {display:block;margin-top:4PX;color:#686b74;font-size:26px;overflow-wrap:anywhere}
 .page.bind-page .tabs .action,.page.room-page .tabs .action,.device-info-scroll .tabs .action {background:transparent;color:#526159}
 .page.bind-page .tabs .primary,.page.room-page .tabs .primary,.device-info-scroll .tabs .primary {background:white;color:#174b34;box-shadow:0 1PX 4PX #23392a20}
 .page .code-input {max-width:326PX}
@@ -208,3 +205,18 @@ body,.taro_page { background:#f4f6f5 }
 .role-copy-spinner { box-sizing:border-box;width:17PX;height:17PX;border:2PX solid #ffffff59;border-top-color:white;border-radius:50%;animation:role-copy-spin .8s linear infinite }
 @keyframes role-copy-spin { to { transform:rotate(360deg) } }
 @media(prefers-reduced-motion:reduce) { .role-copy-spinner { animation:none } }
+
+@media (max-width:799.98PX) {
+  .page .wechat-call-guide {width:100%;max-width:none;margin:auto 0 0;border-radius:16PX 16PX 0 0}
+  .wechat-call-guide section {padding-bottom:calc(24PX + env(safe-area-inset-bottom))}
+  .wechat-call-guide .sheet-heading {position:sticky;top:0;background:#fff}
+  .page .plugin-doc {max-width:none}
+}
+
+.discard-confirmation {box-sizing:border-box;width:min(320PX,calc(100% - 32PX));padding:22PX;border:0;border-radius:12PX;color:#202824}
+.discard-confirmation::backdrop {background:#13231b66}
+.discard-confirmation h2 {margin:0;font-size:18PX}
+.discard-confirmation p {margin:12PX 0 20PX;font-size:14PX}
+.discard-confirmation form {display:flex;gap:12PX}
+.page .discard-confirmation button {flex:1;min-height:44PX;border-radius:8PX;background:#eff3f1;font-size:14PX}
+.page .discard-confirmation button:last-child {color:#ad3834}

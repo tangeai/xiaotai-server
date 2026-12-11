@@ -622,6 +622,22 @@ async function verify(browser, width) {
       assert.equal(await row.locator(':scope > *').last().innerText(), width === 320 ? '' : value);
     }
     await page.locator('.sheet').getByRole('button', {name:'关闭', exact:true}).click();
+    if (width === 1440 || width === 390) {
+      const trigger = states.locator('.device-head .action');
+      await trigger.click();
+      await page.locator('.device-menu-item').filter({hasText:'修改设备名称'}).click();
+      const sheet = page.getByRole('dialog', {name:'修改设备名称'});
+      const input = sheet.locator('input');
+      await input.fill('未保存的设备名');
+      await input.press('Escape');
+      const confirmation = page.getByRole('dialog', {name:'放弃修改？'});
+      await confirmation.getByRole('button', {name:'继续编辑'}).click();
+      assert.equal(await input.inputValue(), '未保存的设备名');
+      await sheet.getByRole('button', {name:'关闭'}).click();
+      await confirmation.getByRole('button', {name:'放弃修改',exact:true}).click();
+      await sheet.waitFor({state:'hidden'});
+      assert.ok(await trigger.evaluate(el => el === document.activeElement));
+    }
     await page.locator('.device-feature-links taro-button-core').filter({ hasText: 'AI 角色' }).click();
     await page.waitForURL(url => url.pathname === '/agent' && url.searchParams.get('device_id') === 'fixture');
     await page.reload();
@@ -1078,7 +1094,7 @@ async function verify(browser, width) {
       assert.equal(await input.inputValue(), 'sample');
     }
     await page.locator('.sheet').getByRole('button', {name:'关闭', exact:true}).click();
-    await page.locator('.taro-model__confirm').click();
+    await page.getByRole('dialog', {name:'放弃修改？'}).getByRole('button', {name:'放弃修改',exact:true}).click();
     await pluginRows.nth(1).getByRole('checkbox').click();
     assert.match(await pluginGroup.locator('.resource-disclosure').innerText(), /已选\s*12/);
     assert.deepEqual(pluginReads, [boundPluginIDs.at(-1), ...boundPluginIDs.slice(0, 2)]);
@@ -1096,6 +1112,9 @@ async function verify(browser, width) {
     for (const route of ['/contacts', '/recognition', '/room', '/history', '/bind', '/account', '/legal?kind=terms']) {
       await page.goto(site + route + (route.includes('?') ? '&' : '?') + 'device_id=fixture');
       await page.locator('.page').waitFor();
+      if (['/contacts', '/recognition', '/room', '/history'].includes(route)) {
+        assert.deepEqual(await page.locator('.device-page-heading .title').evaluate(typography), deviceTitleStyle, route);
+      }
       if (route === '/room' && width === 390) {
         const formAction = label => page.locator('.room-page .wide .action').filter({ hasText: label });
         await formAction('创建房间').click();
