@@ -231,7 +231,7 @@ function Login({ onDone }: { onDone: () => void }) {
   return (
     <div className="login">
       <div className="login-card">
-        <Typography.Title level={2}>ThingConnect 管理后台</Typography.Title>
+        <Typography.Title level={2}>管理后台</Typography.Title>
         <Typography.Paragraph type="secondary">
           管理员账号与普通用户账号相互独立
         </Typography.Paragraph>

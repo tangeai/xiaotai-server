@@ -566,6 +566,14 @@ async function verify(browser, width) {
     const deviceTitleStyle = await page.locator('.device-list-heading .title').evaluate(typography);
     const addDeviceStyle = await page.locator('.device-list-tools .primary').evaluate(typography);
     const deviceNameStyle = await page.locator('.devices-page .device-name').first().evaluate(typography);
+    const assertTouchTarget = async selector => {
+      const box = await page.locator(selector).first().boundingBox();
+      assert.ok(box && box.width >= 44 && box.height >= 44, selector);
+    };
+    if (width < 800) {
+      await assertTouchTarget('.device-head > .action');
+      await assertTouchTarget('.device-list-tools > .action');
+    }
     assert.equal(await page.locator('.device-count').innerText(), '（1 台）');
     assert.equal(await page.evaluate(() => localStorage.getItem('token')), 'fixture');
     const states = page.locator('.device-list-grid>.card').first();
@@ -644,6 +652,8 @@ async function verify(browser, width) {
     assert.deepEqual(await page.locator('.library-hero .title').evaluate(typography), deviceTitleStyle);
     assert.deepEqual(await page.locator('.library-create').evaluate(typography), addDeviceStyle);
     assert.deepEqual(await page.locator('.library-identity .role-name').first().evaluate(typography), deviceNameStyle);
+    assert.equal((await page.locator('.web-search-input').evaluate(typography)).fontSize, '16px');
+    if (width < 800) await assertTouchTarget('.library-create');
     if (width === 390) {
       const roleExport = page.getByRole('button', { name: '导出角色配置 · 预设助手' });
       await page.getByText(voiceError, { exact: true }).waitFor();
@@ -1114,6 +1124,9 @@ async function verify(browser, width) {
       await page.locator('.page').waitFor();
       if (['/contacts', '/recognition', '/room', '/history'].includes(route)) {
         assert.deepEqual(await page.locator('.device-page-heading .title').evaluate(typography), deviceTitleStyle, route);
+      }
+      if (route === '/contacts') {
+        assert.equal((await page.locator('.web-search-input').evaluate(typography)).fontSize, '16px');
       }
       if (route === '/room' && width === 390) {
         const formAction = label => page.locator('.room-page .wide .action').filter({ hasText: label });
