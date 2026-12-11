@@ -136,7 +136,6 @@ body,.taro_page { background:#f4f6f5 }
 .wechat-call-guide p {margin:10PX 0;color:#516257;font:14PX/1.65 system-ui,sans-serif}
 .wechat-call-code {width:190PX;max-width:100%;aspect-ratio:1;margin:18PX auto;overflow:hidden;border-radius:12PX}
 .wechat-call-code img {display:block;height:100%;width:auto;max-width:none}
-.wechat-call-close {width:100%;margin-top:12PX;padding:10PX;border:0;border-radius:8PX;background:#edf4ef;color:#205338;font:600 15PX/1.5 system-ui,sans-serif;cursor:pointer}
 
 .taro_router .taro_page.taro_page_show:has(.content-page, .account-page, .legal) {
   background-color: #f4f6f5;

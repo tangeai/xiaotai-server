@@ -11,6 +11,7 @@ function harness(platform = 'ios') {
   let event: (value: object) => void = () => {}, count = 0;
   const requests: { path: string; body: any }[] = [], navigations: string[] = [], options: any[] = [];
   const ui: any[] = [];
+  let settingsOpened = 0;
   const timers = new Map<number, () => void>();
   let timerID = 0, enterOptions: object | undefined, onloadOptions: object | undefined;
   let callGate: Promise<void> | undefined;
@@ -41,7 +42,7 @@ function harness(platform = 'ios') {
     '@tarojs/taro': { __esModule: true, default: {
       getDeviceInfo: () => ({ platform }), getAccountInfoSync: () => ({ miniProgram: { appId: 'fixture-app' } }),
       login: () => new Promise(resolve => completeNative('login', () => resolve({ code: 'fixture-code' }))),
-      navigateTo: async ({ url }: { url: string }) => { if (failNavigation) throw new Error('navigation failed'); navigations.push(url); }, showToast({ title }: { title: string }) { toasts.push(title); }, openSetting: async () => {},
+      navigateTo: async ({ url }: { url: string }) => { if (failNavigation) throw new Error('navigation failed'); navigations.push(url); }, showToast({ title }: { title: string }) { toasts.push(title); }, openSetting: async () => { settingsOpened++; },
     } },
     '../services/api': { ApiError, token: () => session, request: async (path: string, _method: string, body: unknown) => {
       requests.push({ path, body });
@@ -67,6 +68,7 @@ function harness(platform = 'ios') {
   api.initializeMedia();
   return {
     api, requests, navigations, options, hangups, toasts, ui,
+    settingsOpened: () => settingsOpened,
     failHangup: () => { failHangup = true; }, failCancel: () => { failCancel = true; },
     emit: (value: object) => event(value), failNavigation: () => { failNavigation = true; },
     setEnter: (value: object) => { enterOptions = value; },
@@ -94,6 +96,15 @@ const incoming = (roomId: string, callerId: string, camera_rotation: number, obj
   ({ query: { roomId, callerId, isCaller: false, camera_rotation, object_fit } });
 const incomingA = incoming('room-A', 'device-A', 90, 'contain');
 const incomingB = incoming('room-B', 'device-B', 270, 'fill');
+
+test('管理已授权设备时打开微信设置，当前账号查不到记录也不重新上报授权', async () => {
+  for (const target of [device, { ...device, share_id: 16 }]) {
+    const h = harness();
+    await h.api.performMedia('authorize', target, { state: 'authorized', serverSynced: false });
+    assert.equal(h.settingsOpened(), 1);
+    assert.deepEqual(h.requests, []);
+  }
+});
 
 test('切换账号后迟到的微信授权不能用新账号登录或上报，重新发起可以授权', async () => {
   const h = harness();

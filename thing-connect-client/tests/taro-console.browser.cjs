@@ -621,7 +621,7 @@ async function verify(browser, width) {
       const row = page.locator('.device-info-row').filter({has:page.getByText(label,{exact:true})});
       assert.equal(await row.locator(':scope > *').last().innerText(), width === 320 ? '' : value);
     }
-    await page.locator('.sheet .action').filter({hasText:'关闭'}).click();
+    await page.locator('.sheet').getByRole('button', {name:'关闭', exact:true}).click();
     await page.locator('.device-feature-links taro-button-core').filter({ hasText: 'AI 角色' }).click();
     await page.waitForURL(url => url.pathname === '/agent' && url.searchParams.get('device_id') === 'fixture');
     await page.reload();
@@ -939,7 +939,7 @@ async function verify(browser, width) {
       await input.setInputFiles({name:"bad.json",mimeType:"application/json",buffer:Buffer.from("{")});
       await panel.getByText("请选择有效的角色 JSON 配置文件", {exact:true}).waitFor();
       assert.ok(await preview.isDisabled());
-      await panel.getByRole("button", {name:"取消",exact:true}).click();
+      await closeImport.click();
       await panel.waitFor({state:"hidden"});
       assert.equal(await nameField.inputValue(),create ? "" : "待覆盖角色");
       if (width === 390) {
@@ -1039,7 +1039,7 @@ async function verify(browser, width) {
     assert.deepEqual(await rows.locator('input').evaluateAll(items => items.map(item => item.checked)), [false, true, false]);
     await page.locator('.role-tool-link').filter({ hasText: '地图' }).click();
     await page.getByText('地图工具详情', { exact: true }).waitFor();
-    await page.locator('.sheet taro-button-core').filter({ hasText: '关闭' }).click();
+    await page.locator('.sheet').getByRole('button', {name:'关闭', exact:true}).click();
     await page.getByText('地图工具详情', { exact: true }).waitFor({ state: 'hidden' });
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
     await page.locator('.resource-disclosure').filter({ hasText: '设备插件' }).click();
@@ -1077,7 +1077,7 @@ async function verify(browser, width) {
       await input.fill('sample');
       assert.equal(await input.inputValue(), 'sample');
     }
-    await page.locator('.sheet').getByText('关闭', {exact:true}).click();
+    await page.locator('.sheet').getByRole('button', {name:'关闭', exact:true}).click();
     await page.locator('.taro-model__confirm').click();
     await pluginRows.nth(1).getByRole('checkbox').click();
     assert.match(await pluginGroup.locator('.resource-disclosure').innerText(), /已选\s*12/);

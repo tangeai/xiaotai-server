@@ -9,10 +9,10 @@ function nodes(value: any): Node[] {
   if (Array.isArray(value)) return value.flatMap(nodes);
   return [value, ...nodes(value.props?.children)];
 }
-function render(state: string, online: boolean, menu = false, voip?: Record<string, unknown>, guest = false, leaveCode?: number) {
+function render(state: string, online: boolean, menu = false, voip?: Record<string, unknown>, guest = false, leaveCode?: number, serverSynced = true) {
   const device = { device_id: 'device/a', device_name: '测试设备', status: 1, online, profiles: { voip }, ...(guest ? { share_id: 'share/a' } : {}) };
   const otherShare = { ...device, device_id: 'device/b', share_id: 'share/b' };
-  const values = [guest ? [] : [device], false, true, '', guest ? [device, otherShare] : [], '', '', { [device.device_id]: { state, serverSynced: true } }, menu ? device : undefined];
+  const values = [guest ? [] : [device], false, true, '', guest ? [device, otherShare] : [], '', '', { [device.device_id]: { state, serverSynced } }, menu ? device : undefined];
   let cursor = 0;
   const navigation: string[] = [], intents: string[] = [], tabActions: string[] = [], toasts: string[] = [];
   const confirmations: string[] = [];
@@ -80,6 +80,16 @@ test('设备入口顺序和更多菜单保留当前设备', () => {
   room.props.onClick();
   assert.equal(navigation.at(-1), '/pages/room/index?device_id=device%2Fa');
 });
+test('微信已授权的自有和共享设备在服务器同步前后均显示已授权', () => {
+  for (const guest of [false, true]) {
+    for (const serverSynced of [false, true]) {
+      const { tree } = render('authorized', true, true, undefined, guest, undefined, serverSynced);
+      const item = nodes(tree).find(node => node.props?.title === '微信通话授权');
+      assert.equal(item?.props.badge, '已授权');
+    }
+  }
+});
+
 test('主按钮区分授权和呼叫；离线允许授权但不允许呼叫', async () => {
   for (const [state, online, label, disabled, intent] of [
     ['missing', false, '授权微信通话', false, 'authorize'],

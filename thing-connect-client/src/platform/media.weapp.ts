@@ -235,8 +235,7 @@ export async function performMedia(intent: MediaIntent, device: Device, authoriz
   if (decision.action === 'blocked') throw new ApiError(-1, decision.message);
   if (decision.action === 'playback') { await Taro.navigateTo({ url: '/pages/playback/index?device_id=' + encodeURIComponent(device.device_id) }); return; }
   if (decision.action === 'open-settings') {
-    if (intent === 'authorize' && auth.state === 'authorized' && !auth.serverSynced) await authorize(device, session);
-    else await Taro.openSetting();
+    await Taro.openSetting();
     return;
   }
   if (decision.action === 'authorize') {

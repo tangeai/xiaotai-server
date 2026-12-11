@@ -1,4 +1,5 @@
 import { tr } from '../platform/translate';
+import { CornerClose } from './corner-close';
 import { Button } from '../platform/button';
 import { Input, Text, View } from '@tarojs/components';
 import type { PropsWithChildren } from 'react';
@@ -19,7 +20,15 @@ export function Field({ label, value, onChange, password, numeric, disabled, pla
 }
 export function Notice({ children, error }: PropsWithChildren<{ error?: boolean }>) { return children ? <View className={error ? 'notice error' : 'notice'}>{typeof children === 'string' ? tr(children) : children}</View> : null; }
 export function Sheet({ title, onClose, children, busy }: PropsWithChildren<{ title: string; onClose(): void; busy?: boolean }>) {
-  return <View className='mask' onClick={() => { if (!busy) onClose(); }}><View className='sheet' onClick={e => e.stopPropagation()}><Text className='title'>{title}</Text>{children}<Action disabled={busy} onClick={onClose}>{tr("关闭")}</Action></View></View>;
+  return <View className='mask' onClick={() => { if (!busy) onClose(); }}>
+    <View className='sheet' role='dialog' ariaLabel={title} onClick={e => e.stopPropagation()}>
+      <View className='sheet-heading'>
+        <Text className='title'>{title}</Text>
+        <CornerClose disabled={busy} onClose={onClose} />
+      </View>
+      {children}
+    </View>
+  </View>;
 }
 
 export { SearchField } from '../platform/search-field';

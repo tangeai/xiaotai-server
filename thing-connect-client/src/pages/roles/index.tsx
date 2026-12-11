@@ -467,7 +467,6 @@ export default function Roles() {
           <Text className='muted'>{tr(roleFileResources)}</Text>
         </View>
         <View className='role-file-footer'>
-          <Action secondary disabled={w.busy} onClick={closeImport}>{tr('取消')}</Action>
           <Action primary disabled={w.busy || !roleFile || credentialsMissing} onClick={() => void importRole()}>{tr(submitting ? '校验中…' : '导入到草稿')}</Action>
         </View>
       </View>
