@@ -3,7 +3,7 @@ import { Canvas, Image, Text, View } from '@tarojs/components';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import qrcode from 'qrcode-generator';
 import { Action, Notice } from './ui';
-import { Button } from '../platform/button';
+import { CornerClose } from './corner-close';
 import { isClaimedShare, shareApi, shareLink, type ManagedShare } from '../domain/device-sharing';
 import type { Device } from '../domain/devices';
 import { pageLanguage } from '../platform/auth-language';
@@ -67,11 +67,11 @@ function ShareSheet({ title, device, onClose, children }: { title: string; devic
   return <View className='mask device-share-mask' onClick={onClose}>
     <View className='sheet device-share-sheet' role='dialog' aria-modal='true' aria-label={title} onClick={event => event.stopPropagation()}>
       <View className='share-sheet-heading'>
-        <View className='share-sheet-heading-copy'>
+        <View className='share-sheet-title'>
           <Text className='title'>{title}</Text>
-          <Text className='share-sheet-device'>{device.device_name?.trim() || tr('未命名设备')}</Text>
+          <CornerClose onClose={onClose} />
         </View>
-        <Button className='share-sheet-close' ariaLabel={tr('关闭')} onClick={onClose}>×</Button>
+        <Text className='share-sheet-device'>{device.device_name?.trim() || tr('未命名设备')}</Text>
       </View>
       {children}
     </View>

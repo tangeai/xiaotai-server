@@ -36,5 +36,8 @@ if (target === 'h5') {
   }
   assert.equal(JSON.parse(read('native/captcha/index.json')).usingComponents['ne-captcha'], 'plugin://captcha/ne-captcha');
   assert.match(read('base.wxml'), /<auth-captcha\b/, 'Captcha must survive Taro template compilation');
+  assert.match(read('base.wxml'), /<corner-close\b/, 'Corner close must use the native mini program component');
+  assert.match(read('native/corner-close/index.wxml'), /<button\b[^>]*aria-label="\{\{label\}\}"/, 'Corner close must retain its accessible name');
+  assert.match(wxss, /\.page \.corner-close::?after\s*\{\s*border:\s*0\s*\}/, 'Corner close must suppress the native button rim');
 }
 console.log(`${target} build artifacts verified`);

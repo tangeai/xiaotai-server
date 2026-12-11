@@ -1,0 +1,4 @@
+<button class="corner-close" hover-class="corner-close-pressed" disabled="{{disabled}}"
+  aria-role="button" aria-label="{{label}}" catchtap="dismiss">
+  <view class="corner-close-icon" aria-hidden="true" />
+</button>

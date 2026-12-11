@@ -42,9 +42,10 @@
       watch.textContent = window.SiteI18n.t('landing.openBilibili');
       const close = document.createElement('button');
       close.type = 'button';
+      close.className = 'corner-close';
       close.autofocus = true;
-      close.textContent = '×';
-      close.setAttribute('aria-label', document.documentElement.lang === 'en' ? 'Close' : '关闭');
+      close.setAttribute('data-i18n-aria-label', 'landing.close');
+      close.setAttribute('aria-label', window.SiteI18n.t('landing.close'));
       close.addEventListener('click', () => dialog.close());
       const frame = document.createElement('iframe');
       frame.title = label();

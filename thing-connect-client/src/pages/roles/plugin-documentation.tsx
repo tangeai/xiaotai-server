@@ -1,5 +1,6 @@
 import { ScrollView, Text, View } from '@tarojs/components';
 import { useState } from 'react';
+import { CornerClose } from '../../components/corner-close';
 import { Button } from '../../platform/button';
 import { tr } from '../../platform/translate';
 import type { PluginConfig, PluginParameter } from './role-file';
@@ -41,7 +42,7 @@ export function PluginDocumentation({ plugin, close }: { plugin: PluginConfig; c
           <Text className='plugin-doc-title'>{title}</Text>
           {plugin.action && <Text selectable className='plugin-doc-action'>{plugin.action}</Text>}
         </View>
-        <Button className='plugin-doc-close' ariaLabel={tr('关闭')} onClick={close}>×</Button>
+        <CornerClose onClose={close} />
       </View>
       <ScrollView scrollY className='plugin-doc-scroll'>
         <View className='plugin-doc-body'>
