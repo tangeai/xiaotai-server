@@ -77,7 +77,8 @@ dialog.help-modal::backdrop {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 14px 18px;
+  gap: 8px;
+  padding: 6px 10px 6px 18px;
   border-bottom: 1px solid var(--line);
 }
 
@@ -85,16 +86,47 @@ dialog.help-modal::backdrop {
   font-size: 15px;
 }
 
-.qr-modal-head button {
-  border: none;
-  background: var(--surface);
-  color: var(--muted);
-  width: 28px;
-  height: 28px;
-  border-radius: 50%;
-  font-size: 17px;
-  line-height: 1;
+button.corner-close {
+  position: relative;
+  box-sizing: border-box;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  box-shadow: none;
+  background: transparent;
+  color: var(--corner-close-color, #45544b);
+  cursor: pointer;
 }
+
+.corner-close::before,
+.corner-close::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 20px;
+  height: 1.5px;
+  margin: auto;
+  border-radius: 1px;
+  background: currentColor;
+  transform: rotate(45deg);
+}
+
+.corner-close::after { transform: rotate(-45deg); }
+
+@media (forced-colors: active) {
+  .corner-close::before, .corner-close::after { background: CanvasText; forced-color-adjust: none; }
+}
+
+@media (hover: hover) {
+  button.corner-close:hover { background: var(--corner-close-hover, #f4f6f5); }
+}
+
+button.corner-close:active { background: var(--corner-close-active, #e8eeea); }
+button.corner-close:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
 
 .qr-modal-body {
   padding: 24px 22px 26px;

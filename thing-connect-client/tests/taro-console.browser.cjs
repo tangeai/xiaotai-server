@@ -918,13 +918,24 @@ async function verify(browser, width) {
         const configPanel = page.locator('.sheet').filter({has:page.getByText('set_brightness',{exact:true})});
         await configPanel.getByText('set_brightness',{exact:true}).waitFor();
         await configPanel.getByText('默认值 · 50',{exact:true}).waitFor();
-        await configPanel.getByRole('button',{name:'关闭'}).click();
+        const closePlugin = configPanel.getByRole('button', { name: '关闭', exact: true });
+        await closePlugin.press('Enter');
+        await configPanel.waitFor({ state: 'hidden' });
         await page.getByRole('button',{name:'角色',exact:true}).click();
       };
       await startImport.click();
       await panel.getByText(create ? "导入会填充新角色的草稿，点击「保存」后创建角色。" : "导入会覆盖当前编辑的角色配置，点击「保存」后生效。", {exact:true}).waitFor();
       assert.ok(await preview.isDisabled());
       assert.ok(await panel.evaluate(el => el.scrollWidth <= el.clientWidth));
+      const closeImport = panel.getByRole('button', { name: '关闭', exact: true });
+      assert.deepEqual(await closeImport.evaluate(el => {
+        const { width, height } = el.getBoundingClientRect();
+        const { backgroundColor, borderTopWidth, boxShadow } = getComputedStyle(el);
+        return { width, height, backgroundColor, borderTopWidth, boxShadow };
+      }), { width: 44, height: 44, backgroundColor: 'rgba(0, 0, 0, 0)', borderTopWidth: '0px', boxShadow: 'none' });
+      await closeImport.press('Space');
+      await panel.waitFor({ state: 'hidden' });
+      await startImport.click();
       await input.setInputFiles({name:"bad.json",mimeType:"application/json",buffer:Buffer.from("{")});
       await panel.getByText("请选择有效的角色 JSON 配置文件", {exact:true}).waitFor();
       assert.ok(await preview.isDisabled());

@@ -8,6 +8,7 @@ import { Button } from '../../platform/button';
 import { Checkbox, CheckboxGroup, ScrollView, Text, Textarea, View } from '@tarojs/components';
 import { useEffect, useRef, useState } from 'react';
 import { Action, DevicePageHeading, Field, Sheet, Notice } from '../../components/ui';
+import { CornerClose } from '../../components/corner-close';
 import { useDeviceWorkspace } from '../../hooks/device-workspace';
 import { ApiError, errorText, request } from '../../services/api';
 import { devicesChanged } from '../../services/device-events';
@@ -435,7 +436,7 @@ export default function Roles() {
       <View className='sheet role-file-sheet' role='dialog' ariaLabel={tr('导入角色配置')} onClick={event => event.stopPropagation()}>
         <View className='role-file-header'>
           <Text className='title'>{tr('导入角色配置')}</Text>
-          <Button className='action role-file-close' ariaLabel={tr('关闭')} disabled={w.busy} onClick={closeImport}>×</Button>
+          <CornerClose disabled={w.busy} onClose={closeImport} />
         </View>
         <View className='role-file-body'>
           <Text className='muted'>{tr(selected.id ? '导入会覆盖当前编辑的角色配置，点击「保存」后生效。' : '导入会填充新角色的草稿，点击「保存」后创建角色。')}</Text>
