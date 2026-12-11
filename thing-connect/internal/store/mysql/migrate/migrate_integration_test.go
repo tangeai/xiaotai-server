@@ -108,8 +108,13 @@ func TestUpgradePreservesVoipShareCancellationAge(t *testing.T) {
 	}
 	// Restore the 034 schema with one row for each cancellation state.
 	exec(`DROP TABLE device_share_invalidations`)
-	exec(`ALTER TABLE voip_shared_rooms DROP INDEX idx_voip_shared_room_share`)
-	exec(`DELETE FROM schema_migrations WHERE component='core' AND version=35`)
+	exec(`ALTER TABLE voip_shared_rooms DROP INDEX idx_voip_shared_room_share,
+		DROP INDEX idx_voip_cancel_due, DROP INDEX idx_voip_cancel_open, DROP INDEX idx_voip_cancel_expiry,
+		DROP INDEX idx_voip_cancel_list, DROP INDEX idx_voip_cancel_device_receipt,
+		DROP COLUMN cancel_due_at, DROP COLUMN cancel_cause, DROP COLUMN cancel_state, DROP COLUMN dispatches,
+		DROP COLUMN last_dispatch_conn_at, DROP COLUMN device_rx_at, DROP COLUMN unverified_at,
+		DROP COLUMN tracking_closed_at, DROP COLUMN close_reason`)
+	exec(`DELETE FROM schema_migrations WHERE component='core' AND version IN (35,36)`)
 	exec(`INSERT INTO users(id,email,password) VALUES (701,'owner@migration.test','fixture'),(702,'guest@migration.test','fixture')`)
 	exec(`INSERT INTO device_pool(device_id,device_key,status) VALUES ('MIGRATE-SHARE','fixture',1)`)
 	exec(`INSERT INTO device_bind(id,device_id,user_id,last_user_id) VALUES (801,'MIGRATE-SHARE',701,701)`)

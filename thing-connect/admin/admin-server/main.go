@@ -298,6 +298,7 @@ func main() {
 		}
 	}()
 	adminHTTP.SetResourceQueries(adminapp.NewResourceService(adminmysql.NewResourceReadStore(sqlDB), admincache.NewAdminPresenceReader(redisClient), ipReader))
+	adminHTTP.SetVoipCancellationQueries(adminmysql.NewVoipCancellationQueries(sqlDB))
 	adminHTTP.SetSMSLogs(adminmysql.NewSMSLogs(sqlDB))
 	adminHTTP.SetRecognitionService(adminapp.NewRecognitionService(adminmysql.NewRecognitionStore(sqlDB)))
 	notifier, err := newDeviceOTANotifier(cfg.DeviceInternalURL, cfg.Internal.Key)

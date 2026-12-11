@@ -73,6 +73,19 @@ func (s *SharedRoomRecovery) step(ctx context.Context) {
 			slog.WarnContext(batch, "notify revoked VoIP room", "err", err)
 		}
 	}
+	s.notifyContacts(batch)
+}
+
+// RunContacts keeps contact invalidation independent of the room scheduler.
+func (s *SharedRoomRecovery) RunContacts(ctx context.Context) {
+	runCancellationLoop(ctx, 2*time.Second, func(ctx context.Context) {
+		batch, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		s.notifyContacts(batch)
+	})
+}
+
+func (s *SharedRoomRecovery) notifyContacts(batch context.Context) {
 	contacts, err := s.store.RevokedContacts(batch)
 	if err != nil {
 		slog.WarnContext(batch, "read revoked VoIP contacts", "err", err)

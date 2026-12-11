@@ -1,0 +1,16 @@
+ALTER TABLE voip_shared_rooms
+    ADD COLUMN cancel_due_at DATETIME(6) NULL COMMENT '新版终止通知计划时间或领取租约',
+    ADD COLUMN cancel_cause VARCHAR(16) NULL COMMENT '撤权或访客挂断',
+    ADD COLUMN cancel_state VARCHAR(20) NULL COMMENT '最近一次终止通知处理状态',
+    ADD COLUMN dispatches TINYINT UNSIGNED NOT NULL DEFAULT 0 COMMENT '新版常规投递中收到 Broker 确认的次数',
+    ADD COLUMN last_dispatch_conn_at DATETIME(3) NULL COMMENT '最近投递的设备连接时间',
+    ADD COLUMN device_rx_at DATETIME(6) NULL COMMENT '最近的设备自动 ACK，未与具体命令关联',
+    ADD COLUMN unverified_at DATETIME(6) NULL COMMENT '进入待核实的时间',
+    ADD COLUMN tracking_closed_at DATETIME(6) NULL COMMENT '调度跟踪结束时间，不表示媒体结束',
+    ADD COLUMN close_reason VARCHAR(16) NULL COMMENT '跟踪结束原因',
+    ADD KEY idx_voip_cancel_due (ended_at, tracking_closed_at, cancel_due_at, cancel_pending_since),
+    ADD KEY idx_voip_cancel_open (ended_at, tracking_closed_at, cancel_pending_since),
+    ADD KEY idx_voip_cancel_expiry (ended_at, tracking_closed_at, created_at),
+    ADD KEY idx_voip_cancel_list (cancel_cause, cancel_pending_since),
+    ADD KEY idx_voip_cancel_device_receipt (device_id, ended_at),
+    ALGORITHM=INPLACE, LOCK=NONE;

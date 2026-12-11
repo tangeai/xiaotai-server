@@ -113,7 +113,7 @@ func TestGetBindByFingerprint_CollisionPriority(t *testing.T) {
 	mac := fmt.Sprintf("COLLIDE:%d", time.Now().UnixNano())
 
 	otherDevID := uniqueDevID()
-	selfDevID := uniqueDevID()
+	selfDevID := uniqueDevID() + "_self"
 	defer cleanBind(t, sqlDB, otherDevID)
 	defer cleanBind(t, sqlDB, selfDevID)
 

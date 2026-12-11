@@ -71,6 +71,11 @@ const UserServicePage = lazy(() =>
 const VoIPDevicesPage = lazy(() =>
   import('./pages/business/voip-devices').then((module) => ({ default: module.VoIPDevicesPage })),
 );
+const VoIPCancellationsPage = lazy(() =>
+  import('./pages/business/voip-cancellations').then((module) => ({
+    default: module.VoIPCancellationsPage,
+  })),
+);
 const VoIPPage = lazy(() =>
   import('./pages/configuration/voip').then((module) => ({ default: module.VoIPPage })),
 );
@@ -127,6 +132,7 @@ const icons: Record<string, React.ReactNode> = {
   'user-config': <MailOutlined />,
   'voip-config': <PhoneOutlined />,
   'voip-devices': <PhoneOutlined />,
+  'voip-shared-cancellations': <PhoneOutlined />,
   'ai-config': <RobotOutlined />,
   'call-config': <PhoneOutlined />,
   'common-config': <DatabaseOutlined />,
@@ -405,6 +411,7 @@ function Shell({ onLogout }: { onLogout: () => void }) {
   else if (path === '/configs/recognition-server')
     page = <RecognitionPage key="recognition-configuration" mode="configuration" />;
   else if (path === '/voip-devices') page = <VoIPDevicesPage />;
+  else if (path === '/voip-shared-cancellations') page = <VoIPCancellationsPage />;
   else if (path === '/devices') page = <DevicesPage />;
   else if (path === '/ota') page = <OTAPage />;
   else if (path === '/boards') page = <BoardsPage />;

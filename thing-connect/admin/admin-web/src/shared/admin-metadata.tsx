@@ -152,6 +152,7 @@ export const routeNames: Record<string, string> = {
   '/users': '用户管理',
   '/devices': '设备管理',
   '/voip-devices': 'VoIP 授权设备',
+  '/voip-shared-cancellations': '共享通话撤权',
   '/boards': '开发板管理',
   '/recognition': 'AI识别',
   '/configs/recognition-server': 'AI识别配置',

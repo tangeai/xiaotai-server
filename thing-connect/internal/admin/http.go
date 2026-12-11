@@ -25,30 +25,31 @@ import (
 const identityKey = "admin_identity"
 
 type HTTPServer struct {
-	ota              *OTAService
-	otaFiles         *OTAFiles
-	store            *Store
-	auth             *AuthService
-	access           *AccessController
-	configs          *ConfigService
-	configTester     *ConfigTester
-	statuses         *servicestatus.Aggregator
-	redis            *redis.Client
-	jobs             *JobService
-	devices          *DeviceService
-	resources        ResourceQueries
-	smsLogs          SMSLogs
-	recognition      *RecognitionService
-	roleTypes        *RoleTypeService
-	boards           *BoardService
-	boardImages      *BoardImageService
-	cookieSecure     bool
-	serviceRoot      string
-	policyMu         sync.RWMutex
-	loginWindow      time.Duration
-	loginMaxAttempts int64
-	mfaWindow        time.Duration
-	mfaMaxAttempts   int64
+	ota               *OTAService
+	otaFiles          *OTAFiles
+	store             *Store
+	auth              *AuthService
+	access            *AccessController
+	configs           *ConfigService
+	configTester      *ConfigTester
+	statuses          *servicestatus.Aggregator
+	redis             *redis.Client
+	jobs              *JobService
+	devices           *DeviceService
+	resources         ResourceQueries
+	voipCancellations VoipCancellationQueries
+	smsLogs           SMSLogs
+	recognition       *RecognitionService
+	roleTypes         *RoleTypeService
+	boards            *BoardService
+	boardImages       *BoardImageService
+	cookieSecure      bool
+	serviceRoot       string
+	policyMu          sync.RWMutex
+	loginWindow       time.Duration
+	loginMaxAttempts  int64
+	mfaWindow         time.Duration
+	mfaMaxAttempts    int64
 }
 
 func (s *HTTPServer) SetServiceCommandRoot(root string) {
@@ -154,6 +155,7 @@ func (s *HTTPServer) Register(r *gin.Engine) {
 	protected.GET("/dictionaries/:code", s.Require("dictionary.read"), s.activeDictionary)
 	protected.GET("/login-logs", s.Require("login_log.read"), s.loginLogs)
 	protected.GET("/audit-logs", s.Require("audit.read"), s.auditLogs)
+	protected.GET("/voip/shared-cancellations", s.Require("voip.app.read"), s.listVoipCancellations)
 	protected.GET("/voip/apps", s.Require("voip.app.read"), s.voipApps)
 	protected.GET("/voip/apps/:app_id", s.Require("voip.app.read"), s.voipApp)
 	protected.GET("/voip/apps/:app_id/devices", s.Require("voip.app.read"), s.voipAppDevices)
@@ -982,6 +984,10 @@ func identityFromContext(c *gin.Context) (AccessIdentity, bool) {
 
 func requestMeta(c *gin.Context) LoginMeta {
 	return LoginMeta{IP: c.ClientIP(), UserAgent: c.Request.UserAgent()}
+}
+
+func (s *HTTPServer) SetVoipCancellationQueries(queries VoipCancellationQueries) {
+	s.voipCancellations = queries
 }
 
 func (s *HTTPServer) SetResourceQueries(queries ResourceQueries) { s.resources = queries }

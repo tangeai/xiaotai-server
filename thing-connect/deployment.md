@@ -1273,12 +1273,31 @@ Device 的服务状态实例包含以下 `metrics`，通过 Admin 服务状态�
 | `cleanup_oldest_pending_age_ms` | 最老任务自首次入队起的等待时长；同一设备重新解绑不重置 |
 | `cleanup_unknown_target` | 目标服务不在当前 User 配置中（如移除了 `voip.server_url`）的任务数；不计入 `cleanup_pending` 和健康判定 |
 
-VoIP 的 `voip_share_cancel_pending`、`voip_share_cancel_oldest_pending_age_ms` 和 `voip_share_cancel_backlog_measured_at_ms` 分别报告待终止房间数、最久等待毫秒数和采样时间。撤销、访客退出、解绑或账号停用从持久化的失效时间计龄。重试期间继续计龄，最久等待超过两分钟时 `share_call_cancel` 探针报告异常。排查时确认设备在线并检查对应房间的终止回执。积压低于阈值且采样有效时探针恢复。升级时，缺少历史失效时间的存量房间从迁移时间计龄。
 | `cleanup_backlog_measured_at_ms` | 积压的采样时间 |
 
 - 降级不影响 `/health/ready`，因为摘除 User 实例无法恢复下游清理。排查对应目标服务的内部接口、`internal.key` 和 `last_error` 列。
 - 未知目标的任务在恢复对应地址后继续投递；确认无需投递时由运维从 `cleanup_outbox` 删除。
 - 设备的清理任务全部完成后才能重新绑定。持续返回 6016 时，按设备号检查队列及目标服务。
+
+### 共享 VoIP 通话撤销调度
+
+撤销分享立即阻止访客发起新通话。对已经登记的房间，VoIP 通过 MQTT 通知设备停止通话。访客主动挂断使用同一调度，但在后台单独显示。
+
+1. 先在维护窗口执行增量迁移，再升级 Admin 和全部 VoIP 实例。部署期间保持新版调度关闭。既有进程可以继续使用旧列。迁移后只启动与当前 schema 兼容的二进制。
+2. 在「服务配置 → VoIP 服务 → 共享通话撤销调度」发布 `voip-server/share.cancel`，设置 `enabled: true`、`command_devices: []`，再重启 VoIP 实例。检查服务状态中每个实例的 `share.cancel` revision 与 `voip_share_cancel_v2=1`。没有发布配置时使用 VoIP YAML 中的 `voip.share_cancel`，省略时默认关闭。动态配置为全局配置，启用窗口内完成 VoIP 实例重启。
+3. 默认使用 `/notify`。只有实验环境验证固件能通过 `/cmd` 正确处理取消消息，并验证迟到的取消不会中止其他房间后，才将完全匹配的 `board_model` 和 `firmware_version` 加入 `command_devices`。重新发布并重启生效。
+4. 回退时发布 `enabled: false` 并重启全部 VoIP 实例。旧调度接手尚未关闭的房间，原有退避及告警口径恢复，无需回填 SQL。已结束跟踪的历史行保留关闭状态，撤销过的权限保持失效。
+
+启用后，离线或在线状态未知时只重查。每个房间最多累计三次常规 Broker 确认，之后继续等待结束回执。进入待核实后，只有可信连接时间前进才按房间补发。跟踪从房间创建起最长 24 小时，结束跟踪和设备确认后各保留 30 天。仍在保留期的房间可接收迟到回执，保留时间从设备回执重新计算。早于 24 小时的历史房间按批关闭，旧领取次数不折算为投递。
+
+| 指标或状态 | 含义 |
+|---|---|
+| `voip_share_cancel_pending`、`voip_share_cancel_oldest_pending_age_ms`、`voip_share_cancel_backlog_measured_at_ms` | 到期且可领取的行数、最老逾期时间和采样时间。关闭新版调度时，这些指标沿用原有等待房间口径。 |
+| `share_call_cancel` | 到期工作超过两分钟、采样或维护超过一分钟未更新，或近五分钟内连续三次调度失败时显示异常。检查实例日志中的 MySQL、在线状态读取或 MQTT 错误，排除原因后等待下一次有效采样。 |
+| `voip_share_cancel_risk_measured_at_ms`、`voip_share_cancel_unverified_revoked`、`voip_share_cancel_unverified_from_acking_device` | 风险采样时间、撤权后仍待核实的行数和曾有回执设备的未核实行数。风险与调度健康分别展示。 |
+| `voip_share_cancel_ack_retained`、`voip_share_cancel_late_ack_retained` | 保留期内的设备结束回执和迟到回执计数，持续变化。 |
+
+Broker 确认只证明 Broker 接收通知。`/cmd` 自动应答无法与具体通知关联。24 小时期限用于限制服务端调度，媒体的实际结束时间由设备对原房间的结束回执确认。待核实记录中曾有回执的设备优先排查设备端日志。查看「业务管理 → 共享通话撤权」可核对单个房间和迟到回执。
 
 **User 管理员密码重置邮件（`admin_user_commands`）**：
 

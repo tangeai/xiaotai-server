@@ -3,6 +3,7 @@ package admin
 import (
 	"strings"
 
+	"thing-connect/internal/config"
 	alisms "thing-connect/internal/sms/aliyun"
 )
 
@@ -47,7 +48,12 @@ func defaultConfigFields(namespace, key string) []ConfigFieldDefinition {
 		definitionID("device-server", "mqtt.connection"): mqttConnectionFields(),
 		definitionID("user-server", "mqtt.connection"):   mqttConnectionFields(),
 		definitionID("voip-server", "mqtt.connection"):   mqttConnectionFields(),
-		definitionID("call-server", "mqtt.connection"):   mqttConnectionFields(),
+		definitionID("voip-server", config.VoipCancelConfigKey): {
+			booleanConfigField("enabled", "启用有界撤销调度", "所有 VoIP 实例完成升级和迁移后启用。发布后需重启 VoIP 服务。"),
+			{Path: []string{"command_devices"}, Label: "切换到命令通道的设备版本", Description: "仅登记实验室已验证的板型和固件版本组合。空列表时全部使用原通知通道。", Kind: "voip_command_devices"},
+		},
+
+		definitionID("call-server", "mqtt.connection"): mqttConnectionFields(),
 		definitionID("user-server", "smtp"): {
 			booleanConfigField("enabled", "启用邮件服务", ""),
 			requiredWhenEnabled(textConfigField("host", "SMTP 服务器地址", "")),

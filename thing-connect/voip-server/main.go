@@ -85,7 +85,8 @@ func main() {
 	roomStore := mysqlstore.NewVoipSharedRooms(sqlDB)
 	voipHTTP := handler.NewServer(cfg, sqlDB, rdb, broker, deviceprofile.NewService(mysqlstore.NewDeviceProfileStore(sqlDB)), voip.NewCleanup(mysqlstore.NewVoipCleanupStore(sqlDB), cache.NewVoipCallGuards(rdb), notifier), cache.WeChatRefreshGate(rdb), mysqlstore.NewVoipAuthorizations(sqlDB), roomStore, cache.NewVoipSharedCallAttempts(rdb))
 	voipHTTP.Register(r)
-	dynamicClient, dynamicRefs, err := voipDynamicConfig(dynamicClient, cfg.Tirtc, voipHTTP)
+	cancellationPolicy := cfg.Voip.ShareCancel
+	dynamicClient, dynamicRefs, err := voipDynamicConfig(dynamicClient, cfg.Tirtc, &cancellationPolicy, voipHTTP)
 	if err != nil {
 		slog.Error("dynamic config init failed", "err", err)
 		os.Exit(1)
@@ -105,21 +106,47 @@ func main() {
 		os.Exit(1)
 	}
 	recovery := voip.NewSharedRoomRecovery(roomStore, notifier)
-	backlog := queuehealth.NewWithMaxAge("voip_share_cancel", roomStore, 2*time.Minute)
+	var schedule queuehealth.Source = roomStore
+	var bounded *voip.CancellationRecovery
+	if cancellationPolicy.Enabled {
+		store := mysqlstore.NewVoipCancelSchedule(sqlDB)
+		schedule = store
+		bounded = voip.NewCancellationRecovery(store, cache.NewVoipCancellationPresence(rdb), notifier, cancellationPolicy)
+	}
+	backlog := queuehealth.NewWithMaxAge(voip.CancelMetricsPrefix, schedule, 2*time.Minute)
 	statusProbes := make(map[string]servicestatus.DependencyProbe, len(probes)+1)
 	for name, probe := range probes {
 		statusProbes[name] = probe
 	}
 	statusProbes["share_call_cancel"] = backlog.Health
+	if bounded != nil {
+		statusProbes["share_call_cancel"] = func(ctx context.Context) error {
+			return errors.Join(backlog.Health(ctx), bounded.Health(ctx))
+		}
+	}
 	reporter, err := servicestatus.NewReporter(rdb, "voip-server", statusProbes, dynamicClient.Revisions)
 	if err != nil {
 		slog.Error("service status init failed", "err", err)
 		os.Exit(1)
 	}
-	reporter.SetMetrics(servicestatus.MergeMetrics(broker.Metrics, guard.Metrics, backlog.Metrics, servicestatus.PoolMetrics(sqlDB, rdb)))
+	metrics := []func() map[string]int64{broker.Metrics, guard.Metrics, backlog.Metrics, servicestatus.PoolMetrics(sqlDB, rdb)}
+	if bounded != nil {
+		metrics = append(metrics, bounded.Metrics)
+	}
+	reporter.SetMetrics(servicestatus.MergeMetrics(metrics...))
 	go reporter.Run(statusCtx)
 	recoveryDone := make(chan struct{})
-	go func() { defer close(recoveryDone); recovery.Run(statusCtx) }()
+	go func() {
+		defer close(recoveryDone)
+		if bounded == nil {
+			recovery.Run(statusCtx)
+			return
+		}
+		contactsDone := make(chan struct{})
+		go func() { defer close(contactsDone); recovery.RunContacts(statusCtx) }()
+		bounded.Run(statusCtx)
+		<-contactsDone
+	}()
 	backlogDone := make(chan struct{})
 	go func() { defer close(backlogDone); backlog.Run(statusCtx) }()
 

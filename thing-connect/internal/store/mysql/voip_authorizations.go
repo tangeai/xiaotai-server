@@ -169,9 +169,11 @@ func markAuthorizationRoomsPending(ctx context.Context, tx *sqlx.Tx, device, app
 	if shareID == 0 {
 		return nil
 	}
-	_, err := tx.ExecContext(ctx, `UPDATE voip_shared_rooms SET cancel_pending_since=CURRENT_TIMESTAMP(6),
-		next_cancel_at=CURRENT_TIMESTAMP(6) WHERE device_id=? AND wx_app_id=? AND wx_open_id=? AND share_id=?
-		AND ended_at IS NULL AND cancel_pending_since IS NULL`, device, app, openID, shareID)
+	_, err := tx.ExecContext(ctx, `UPDATE voip_shared_rooms SET
+		next_cancel_at=IF(cancel_pending_since IS NULL,CURRENT_TIMESTAMP(6),next_cancel_at),
+		cancel_due_at=COALESCE(cancel_due_at,CURRENT_TIMESTAMP(6)),cancel_cause='revoked',
+		cancel_pending_since=COALESCE(cancel_pending_since,CURRENT_TIMESTAMP(6)) WHERE device_id=? AND wx_app_id=? AND wx_open_id=? AND share_id=?
+		AND ended_at IS NULL AND tracking_closed_at IS NULL AND (cancel_cause IS NULL OR cancel_cause<>'revoked')`, device, app, openID, shareID)
 	return err
 }
 
