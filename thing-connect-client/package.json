@@ -17,7 +17,7 @@
     "postbuild:weapp": "node scripts/check-build.cjs weapp",
     "postbuild:h5": "node scripts/check-build.cjs h5",
     "build:player": "tsc -p player/tsconfig.json && vite build --config player/vite.config.mjs",
-    "test:browser": "node tests/taro-console.browser.cjs && node tests/standalone-player.browser.cjs"
+    "test:browser": "node tests/taro-console.browser.cjs && node tests/standalone-player.browser.cjs && node tests/player-four-viewers.browser.cjs"
   },
   "dependencies": {
     "@tarojs/components": "4.3.2",

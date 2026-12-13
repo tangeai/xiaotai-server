@@ -2,14 +2,24 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { MediaSession, streamIds, type MediaSDK, type PlayerState } from '../player/session.ts';
 
-function player(connect: () => Promise<void> = async () => {}) {
+function player(connect: () => Promise<void> = async () => {}, autoFrame = true, audioOnly = false) {
   const calls: string[] = [];
   let state: PlayerState;
   const signals: AbortSignal[] = [];
+  const listeners = new Map<string, Set<(event: any) => void>>();
+  const emit = (name: string, event: unknown) => {
+    for (const listener of listeners.get(name) ?? []) listener(event);
+  };
+  const frame = () => emit('videoChannelMessage-11', { data: new Uint8Array(24).buffer });
   class Connection {
     connect = connect;
     disconnect() { calls.push('disconnect'); }
-    subscribeVideo() { calls.push('subscribe video'); }
+    on(name: string, fn: (event: any) => void) {
+      if (!listeners.has(name)) listeners.set(name, new Set());
+      listeners.get(name)!.add(fn);
+    }
+    off(name: string, fn: (event: any) => void) { listeners.get(name)?.delete(fn); }
+    subscribeVideo() { calls.push('subscribe video'); if (autoFrame) frame(); }
     unsubscribeVideo() { calls.push('unsubscribe video'); }
     subscribeAudio() { calls.push('subscribe audio'); }
     unsubscribeAudio() { calls.push('unsubscribe audio'); }
@@ -34,9 +44,9 @@ function player(connect: () => Promise<void> = async () => {}) {
   };
   const session = new MediaSession('device', async () => sdk, async signal => {
     signals.push(signal);
-    return { token: 'test', app_id: 'app' };
+    return { token: 'test', app_id: 'app', ...(audioOnly && { profiles: { stream: { up_video_mt: [] } } }) };
   }, next => { state = next; });
-  return { session, calls, signals, state: () => state };
+  return { session, calls, signals, emit, frame, state: () => state };
 }
 
 test('disconnect releases subscriptions, stops talk and aborts the credential request', async () => {
@@ -81,4 +91,47 @@ test('late connection completion after close cannot subscribe or reactivate the 
   assert.ok(!p.calls.includes('subscribe video'));
   assert.deepEqual(streamIds({ up_audio_streamid: -1, up_video_streamid: 0, down_audio_streamid: 16 }),
     { upAudio: 10, upVideo: 0, downAudio: 14 });
+});
+
+test('transport alone does not report connected and a device close releases the player', async () => {
+  const p = player(undefined, false);
+  await p.session.start();
+  assert.ok(p.calls.includes('subscribe video'));
+  assert.equal(p.state().connected, false);
+  assert.equal(p.state().connecting, true);
+  p.emit('connectionStateChange', { state: 'disconnected' });
+  assert.equal(p.state().connected, false);
+  assert.equal(p.state().connecting, false);
+  assert.match(p.state().message, /已结束/);
+  p.frame();
+  assert.equal(p.state().connected, false);
+});
+
+test('only the selected video stream makes the player ready', async () => {
+  const p = player(undefined, false);
+  await p.session.start();
+  p.emit('videoChannelMessage-11', { data: new ArrayBuffer(12) });
+  p.emit('videoChannelMessage-10', { data: new ArrayBuffer(24) });
+  assert.equal(p.state().connected, false);
+  p.frame();
+  assert.equal(p.state().connected, true);
+  assert.equal(p.state().connecting, false);
+  p.emit('connectionStateChange', { state: 'failed' });
+  assert.equal(p.state().connected, false);
+});
+
+test('an audio-only device uses the first audio frame and stays muted until requested', async () => {
+  const p = player(undefined, false, true);
+  await p.session.start();
+  assert.deepEqual(p.calls, ['subscribe audio']);
+  assert.equal(p.state().connected, false);
+  const sendAudio = (stream: number) =>
+    p.emit('audioChannelMessage', { data: Uint8Array.of(stream, ...new Uint8Array(23)).buffer });
+  sendAudio(12);
+  assert.equal(p.state().connected, false);
+  sendAudio(10);
+  assert.equal(p.state().connected, true);
+  p.session.toggleMute();
+  assert.deepEqual(p.calls, ['subscribe audio', 'attach audio']);
+  p.session.close();
 });
