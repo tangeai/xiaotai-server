@@ -2,13 +2,18 @@ export class WatchPermissionError extends Error {}
 
 export interface StreamProfile { [key: string]: unknown }
 export interface Credential { token: string; app_id: string; device_name?: string; watch_grant?: string; profiles?: { stream?: StreamProfile } }
+type ConnectionState = { state: string };
+type MediaEvent = 'audioChannelMessage' | `videoChannelMessage-${number}`;
+
 export interface Connection {
   connect(options: { deviceId: string; token: string }): Promise<void>;
   disconnect(): unknown;
   sendCommand?(options: { commandId: number; data: Uint8Array }): Promise<unknown>;
   onCommand?: (command: { commandId: number; data: ArrayBuffer | null }) => void;
-  on?(event: 'connectionStateChange', callback: (event: { state: string }) => void): unknown;
-  off?(event: 'connectionStateChange', callback: (event: { state: string }) => void): unknown;
+  on(event: 'connectionStateChange', callback: (event: ConnectionState) => void): unknown;
+  on(event: MediaEvent, callback: (event: MessageEvent<ArrayBuffer>) => void): unknown;
+  off(event: 'connectionStateChange', callback: (event: ConnectionState) => void): unknown;
+  off(event: MediaEvent, callback: (event: MessageEvent<ArrayBuffer>) => void): unknown;
   subscribeAudio(options: { streamId: number }): unknown;
   unsubscribeAudio(options: { streamId: number }): unknown;
   subscribeVideo(options: { streamId: number }): unknown;
@@ -28,8 +33,13 @@ export function streamIds(profile?: StreamProfile) {
   const read = (key: string, fallback: number) => { const value = profile?.[key]; return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 15 ? value : fallback; };
   return { upAudio: read('up_audio_streamid', 10), upVideo: read('up_video_streamid', 11), downAudio: read('down_audio_streamid', 14) };
 }
+function hasUplinkVideo(profile?: StreamProfile) {
+  const codecs = profile?.up_video_mt;
+  if (Array.isArray(codecs)) return codecs.some(codec => codec !== 'none');
+  return codecs !== 'none';
+}
 export interface PlayerState { connected: boolean; connecting: boolean; talking: boolean; muted: boolean; message: string; deviceName?: string; profile?: StreamProfile }
-interface Resources { connection: Connection; audio: Output; video: Output; input: Input; ids: ReturnType<typeof streamIds>; audioSubscribed: boolean; videoSubscribed: boolean; removeStateListener?: () => void }
+interface Resources { connection: Connection; audio: Output; video?: Output; input: Input; ids: ReturnType<typeof streamIds>; audioSubscribed: boolean; videoSubscribed: boolean; removeListeners?: () => void }
 const safely = (action: () => unknown) => { try { Promise.resolve(action()).catch(() => {}); } catch { /* Release the remaining resources even if one SDK operation fails. */ } };
 
 function waitForWatchAdmission(connection: Connection, grant: string, signal: AbortSignal) {
@@ -51,7 +61,7 @@ function waitForWatchAdmission(connection: Connection, grant: string, signal: Ab
       try {
         const response = command.data && JSON.parse(new TextDecoder().decode(command.data));
         if (response?.ok === true) resolve();
-        else reject(new Error('设备拒绝了观看权限'));
+        else reject(new WatchPermissionError('设备拒绝了观看权限'));
       } catch (error) { reject(error); }
     };
     signal.addEventListener('abort', cancel, { once: true });
@@ -84,58 +94,97 @@ export class MediaSession {
     const generation = this.generation;
     const controller = this.controller = new AbortController();
     this.emit({ connecting: true, message: '正在连接设备…' });
-    this.timeout = setTimeout(() => { if (generation === this.generation) { this.close(); this.emit({ message: '连接超时，请检查设备和手机网络后重试' }); } }, 20000);
+    this.timeout = setTimeout(() => {
+      if (generation !== this.generation) return;
+      const subscribed = this.resources?.videoSubscribed || this.resources?.audioSubscribed;
+      const message = subscribed ? '未收到实时媒体，请检查设备是否允许网页查看后重试'
+        : '连接超时，请检查设备和手机网络后重试';
+      this.close();
+      this.emit({ message });
+    }, 20000);
     let connection: Connection | undefined;
     const allocated: Output[] = [];
     let owned = false;
     try {
       const [sdk, credential] = await Promise.all([this.loadSDK(), this.credentials(controller.signal)]);
       if (generation !== this.generation) return;
-      this.emit({ profile: credential.profiles?.stream, deviceName: credential.device_name });
+      const profile = credential.profiles?.stream;
+      const hasVideo = hasUplinkVideo(profile);
+      this.emit({ profile, deviceName: credential.device_name });
       sdk.TiRtc.initialize(sdk.TiRtcInitOptions({ appId: credential.app_id }));
-      await sdk.TiRtc.videoOutputReady();
+      if (hasVideo) await sdk.TiRtc.videoOutputReady();
+      else safely(() => sdk.TiRtc.videoOutputReady());
       if (generation !== this.generation) return;
-      const ids = streamIds(credential.profiles?.stream);
+      const ids = streamIds(profile);
       connection = new sdk.TiRtcConn();
       const audio = sdk.TiRtcAudioOutput({ connection, streamId: ids.upAudio });
       allocated.push(audio);
-      const video = sdk.TiRtcVideoOutput({ connection, streamId: ids.upVideo });
-      allocated.push(video);
+      const video = hasVideo ? sdk.TiRtcVideoOutput({ connection, streamId: ids.upVideo }) : undefined;
+      if (video) allocated.push(video);
       const input = new sdk.TiRtcAudioInput({ connection, streamId: ids.downAudio });
       allocated.push(input);
       const resources: Resources = { connection, audio, video, input, ids, audioSubscribed: false, videoSubscribed: false };
       this.resources = resources; owned = true;
+      // A TiRTC transport can open even when the device refuses viewing.
+      const mediaEvent: MediaEvent = video ? `videoChannelMessage-${ids.upVideo}` : 'audioChannelMessage';
+      const onMedia = ({ data }: MessageEvent<ArrayBuffer>) => {
+        if (generation !== this.generation || data.byteLength <= 12) return;
+        if (video ? !resources.videoSubscribed : !resources.audioSubscribed || new Uint8Array(data)[0] !== ids.upAudio) return;
+        resources.connection.off(mediaEvent, onMedia);
+        clearTimeout(this.timeout);
+        this.emit({ connected: true, connecting: false, message: '已连接 · 点击声音按钮开启或关闭声音' });
+      };
+      const onState = ({ state }: ConnectionState) => {
+        if (generation === this.generation && ['disconnected', 'failed', 'closed'].includes(state)) this.close();
+      };
+      resources.removeListeners = () => {
+        resources.connection.off(mediaEvent, onMedia);
+        resources.connection.off('connectionStateChange', onState);
+      };
+      connection.on(mediaEvent, onMedia);
+      connection.on('connectionStateChange', onState);
       input.setOptions({ sampleRate: 8000 });
       await connection.connect({ deviceId: this.device, token: credential.token });
       if (generation !== this.generation) { safely(() => connection?.disconnect()); return; }
       if (credential.watch_grant) {
         await waitForWatchAdmission(connection, credential.watch_grant, controller.signal);
         if (generation !== this.generation) return;
-        const streamingConnection = connection;
-        const onState = ({ state }: { state: string }) => {
-          if (generation !== this.generation || !['disconnected','failed','closed'].includes(state)) return;
-          this.close();
-        };
-        streamingConnection.on?.('connectionStateChange', onState);
-        resources.removeStateListener = () => { streamingConnection.off?.('connectionStateChange', onState); };
       }
-      await video.attach();
-      if (generation !== this.generation) { safely(() => video.detach()); return; }
-      resources.videoSubscribed = true; connection.subscribeVideo({ streamId: ids.upVideo });
-      if (!this.state.muted) { audio.attach(); resources.audioSubscribed = true; connection.subscribeAudio({ streamId: ids.upAudio }); }
-      this.emit({ connected: true, connecting: false, message: '已连接 · 点击声音按钮开启或关闭声音' });
+      if (video) {
+        await video.attach();
+        if (generation !== this.generation) { safely(() => video.detach()); return; }
+        resources.videoSubscribed = true;
+        connection.subscribeVideo({ streamId: ids.upVideo });
+        if (generation !== this.generation) return;
+      }
+      if (!this.state.muted) audio.attach();
+      if (!video || !this.state.muted) {
+        resources.audioSubscribed = true;
+        connection.subscribeAudio({ streamId: ids.upAudio });
+      }
     } catch (error) {
       if (!owned) { for (const output of allocated) safely(() => output.detach()); if (connection) safely(() => connection?.disconnect()); }
       if (generation !== this.generation) { if (connection) safely(() => connection?.disconnect()); return; }
       this.close(); this.emit({ message: error instanceof WatchPermissionError ? '当前账号或设备暂不支持实时查看' : '暂时无法连接，请确认设备在线后重试' });
-    } finally { if (generation === this.generation) { clearTimeout(this.timeout); this.emit({ connecting: false }); } }
+    }
   }
   toggleMute() {
     const muted = !this.state.muted, r = this.resources;
     if (r && this.state.connected) {
       try {
-        if (muted) { if (r.audioSubscribed) r.connection.unsubscribeAudio({ streamId: r.ids.upAudio }); r.audioSubscribed = false; r.audio.detach(); }
-        else { r.audio.attach(); r.audioSubscribed = true; r.connection.subscribeAudio({ streamId: r.ids.upAudio }); }
+        if (muted) {
+          if (r.audioSubscribed && r.video) {
+            r.connection.unsubscribeAudio({ streamId: r.ids.upAudio });
+            r.audioSubscribed = false;
+          }
+          r.audio.detach();
+        } else {
+          r.audio.attach();
+          if (!r.audioSubscribed) {
+            r.audioSubscribed = true;
+            r.connection.subscribeAudio({ streamId: r.ids.upAudio });
+          }
+        }
       } catch { this.emit({ message: '声音暂不可用，请重试' }); return; }
     }
     this.emit({ muted });
@@ -162,10 +211,10 @@ export class MediaSession {
     this.stopTalk(); this.talkPending = false;
     const r = this.resources; this.resources = undefined;
     if (r) {
-      r.removeStateListener?.();
+      r.removeListeners?.();
       if (r.videoSubscribed) safely(() => r.connection.unsubscribeVideo({ streamId: r.ids.upVideo }));
       if (r.audioSubscribed) safely(() => r.connection.unsubscribeAudio({ streamId: r.ids.upAudio }));
-      safely(() => r.audio.detach()); safely(() => r.video.detach()); safely(() => r.input.detach()); safely(() => r.connection.disconnect());
+      safely(() => r.audio.detach()); safely(() => r.video?.detach()); safely(() => r.input.detach()); safely(() => r.connection.disconnect());
     }
     this.emit({ connected: false, connecting: false, talking: false, message: '连接已结束，请重新连接' });
   }

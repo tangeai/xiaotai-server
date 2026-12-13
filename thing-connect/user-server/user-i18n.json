@@ -90,6 +90,7 @@
   "已拒绝": "Rejected",
   "已自动关联（同账号）": "Linked automatically (same account)",
   "已连接": "Connected",
+  "未收到实时媒体，请检查设备是否允许网页查看后重试": "No live media received. Check that the device allows viewing, then try again.",
   "已连接 · 点击声音按钮开启或关闭声音": "Connected · Use the sound button to turn audio on or off",
   "已退出": "Left",
   "开发板型号": "Board model",

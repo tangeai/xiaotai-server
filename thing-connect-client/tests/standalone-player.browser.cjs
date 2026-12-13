@@ -7,9 +7,16 @@ const sdk = `
   export const TiRtc={initialize(){},async videoOutputReady(){}};
   export const TiRtcInitOptions=x=>x;
   export class TiRtcConn {
+    listeners=new Map();
+    on(name, listener){ this.listeners.set(name, listener); }
+    off(name, listener){ if (this.listeners.get(name) === listener) this.listeners.delete(name); }
     async connect(){}
     disconnect(){}
-    subscribeVideo(){ window.subscribeAfterAdmission = window.watchAdmitted === true }
+    subscribeVideo(){
+      window.subscribeAfterAdmission = window.watchAdmitted === true;
+      window.sendVideo = () => this.listeners.get('videoChannelMessage-11')?.({data:new ArrayBuffer(24)});
+      window.disconnectDevice = () => this.listeners.get('connectionStateChange')?.({state:'disconnected'});
+    }
     unsubscribeVideo(){}
     sendCommand({commandId,data}){
       window.watchCommand={commandId,body:JSON.parse(new TextDecoder().decode(data))};
@@ -25,7 +32,7 @@ const sdk = `
   export const TiRtcAudioOutput=TiRtcVideoOutput;
   export class TiRtcAudioInput{setOptions(){} start(){window.mic=true} stop(){window.mic=false} attach(){} detach(){}}
 `;
-async function check(browser, embedded, expiry) {
+async function check(browser, embedded, expiry, denied = false) {
   const page = await browser.newPage({viewport:{width:embedded?390:1440,height:840}});
   try {
     const requests = [], errors = [];
@@ -73,6 +80,17 @@ async function check(browser, embedded, expiry) {
         assert.equal(await talk.isDisabled(),true);
         await page.evaluate(()=>window.ackWatch());
       }
+      await page.waitForFunction(()=>window.sendVideo);
+      assert.equal(await talk.isDisabled(),true);
+      assert.doesNotMatch(await page.getByRole('status').textContent(),/^已连接/);
+      if (denied) {
+        await page.evaluate(()=>window.disconnectDevice());
+        await page.getByRole('button',{name:'重新连接'}).waitFor();
+        await page.evaluate(()=>window.sendVideo());
+        assert.equal(await talk.isDisabled(),true);
+        return;
+      }
+      await page.evaluate(()=>window.sendVideo());
       await talk.focus();
       await page.waitForFunction(()=>document.querySelector('.player-controls button')?.disabled===false);
       if (embedded) assert.equal(await page.evaluate(()=>window.subscribeAfterAdmission),true);
@@ -95,6 +113,6 @@ async function check(browser, embedded, expiry) {
 }
 (async()=>{
  const browser=await chromium.launch({executablePath:process.env.PLAYWRIGHT_CHROMIUM || undefined,args:['--no-sandbox']});
- try {await check(browser,false,false);await check(browser,true,false);await check(browser,true,'early');await check(browser,true,'late');}
+ try {await check(browser,false,false);await check(browser,false,false,true);await check(browser,true,false);await check(browser,true,'early');await check(browser,true,'late');}
  finally {await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1});
