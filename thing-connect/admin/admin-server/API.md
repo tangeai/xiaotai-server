@@ -368,25 +368,42 @@ X-Internal-Key: <shared-internal-key>
 
 ## AI识别
 
-菜单“AI识别”管理独立 recognition-server 的音频类型、用量和限额。以下均使用 Admin 鉴权、X-Admin-Request 和对应权限。
+菜单「业务管理 → AI 识别」与「服务配置 → AI 识别」采用 2 + 2 页签结构，统一管理 `recognition-server` 的识别类型（声音检测 `audio_direct` / AI 会议纪要 `audio_asr_llm` / 预留 AI 识图 `image_batch_llm`）、服务连接、设备额度与统一识别记录。以下接口均使用 Admin 鉴权、`X-Admin-Request` 和对应权限。
 
 | 方法 | 路径 | 权限 | 用途 |
 |---|---|---|---|
-| GET | `/v1/admin/recognition/schemes` | recognition.read | 最近200个类型草稿及发布状态 |
-| POST | `/v1/admin/recognition/schemes` | recognition.write | 保存草稿、发布、启停 |
-| GET | `/v1/admin/recognition/requests?device_id=...` | recognition.read | 最近50条任务及逐次 calls；设备可省略 |
-| GET | `/v1/admin/devices/:device_id/recognition` | device.read | 用户选择、开关与月用量 |
-| PUT | `/v1/admin/devices/:device_id/recognition` | device.recognition.write | 管理许可与月额度 |
+| GET | `/v1/admin/recognition/schemes` | `recognition.read` | 查询最近 200 个识别类型草稿、流水线、留存策略与发布状态 |
+| POST | `/v1/admin/recognition/schemes` | `recognition.write` | 按 `pipeline` 保存草稿、发布不可变版本或启停 |
+| GET | `/v1/admin/recognition/requests` | `recognition.read` | 服务端筛选与游标分页查询统一识别记录（每页 50 条）及 `recognition_call` 账本 |
+| GET | `/v1/admin/devices/:device_id/recognition` | `device.read` | 查询设备选择、协商能力、月次数与月录音秒数用量 |
+| PUT | `/v1/admin/devices/:device_id/recognition` | `device.recognition.write` | 调整设备许可、`monthly_limit` 与 `monthly_audio_seconds` |
 
-成功的分析子项以内部结果的 `alarm=true` 触发异常提醒。模型标签用于通知内容。旧识别类型的 `scheme.event_labels` 仅供兼容读取。
+### 识别类型管理（`POST /v1/admin/recognition/schemes`）
 
-任务记录中的 `task` 使用与[设备识别任务](../../api-reference.md#recognition-task)一致的公开结果结构，包含发布版本名称 `results[].name`、类型整体状态 `results[].overall_status`；纯语音类型不返回内部分析文字。`calls` 单独保留逐阶段调用状态和用量，不以任务整体状态代替计费记录。
+请求体为 `{ "scheme": {...}, "action": "save|publish|status", "expected_revision": 0, "reason": "..." }`。`publish` 使用服务器已保存草稿生成不可变版本快照；`status` 仅切换 `enabled`，不编辑发布内容。错误 `40000` 表示字段不合法或未启用私有 OSS 时为 `audio_direct` 设置了 `media_days > 0`，`40901` 表示编辑版本冲突，`40400` 表示资源不存在。
 
-类型写入体为 scheme、action（save/publish/status）、expected_revision、reason。scheme 包含 scheme_id（新建为空）、name、description、media_type=audio、model、prompt、output_mode=text/audio/text_audio、voice、limits.max_file_bytes、limits.max_audio_seconds、enabled。publish 使用已保存草稿，生成不可变版本；status 使用 scheme_id 和 enabled，不编辑发布内容。错误40000表示字段不合法，40901表示编辑版本冲突，40400表示资源不存在。
+- 公共字段：`scheme_id`（新建为空）、`pipeline`（`audio_direct` | `audio_asr_llm`，创建后不可变更）、`media_type`（`audio`）、`name`（1–50 字）、`description`（≤300 字）、`owner_only`（是否仅主绑可见）、`retention`（`media_days`: `0–3650`，`0` 为终态即删；`result_days`: `0–3650`，`0` 为长期保留，非 `0` 时须 ≥ `media_days`）、`enabled`。
+- `audio_direct` 专属字段：`model`、`prompt`、`output_mode`（`text`/`audio`/`text_audio`）、`voice`、`limits.max_file_bytes`（≤5 MiB）、`limits.max_audio_seconds`（1–60 秒）。成功的分析子项以 `alarm=true` 触发异常提醒；旧类型的 `scheme.event_labels` 仅供兼容读取。
+- `audio_asr_llm`（AI 会议纪要）专属字段：`limits.max_file_bytes`（≤24 MiB）、`limits.max_audio_seconds`（固定 `0`，不限时长）、`limits.format_limits`（`ogg`/`wav` 字节上限）、`asr`（`model`、`diarization_enabled`）、`summary`（`enabled`、`model`、`prompt`、`output_schema` 声明式 `FormatSpec`、`max_input_bytes` 1024–131072）、`capabilities`（`playback_enabled`、`download_audio_enabled`、`export_pdf_enabled`、`export_text_enabled`）。
 
-设备 PUT 为 allowed、monthly_limit、expected_revision、reason。管理员不覆盖用户开关与选择。月限额0至1000000，每执行一个类型占一次，默认100；按UTC自然月计量。模型实际 usage 按 analysis/tts 调用分别记录，不因失败抹去已报告消耗。
+### 统一识别记录查询（`GET /v1/admin/recognition/requests`）
 
-模型默认配置使用 namespace=recognition-server、key=recognition.models，字段 base_url、tts_url、tts_model 及密钥 api_key。沿用既有动态配置发布、密钥查看/修改权限和审计；MQTT 使用该命名空间下的 mqtt.connection，重启生效。
+支持查询参数：`device_id`、`user_id`（正整数）、`pipeline`（`audio_direct`|`audio_asr_llm`|`image_batch_llm`）、`scheme_id`、`status`、`cursor`（非负整数游标，按任务主键倒序分页）。返回 `{ "items": [...], "next_cursor": 123 | null }`，每页最多 50 条。
+
+- 每条记录包含 `id`、`public_id`、`device_id`、`user_id`、`pipeline`、`primary_scheme_id`、`media_type`、`media_count`、`file_bytes`、`duration_ms`、`status`、`owner_only`、`task` 及 `calls`（`recognition_call` 逐阶段账本，含 `analysis`/`tts`/`asr`/`summary`）。
+- **隐私边界**：对 `owner_only=true` 的记录（如 AI 会议纪要），服务端自动脱敏 `task.results[].result`、`speech.url` 与 `summary_stage.structured_result`，管理后台不展示原声播放/下载链接、逐字稿原文与会议正文，仅保留状态元信息与模型调用账本供运维排障。
+
+### 设备额度管理（`PUT /v1/admin/devices/:device_id/recognition`）
+
+请求体为 `{ "allowed": true, "monthly_limit": 100, "monthly_audio_seconds": 36000, "expected_revision": 1, "reason": "..." }`（`monthly_audio_seconds` 可选，范围 `0–10000000`，默认 36000 秒）。管理员不覆盖用户开关与类型选择。
+
+### 动态服务配置（`namespace=recognition-server`）
+
+通过标准 `/v1/admin/configs/recognition-server/:config_key` 管理（含密钥读写权限与审计）：
+
+- `recognition.models`：`base_url`（分析/总结 OpenAI 兼容接口）、`asr_base_url`（百炼异步文件转写根地址）、`tts_url`、`tts_model` 及加密密钥 `api_key`、可选独立 `asr_api_key`（运行时热生效）。
+- `recognition.storage`：私有读对象存储（`enabled`、`endpoint`、`region`、`bucket`、`key_prefix`、`force_path_style`、`signed_url_ttl_seconds`、`asr_url_ttl_seconds` 及加密密钥 `access_key_id`、`access_key_secret`），支持 `POST /v1/admin/configs/recognition-server/recognition.storage/test` 一键连通探测（Put/PresignGet/Delete，运行时热生效）。
+- `mqtt.connection`：MQTT 连接配置，支持连接测试，发布后需重启 `recognition-server`。
 
 ## 用户页面语言配置
 

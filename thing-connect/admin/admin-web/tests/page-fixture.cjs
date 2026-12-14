@@ -53,7 +53,7 @@ module.exports = async (page, allowedPaths) => {
   else if(p==='/config-definitions') data={items:[definition(url.searchParams.get('namespace'))]};
   else if(p==='/configs') data={items:[{id:1,namespace:url.searchParams.get('namespace'),config_key:'web.site',value:{name:'ThingConnect'},revision:2,status:1,secret_configured:false,using_default:false}]};
   else if(p==='/recognition/schemes') data=[scheme];
-  else if(p==='/recognition/requests') data=[{task:{request_id:'request-1',device_id:'DEVICE-A',status:'succeeded',results:[{item_id:'item-1',scheme_id:'audio',status:'succeeded',result:{summary:'检测到环境声音'}}]},calls:[]}];
+  else if(p==='/recognition/requests') data={items:[{id:1,public_id:'a1b2c3d4e5f60718293a4b5c6d7e8f90',device_id:'DEVICE-A',user_id:1,pipeline:'audio_direct',primary_scheme_id:'audio',media_type:'audio',media_count:1,file_bytes:32044,duration_ms:5000,status:'succeeded',owner_only:false,task:{public_id:'a1b2c3d4e5f60718293a4b5c6d7e8f90',request_id:'request-1',device_id:'DEVICE-A',status:'succeeded',created_at:time,results:[{item_id:'item-1',scheme_id:'audio',name:'声音分析',status:'succeeded',overall_status:'succeeded',result:{summary:'检测到环境声音'}}]},calls:[]}],next_cursor:null};
   else if(p==='/ai-role-types') data={items:[{id:'role-1',name:'语音助手',language:'zh',voice_id:'longxiaochun',voice_model:'cosyvoice-v3-flash',prompt:'你是一个助手',sort_order:1,status:'published',revision:1}]};
   else if(p==='/ai-role-types/voices') data={items:[{id:'longxiaochun',name:'小春',model:'cosyvoice-v3-flash',languages:['zh']}]};
   else if(p==='/voip/apps') data={items:[{app_id:'wx-test',model_id:'test-model',enabled:true,is_default:true,active_auth_count:1,invalid_auth_count:0,config_status:'healthy',secret_configured:true}],revision:1};

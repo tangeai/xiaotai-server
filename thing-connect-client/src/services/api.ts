@@ -51,15 +51,35 @@ export function signOut() {
     Taro.removeStorageSync('token');
   }
 }
-export async function request<T>(path: string, method: 'GET' | 'POST' | 'PUT' | 'DELETE' = 'GET', data?: object, headers?: Record<string, string>, timeout = 15000): Promise<T> {
+function binaryResponse(status: number, data: ArrayBuffer, expect: 'pdf' | 'text' | 'audio') {
+  const bytes = new Uint8Array(data);
+  if (status === 200) {
+    if (expect !== 'pdf' || String.fromCharCode(...bytes.subarray(0, 5)) === '%PDF-') return data;
+  }
+  let body: unknown;
+  try {
+    // API failures use the normal UTF-8 JSON envelope, also on WeChat.
+    if (bytes.length < 65536) body = JSON.parse(decodeURIComponent(Array.from(bytes, b => '%' + b.toString(16).padStart(2, '0')).join('')));
+  } catch { /* decodeResponse handles invalid envelopes. */ }
+  decodeResponse(status, body);
+  throw new ApiError(-1, '服务返回异常，请稍后重试');
+}
+export function requestBinary(path: string, expect: 'pdf' | 'text' | 'audio' = 'pdf', timeout = 30000) {
+  return send<ArrayBuffer>(path, 'GET', undefined, undefined, timeout, expect);
+}
+export function request<T>(path: string, method: 'GET' | 'POST' | 'PUT' | 'DELETE' = 'GET', data?: object, headers?: Record<string, string>, timeout = 15000): Promise<T> {
+  return send<T>(path, method, data, headers, timeout);
+}
+async function send<T>(path: string, method: 'GET' | 'POST' | 'PUT' | 'DELETE' = 'GET', data?: object, headers?: Record<string, string>, timeout = 15000, binary?: 'pdf' | 'text' | 'audio'): Promise<T> {
   const requestToken = token();
   const isPublic = publicPaths.has(path.split('?')[0]);
   try {
     const response = await Taro.request({
       url: API_ORIGIN.replace(/\/$/, '') + path, method, data, timeout,
+      ...(binary ? { responseType: 'arraybuffer' as const, dataType: 'other' } : {}),
       header: { ...headers, 'content-type': 'application/json', ...(!isPublic && requestToken ? { Authorization: `Bearer ${requestToken}` } : {}) },
     });
-    const result = decodeResponse<T>(response.statusCode, response.data, path.startsWith('/v1/voip/') ? 0 : 200);
+    const result = binary ? binaryResponse(response.statusCode, response.data, binary) as T : decodeResponse<T>(response.statusCode, response.data, path.startsWith('/v1/voip/') ? 0 : 200);
     if (!isPublic && requestToken !== token()) throw new ApiError(-2, '账号已切换，请重新打开页面');
     return result;
   } catch (error) {

@@ -30,6 +30,8 @@ export default defineConfig({
     '/pages/roles/index': '/agent',
     '/pages/room/index': '/room',
     '/pages/recognition/index': '/recognition',
+    '/pages/recognition-records/index': '/recognition-records',
+    '/pages/recognition-record/index': '/recognition-record',
     '/pages/history/index': '/history',
     '/pages/account/index': '/account',
     '/pages/legal/index': '/legal',

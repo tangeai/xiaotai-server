@@ -36,7 +36,7 @@ export const configGroupNames: Record<string, string> = {
   user: '用户策略',
   wechat: '微信应用',
   ai: 'AI 策略',
-  recognition: '音频识别',
+  recognition: 'AI 识别',
   call: '呼叫策略',
   tirtc: 'TiRTC 服务',
   security: '后台安全',
@@ -78,6 +78,8 @@ export const auditActionNames: Record<string, string> = {
   'dictionary.type.update': '修改字典类型',
   'dictionary.item.write': '保存字典项',
   'job.retry': '重试任务',
+  'recognition.write': '保存/发布识别类型',
+  'device.recognition.write': '调整设备识别额度',
 };
 export const resourceNames: Record<string, string> = {
   ai_role_type: 'AI 角色类型',
@@ -90,6 +92,7 @@ export const resourceNames: Record<string, string> = {
   config: '配置项',
   dict_type: '字典类型',
   dict_item: '字典项',
+  recognition_scheme: 'AI 识别类型',
 };
 export const jobTypeNames: Record<string, string> = { device_pool_import: '设备池批量导入' };
 export const voipConfigStatusNames: Record<string, string> = {
@@ -128,6 +131,8 @@ export const configNames: Record<string, string> = {
   tirtc: 'TiRTC 服务',
   'mfa.policy': '双重验证策略',
   'admin.session_policy': '管理员会话策略',
+  'recognition.models': '千问模型与语音服务',
+  'recognition.storage': 'AI 识别私有对象存储（OSS）',
 };
 export const profileFieldNames: Record<string, string> = {
   screen_width: '屏幕宽度',

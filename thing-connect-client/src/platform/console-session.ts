@@ -1,7 +1,7 @@
 import { browserToken } from './browser-token';
 import { sharePath, validShareToken } from '../domain/device-sharing';
 
-const protectedPages = new Set(['/devices', '/bind', '/contacts', '/agent', '/room', '/account', '/history', '/recognition', '/notifications', '/device-share', '/device-sharing']);
+const protectedPages = new Set(['/devices', '/bind', '/contacts', '/agent', '/room', '/account', '/history', '/recognition', '/recognition-records', '/recognition-record', '/notifications', '/device-share', '/device-sharing']);
 const returnKey = 'console.return-page';
 const shareReturnParam = 'share_return';
 const rescanSharePath = sharePath + '?rescan=1';
