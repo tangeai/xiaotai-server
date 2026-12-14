@@ -13,6 +13,7 @@ import (
 	"thing-connect/internal/brokerapi"
 	"thing-connect/internal/config"
 	"thing-connect/internal/deviceshare"
+	"thing-connect/internal/objstore"
 	"thing-connect/internal/push"
 	"thing-connect/internal/recognition"
 	"thing-connect/internal/room"
@@ -110,7 +111,8 @@ func DefaultConfigRegistry() *ConfigRegistry {
 		})),
 		def("voip-server", "wechat.apps", "wechat", "微信小程序", `{"default_app_id":"","apps":{}}`, []string{"apps.*.secret", "apps.*.token", "apps.*.encoding_aes_key"}, []string{"voip-server"}, validateWechatApps),
 		testDef(restartDef(blockingDef(def("voip-server", "mqtt.connection", "mqtt", "MQTT 连接", `{"broker":"","auth_mode":"username","username":"","client_id":""}`, []string{"password"}, []string{"voip-server"}, validateMQTTConnection), "VoIP 服务启动前必须配置可用的 MQTT 连接")), "mqtt"),
-		def("recognition-server", "recognition.models", "recognition", "千问识别与语音合成", recognitionDefaultJSON(), []string{"api_key"}, []string{"recognition-server"}, func(raw json.RawMessage) error { _, err := recognition.DecodeConfig(raw); return err }),
+		def("recognition-server", "recognition.models", "recognition", "千问模型与语音服务", recognitionDefaultJSON(), []string{"api_key", "asr_api_key"}, []string{"recognition-server"}, func(raw json.RawMessage) error { _, err := recognition.DecodeConfig(raw); return err }),
+		testDef(def("recognition-server", "recognition.storage", "recognition", "AI 识别私有对象存储（OSS）", objstore.DefaultJSON(), []string{"access_key_id", "access_key_secret"}, []string{"recognition-server"}, func(raw json.RawMessage) error { _, err := objstore.ParseConfig(raw); return err }), "recognition_storage"),
 		testDef(restartDef(blockingDef(def("recognition-server", "mqtt.connection", "mqtt", "MQTT 连接", `{"broker":"","auth_mode":"username","username":"","client_id":""}`, []string{"password"}, []string{"recognition-server"}, validateMQTTConnection), "识别结果通知需要 MQTT 连接")), "mqtt"),
 		def("ai-server", "ai.role_policy", "ai", "AI 角色策略", `{"default_role_id":"fin63bby1og0","base_url":"https://api-tirtc.tange365.com","base_role_url":"https://openapi-cn01.tange365.com"}`, nil, []string{"ai-server"}, validateAIRolePolicy),
 		def("ai-server", "ai.resource_policy", "ai", "AI 资源策略", `{"resource_quota":{"mcp":4,"device_plugin":20,"kb":5},"default_resources":{"mcp":[],"device_plugin":[],"kb":[]}}`, nil, []string{"ai-server"}, validateAIResourcePolicy),

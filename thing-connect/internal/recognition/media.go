@@ -45,6 +45,38 @@ func ValidAudio(b []byte, limits Limits) bool {
 	return hasFmt && channels >= 1 && channels <= 2 && bits == 16 && rate >= 8000 && rate <= 48000 && align == channels*2 && byteRate == rate*uint32(align) && dataSize > 0 && dataSize%int(align) == 0 && float64(dataSize)/float64(byteRate) <= float64(limits.MaxAudioSeconds) && float64(dataSize)/float64(byteRate) >= 1
 }
 
+// WAVDurationMS returns the exact duration in milliseconds for a validated WAV buffer.
+func WAVDurationMS(b []byte) int64 {
+	if len(b) < 44 || string(b[:4]) != "RIFF" || string(b[8:12]) != "WAVE" {
+		return 0
+	}
+	var byteRate uint32
+	var dataSize int
+	for offset := 12; offset < len(b); {
+		if len(b)-offset < 8 {
+			return 0
+		}
+		n := int(binary.LittleEndian.Uint32(b[offset+4 : offset+8]))
+		start := offset + 8
+		if n > len(b)-start {
+			return 0
+		}
+		switch string(b[offset : offset+4]) {
+		case "fmt ":
+			if n >= 16 {
+				byteRate = binary.LittleEndian.Uint32(b[start+8 : start+12])
+			}
+		case "data":
+			dataSize = n
+		}
+		offset = start + n + (n % 2)
+	}
+	if byteRate == 0 || dataSize <= 0 {
+		return 0
+	}
+	return (int64(dataSize)*1000 + int64(byteRate) - 1) / int64(byteRate)
+}
+
 // prepareAudio preserves sample bytes; raw PCM only receives a WAV container.
 // Persisting the self-describing container also binds rate/channels into the
 // idempotency fingerprint and preserves the existing worker/provider contract.
@@ -82,7 +114,7 @@ func prepareAudio(req Request) ([]byte, error) {
 	default:
 		return nil, ErrInvalid
 	}
-	if !ValidAudio(b, Limits{5 << 20, 60}) {
+	if !ValidAudio(b, Limits{MaxFileBytes: 5 << 20, MaxAudioSeconds: 60}) {
 		return nil, ErrInvalid
 	}
 	return b, nil

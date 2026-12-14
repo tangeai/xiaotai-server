@@ -17,6 +17,7 @@ import (
 	"thing-connect/internal/brokerapi"
 	"thing-connect/internal/deviceshare"
 	"thing-connect/internal/model"
+	"thing-connect/internal/objstore"
 	"thing-connect/internal/push"
 	"thing-connect/internal/recognition"
 	"thing-connect/internal/requestguard"
@@ -217,34 +218,35 @@ type WebCfg struct {
 }
 
 type Config struct {
-	DeviceShare deviceshare.Policy `yaml:"device_share"`
-	Push        push.Config        `yaml:"push"`
-	Web         WebCfg             `yaml:"web"`
-	Recognition recognition.Config `yaml:"recognition"`
-	Navigation  webnav.Config      `yaml:"navigation"`
-	Room        room.Config        `yaml:"room"`
-	BindAttempt bindlimit.Config   `yaml:"bind_attempt"`
-	BrokerAPI   brokerapi.Config   `yaml:"broker_api"`
-	Server      ServerCfg          `yaml:"server"`
-	Log         LogCfg             `yaml:"log"`
-	Database    DatabaseCfg        `yaml:"database"`
-	Redis       RedisCfg           `yaml:"redis"`
-	MQTT        MQTTCfg            `yaml:"mqtt"`
-	JWTSecret   string             `yaml:"jwt_secret"`
-	Service     ServiceCfg         `yaml:"service"`
-	Yidun       YidunCfg           `yaml:"yidun"`
-	Captcha     CaptchaCfg         `yaml:"captcha"`
-	SMTP        SMTPCfg            `yaml:"smtp"`
-	Tirtc       TirtcCfg           `yaml:"tirtc"`
-	TirtcAichat TirtcAichatCfg     `yaml:"tirtc_aichat"`
-	Wechat      WechatCfg          `yaml:"wechat"`
-	Ws          WsCfg              `yaml:"ws"`
-	Internal    InternalCfg        `yaml:"internal"`
-	Call        CallCfg            `yaml:"call"`
-	Voip        VoipCfg            `yaml:"voip"`
-	Ai          AiCfg              `yaml:"ai"`
-	Admin       AdminCfg           `yaml:"admin"`
-	Discovery   DiscoveryCfg       `yaml:"discovery"`
+	DeviceShare        deviceshare.Policy `yaml:"device_share"`
+	Push               push.Config        `yaml:"push"`
+	Web                WebCfg             `yaml:"web"`
+	Recognition        recognition.Config `yaml:"recognition"`
+	RecognitionStorage objstore.Config    `yaml:"recognition_storage"`
+	Navigation         webnav.Config      `yaml:"navigation"`
+	Room               room.Config        `yaml:"room"`
+	BindAttempt        bindlimit.Config   `yaml:"bind_attempt"`
+	BrokerAPI          brokerapi.Config   `yaml:"broker_api"`
+	Server             ServerCfg          `yaml:"server"`
+	Log                LogCfg             `yaml:"log"`
+	Database           DatabaseCfg        `yaml:"database"`
+	Redis              RedisCfg           `yaml:"redis"`
+	MQTT               MQTTCfg            `yaml:"mqtt"`
+	JWTSecret          string             `yaml:"jwt_secret"`
+	Service            ServiceCfg         `yaml:"service"`
+	Yidun              YidunCfg           `yaml:"yidun"`
+	Captcha            CaptchaCfg         `yaml:"captcha"`
+	SMTP               SMTPCfg            `yaml:"smtp"`
+	Tirtc              TirtcCfg           `yaml:"tirtc"`
+	TirtcAichat        TirtcAichatCfg     `yaml:"tirtc_aichat"`
+	Wechat             WechatCfg          `yaml:"wechat"`
+	Ws                 WsCfg              `yaml:"ws"`
+	Internal           InternalCfg        `yaml:"internal"`
+	Call               CallCfg            `yaml:"call"`
+	Voip               VoipCfg            `yaml:"voip"`
+	Ai                 AiCfg              `yaml:"ai"`
+	Admin              AdminCfg           `yaml:"admin"`
+	Discovery          DiscoveryCfg       `yaml:"discovery"`
 }
 
 // HTTPPortEnv overrides server.http_port so several instances of a service
@@ -284,7 +286,7 @@ func LoadFile(path string) (*Config, error) {
 		return nil, fmt.Errorf("config: read %s: %w", path, err)
 	}
 	delivery := push.DefaultDeliveryPolicy()
-	cfg := Config{DeviceShare: deviceshare.Policy{InviteTTLMinutes: deviceshare.DefaultMinutes}, Push: push.Config{DeliveryPolicy: &delivery}, Web: WebCfg{Language: weblanguage.DefaultConfig(), Site: sitebrand.DefaultConfig()}, Room: room.DefaultConfig(), BindAttempt: bindlimit.DefaultConfig(), Recognition: recognition.DefaultConfig()}
+	cfg := Config{DeviceShare: deviceshare.Policy{InviteTTLMinutes: deviceshare.DefaultMinutes}, Push: push.Config{DeliveryPolicy: &delivery}, Web: WebCfg{Language: weblanguage.DefaultConfig(), Site: sitebrand.DefaultConfig()}, Room: room.DefaultConfig(), BindAttempt: bindlimit.DefaultConfig(), Recognition: recognition.DefaultConfig(), RecognitionStorage: objstore.DefaultConfig()}
 	decoder := yaml.NewDecoder(bytes.NewReader(data))
 	decoder.KnownFields(true)
 	if err := decoder.Decode(&cfg); err != nil {
@@ -304,6 +306,12 @@ func LoadFile(path string) (*Config, error) {
 	}
 	if err := cfg.Recognition.Validate(); err != nil {
 		return nil, fmt.Errorf("config: recognition: %w", err)
+	}
+	if err := cfg.RecognitionStorage.Validate(); err != nil {
+		return nil, fmt.Errorf("config: recognition_storage: %w", err)
+	}
+	if err := cfg.RecognitionStorage.ValidateCredentials(); err != nil {
+		return nil, fmt.Errorf("config: recognition_storage: %w", err)
 	}
 	if _, err := cfg.Room.Policy(); err != nil {
 		return nil, fmt.Errorf("config: room: %w", err)

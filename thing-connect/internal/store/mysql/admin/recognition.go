@@ -8,7 +8,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
+
 	"github.com/jmoiron/sqlx"
+
 	a "thing-connect/internal/admin"
 	r "thing-connect/internal/recognition"
 	m "thing-connect/internal/store/mysql"
@@ -17,6 +20,7 @@ import (
 type RecognitionStore struct{ db *sqlx.DB }
 
 func NewRecognitionStore(db *sqlx.DB) *RecognitionStore { return &RecognitionStore{db} }
+
 func (s *RecognitionStore) State(c context.Context, id string) (r.State, error) {
 	var uid int64
 	e := s.db.GetContext(c, &uid, `SELECT user_id FROM device_bind WHERE device_id=?`, id)
@@ -28,6 +32,7 @@ func (s *RecognitionStore) State(c context.Context, id string) (r.State, error) 
 	}
 	return m.NewRecognitionStore(s.db).State(c, r.Actor{UserID: uid}, id)
 }
+
 func (s *RecognitionStore) Update(c context.Context, v a.RecognitionMutation) (r.State, error) {
 	tx, e := s.db.BeginTxx(c, nil)
 	if e != nil {
@@ -62,6 +67,9 @@ func (s *RecognitionStore) Update(c context.Context, v a.RecognitionMutation) (r
 	before, _ := json.Marshal(p)
 	p.Allowed = v.Allowed
 	p.MonthlyLimit = v.Limit
+	if v.MonthlyAudioSeconds != nil {
+		p.MonthlyAudioSeconds = *v.MonthlyAudioSeconds
+	}
 	p.Revision++
 	after, _ := json.Marshal(p)
 	_, e = tx.ExecContext(c, `INSERT INTO recognition_device(device_id,bind_id,policy) VALUES(?,?,?) ON DUPLICATE KEY UPDATE bind_id=VALUES(bind_id),policy=VALUES(policy)`, v.DeviceID, bind, string(after))
@@ -82,15 +90,18 @@ func (s *RecognitionStore) Update(c context.Context, v a.RecognitionMutation) (r
 	}
 	return s.State(c, v.DeviceID)
 }
+
 func (s *RecognitionStore) Schemes(c context.Context) ([]r.Scheme, error) {
 	var rows []struct {
-		ID       string `db:"id"`
-		Revision int64  `db:"revision"`
-		Version  int64  `db:"version"`
-		Enabled  bool   `db:"enabled"`
-		Raw      string `db:"draft"`
+		ID        string `db:"id"`
+		Revision  int64  `db:"revision"`
+		Version   int64  `db:"version"`
+		Enabled   bool   `db:"enabled"`
+		Pipeline  string `db:"pipeline"`
+		MediaType string `db:"media_type"`
+		Raw       string `db:"draft"`
 	}
-	if e := s.db.SelectContext(c, &rows, `SELECT id,revision,version,enabled,draft FROM recognition_scheme ORDER BY updated_at DESC LIMIT 200`); e != nil {
+	if e := s.db.SelectContext(c, &rows, `SELECT id,revision,version,enabled,pipeline,media_type,draft FROM recognition_scheme ORDER BY updated_at DESC LIMIT 200`); e != nil {
 		return nil, e
 	}
 	out := []r.Scheme{}
@@ -103,22 +114,31 @@ func (s *RecognitionStore) Schemes(c context.Context) ([]r.Scheme, error) {
 		v.Revision = x.Revision
 		v.Version = x.Version
 		v.Enabled = x.Enabled
-		out = append(out, v)
+		if v.Pipeline == "" {
+			v.Pipeline = x.Pipeline
+		}
+		if v.MediaType == "" {
+			v.MediaType = x.MediaType
+		}
+		out = append(out, v.Normalize())
 	}
 	return out, nil
 }
+
 func (s *RecognitionStore) SaveScheme(c context.Context, m a.RecognitionSchemeMutation) (r.Scheme, error) {
 	tx, e := s.db.BeginTxx(c, nil)
 	if e != nil {
 		return r.Scheme{}, e
 	}
 	defer tx.Rollback()
-	v := m.Scheme
+	v := m.Scheme.Normalize()
 	var old struct {
-		Revision int64  `db:"revision"`
-		Version  int64  `db:"version"`
-		Enabled  bool   `db:"enabled"`
-		Raw      string `db:"draft"`
+		Revision  int64  `db:"revision"`
+		Version   int64  `db:"version"`
+		Enabled   bool   `db:"enabled"`
+		Pipeline  string `db:"pipeline"`
+		MediaType string `db:"media_type"`
+		Raw       string `db:"draft"`
 	}
 	if v.ID == "" {
 		if m.Action != "save" || m.Revision != 0 {
@@ -132,7 +152,7 @@ func (s *RecognitionStore) SaveScheme(c context.Context, m a.RecognitionSchemeMu
 		v.Enabled = false
 		v.Version = 0
 	} else {
-		e = tx.GetContext(c, &old, `SELECT revision,version,enabled,draft FROM recognition_scheme WHERE id=? FOR UPDATE`, v.ID)
+		e = tx.GetContext(c, &old, `SELECT revision,version,enabled,pipeline,media_type,draft FROM recognition_scheme WHERE id=? FOR UPDATE`, v.ID)
 		if errors.Is(e, sql.ErrNoRows) {
 			return v, a.ErrNotFound
 		}
@@ -150,7 +170,18 @@ func (s *RecognitionStore) SaveScheme(c context.Context, m a.RecognitionSchemeMu
 			}
 			v.ID = id
 			v.Enabled = enabled
+			if v.Pipeline == "" {
+				v.Pipeline = old.Pipeline
+			}
+			if v.MediaType == "" {
+				v.MediaType = old.MediaType
+			}
+			v = v.Normalize()
 		} else {
+			// Pipeline is immutable after scheme creation.
+			if old.Pipeline != "" && v.EffectivePipeline() != old.Pipeline {
+				return v, r.ErrInvalid
+			}
 			v.Enabled = old.Enabled
 		}
 		v.Version = old.Version
@@ -159,6 +190,9 @@ func (s *RecognitionStore) SaveScheme(c context.Context, m a.RecognitionSchemeMu
 	if m.Action == "publish" {
 		if e = r.ValidateScheme(v); e != nil {
 			return v, e
+		}
+		if !m.StorageEnabled && v.EffectivePipeline() == r.PipelineAudioDirect && v.EffectiveRetention().MediaDays > 0 {
+			return v, a.ErrRecognitionStorageRequired
 		}
 		v.Version++
 		v.Enabled = true
@@ -171,7 +205,8 @@ func (s *RecognitionStore) SaveScheme(c context.Context, m a.RecognitionSchemeMu
 		return v, r.ErrInvalid
 	}
 	raw, _ := json.Marshal(v)
-	_, e = tx.ExecContext(c, `INSERT INTO recognition_scheme(id,revision,version,enabled,draft) VALUES(?,?,?,?,?) ON DUPLICATE KEY UPDATE revision=VALUES(revision),version=VALUES(version),enabled=VALUES(enabled),draft=VALUES(draft)`, v.ID, v.Revision, v.Version, v.Enabled, string(raw))
+	_, e = tx.ExecContext(c, `INSERT INTO recognition_scheme(id,revision,version,enabled,pipeline,media_type,draft) VALUES(?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE revision=VALUES(revision),version=VALUES(version),enabled=VALUES(enabled),pipeline=VALUES(pipeline),media_type=VALUES(media_type),draft=VALUES(draft)`,
+		v.ID, v.Revision, v.Version, v.Enabled, v.EffectivePipeline(), v.EffectiveMediaType(), string(raw))
 	if e != nil {
 		return v, e
 	}
@@ -183,24 +218,83 @@ func (s *RecognitionStore) SaveScheme(c context.Context, m a.RecognitionSchemeMu
 	}
 	return v, tx.Commit()
 }
-func (s *RecognitionStore) Records(c context.Context, id string) (any, error) {
+
+// Records returns cursor-paginated (50/page) recognition records for Admin
+// troubleshooting while redacting private audio URLs, transcripts, and meeting
+// summary bodies for owner_only records.
+func (s *RecognitionStore) Records(c context.Context, f a.RecognitionRecordFilter) (a.RecognitionRecordPage, error) {
+	where := []string{`t.status NOT IN ('uploading','discarded')`}
+	args := []any{}
+	if f.Cursor > 0 {
+		where = append(where, `t.id<?`)
+		args = append(args, f.Cursor)
+	}
+	if f.DeviceID != "" {
+		where = append(where, `t.device_id=?`)
+		args = append(args, f.DeviceID)
+	}
+	if f.UserID > 0 {
+		where = append(where, `t.user_id=?`)
+		args = append(args, f.UserID)
+	}
+	if f.Pipeline != "" {
+		where = append(where, `t.pipeline=?`)
+		args = append(args, f.Pipeline)
+	}
+	if f.SchemeID != "" {
+		where = append(where, `(t.primary_scheme_id=? OR JSON_CONTAINS(JSON_EXTRACT(t.snapshot,'$.task.results[*].scheme_id'),JSON_QUOTE(?)))`)
+		args = append(args, f.SchemeID, f.SchemeID)
+	}
+	if f.Status != "" {
+		where = append(where, `t.status=?`)
+		args = append(args, f.Status)
+	}
+
 	var rows []struct {
-		ID  int64  `db:"id"`
-		Raw string `db:"snapshot"`
+		ID              int64          `db:"id"`
+		PublicID        sql.NullString `db:"public_id"`
+		DeviceID        string         `db:"device_id"`
+		UserID          int64          `db:"user_id"`
+		Pipeline        string         `db:"pipeline"`
+		PrimarySchemeID string         `db:"primary_scheme_id"`
+		MediaType       string         `db:"media_type"`
+		MediaCount      int            `db:"media_count"`
+		FileBytes       int64          `db:"file_bytes"`
+		DurationMS      int64          `db:"duration_ms"`
+		Status          string         `db:"status"`
+		Raw             string         `db:"snapshot"`
 	}
-	if e := s.db.SelectContext(c, &rows, `SELECT id,snapshot FROM recognition_task WHERE (?='' OR device_id=?) ORDER BY id DESC LIMIT 50`, id, id); e != nil {
-		return nil, e
+	query := `SELECT t.id,t.public_id,t.device_id,t.user_id,t.pipeline,t.primary_scheme_id,t.media_type,t.media_count,t.file_bytes,t.duration_ms,t.status,t.snapshot FROM recognition_task t WHERE ` +
+		strings.Join(where, " AND ") + ` ORDER BY t.id DESC LIMIT 50`
+	if e := s.db.SelectContext(c, &rows, query, args...); e != nil {
+		return a.RecognitionRecordPage{}, e
 	}
-	out := []map[string]any{}
+
+	items := make([]a.RecognitionAdminRecord, 0, len(rows))
 	for _, row := range rows {
 		var snap r.Snapshot
 		if e := json.Unmarshal([]byte(row.Raw), &snap); e != nil {
-			return nil, e
+			return a.RecognitionRecordPage{}, e
 		}
+		if row.PublicID.Valid && snap.Task.PublicID == "" {
+			snap.Task.PublicID = row.PublicID.String
+		}
+		ownerOnly := row.Pipeline == r.PipelineAudioASRLLM
+		for _, sc := range snap.Schemes {
+			if sc.OwnerOnly {
+				ownerOnly = true
+				break
+			}
+		}
+		task := snap.PublicTask()
+		if ownerOnly {
+			task = redactOwnerOnlyTaskForAdmin(task)
+		}
+
 		calls := []map[string]any{}
 		rr, e := s.db.QueryxContext(c, `SELECT item_id,stage,status,usage_json,started_at,finished_at FROM recognition_call WHERE task_id=? ORDER BY id`, row.ID)
 		if e != nil {
-			return nil, e
+			return a.RecognitionRecordPage{}, e
 		}
 		for rr.Next() {
 			var v struct {
@@ -213,13 +307,13 @@ func (s *RecognitionStore) Records(c context.Context, id string) (any, error) {
 			}
 			if e = rr.StructScan(&v); e != nil {
 				rr.Close()
-				return nil, e
+				return a.RecognitionRecordPage{}, e
 			}
 			var u any
 			if v.Usage.Valid {
 				if e = json.Unmarshal([]byte(v.Usage.String), &u); e != nil {
 					rr.Close()
-					return nil, e
+					return a.RecognitionRecordPage{}, e
 				}
 			}
 			calls = append(calls, map[string]any{"item_id": v.Item, "stage": v.Stage, "status": v.Status, "usage": u, "started_at": v.Started.Time, "finished_at": v.Finished.Time})
@@ -227,9 +321,49 @@ func (s *RecognitionStore) Records(c context.Context, id string) (any, error) {
 		e = rr.Err()
 		rr.Close()
 		if e != nil {
-			return nil, e
+			return a.RecognitionRecordPage{}, e
 		}
-		out = append(out, map[string]any{"task": snap.PublicTask(), "calls": calls})
+
+		items = append(items, a.RecognitionAdminRecord{
+			ID:              row.ID,
+			PublicID:        row.PublicID.String,
+			DeviceID:        row.DeviceID,
+			UserID:          row.UserID,
+			Pipeline:        row.Pipeline,
+			PrimarySchemeID: row.PrimarySchemeID,
+			MediaType:       row.MediaType,
+			MediaCount:      row.MediaCount,
+			FileBytes:       row.FileBytes,
+			DurationMS:      row.DurationMS,
+			Status:          task.Status,
+			OwnerOnly:       ownerOnly,
+			Task:            task,
+			Calls:           calls,
+		})
 	}
-	return out, nil
+	var next *int64
+	if len(items) == 50 {
+		v := items[len(items)-1].ID
+		next = &v
+	}
+	return a.RecognitionRecordPage{Items: items, NextCursor: next}, nil
+}
+
+// redactOwnerOnlyTaskForAdmin enforces the admin privacy boundary: administrators
+// can inspect stage statuses and model usage calls, but NEVER audio URLs,
+// transcripts, or meeting summary contents.
+func redactOwnerOnlyTaskForAdmin(task r.Task) r.Task {
+	results := make([]r.Item, len(task.Results))
+	copy(results, task.Results)
+	for i := range results {
+		results[i].Result = nil
+		results[i].Speech.URL = ""
+		if results[i].SummaryStage != nil {
+			ss := *results[i].SummaryStage
+			ss.StructuredResult = nil
+			results[i].SummaryStage = &ss
+		}
+	}
+	task.Results = results
+	return task
 }

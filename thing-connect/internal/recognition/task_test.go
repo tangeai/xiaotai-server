@@ -10,7 +10,7 @@ func taskFixture(t *testing.T, modes ...string) Snapshot {
 	t.Helper()
 	schemes := make([]Scheme, len(modes))
 	for i, mode := range modes {
-		schemes[i] = Scheme{ID: mode, Version: 1, Enabled: true, OutputMode: mode, Limits: Limits{5 << 20, 10}}
+		schemes[i] = Scheme{ID: mode, Version: 1, Enabled: true, OutputMode: mode, Limits: Limits{MaxFileBytes: 5 << 20, MaxAudioSeconds: 10}}
 	}
 	p := DefaultPolicy()
 	p.Enabled = true
@@ -102,7 +102,7 @@ func TestSubmissionPolicyQuotaAndLimits(t *testing.T) {
 	p.MonthlyLimit = 1
 	p.Revision = 2
 	req := Request{ID: "request", Revision: 2, Data: wav(1)}
-	schemes := []Scheme{{Enabled: true, OutputMode: "text", Limits: Limits{5 << 20, 10}}}
+	schemes := []Scheme{{Enabled: true, OutputMode: "text", Limits: Limits{MaxFileBytes: 5 << 20, MaxAudioSeconds: 10}}}
 	tests := []struct {
 		name   string
 		change func(*Policy, *Request, *[]Scheme, *Usage)

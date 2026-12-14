@@ -38,7 +38,7 @@ func TestRejectMalformedWAVChunks(t *testing.T) {
 	binary.LittleEndian.PutUint32(duplicate[4:], uint32(len(duplicate)-8))
 	for name, data := range map[string][]byte{"data_before_fmt": before, "trailing_fragment": trailing, "duplicate_data": duplicate} {
 		t.Run(name, func(t *testing.T) {
-			if ValidAudio(data, Limits{5 << 20, 60}) {
+			if ValidAudio(data, Limits{MaxFileBytes: 5 << 20, MaxAudioSeconds: 60}) {
 				t.Fatal("malformed WAV accepted")
 			}
 		})

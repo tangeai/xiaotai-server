@@ -64,7 +64,7 @@ func registerUserPages(r *gin.Engine, staticDir string) error {
 		}
 	}
 	r.GET("/player", serve(player))
-	for _, path := range []string{"/login", "/register", "/forgot-password", "/devices", "/device-sharing", "/bind", "/contacts", "/agent", "/room", "/account", "/legal", "/history", "/recognition", "/notifications"} {
+	for _, path := range []string{"/login", "/register", "/forgot-password", "/devices", "/device-sharing", "/bind", "/contacts", "/agent", "/room", "/account", "/legal", "/history", "/recognition", "/recognition-records", "/recognition-record", "/notifications"} {
 		r.GET(path, serve(console))
 	}
 	inviteHeaders := func(c *gin.Context) {

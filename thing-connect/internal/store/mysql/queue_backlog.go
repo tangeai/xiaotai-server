@@ -42,3 +42,17 @@ func NewRecognitionBacklog(db *sqlx.DB) queuehealth.Source {
 			WHERE o.delivered=FALSE AND (o.attempts<8 OR o.next_at>UTC_TIMESTAMP(6)-INTERVAL 1 HOUR)
 		) AS relevant`}
 }
+
+// NewRecognitionTaskBacklog monitors pending/in-flight recognition tasks,
+// recent unknown tasks requiring operator review, and overdue media purges.
+func NewRecognitionTaskBacklog(db *sqlx.DB) queuehealth.Source {
+	return &queueBacklog{db, `
+		SELECT
+			COALESCE((SELECT COUNT(*) FROM recognition_task WHERE status IN ('queued','processing') AND (next_at IS NULL OR next_at<=UTC_TIMESTAMP(6))), 0)
+			+ COALESCE((SELECT COUNT(*) FROM recognition_media m JOIN recognition_task t ON t.id=m.task_id WHERE m.purged_at IS NULL AND m.expires_at IS NOT NULL AND m.expires_at<=UTC_TIMESTAMP(6) AND (t.status IN ('succeeded','partial_failed','failed','cancelled','discarded') OR (t.status='unknown' AND COALESCE(t.lease_until,t.created_at)<=UTC_TIMESTAMP(6)-INTERVAL 24 HOUR))), 0),
+			COALESCE((SELECT COUNT(*) FROM recognition_task WHERE status='unknown' AND created_at>UTC_TIMESTAMP(6)-INTERVAL 24 HOUR), 0),
+			COALESCE(GREATEST(
+				COALESCE((SELECT TIMESTAMPDIFF(MICROSECOND, MIN(COALESCE(next_at, created_at)), UTC_TIMESTAMP(6)) DIV 1000 FROM recognition_task WHERE status IN ('queued','processing') AND (next_at IS NULL OR next_at<=UTC_TIMESTAMP(6))), 0),
+				COALESCE((SELECT TIMESTAMPDIFF(MICROSECOND, MIN(m.expires_at), UTC_TIMESTAMP(6)) DIV 1000 FROM recognition_media m JOIN recognition_task t ON t.id=m.task_id WHERE m.purged_at IS NULL AND m.expires_at IS NOT NULL AND m.expires_at<=UTC_TIMESTAMP(6) AND (t.status IN ('succeeded','partial_failed','failed','cancelled','discarded') OR (t.status='unknown' AND COALESCE(t.lease_until,t.created_at)<=UTC_TIMESTAMP(6)-INTERVAL 24 HOUR))), 0)
+			), 0)`}
+}

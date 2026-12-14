@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"thing-connect/internal/objstore"
 	"thing-connect/internal/push"
 	alisms "thing-connect/internal/sms/aliyun"
 	"time"
@@ -295,7 +296,8 @@ func (s *ConfigService) Put(ctx context.Context, input ConfigWrite) (ConfigEntry
 		providerChanged = old.App != next.App
 	}
 	storageCredential := definitionID(input.Namespace, input.ConfigKey) == "system/ota.storage"
-	protectedCredential := storageCredential || smsCredential
+	recStorageCredential := definitionID(input.Namespace, input.ConfigKey) == "recognition-server/recognition.storage"
+	protectedCredential := storageCredential || recStorageCredential || smsCredential
 	aad := configAAD(input.Namespace, input.ConfigKey, input.ScopeType, input.ScopeID)
 	if protectedCredential && before.SecretValue.Valid {
 		if s.legacyCipher == nil {
@@ -309,6 +311,11 @@ func (s *ConfigService) Put(ctx context.Context, input ConfigWrite) (ConfigEntry
 			old, _ := parseOTAConfig(json.RawMessage(before.Value))
 			next, _ := parseOTAConfig(input.Value)
 			providerChanged = old.Endpoint != next.Endpoint || old.AccessID != next.AccessID
+		}
+		if recStorageCredential {
+			old, _ := objstore.ParseConfig(json.RawMessage(before.Value))
+			next, _ := objstore.ParseConfig(input.Value)
+			providerChanged = old.Endpoint != next.Endpoint || old.Bucket != next.Bucket
 		}
 		before.SecretValue.String = string(plain)
 	}
@@ -490,7 +497,8 @@ func (s *ConfigService) PopulateSecrets(ctx context.Context, entry *ConfigEntry)
 }
 
 func privateConfigCredentials(namespace, key string) bool {
-	return definitionID(namespace, key) == "system/ota.storage" || namespace == "user-server" && key == alisms.ConfigKey
+	id := definitionID(namespace, key)
+	return id == "system/ota.storage" || id == "recognition-server/recognition.storage" || namespace == "user-server" && key == alisms.ConfigKey
 }
 
 // EffectiveSecrets returns the stored value merged with a candidate patch.
@@ -629,7 +637,9 @@ func validateSecretShape(namespace, key string, object map[string]any) error {
 	case "push-server/wechat.notifications":
 		allowed["app_secret"] = true
 	case "recognition-server/recognition.models":
-		allowed["api_key"] = true
+		allowed["api_key"], allowed["asr_api_key"] = true, true
+	case "recognition-server/recognition.storage":
+		allowed["access_key_id"], allowed["access_key_secret"] = true, true
 	case "device-server/mqtt.broker_api":
 		allowed["api_secret"] = true
 	case "device-server/mqtt.connection", "recognition-server/mqtt.connection", "user-server/mqtt.connection", "voip-server/mqtt.connection", "call-server/mqtt.connection":
@@ -764,6 +774,14 @@ func validateRequiredSecrets(namespace, key string, value, secrets json.RawMessa
 		}
 		if c.Enabled && strings.TrimSpace(c.Secret) == "" {
 			return errors.New("启用固件上传须配置访问密钥")
+		}
+	case "recognition-server/recognition.storage":
+		c, err := objstore.ResolveConfig(value, secrets)
+		if err != nil {
+			return err
+		}
+		if err := c.ValidateCredentials(); err != nil {
+			return err
 		}
 	case "device-server/mqtt.connection", "recognition-server/mqtt.connection", "user-server/mqtt.connection", "voip-server/mqtt.connection", "call-server/mqtt.connection":
 		password, _ := secretObject["password"].(string)

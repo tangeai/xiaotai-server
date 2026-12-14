@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"thing-connect/internal/objstore"
 )
 
 var ErrConfigConnectionTestFailed = errors.New("configuration connection test failed")
@@ -40,13 +42,20 @@ type ConfigTestResult struct {
 }
 
 type ConfigTester struct {
-	configs          *ConfigService
-	mqttProbe        MQTTConnectionProbe
-	trustedOTAOrigin string
+	configs                 *ConfigService
+	mqttProbe               MQTTConnectionProbe
+	trustedOTAOrigin        string
+	trustedRecStorageOrigin string
 }
 
 func NewConfigTester(configs *ConfigService, mqttProbe MQTTConnectionProbe) *ConfigTester {
 	return &ConfigTester{configs: configs, mqttProbe: mqttProbe}
+}
+
+// SetRecognitionStorageProbe allows the private recognition storage origin
+// provisioned in the server YAML to be probed in local/private test setups.
+func (t *ConfigTester) SetRecognitionStorageProbe(cfg objstore.Config) {
+	t.trustedRecStorageOrigin = cfg.ProbeOrigin()
 }
 
 // Test validates and probes a candidate without publishing it. supported is
@@ -57,7 +66,7 @@ func (t *ConfigTester) Test(ctx context.Context, input ConfigTestInput) (result 
 		return ConfigTestResult{}, false, nil
 	}
 	supported = true
-	if definition.TestKind != "mqtt" && definition.TestKind != "ota_storage" {
+	if definition.TestKind != "mqtt" && definition.TestKind != "ota_storage" && definition.TestKind != "recognition_storage" {
 		return ConfigTestResult{}, true, errors.New("该配置项的在线测试类型尚未实现")
 	}
 	if err := t.configs.Validate(input.Namespace, input.ConfigKey, input.Value, input.Secrets, input.SecretsProvided); err != nil {
@@ -65,6 +74,10 @@ func (t *ConfigTester) Test(ctx context.Context, input ConfigTestInput) (result 
 	}
 	if definition.TestKind == "ota_storage" {
 		result, err := t.testOTAStorage(ctx, input)
+		return result, true, err
+	}
+	if definition.TestKind == "recognition_storage" {
+		result, err := t.testRecognitionStorage(ctx, input)
 		return result, true, err
 	}
 	effectiveSecrets := input.Secrets
@@ -128,4 +141,43 @@ func decodeMQTTTestConnection(value, secrets json.RawMessage) (MQTTConnection, e
 		return MQTTConnection{}, fmt.Errorf("MQTT 认证方式 %q 不受支持", public.AuthMode)
 	}
 	return connection, nil
+}
+
+func (t *ConfigTester) testRecognitionStorage(ctx context.Context, input ConfigTestInput) (ConfigTestResult, error) {
+	value, err := objstore.ParseConfig(input.Value)
+	if err != nil {
+		return ConfigTestResult{}, err
+	}
+	if !value.Enabled {
+		return ConfigTestResult{Kind: "recognition_storage", Message: "AI 识别对象存储已关闭"}, nil
+	}
+	secrets := input.Secrets
+	if !input.SecretsProvided {
+		saved, stored, _, err := t.configs.Resolved(ctx, "recognition-server", "recognition.storage", "global", "")
+		if err != nil {
+			return ConfigTestResult{}, errors.New("无法读取已发布的对象存储配置")
+		}
+		old, err := objstore.ParseConfig(saved)
+		if err != nil || old.Endpoint != value.Endpoint || old.Bucket != value.Bucket {
+			return ConfigTestResult{}, errors.New("更换存储服务或 Bucket 时须重新填写访问密钥")
+		}
+		secrets = stored
+	}
+	cfg, err := objstore.ResolveConfig(input.Value, secrets)
+	if err != nil {
+		return ConfigTestResult{}, err
+	}
+	if err := cfg.ValidateCredentials(); err != nil {
+		return ConfigTestResult{}, err
+	}
+	client, err := objstore.New(cfg)
+	if err != nil {
+		return ConfigTestResult{}, err
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	if err := client.Probe(probeCtx, t.trustedRecStorageOrigin); err != nil {
+		return ConfigTestResult{}, &configConnectionTestError{cause: err}
+	}
+	return ConfigTestResult{Kind: "recognition_storage", Message: "AI 识别对象存储写入、签名读取和删除测试通过"}, nil
 }

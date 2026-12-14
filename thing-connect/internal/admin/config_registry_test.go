@@ -54,8 +54,8 @@ func TestBrokerAPIRegistration(t *testing.T) {
 func TestRegistryDefinitionsAndUsableInitialValues(t *testing.T) {
 	registry := DefaultConfigRegistry()
 	definitions := registry.List("")
-	if len(definitions) != 40 {
-		t.Fatalf("registered configuration count = %d, want 40", len(definitions))
+	if len(definitions) != 41 {
+		t.Fatalf("registered configuration count = %d, want 41", len(definitions))
 	}
 	for _, definition := range definitions {
 		value := definition.Default

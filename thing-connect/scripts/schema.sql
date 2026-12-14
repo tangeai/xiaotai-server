@@ -676,8 +676,11 @@ CREATE TABLE IF NOT EXISTS recognition_scheme (
  revision BIGINT NOT NULL DEFAULT 0 COMMENT '编辑版本号',
  version BIGINT NOT NULL DEFAULT 0 COMMENT '发布版本号',
  enabled BOOLEAN NOT NULL DEFAULT FALSE COMMENT '是否可供用户选择',
+ pipeline VARCHAR(32) NOT NULL DEFAULT 'audio_direct' COMMENT '执行流水线: audio_direct|audio_asr_llm|image_batch_llm',
+ media_type VARCHAR(16) NOT NULL DEFAULT 'audio' COMMENT '输入媒体类型: audio|image',
  draft JSON NOT NULL COMMENT '识别类型草稿 JSON',
- updated_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6) COMMENT '更新时间'
+ updated_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6) COMMENT '更新时间',
+ KEY idx_rec_scheme_pipeline (pipeline, enabled)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='AI识别类型草稿';
 CREATE TABLE IF NOT EXISTS recognition_scheme_version (
  scheme_id VARCHAR(64) NOT NULL COMMENT '类型标识',
@@ -688,28 +691,81 @@ CREATE TABLE IF NOT EXISTS recognition_scheme_version (
 CREATE TABLE IF NOT EXISTS recognition_device (
  device_id VARCHAR(64) NOT NULL PRIMARY KEY COMMENT '设备标识',
  bind_id VARCHAR(128) NOT NULL COMMENT '绑定记录主键与生命周期版本',
- policy JSON NOT NULL COMMENT '用户选择及管理员限额'
+ policy JSON NOT NULL COMMENT '用户选择及管理员限额',
+ capabilities JSON NULL COMMENT '设备协商上报的识别能力与媒体格式声明，归 recognition-server 维护'
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='设备音频识别开关顺序和限额';
 CREATE TABLE IF NOT EXISTS recognition_task (
  id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY COMMENT '记录主键',
+ public_id CHAR(32) NULL COMMENT '对外公开记录编号（32位十六进制，用于用户侧详情与下载路由）',
  device_id VARCHAR(64) NOT NULL COMMENT '设备标识',
+ user_id BIGINT NOT NULL DEFAULT 0 COMMENT '受理时设备主绑用户 ID，用于跨设备游标分页',
  request_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL COMMENT '设备幂等请求号',
  bind_id VARCHAR(128) NOT NULL COMMENT '绑定记录主键与生命周期版本',
+ pipeline VARCHAR(32) NOT NULL DEFAULT 'audio_direct' COMMENT '执行流水线: audio_direct|audio_asr_llm|image_batch_llm',
+ primary_scheme_id VARCHAR(64) NOT NULL DEFAULT '' COMMENT '主识别类型 ID（单类型任务为其 ID，多类型任务为首项 ID）',
+ media_type VARCHAR(16) NOT NULL DEFAULT 'audio' COMMENT '输入媒体类型: audio|image',
+ media_count INT NOT NULL DEFAULT 1 COMMENT '输入媒体文件数量（音频=1，多图识图=N）',
+ file_bytes BIGINT NOT NULL DEFAULT 0 COMMENT '输入媒体总字节数',
+ duration_ms BIGINT NOT NULL DEFAULT 0 COMMENT '音频实测时长毫秒（图片批次为0）',
  fingerprint CHAR(64) NOT NULL COMMENT '音频内容 SHA256',
  config_revision BIGINT NOT NULL COMMENT '受理时设备配置版本',
  month CHAR(7) NOT NULL COMMENT 'UTC自然月',
  units INT NOT NULL COMMENT '受理预占类型次数',
+ charged BOOLEAN NOT NULL DEFAULT TRUE COMMENT '是否计入月额度（上传失败或明确未受理时置FALSE释放）',
  status VARCHAR(24) NOT NULL COMMENT '执行状态',
  snapshot JSON NOT NULL COMMENT '不可变配置或任务状态快照',
  media MEDIUMBLOB NULL COMMENT '待分析原始音频',
  lease VARCHAR(64) NOT NULL DEFAULT '' COMMENT '工作领取凭证',
  lease_until DATETIME(6) NULL COMMENT '工作租约截止时间',
+ external_task_id VARCHAR(128) NOT NULL DEFAULT '' COMMENT '上游异步任务号（如百炼 filetrans task_id）',
+ attempts INT NOT NULL DEFAULT 0 COMMENT '当前异步阶段尝试或轮询次数',
+ next_at DATETIME(6) NULL COMMENT '下次可调度或轮询时间 UTC，NULL 表示立即可领取',
+ result_expires_at DATETIME(6) NULL COMMENT '识别结果与逐字稿到期时间 UTC，NULL 表示长期保留',
  created_at DATETIME(6) NOT NULL COMMENT '创建时间 UTC',
  UNIQUE KEY uq_recognition_request(device_id,request_id),
+ UNIQUE KEY uq_rec_task_public_id (public_id),
  KEY idx_recognition_queue(status,id),
  KEY idx_recognition_quota(device_id,month),
- KEY idx_recognition_owner(bind_id,id)
+ KEY idx_recognition_owner(bind_id,id),
+ KEY idx_rec_task_user_cursor (user_id, id),
+ KEY idx_rec_task_device_cursor (device_id, bind_id, id),
+ KEY idx_rec_task_schedule (status, next_at, id),
+ KEY idx_rec_task_quota_charged (device_id, month, charged),
+ KEY idx_rec_task_result_expire (result_expires_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='异步识别父任务和原始音频';
+CREATE TABLE IF NOT EXISTS recognition_media (
+ id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY COMMENT '媒体记录主键',
+ task_id BIGINT NOT NULL COMMENT '所属识别任务主键',
+ role VARCHAR(24) NOT NULL COMMENT '媒体用途: source|tts_audio',
+ item_id VARCHAR(64) NOT NULL DEFAULT '' COMMENT '关联子项标识（任务级输入媒体为空串）',
+ seq INT NOT NULL DEFAULT 1 COMMENT '同用途内序号（单音频=1，多图批次=1..N）',
+ media_type VARCHAR(16) NOT NULL COMMENT '媒体大类: audio|image',
+ container VARCHAR(16) NOT NULL COMMENT '容器或图片格式: wav|ogg|jpeg|png|webp',
+ codec VARCHAR(24) NOT NULL DEFAULT '' COMMENT '编码: pcm_s16le|opus 或空',
+ mime_type VARCHAR(64) NOT NULL COMMENT 'MIME 类型',
+ storage_scope CHAR(64) NOT NULL COMMENT '写入时的 OSS 桶与地址指纹，防跨桶误删',
+ object_key VARCHAR(255) NOT NULL COMMENT '私有 OSS 对象键，物理删除后置空',
+ file_bytes BIGINT NOT NULL COMMENT '文件字节数',
+ sha256 CHAR(64) NOT NULL COMMENT '内容 SHA256 摘要',
+ duration_ms BIGINT NOT NULL DEFAULT 0 COMMENT '音频实测时长毫秒',
+ width INT NOT NULL DEFAULT 0 COMMENT '图片宽度像素（预留）',
+ height INT NOT NULL DEFAULT 0 COMMENT '图片高度像素（预留）',
+ expires_at DATETIME(6) NULL COMMENT '对象到期时间 UTC（0天即删设为created_at，等待终态清理）',
+ purged_at DATETIME(6) NULL COMMENT 'OSS 物理删除完成时间 UTC',
+ created_at DATETIME(6) NOT NULL COMMENT '创建时间 UTC',
+ UNIQUE KEY uq_rec_media_slot (task_id, role, item_id, seq),
+ KEY idx_rec_media_purge (purged_at, expires_at, id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='统一识别媒体对象元数据与留存生命周期';
+CREATE TABLE IF NOT EXISTS recognition_transcript_segment (
+ task_id BIGINT NOT NULL COMMENT '所属识别任务主键',
+ item_id VARCHAR(64) NOT NULL COMMENT '任务内子项标识（如 item_1）',
+ seq INT NOT NULL COMMENT '句序，从 1 递增',
+ speaker_id INT NULL COMMENT '上游说话人编号，未分离时为 NULL',
+ start_ms BIGINT NOT NULL COMMENT '句子起始毫秒',
+ end_ms BIGINT NOT NULL COMMENT '句子结束毫秒',
+ content TEXT NOT NULL COMMENT '转写原文',
+ PRIMARY KEY (task_id, item_id, seq)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='长音频识别逐字稿分段';
 CREATE TABLE IF NOT EXISTS recognition_audio (
  task_id BIGINT NOT NULL COMMENT '父任务主键',
  item_id VARCHAR(64) NOT NULL COMMENT '任务内子项标识',
@@ -1871,4 +1927,4 @@ CREATE TABLE IF NOT EXISTS device_watch_connections (
     KEY idx_watch_connection_retention (last_seen_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='观看连接准入与设备终止之间的串行记录';
 
-INSERT IGNORE INTO schema_migrations (component, version) VALUES ('core', 30), ('core', 31), ('core', 32), ('core', 33), ('core', 34), ('core', 35), ('core', 36);
+INSERT IGNORE INTO schema_migrations (component, version) VALUES ('core', 30), ('core', 31), ('core', 32), ('core', 33), ('core', 34), ('core', 35), ('core', 36), ('core', 37);
