@@ -2,34 +2,44 @@ package admin
 
 import (
 	"errors"
+	"net/url"
+	"strconv"
+	"strings"
+
 	"github.com/gin-gonic/gin"
+
 	"thing-connect/internal/apiresp"
 	r "thing-connect/internal/recognition"
 )
 
 func (s *HTTPServer) SetRecognitionService(v *RecognitionService) { s.recognition = v }
+
 func (s *HTTPServer) getRecognition(c *gin.Context) {
 	v, e := s.recognition.State(c.Request.Context(), c.Param("device_id"))
 	adminRecognitionResult(c, v, e)
 }
+
 func (s *HTTPServer) putRecognition(c *gin.Context) {
 	var v struct {
-		Allowed  *bool  `json:"allowed"`
-		Limit    *int64 `json:"monthly_limit"`
-		Revision *int64 `json:"expected_revision"`
-		Reason   string `json:"reason"`
+		Allowed             *bool  `json:"allowed"`
+		Limit               *int64 `json:"monthly_limit"`
+		MonthlyAudioSeconds *int64 `json:"monthly_audio_seconds"`
+		Revision            *int64 `json:"expected_revision"`
+		Reason              string `json:"reason"`
 	}
 	if c.ShouldBindJSON(&v) != nil || v.Allowed == nil || v.Limit == nil || v.Revision == nil {
 		adminRecognitionResult(c, nil, r.ErrInvalid)
 		return
 	}
-	out, e := s.recognition.Update(c.Request.Context(), c.Param("device_id"), *v.Allowed, *v.Limit, *v.Revision, boardMeta(c, v.Reason))
+	out, e := s.recognition.Update(c.Request.Context(), c.Param("device_id"), *v.Allowed, *v.Limit, v.MonthlyAudioSeconds, *v.Revision, boardMeta(c, v.Reason))
 	adminRecognitionResult(c, out, e)
 }
+
 func (s *HTTPServer) recognitionSchemes(c *gin.Context) {
 	v, e := s.recognition.Schemes(c.Request.Context())
 	adminRecognitionResult(c, v, e)
 }
+
 func (s *HTTPServer) recognitionSave(c *gin.Context) {
 	var v struct {
 		Scheme   r.Scheme `json:"scheme"`
@@ -44,16 +54,57 @@ func (s *HTTPServer) recognitionSave(c *gin.Context) {
 	out, e := s.recognition.SaveScheme(c.Request.Context(), v.Scheme, v.Action, *v.Revision, boardMeta(c, v.Reason))
 	adminRecognitionResult(c, out, e)
 }
+
 func (s *HTTPServer) recognitionRecords(c *gin.Context) {
-	v, e := s.recognition.Records(c.Request.Context(), c.Query("device_id"))
+	filter, err := parseAdminRecognitionFilter(c.Request.URL.RawQuery)
+	if err != nil {
+		adminRecognitionResult(c, nil, err)
+		return
+	}
+	v, e := s.recognition.Records(c.Request.Context(), filter)
 	adminRecognitionResult(c, v, e)
 }
+
+func parseAdminRecognitionFilter(rawQuery string) (RecognitionRecordFilter, error) {
+	var f RecognitionRecordFilter
+	q, err := url.ParseQuery(rawQuery)
+	if err != nil {
+		return f, r.ErrInvalid
+	}
+	for _, k := range []string{"device_id", "user_id", "pipeline", "scheme_id", "status", "cursor"} {
+		if len(q[k]) > 1 {
+			return f, r.ErrInvalid
+		}
+	}
+	f.DeviceID = strings.TrimSpace(q.Get("device_id"))
+	f.Pipeline = strings.TrimSpace(q.Get("pipeline"))
+	f.SchemeID = strings.TrimSpace(q.Get("scheme_id"))
+	f.Status = strings.TrimSpace(q.Get("status"))
+	if raw := strings.TrimSpace(q.Get("user_id")); raw != "" {
+		uid, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || uid <= 0 {
+			return f, r.ErrInvalid
+		}
+		f.UserID = uid
+	}
+	if raw := strings.TrimSpace(q.Get("cursor")); raw != "" {
+		cur, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || cur < 0 {
+			return f, r.ErrInvalid
+		}
+		f.Cursor = cur
+	}
+	return f, nil
+}
+
 func adminRecognitionResult(c *gin.Context, v any, e error) {
 	switch {
 	case e == nil:
 		apiresp.OK(c, v)
+	case errors.Is(e, ErrRecognitionStorageRequired):
+		apiresp.BadParam(c, e.Error())
 	case errors.Is(e, r.ErrInvalid):
-		apiresp.BadParam(c, "请检查名称、提示词、模型、返回内容、限制和修改原因")
+		apiresp.BadParam(c, "请检查名称、场景、提示词、模型、输出模板、限制和修改原因")
 	case errors.Is(e, ErrNotFound), errors.Is(e, r.ErrNotFound):
 		c.JSON(404, apiresp.JSON{Code: 40400, Msg: "设备或识别类型不存在"})
 	case errors.Is(e, ErrConflict), errors.Is(e, r.ErrConflict):

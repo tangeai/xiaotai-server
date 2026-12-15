@@ -6,15 +6,18 @@ import { useRef, useState } from 'react';
 import { moveScheme, type Scheme } from '../domain/recognition';
 
 type Props = {
+  heading?: string;
   selected: Scheme[];
   catalog: Scheme[];
+  totalSelected?: number;
   locked: boolean;
   change(items: Scheme[]): void;
 };
 
 type Gesture = { from: number; startY: number; y: number; moved: boolean; centers: Promise<number[]> };
 
-export function RecognitionTypes({ selected, catalog, locked, change }: Props) {
+export function RecognitionTypes({ heading = '识别类型', selected, catalog, totalSelected, locked, change }: Props) {
+  const effectiveTotal = totalSelected ?? selected.length;
   const gesture = useRef<Gesture>();
   const skipTap = useRef(false);
   const [target, setTarget] = useState<number>();
@@ -84,13 +87,13 @@ export function RecognitionTypes({ selected, catalog, locked, change }: Props) {
   }
 
   return <View className='card scheme-list'>
-    <View className='scheme-header'><Text className='reminder-heading'>{tr("识别类型")}</Text>
+    <View className='scheme-header'><Text className='reminder-heading'>{tr(heading)}</Text>
       <Text className='scheme-count'>{tr("已开")} {selected.length}</Text>
       {selected.length > 1 && <Button className='scheme-edit' disabled={locked}
         onClick={() => { cancel(); setEditingOrder(!sorting); }}>{sorting ? tr("完成") : tr("排序")}</Button>}
     </View>
     {sorting && <Text className='reminder-caption'>{tr("拖动右侧图标或点击调整顺序")}</Text>}
-    {!sorting && selected.length >= 8 && <Text className='reminder-caption'>{tr("已达上限 8 项，关闭其他类型后可继续开启")}</Text>}
+    {!sorting && effectiveTotal >= 8 && <Text className='reminder-caption'>{tr("已达上限 8 项，关闭其他类型后可继续开启")}</Text>}
     {!rows.length && <Text className='muted'>{tr("暂无可用类型")}</Text>}
     {rows.map((item, index) => {
       const on = enabledById.has(item.scheme_id);
@@ -102,7 +105,7 @@ export function RecognitionTypes({ selected, catalog, locked, change }: Props) {
           onTouchStart={e => begin(index, e.touches[0].clientY)}
           onTouchMove={e => void move(e.touches[0].clientY)} onTouchEnd={e => void finish(e.changedTouches[0]?.clientY)}
           onTouchCancel={cancel}
-          onClick={() => void choosePosition(index)}><View ariaHidden className='scheme-handle-lines' /></Button></View> : <Switch ariaLabel={item.name} checked={on} disabled={locked || (!on && selected.length >= 8)}
+          onClick={() => void choosePosition(index)}><View ariaHidden className='scheme-handle-lines' /></Button></View> : <Switch ariaLabel={item.name} checked={on} disabled={locked || (!on && effectiveTotal >= 8)}
           color='#07c160' onChange={e => {
             if (e.detail.value !== on) change(on ? selected.filter(s => s.scheme_id !== item.scheme_id) : [...selected, item]);
           }} />}

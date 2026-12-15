@@ -10,6 +10,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	baseconfig "thing-connect/internal/config"
+	"thing-connect/internal/objstore"
 )
 
 type ServerConfig struct {
@@ -43,17 +44,18 @@ type IPLocationConfig struct {
 }
 
 type AppConfig struct {
-	OTAStorage        OTAStorageConfig       `yaml:"ota_storage"`
-	DeviceInternalURL string                 `yaml:"device_internal_url"`
-	IPLocation        IPLocationConfig       `yaml:"ip_location"`
-	Server            ServerConfig           `yaml:"server"`
-	Log               baseconfig.LogCfg      `yaml:"log"`
-	Database          baseconfig.DatabaseCfg `yaml:"database"`
-	Redis             baseconfig.RedisCfg    `yaml:"redis"`
-	Internal          baseconfig.InternalCfg `yaml:"internal"`
-	Admin             AdminAuthConfig        `yaml:"admin"`
-	Security          SecurityConfig         `yaml:"security"`
-	Job               JobConfig              `yaml:"job"`
+	OTAStorage         OTAStorageConfig       `yaml:"ota_storage"`
+	RecognitionStorage objstore.Config        `yaml:"recognition_storage"`
+	DeviceInternalURL  string                 `yaml:"device_internal_url"`
+	IPLocation         IPLocationConfig       `yaml:"ip_location"`
+	Server             ServerConfig           `yaml:"server"`
+	Log                baseconfig.LogCfg      `yaml:"log"`
+	Database           baseconfig.DatabaseCfg `yaml:"database"`
+	Redis              baseconfig.RedisCfg    `yaml:"redis"`
+	Internal           baseconfig.InternalCfg `yaml:"internal"`
+	Admin              AdminAuthConfig        `yaml:"admin"`
+	Security           SecurityConfig         `yaml:"security"`
+	Job                JobConfig              `yaml:"job"`
 }
 
 func LoadAppConfig(path string) (*AppConfig, error) {
@@ -62,7 +64,7 @@ func LoadAppConfig(path string) (*AppConfig, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read admin config %s: %w", path, err)
 	}
-	cfg := AppConfig{OTAStorage: defaultOTAConfig(), DeviceInternalURL: "http://127.0.0.1:9001"}
+	cfg := AppConfig{OTAStorage: defaultOTAConfig(), RecognitionStorage: objstore.DefaultConfig(), DeviceInternalURL: "http://127.0.0.1:9001"}
 	decoder := yaml.NewDecoder(bytes.NewReader(raw))
 	decoder.KnownFields(true)
 	if err := decoder.Decode(&cfg); err != nil {

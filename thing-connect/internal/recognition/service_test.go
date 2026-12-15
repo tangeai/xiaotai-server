@@ -26,19 +26,19 @@ func wav(seconds int) []byte {
 }
 func TestAudioLimitsRejectCorruptAndWrongMedia(t *testing.T) {
 	v := wav(2)
-	if !ValidAudio(v, Limits{5 << 20, 2}) {
+	if !ValidAudio(v, Limits{MaxFileBytes: 5 << 20, MaxAudioSeconds: 2}) {
 		t.Fatal("valid PCM rejected")
 	}
-	for _, limits := range []Limits{{10, 2}, {5 << 20, 1}} {
+	for _, limits := range []Limits{{MaxFileBytes: 10, MaxAudioSeconds: 2}, {MaxFileBytes: 5 << 20, MaxAudioSeconds: 1}} {
 		if ValidAudio(v, limits) {
 			t.Fatal("limit ignored")
 		}
 	}
 	v[4] = 0
-	if ValidAudio(v, Limits{5 << 20, 15}) {
+	if ValidAudio(v, Limits{MaxFileBytes: 5 << 20, MaxAudioSeconds: 15}) {
 		t.Fatal("bad RIFF size accepted")
 	}
-	if ValidAudio([]byte("image/png"), Limits{5 << 20, 15}) {
+	if ValidAudio([]byte("image/png"), Limits{MaxFileBytes: 5 << 20, MaxAudioSeconds: 15}) {
 		t.Fatal("image accepted")
 	}
 }
@@ -232,13 +232,13 @@ func TestRawPCMSubmitPreservesSamplesAndFingerprintsMetadata(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(store.request.Data[44:]) != string(raw) || !ValidAudio(store.request.Data, Limits{5 << 20, 2}) {
+	if string(store.request.Data[44:]) != string(raw) || !ValidAudio(store.request.Data, Limits{MaxFileBytes: 5 << 20, MaxAudioSeconds: 2}) {
 		t.Fatal("samples changed or invalid WAV")
 	}
-	if ValidAudio(store.request.Data, Limits{5 << 20, 1}) {
+	if ValidAudio(store.request.Data, Limits{MaxFileBytes: 5 << 20, MaxAudioSeconds: 1}) {
 		t.Fatal("per-type duration limit ignored")
 	}
-	if ValidAudio(store.request.Data, Limits{int64(len(raw)), 2}) {
+	if ValidAudio(store.request.Data, Limits{MaxFileBytes: int64(len(raw)), MaxAudioSeconds: 2}) {
 		t.Fatal("container size limit ignored")
 	}
 	hash := store.hash

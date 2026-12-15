@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"sync"
 	"testing"
+	"thing-connect/internal/admin"
 	"thing-connect/internal/push"
 	r "thing-connect/internal/recognition"
 	m "thing-connect/internal/store/mysql"
@@ -284,18 +285,14 @@ func TestRecognitionDurableOrderQuotaAndOwnership(t *testing.T) {
 		if string(a) != string(b) {
 			t.Fatalf("notification differs: %s != %s", a, b)
 		}
-		records, err := adminmysql.NewRecognitionStore(db).Records(ctx, id)
+		records, err := adminmysql.NewRecognitionStore(db).Records(ctx, admin.RecognitionRecordFilter{DeviceID: id})
 		if err != nil {
 			t.Fatal(err)
 		}
-		encoded, _ := json.Marshal(records)
-		var adminRows []struct {
-			Task r.Task `json:"task"`
+		if len(records.Items) != 1 {
+			t.Fatalf("admin records len=%d", len(records.Items))
 		}
-		if err = json.Unmarshal(encoded, &adminRows); err != nil || len(adminRows) != 1 {
-			t.Fatalf("admin records %v", err)
-		}
-		adminTask, _ := json.Marshal(adminRows[0].Task)
+		adminTask, _ := json.Marshal(records.Items[0].Task)
 		if string(a) != string(adminTask) {
 			t.Fatalf("admin projection differs: %s", adminTask)
 		}

@@ -1,0 +1,230 @@
+package recognitionprovider
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	r "thing-connect/internal/recognition"
+)
+
+func generateOggOpusFile(t *testing.T, seconds int) *os.File {
+	t.Helper()
+	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		t.Skip("ffmpeg not installed")
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "sample.ogg")
+	cmd := exec.Command("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "anullsrc=r=16000:cl=mono", "-t", itoa(seconds), "-c:a", "libopus", "-b:a", "12k", "-f", "ogg", path)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("ffmpeg generate ogg failed: %v: %s", err, out)
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = f.Close() })
+	return f
+}
+
+func TestMeasureAudioOverTenMinutesAndCorruptCRC(t *testing.T) {
+	c := New()
+	// 11 minutes (660s) Ogg Opus is well under 8 MiB and must be accepted (10-minute cap removed).
+	longFile := generateOggOpusFile(t, 660)
+	ms, err := c.MeasureAudio(context.Background(), longFile, r.AudioFormatSpec{Codec: "opus", Container: "ogg", SampleRateHz: 16000, Channels: 1})
+	if err != nil {
+		t.Fatalf("MeasureAudio(660s ogg) failed: %v", err)
+	}
+	if ms < 659000 || ms > 661000 {
+		t.Fatalf("unexpected duration_ms=%d for 660s audio", ms)
+	}
+
+	// Corrupt one byte in an Ogg page and confirm CRC check rejects as ErrDamagedMedia.
+	shortFile := generateOggOpusFile(t, 2)
+	raw, err := os.ReadFile(shortFile.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw[len(raw)-1] ^= 0xff
+	badPath := filepath.Join(t.TempDir(), "corrupt.ogg")
+	if err := os.WriteFile(badPath, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	badFile, err := os.Open(badPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer badFile.Close()
+	if _, err := c.MeasureAudio(context.Background(), badFile, r.AudioFormatSpec{Codec: "opus", Container: "ogg", SampleRateHz: 16000, Channels: 1}); !errors.Is(err, r.ErrDamagedMedia) {
+		t.Fatalf("expected ErrDamagedMedia for corrupt Ogg CRC, got %v", err)
+	}
+}
+
+func TestSubmitPollASRAndSummarize(t *testing.T) {
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		switch {
+		case req.Method == http.MethodPost && req.URL.Path == "/api/v1/services/audio/asr/transcription":
+			if req.Header.Get("X-DashScope-Async") != "enable" || req.Header.Get("Authorization") != "Bearer asr-key" {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"request_id": "req-submit-1",
+				"output":     map[string]any{"task_id": "asr_task_001", "task_status": "PENDING"},
+			})
+		case req.Method == http.MethodGet && req.URL.Path == "/api/v1/tasks/asr_task_001":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"request_id": "req-poll-1",
+				"usage":      map[string]any{"seconds": 660},
+				"output": map[string]any{
+					"task_id":     "asr_task_001",
+					"task_status": "SUCCEEDED",
+					"results": []map[string]any{{
+						"subtask_status":    "SUCCEEDED",
+						"transcription_url": srv.URL + "/result/transcript.json",
+					}},
+				},
+			})
+		case req.Method == http.MethodGet && req.URL.Path == "/result/transcript.json":
+			spk := 0
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"transcripts": []map[string]any{{
+					"sentences": []map[string]any{{
+						"begin_time": 0,
+						"end_time":   3500,
+						"speaker_id": spk,
+						"text":       "今天拍板统一 AI 识别架构方案。",
+					}},
+				}},
+			})
+		case req.Method == http.MethodPost && req.URL.Path == "/compatible-mode/v1/chat/completions":
+			if req.Header.Get("Authorization") != "Bearer main-key" {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id": "sum-1",
+				"choices": []map[string]any{{
+					"finish_reason": "stop",
+					"message": map[string]any{
+						"content": `{"brief":"拍板统一 AI 识别重构方案。","decisions":["统一使用私有 OSS"],"todos":[{"task":"完成 M1-M3","owner":"后端","due":"本周"}]}`,
+					},
+				}},
+				"usage": map[string]any{"prompt_tokens": 120, "completion_tokens": 60, "total_tokens": 180},
+			})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	c := New()
+	cfg := r.Config{
+		BaseURL:    srv.URL + "/compatible-mode/v1",
+		ASRBaseURL: srv.URL,
+		APIKey:     "main-key",
+		ASRAPIKey:  "asr-key",
+		TTSURL:     srv.URL,
+		TTSModel:   "qwen3-tts-flash",
+	}
+	extID, err := c.SubmitASR(context.Background(), cfg, "qwen-audio-3.1-asr-flash-filetrans", "https://bucket.oss-cn-beijing.aliyuncs.com/a.ogg", true)
+	if err != nil || extID != "asr_task_001" {
+		t.Fatalf("SubmitASR = %q, err=%v", extID, err)
+	}
+	outcome, err := c.PollASR(context.Background(), cfg, extID)
+	if err != nil || outcome.Status != "succeeded" || len(outcome.Segments) != 1 || outcome.Usage.AudioSeconds == nil || *outcome.Usage.AudioSeconds != 660 {
+		t.Fatalf("PollASR = %+v, err=%v", outcome, err)
+	}
+	spec := *r.DefaultMeetingScheme().Summary
+	rawSegments, _ := json.Marshal(outcome.Segments)
+	summaryRaw, usage, err := c.Summarize(context.Background(), cfg, spec, rawSegments)
+	if err != nil {
+		t.Fatalf("Summarize failed: %v", err)
+	}
+	if err := spec.OutputSchema.ValidateResult(summaryRaw); err != nil {
+		t.Fatalf("summary failed FormatSpec validation: %v", err)
+	}
+	if usage.Input == nil || *usage.Input != 120 || usage.Output == nil || *usage.Output != 60 {
+		t.Fatalf("unexpected usage: %+v", usage)
+	}
+}
+
+func TestExportMarkdownPlainTextAndPDF(t *testing.T) {
+	c := New()
+	schema := r.DefaultMeetingFormat()
+	spk := 0
+	task := r.Task{
+		PublicID:   "0123456789abcdef0123456789abcdef",
+		ID:         "req-1",
+		DeviceID:   "dev-01",
+		Pipeline:   r.PipelineAudioASRLLM,
+		DurationMS: 660000,
+		CreatedAt:  time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC),
+		Results: []r.Item{{
+			ID:       "item_1",
+			Pipeline: r.PipelineAudioASRLLM,
+			SummaryStage: &r.SummaryStage{
+				Status:           "succeeded",
+				OutputSchema:     &schema,
+				StructuredResult: json.RawMessage(`{"brief":"讨论统一 AI 识别方案。","decisions":["废弃独立录音笔表"],"todos":[{"task":"验收后端","owner":"张三","due":"周五"}]}`),
+			},
+		}},
+	}
+	segs := []r.TranscriptSegment{{Seq: 1, SpeakerID: &spk, StartMS: 0, EndMS: 5200, Content: "欢迎参加统一 AI 识别架构评审会。"}}
+
+	md, err := c.ExportDocument(context.Background(), "md", task, segs)
+	if err != nil || !strings.HasSuffix(md.Filename, ".md") || !strings.Contains(string(md.Data), "# AI 会议纪要") || !strings.Contains(string(md.Data), "验收后端") {
+		t.Fatalf("markdown export failed: err=%v doc=%+v", err, md)
+	}
+	txt, err := c.ExportDocument(context.Background(), "txt", task, segs)
+	if err != nil || !strings.HasSuffix(txt.Filename, ".txt") || !strings.Contains(string(txt.Data), "AI 会议纪要") || !strings.Contains(string(txt.Data), "说话人 1") {
+		t.Fatalf("txt export failed: err=%v", err)
+	}
+
+	// If a system TTF exists, verify PDF export generates a valid PDF header.
+	fontCandidates := []string{
+		os.Getenv("RECOGNITION_FONT_TTF"),
+		"/System/Library/Fonts/Geneva.ttf",
+		"/System/Library/Fonts/SFNS.ttf",
+		"/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+	}
+	for _, fp := range fontCandidates {
+		if fp == "" {
+			continue
+		}
+		if b, err := os.ReadFile(fp); err == nil && len(b) > 0 {
+			c.SetFont(b)
+			break
+		}
+	}
+	if len(c.Font) > 0 {
+		pdf, err := c.ExportDocument(context.Background(), "pdf", task, segs)
+		if err != nil || !bytes.HasPrefix(pdf.Data, []byte("%PDF-")) {
+			t.Fatalf("pdf export failed: err=%v len=%d", err, len(pdf.Data))
+		}
+	}
+}
+
+func itoa(n int) string {
+	if n == 0 {
+		return "0"
+	}
+	var b [20]byte
+	i := len(b)
+	for n > 0 {
+		i--
+		b[i] = byte('0' + n%10)
+		n /= 10
+	}
+	return string(b[i:])
+}

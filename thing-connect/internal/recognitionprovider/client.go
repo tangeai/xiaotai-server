@@ -10,15 +10,69 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
+	"os/exec"
 	"strings"
 	r "thing-connect/internal/recognition"
 	"time"
 )
 
-type Client struct{ HTTP *http.Client }
+type Client struct {
+	HTTP *http.Client
+	Font []byte
+}
 
 func New() *Client {
-	return &Client{HTTP: &http.Client{Timeout: 85 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+	c := &Client{
+		HTTP: &http.Client{
+			Timeout:       85 * time.Second,
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		},
+	}
+	c.Font = loadConfiguredFont()
+	return c
+}
+
+// SetFont overrides the TTF font bytes used for PDF export.
+func (c *Client) SetFont(font []byte) { c.Font = font }
+
+// RuntimeDependencies reports optional media/export binary readiness for
+// diagnostics without blocking audio_direct startup.
+func (c *Client) RuntimeDependencies() map[string]int64 {
+	ffmpegOK := int64(0)
+	if _, err := exec.LookPath("ffmpeg"); err == nil {
+		if _, err := exec.LookPath("ffprobe"); err == nil {
+			ffmpegOK = 1
+		}
+	}
+	fontOK := int64(0)
+	if len(c.Font) > 0 {
+		fontOK = 1
+	}
+	return map[string]int64{
+		"recognition_dep_ffmpeg_ready": ffmpegOK,
+		"recognition_dep_font_ready":   fontOK,
+	}
+}
+
+func loadConfiguredFont() []byte {
+	candidates := []string{
+		strings.TrimSpace(os.Getenv("RECOGNITION_FONT_TTF")),
+		strings.TrimSpace(os.Getenv("RECORDER_FONT_TTF")),
+		"/usr/share/fonts/truetype/noto/NotoSansSC-Regular.ttf",
+		"/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+		"/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
+		"/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
+	}
+	for _, p := range candidates {
+		if p == "" {
+			continue
+		}
+		if data, err := os.ReadFile(p); err == nil && len(data) > 0 {
+			return data
+		}
+	}
+	return nil
 }
 func (c *Client) post(ctx context.Context, address, key string, body any) (*http.Response, error) {
 	raw, e := json.Marshal(body)

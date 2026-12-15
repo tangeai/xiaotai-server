@@ -15,8 +15,8 @@ type Snapshot struct {
 	Internal  []*Result `json:"internal"`
 }
 
-// PublicTask projects legacy snapshots without changing persisted data or
-// consulting the current type catalogue. HTTP and outbox use this projection.
+// PublicTask projects legacy and unified snapshots without changing persisted
+// data or consulting the current type catalogue. HTTP and outbox use this projection.
 func (v Snapshot) PublicTask() Task {
 	v.Task.Results = append([]Item(nil), v.Task.Results...)
 	if v.Cancelled || v.Task.Status == "cancelled" {
@@ -43,11 +43,27 @@ func (v Snapshot) PublicTask() Task {
 	return v.Task
 }
 
+func (x Item) effectivePipeline() string {
+	if x.Pipeline != "" {
+		return x.Pipeline
+	}
+	if x.ASR != nil {
+		return PipelineAudioASRLLM
+	}
+	return PipelineAudioDirect
+}
+
 func (x Item) deliverable() bool {
+	if x.effectivePipeline() == PipelineAudioASRLLM {
+		return x.ASR != nil && x.ASR.Status == "succeeded"
+	}
 	return (x.OutputMode != "audio" && x.Result != nil) || x.Speech.Status == "ready"
 }
 
 func (x Item) overallStatus() string {
+	if x.effectivePipeline() == PipelineAudioASRLLM {
+		return x.asrOverallStatus()
+	}
 	if x.Status == "unknown" || x.Speech.Status == "unknown" {
 		return "unknown"
 	}
@@ -74,6 +90,43 @@ func (x Item) overallStatus() string {
 	}
 }
 
+func (x Item) asrOverallStatus() string {
+	if x.ASR == nil {
+		return x.Status
+	}
+	if x.ASR.Status == "unknown" || (x.SummaryStage != nil && x.SummaryStage.Status == "unknown") {
+		return "unknown"
+	}
+	if x.Status == "cancelled" || x.ASR.Status == "cancelled" {
+		if x.deliverable() {
+			return "partial_failed"
+		}
+		return "cancelled"
+	}
+	switch x.ASR.Status {
+	case "queued":
+		return "queued"
+	case "submitting", "polling", "processing":
+		return "processing"
+	case "failed":
+		return "failed"
+	case "succeeded":
+		if x.SummaryStage == nil || x.SummaryStage.Status == "skipped" || x.SummaryStage.Status == "succeeded" {
+			return "succeeded"
+		}
+		switch x.SummaryStage.Status {
+		case "queued", "processing":
+			return "processing"
+		case "failed", "cancelled":
+			return "partial_failed"
+		default:
+			return "unknown"
+		}
+	default:
+		return "unknown"
+	}
+}
+
 func (v *Snapshot) Aggregate() {
 	good, bad, cancelled := 0, 0, 0
 	started, pending, unknown := v.Task.Status == "processing", false, false
@@ -84,7 +137,8 @@ func (v *Snapshot) Aggregate() {
 		if x.deliverable() {
 			good++
 		}
-		if x.Status == "processing" || x.Status == "succeeded" || x.Status == "failed" {
+		if x.Status == "processing" || x.Status == "succeeded" || x.Status == "failed" ||
+			(x.ASR != nil && x.ASR.Status != "queued") {
 			started = true
 		}
 		switch x.OverallStatus {
@@ -133,8 +187,8 @@ func ValidatePolicy(p Policy, revision int64) error {
 	return nil
 }
 
-// NewSnapshot validates the locked policy/quota snapshot and fixes the execution order.
-// The adapter must persist this decision while holding the same device lock.
+// NewSnapshot validates the locked policy/quota snapshot and fixes the execution order
+// for audio_direct requests.
 func NewSnapshot(device string, req Request, p Policy, schemes []Scheme, usage Usage, now time.Time) (Snapshot, error) {
 	if err := ValidatePolicy(p, req.Revision); err != nil {
 		return Snapshot{}, err
@@ -153,13 +207,121 @@ func NewSnapshot(device string, req Request, p Policy, schemes []Scheme, usage U
 	if usage.Used+int64(len(schemes)) > p.MonthlyLimit {
 		return Snapshot{}, ErrQuota
 	}
-	v := Snapshot{Task: Task{ID: req.ID, DeviceID: device, Status: "queued", Revision: 1, Results: []Item{}, CreatedAt: now}, Schemes: append([]Scheme(nil), schemes...), Internal: make([]*Result, len(schemes))}
+	primaryScheme := schemes[0].ID
+	v := Snapshot{
+		Task: Task{
+			ID:              req.ID,
+			DeviceID:        device,
+			Pipeline:        PipelineAudioDirect,
+			PrimarySchemeID: primaryScheme,
+			MediaType:       "audio",
+			MediaCount:      1,
+			FileBytes:       int64(len(req.Data)),
+			DurationMS:      WAVDurationMS(req.Data),
+			Status:          "queued",
+			Revision:        1,
+			Results:         []Item{},
+			CreatedAt:       now,
+		},
+		Schemes:  append([]Scheme(nil), schemes...),
+		Internal: make([]*Result, len(schemes)),
+	}
 	for i, x := range schemes {
 		speech := "pending"
 		if x.OutputMode == "text" {
 			speech = "skipped"
 		}
-		v.Task.Results = append(v.Task.Results, Item{Name: x.Name, OverallStatus: "queued", ID: fmt.Sprintf("item_%d", i+1), Order: i + 1, SchemeID: x.ID, SchemeVersion: x.Version, OutputMode: x.OutputMode, Status: "queued", Speech: Speech{Status: speech}})
+		v.Task.Results = append(v.Task.Results, Item{
+			Name:          x.Name,
+			OverallStatus: "queued",
+			ID:            fmt.Sprintf("item_%d", i+1),
+			Order:         i + 1,
+			SchemeID:      x.ID,
+			SchemeVersion: x.Version,
+			Pipeline:      PipelineAudioDirect,
+			OutputMode:    x.OutputMode,
+			Status:        "queued",
+			Speech:        Speech{Status: speech},
+		})
+	}
+	return v, nil
+}
+
+// NewASRSnapshot validates the locked policy, monthly count & audio-second quotas,
+// and builds an initial Snapshot for one audio_asr_llm meeting-notes submission.
+func NewASRSnapshot(device, publicID string, req LongUploadRequest, p Policy, scheme Scheme, usage Usage, durationMS int64, now time.Time) (Snapshot, error) {
+	if err := ValidatePolicy(p, req.Revision); err != nil {
+		return Snapshot{}, err
+	}
+	scheme = scheme.Normalize()
+	if !scheme.Enabled || scheme.EffectivePipeline() != PipelineAudioASRLLM {
+		return Snapshot{}, ErrConflict
+	}
+	if usage.Used+1 > p.MonthlyLimit {
+		return Snapshot{}, ErrQuota
+	}
+	addSeconds := (durationMS + 999) / 1000
+	if addSeconds < 1 {
+		addSeconds = 1
+	}
+	if usage.AudioSeconds+addSeconds > p.MonthlyAudioSeconds {
+		return Snapshot{}, ErrQuota
+	}
+	diarization := true
+	if scheme.ASR != nil {
+		diarization = scheme.ASR.DiarizationEnabled
+	}
+	var summaryStage *SummaryStage
+	if scheme.Summary != nil && scheme.Summary.Enabled {
+		schema := scheme.Summary.OutputSchema
+		summaryStage = &SummaryStage{
+			Status:       "queued",
+			OutputSchema: &schema,
+		}
+	} else {
+		summaryStage = &SummaryStage{Status: "skipped"}
+	}
+	ret := scheme.EffectiveRetention()
+	var resultExpires *time.Time
+	if ret.ResultDays > 0 {
+		t := now.Add(time.Duration(ret.ResultDays) * 24 * time.Hour)
+		resultExpires = &t
+	}
+	v := Snapshot{
+		Task: Task{
+			PublicID:        publicID,
+			ID:              req.ID,
+			DeviceID:        device,
+			Pipeline:        PipelineAudioASRLLM,
+			PrimarySchemeID: scheme.ID,
+			MediaType:       "audio",
+			MediaCount:      1,
+			FileBytes:       req.FileBytes,
+			DurationMS:      durationMS,
+			ResultExpiresAt: resultExpires,
+			Status:          "queued",
+			Revision:        1,
+			Results: []Item{{
+				Name:          scheme.Name,
+				OverallStatus: "queued",
+				ID:            "item_1",
+				Order:         1,
+				SchemeID:      scheme.ID,
+				SchemeVersion: scheme.Version,
+				Pipeline:      PipelineAudioASRLLM,
+				OutputMode:    "text",
+				Status:        "queued",
+				ASR: &ASRStage{
+					Status:      "queued",
+					Diarization: diarization,
+				},
+				SummaryStage: summaryStage,
+				Speech:       Speech{Status: "skipped"},
+			}},
+			CreatedAt: now,
+		},
+		Schemes:  []Scheme{scheme},
+		Internal: make([]*Result, 1),
 	}
 	return v, nil
 }
@@ -174,8 +336,14 @@ func (v *Snapshot) Complete(done Completion) string {
 	if done.Unknown {
 		status = "unknown"
 	}
-	failure := &Failure{Code: 50200, Message: "模型调用未完成，请查询任务状态"}
-	if done.Work.Stage == "analysis" {
+	msg := done.FailMessage
+	if msg == "" {
+		msg = "模型调用未完成，请查询任务状态"
+	}
+	failure := &Failure{Code: 50200, Message: msg}
+
+	switch done.Work.Stage {
+	case "analysis":
 		x.Status = status
 		if done.Failed {
 			x.Error = failure
@@ -184,11 +352,84 @@ func (v *Snapshot) Complete(done Completion) string {
 			x.Result = done.Result
 			v.Internal[done.Work.ItemIndex] = done.Result
 		}
-	} else if done.Failed {
-		x.Speech.Status = status
-		x.Speech.Error = failure
-	} else {
-		x.Speech = Speech{Status: "ready", Format: "wav", URL: fmt.Sprintf("/v1/recognition/requests/%s/audio/%s", v.Task.ID, x.ID)}
+	case "tts":
+		if done.Failed {
+			x.Speech.Status = status
+			x.Speech.Error = failure
+		} else {
+			x.Speech = Speech{Status: "ready", Format: "wav", URL: fmt.Sprintf("/v1/recognition/requests/%s/audio/%s", v.Task.ID, x.ID)}
+		}
+	case "asr_submit":
+		if x.ASR == nil {
+			x.ASR = &ASRStage{}
+		}
+		if done.Failed {
+			x.ASR.Status = status
+			x.ASR.Error = failure
+			x.Status = status
+			x.Error = failure
+			if x.SummaryStage != nil && x.SummaryStage.Status == "queued" {
+				x.SummaryStage.Status = "skipped"
+			}
+		} else {
+			x.ASR.Status = "polling"
+			x.Status = "processing"
+			status = "processing"
+		}
+	case "asr_poll":
+		if x.ASR == nil {
+			x.ASR = &ASRStage{}
+		}
+		if done.Requeue {
+			x.ASR.Status = "polling"
+			x.Status = "processing"
+			status = "processing"
+		} else if done.Failed {
+			x.ASR.Status = status
+			x.ASR.Error = failure
+			x.Status = status
+			x.Error = failure
+			if x.SummaryStage != nil && x.SummaryStage.Status == "queued" {
+				x.SummaryStage.Status = "skipped"
+			}
+		} else {
+			x.ASR.Status = "succeeded"
+			x.ASR.SegmentCount = len(done.Segments)
+			if x.SummaryStage == nil || x.SummaryStage.Status == "skipped" {
+				x.Status = "succeeded"
+				x.Result = &Result{
+					Summary: fmt.Sprintf("已完成转写（共 %d 句）", len(done.Segments)),
+					Labels:  []string{},
+					Details: map[string]any{},
+				}
+			} else {
+				x.Status = "processing"
+			}
+		}
+	case "summary":
+		if x.SummaryStage == nil {
+			x.SummaryStage = &SummaryStage{}
+		}
+		if done.Requeue {
+			x.SummaryStage.Status = "queued"
+			x.Status = "processing"
+			status = "processing"
+		} else if done.Failed {
+			x.SummaryStage.Status = status
+			x.SummaryStage.Reason = done.FailReason
+			x.SummaryStage.Error = failure
+			if done.Unknown {
+				x.Status = "unknown"
+			} else {
+				x.Status = "succeeded" // ASR succeeded; overallStatus becomes partial_failed.
+			}
+		} else {
+			x.SummaryStage.Status = "succeeded"
+			x.SummaryStage.StructuredResult = done.StructuredResult
+			x.Status = "succeeded"
+			x.Result = done.Result
+			v.Internal[done.Work.ItemIndex] = done.Result
+		}
 	}
 	v.Aggregate()
 	return status
@@ -233,6 +474,14 @@ func (v *Snapshot) cancelItem(i int) {
 		x.Speech.Status = "skipped"
 		x.Speech.Error = failure
 	}
+	if x.ASR != nil && (x.ASR.Status == "queued" || x.ASR.Status == "submitting" || x.ASR.Status == "polling" || x.ASR.Status == "processing") {
+		x.ASR.Status = "cancelled"
+		x.ASR.Error = failure
+	}
+	if x.SummaryStage != nil && (x.SummaryStage.Status == "queued" || x.SummaryStage.Status == "processing") {
+		x.SummaryStage.Status = "cancelled"
+		x.SummaryStage.Error = failure
+	}
 }
 
 func (v *Snapshot) DisableItem(i int) {
@@ -242,10 +491,26 @@ func (v *Snapshot) DisableItem(i int) {
 
 func (v *Snapshot) Start(i int, stage string) {
 	x := &v.Task.Results[i]
-	if stage == "analysis" {
+	switch stage {
+	case "analysis":
 		x.Status = "processing"
-	} else {
+	case "tts":
 		x.Speech.Status = "synthesizing"
+	case "asr_submit":
+		if x.ASR != nil {
+			x.ASR.Status = "submitting"
+		}
+		x.Status = "processing"
+	case "asr_poll":
+		if x.ASR != nil {
+			x.ASR.Status = "polling"
+		}
+		x.Status = "processing"
+	case "summary":
+		if x.SummaryStage != nil {
+			x.SummaryStage.Status = "processing"
+		}
+		x.Status = "processing"
 	}
 	v.Task.Status = "processing"
 	v.Task.Revision++
@@ -255,6 +520,19 @@ func (v *Snapshot) Expire() {
 	v.Task.Status = "unknown"
 	for i := range v.Task.Results {
 		x := &v.Task.Results[i]
+		if x.effectivePipeline() == PipelineAudioASRLLM {
+			if x.ASR != nil && (x.ASR.Status == "submitting" || x.ASR.Status == "polling" || x.ASR.Status == "processing") {
+				x.ASR.Status = "unknown"
+				x.ASR.Error = &Failure{Code: 50200, Message: "语音转写结果待确认，不会自动重复提交"}
+				x.Status = "unknown"
+			}
+			if x.SummaryStage != nil && x.SummaryStage.Status == "processing" {
+				x.SummaryStage.Status = "unknown"
+				x.SummaryStage.Error = &Failure{Code: 50200, Message: "会议纪要生成结果待确认，不会自动重复调用"}
+			}
+			x.OverallStatus = x.overallStatus()
+			continue
+		}
 		if x.Status == "processing" {
 			x.Status = "unknown"
 			x.Error = &Failure{Code: 50200, Message: "调用结果待确认，不会自动重复调用"}
@@ -267,17 +545,24 @@ func (v *Snapshot) Expire() {
 	}
 }
 
-// NextStage preserves the configured type order, including speech synthesis.
+// NextStage delegates to the item's registered Pipeline to preserve stage order.
 func (v Snapshot) NextStage(i int) string {
-	if v.Cancelled || v.Task.Status == "cancelled" || v.Task.Status == "unknown" {
+	if i < 0 || i >= len(v.Task.Results) {
 		return ""
 	}
-	x := v.Task.Results[i]
-	if x.Status == "queued" {
-		return "analysis"
+	p, ok := PipelineFor(v.Task.Results[i].effectivePipeline())
+	if !ok {
+		return ""
 	}
-	if x.Status == "succeeded" && x.Speech.Status == "pending" {
-		return "tts"
+	return p.NextStage(v, i)
+}
+
+// IsTerminalStatus reports whether status is a completed/non-running task status.
+func IsTerminalStatus(status string) bool {
+	switch status {
+	case "succeeded", "partial_failed", "failed", "unknown", "cancelled", "discarded":
+		return true
+	default:
+		return false
 	}
-	return ""
 }

@@ -11,7 +11,7 @@
 | 注册登录、绑定设备、用户配置 | [user-server](#user-server) | [开发者文档](README.md) |
 | 查询官网开发板及固件资源 | Admin 匿名接口 | 官网 `/boards` 页面 |
 | 微信 VoIP 呼叫与授权 | [voip-server](#voip-server) | [微信 VoIP](device-voip.md) |
-| 音频分析与识别结果 | [recognition-server](#recognition-server音频分析) | [音频识别接入](device-recognition.md) |
+| 统一 AI 识别（声音检测与 AI 会议纪要） | [recognition-server](#recognition-server统一-ai-识别) | [AI 识别接入](device-recognition.md) |
 | 订阅 AI 异常提醒、设置提醒间隔 | [小程序设备提醒](#小程序设备提醒) | [推送服务部署](deployment.md#小程序设备提醒服务) |
 | AI 对话、角色与知识库 | [ai-server](#ai-server) | [AI 接入](device-ai.md) |
 | 设备互呼、联系人管理 | [call-server](#call-server) | [设备互呼](device-call.md) |
@@ -7654,34 +7654,41 @@ DELETE /v1/call/device/contacts?peer_id=TIRZ00000002
 | 9 | 请求体无效 |
 | 10 | TiRTC/MQTT 处理失败，或同一房间的上一笔回调仍在处理中 |
 
-## recognition-server：音频分析
+## recognition-server：统一 AI 识别
 
-服务发现可选字段 `recognition-srv` 提供独立识别服务根地址，HTTP 前缀 `/v1/recognition`。设备默认关闭识别。完整字段、异步 MQTT 结果、下载和错误约定见 [设备音频分析接入](device-recognition.md)。
+服务发现可选字段 `recognition-srv` 提供独立识别服务根地址，HTTP 前缀 `/v1/recognition`。同一套接口承载环境声音检测（`audio_direct`）、AI 会议纪要（`audio_asr_llm`）以及预留的 AI 识图（`image_batch_llm`）。设备默认关闭识别。完整业务规则、留存策略、异步 MQTT 通知和错误约定见 [设备 AI 识别接入](device-recognition.md)。
 
 | 接口 | 调用方 | 方法 | 路径 | 鉴权 |
 |---|---|---|---|---|
 | [读取识别配置](#recognition-config) | 设备 | GET | `/v1/recognition/config` | 正式设备 JWT |
-| [提交音频分析](#recognition-submit) | 设备 | POST | `/v1/recognition/requests` | 正式设备 JWT |
-| [查询分析结果](#recognition-task) | 设备 | GET | `/v1/recognition/requests/:request_id` | 正式设备 JWT |
-| [补查分析任务](#recognition-tasks) | 设备 | GET | `/v1/recognition/requests` | 正式设备 JWT |
+| [设备能力与格式协商](#recognition-negotiate) | 设备 | POST | `/v1/recognition/device/negotiate` | 正式设备 JWT |
+| [提交识别任务](#recognition-submit) | 设备 | POST | `/v1/recognition/requests` | 正式设备 JWT |
+| [查询任务结果](#recognition-task) | 设备 | GET | `/v1/recognition/requests/:request_id` | 正式设备 JWT |
+| [补查识别任务](#recognition-tasks) | 设备 | GET | `/v1/recognition/requests` | 正式设备 JWT |
+| [设备分页拉取逐字稿](#recognition-device-segments) | 设备 | GET | `/v1/recognition/requests/:request_id/segments` | 正式设备 JWT |
 | [下载合成语音](#recognition-audio) | 设备 | GET | `/v1/recognition/requests/:request_id/audio/:item_id` | 正式设备 JWT |
-| [查询识别目录](#recognition-types) | 用户 Web | GET | `/v1/recognition/types` | 用户 JWT |
-| [读取设备识别设置](#recognition-device-config) | 用户 Web | GET | `/v1/recognition/devices/:device_id/config` | 用户 JWT |
-| [保存设备识别设置](#recognition-device-save) | 用户 Web | PUT | `/v1/recognition/devices/:device_id/config` | 用户 JWT |
+| [查询识别目录](#recognition-types) | 用户端 | GET | `/v1/recognition/types` | 用户 JWT |
+| [读取设备识别设置](#recognition-device-config) | 用户端 | GET | `/v1/recognition/devices/:device_id/config` | 用户 JWT |
+| [保存设备识别设置](#recognition-device-save) | 用户端 | PUT | `/v1/recognition/devices/:device_id/config` | 用户 JWT |
+| [查询统一识别记录列表](#recognition-records) | 用户端 | GET | `/v1/recognition/records` | 用户 JWT |
+| [查询统一识别记录详情](#recognition-record-detail) | 用户端 | GET | `/v1/recognition/records/:public_id` | 用户 JWT |
+| [用户分页拉取逐字稿](#recognition-record-segments) | 用户端 | GET | `/v1/recognition/records/:public_id/segments` | 用户 JWT |
+| [获取私有媒体短期签名链接](#recognition-record-media-url) | 用户端 | GET | `/v1/recognition/records/:public_id/media/:media_id/url` | 用户 JWT |
+| [导出会议纪要文档](#recognition-record-export) | 用户端 | GET | `/v1/recognition/records/:public_id/export` | 用户 JWT |
 
 
-本节描述音频识别接口的请求、响应与 MQTT 通知协议。示例中的设备、类型和任务标识均为占位值。
+本节描述统一 AI 识别接口的请求、响应与 MQTT 通知协议。示例中的设备、类型和任务标识均为占位值。
 
 #### 接入约定
 
-- 一期只接入音频分析；不接受图片、视频，不提供流式播放。
+- 当前执行流水线为 `audio_direct`（环境声音检测）与 `audio_asr_llm`（AI 会议纪要）；`image_batch_llm`（单请求多图识图）保留协议扩展位，不接受实时流式输入。
 - HTTP 根地址取服务发现的 `recognition-srv`，统一代理可使用站点根地址；不是 AI 通话服务地址。
-- 设备使用 `Authorization: Bearer <mqtt_token>`，用户页面使用用户 JWT；设备身份从令牌读取，上传不传 `device_id`。临时设备不能使用。
+- 设备使用 `Authorization: Bearer <mqtt_token>`，用户页面使用用户 JWT；设备身份从令牌读取，上传不传 `device_id`。临时设备（`tmp_`）不能使用。
 - JSON 成功响应统一为 `code/msg/data`。`code=200` 表示请求或通知正常，**不表示任务完成，也不表示没有异常**；报警判断看子项 `result.alarm`。
-- 上传受理、单个任务查询和 MQTT 结果通知复用相同的任务对象：HTTP 放在 `data`，MQTT 放在 `payload.data`。任务内的多类型结果为 `results[]`，文字分析为 `results[].result`，语音状态及下载地址为 `results[].speech`。
+- 上传受理、单个任务查询和 MQTT 结果通知复用相同的任务对象：HTTP 放在 `data`，MQTT 放在 `payload.data`。任务内的多类型结果为 `results[]`，文字分析为 `results[].result`，语音状态及下载地址为 `results[].speech`，会议纪要阶段状态为 `results[].asr` 与 `results[].summary_stage`。
 - 客户端按数值 `code`、状态枚举处理业务，不比较 `msg`。忽略未知扩展字段。字段顺序无意义。
-- 用户可以选择最多8个识别类型，同一段音频按选择顺序执行。一段录音选 N 个类型，占用 N 次额度。分析 Token、TTS 字符分别统计。
-- HTTP 获取数据和语音均需鉴权；接口响应设置 `Cache-Control: no-store`。模型 Key 和提示词不下发设备。
+- 用户可以选择最多 8 个识别类型。`audio_direct` 一次选 N 个类型占用 N 次额度；`audio_asr_llm` 每次提交占用 1 次额度及对应实测录音秒数（受 `monthly_audio_seconds` 约束）。分析 Token、TTS 字符、ASR 音频秒数分别统计。
+- HTTP 获取数据、签名链接与媒体均需鉴权；接口响应设置 `Cache-Control: no-store`。模型 Key、OSS 凭证和提示词不下发设备或用户接口。
 
 <a id="recognition-config"></a>
 
@@ -7753,34 +7760,82 @@ DELETE /v1/call/device/contacts?peer_id=TIRZ00000002
 | policy.revision | 设备配置版本；上传使用此值作为 config_revision |
 | policy.schemes | 选中的类型标识和发布版本，数组顺序为执行顺序 |
 | schemes | 选中类型的公开详情，名称由后台定义；不含提示词。model、voice 等字段当前也会返回，设备无需据此选模型 |
-| effective_enabled | 综合开关、类型可用性、模型配置与剩余额度后的有效状态；为 false 时不要上传 |
-| upload_limits | 所选类型共同允许的最小大小和时长上限，仍受平台上限约束 |
-| usage.used | 已占用次数，包括受理后的失败和结果未知任务 |
-| usage.input_tokens / output_tokens | 已知分析 Token 累计，不包含未上报的用量 |
-| usage.tts_characters | 已知语音合成字符累计，不与 Token 相加 |
+| effective_enabled | 综合开关、类型可用性、模型配置与剩余额度后的 `audio_direct` 有效状态；仅聚合声音检测类型，防止会议纪要影响既有声音检测固件 |
+| upload_limits | 所选 `audio_direct` 类型共同允许的最小大小和时长上限，仍受平台 5 MiB / 60 秒上限约束 |
+| pipelines | 按流水线（`audio_direct`、`audio_asr_llm`）汇总的有效开关、启用类型及格式上限 |
+| capabilities | 设备最近一次通过 `/device/negotiate` 上报的识别流水线与格式能力 |
+| policy.monthly_audio_seconds | UTC 自然月会议录音时长上限（秒），默认 36000 |
+| usage.used / usage.audio_seconds | 已占用次数与已占用会议录音累计秒数，受理后的失败和结果未知任务仍计入 |
+| usage.input_tokens / output_tokens | 已知分析/总结 Token 累计，不包含未上报的用量 |
+| usage.tts_characters / asr_calls / summary_calls | 已知语音合成字符累计、ASR 调用次数与总结调用次数 |
 | usage.unknown_calls | 用量未获得或不完整的调用数；不应把未知用量视为0 |
 
 `policy.revision`、类型的 `scheme_version` 和任务的 `status_revision` 是三个独立版本，不能互相替代。每次新上传前获取有效配置；超时重试原任务时保留原 request_id 和原 config_revision。
 
+<a id="recognition-negotiate"></a>
+
+### 设备能力与格式协商
+
+**接口**：`POST /v1/recognition/device/negotiate`
+
+**调用方**：设备。
+
+请求体（`application/json`，拒绝未知字段）：
+
+```json
+{
+  "pipelines": ["audio_asr_llm"],
+  "audio_formats": [
+    { "codec": "opus", "container": "ogg", "sample_rate_hz": 16000, "channels": 1 },
+    { "codec": "pcm_s16le", "container": "wav", "sample_rate_hz": 16000, "channels": 1 }
+  ]
+}
+```
+
+服务端持久化设备能力至 `recognition_device.capabilities`，返回当前 `config_revision` 与各流水线的启用状态、已启用类型清单及协商后的首选/可接受格式与对应字节上限：
+
+```json
+{
+  "code": 200,
+  "msg": "ok",
+  "data": {
+    "config_revision": 5,
+    "pipelines": {
+      "audio_asr_llm": {
+        "effective_enabled": true,
+        "schemes": [{ "scheme_id": "meeting_01", "scheme_version": 1, "name": "AI 会议纪要" }],
+        "preferred": { "codec": "opus", "container": "ogg", "sample_rate_hz": 16000, "channels": 1, "max_file_bytes": 8388608 },
+        "accepted": [
+          { "codec": "opus", "container": "ogg", "sample_rate_hz": 16000, "channels": 1, "max_file_bytes": 8388608 },
+          { "codec": "pcm_s16le", "container": "wav", "sample_rate_hz": 16000, "channels": 1, "max_file_bytes": 25165824 }
+        ]
+      }
+    }
+  }
+}
+```
+
 <a id="recognition-submit"></a>
 
-### 提交音频分析
+### 提交识别任务
 
 **接口**：`POST /v1/recognition/requests`
 
 **调用方**：设备。
 
-Content-Type 为 `multipart/form-data`，不是 JSON，也不是把裸音频直接作为整个 HTTP body。
+Content-Type 为 `multipart/form-data`，不是 JSON，也不是把裸音频直接作为整个 HTTP body。省略 `scheme_id` 时走 `audio_direct`（执行设备已选全部声音检测类型）；显式传 `scheme_id` 时走 `audio_asr_llm`（执行指定会议纪要类型）。
 
 | 表单字段 | 类型 | 必填 | 说明 |
 |---|---|---|---|
 | request_id | string | 是 | 设备范围内唯一，1–64位字母、数字、下划线或连字符；超时后使用原编号查询/重试 |
-| config_revision | integer | 是 | 最近读取的 policy.revision；不一致时拒绝新任务 |
-| media_type | string | 是 | 固定 audio |
-| audio_format | string | PCM 必填 | pcm_s16le：无文件头的16位有符号小端 PCM；wav：PCM16 WAV。省略时按 WAV 校验 |
-| sample_rate | integer | PCM 必填 | 8000–48000 Hz，建议16000；WAV 不传，由文件头提供 |
-| channels | integer | PCM 必填 | 1或2，建议1；WAV 不传。双声道 PCM 按采样帧交错排列 |
-| files | binary file | 是 | 恰好一个文件；PCM MIME 为 application/octet-stream，WAV 为 audio/wav |
+| config_revision | integer | 是 | 最近读取的 `policy.revision`；不一致时拒绝新任务 |
+| scheme_id | string | 会议纪要必填 | 省略时路由至 `audio_direct`；传入已启用的 `audio_asr_llm` 类型 ID 时走 AI 会议纪要流水线 |
+| media_type | string | 是 | 固定 `audio` |
+| audio_format | string | 条件必填 | `audio_direct`：`pcm_s16le` 或 `wav`；`audio_asr_llm`：`opus` 或 `pcm_s16le` |
+| container | string | 会议纪要必填 | `audio_asr_llm` 填 `ogg` 或 `wav` |
+| sample_rate | integer | 条件必填 | `audio_direct` PCM 必填 8000–48000 Hz；`audio_asr_llm` 填 `16000` |
+| channels | integer | 条件必填 | `audio_direct` PCM 必填 `1` 或 `2`；`audio_asr_llm` 填 `1` |
+| files | binary file | 是 | 恰好一个文件；`audio_direct` 上限 5 MiB（1–60 秒）；`audio_asr_llm` 网关请求体上限 25 MiB、单文件硬上限 24 MiB（按格式受类型上限约束，不限制录音时长） |
 
 约束：1–60秒，平台大小上限5MiB，完整 multipart 请求体上限6MiB；实际必须同时满足 upload_limits。PCM 字节数须为 `channels × 2` 的整数倍，时长按 `字节数 / (sample_rate × channels × 2)` 校验。服务端只为 PCM 加44字节 WAV 头，采样数据不改变；大小限制按包含文件头的字节数计算。当前拒绝 MP3、A-law；不能通过改文件名或声明不同格式绕过。
 
@@ -8035,6 +8090,20 @@ text 类型成功时 speech.status=skipped；audio 类型的 result=null，内�
 
 **这不是状态更新游标**：旧任务完成时不会获得新 cursor。不能只保留最后一个 cursor 来补齐所有结果变化。需要在设备端获取识别结果的客户端应持久化未完成 request_id，MQTT 重连后逐个 GET 原任务；不知道任务号时才通过列表寻找。没有固定定时轮询要求。
 
+<a id="recognition-device-segments"></a>
+
+### 设备分页拉取逐字稿
+
+**接口**：`GET /v1/recognition/requests/:request_id/segments`
+
+**调用方**：设备。
+
+| 路径参数 | 说明 |
+|---|---|
+| request_id | 任务标识 |
+
+查询参数 `cursor`（非负整数，默认 `0`，按句序 `seq > cursor ORDER BY seq` 分页，每页最多 100 句）。仅 `audio_asr_llm` 且 ASR 完成后可读；响应 `data` 为 `{ "items": [{ "seq": 1, "speaker_id": 0, "start_ms": 0, "end_ms": 4200, "content": "..." }], "next_cursor": 100 | null }`。
+
 <a id="recognition-audio"></a>
 
 ### 下载合成语音
@@ -8058,7 +8127,7 @@ speech.url 为识别服务相对路径，相对 recognition-srv 解析，并携�
 
 **接口**：`GET /v1/recognition/types`
 
-**调用方**：用户 Web。
+**调用方**：用户端。
 
 无请求体，返回启用且已发布的类型列表；data 为数组，每项结构同配置响应的 schemes 条目。不含提示词和模型 Key，停用及未发布草稿不可选。类型名称由管理员定义，不在设备端写死“哭声检测”等名称。
 
@@ -8068,7 +8137,7 @@ speech.url 为识别服务相对路径，相对 recognition-srv 解析，并携�
 
 **接口**：`GET /v1/recognition/devices/:device_id/config`
 
-**调用方**：用户 Web。
+**调用方**：用户端。
 
 | 路径参数 | 说明 |
 |---|---|
@@ -8082,7 +8151,7 @@ speech.url 为识别服务相对路径，相对 recognition-srv 解析，并携�
 
 **接口**：`PUT /v1/recognition/devices/:device_id/config`
 
-**调用方**：用户 Web。
+**调用方**：用户端。
 
 | 路径参数 | 说明 |
 |---|---|
@@ -8103,7 +8172,139 @@ speech.url 为识别服务相对路径，相对 recognition-srv 解析，并携�
 }
 ```
 
-开启时至少选一个类型，最多8个、不能重复；数组顺序即执行顺序。expected_revision 来自读取结果的 policy.revision，冲突返回409。关闭可保留已选类型。成功返回更新后的完整配置，policy.revision 递增，并发送配置变更通知。此接口不修改后台额度或 allowed。
+开启时至少选一个类型，最多8个、不能重复；数组顺序即执行顺序。开启 `owner_only` 类型（如 AI 会议纪要）时仅设备主绑账号可操作，分享访客返回 `403/40300`。`expected_revision` 来自读取结果的 `policy.revision`，冲突返回 409。关闭可保留已选类型。成功返回更新后的完整配置，`policy.revision` 递增，并发送配置变更通知。此接口不修改后台额度或 `allowed`。
+
+<a id="recognition-records"></a>
+
+### 查询统一识别记录列表
+
+**接口**：`GET /v1/recognition/records`
+
+**调用方**：用户端。
+
+| 查询参数 | 类型 | 说明 |
+|---|---|---|
+| `device_id` | string | 可选；筛选单台设备，省略查询当前用户有权的全部设备 |
+| `pipeline` | string | 可选；`audio_direct` / `audio_asr_llm` / `image_batch_llm` |
+| `scheme_id` | string | 可选；按识别类型 ID 筛选 |
+| `status` | string | 可选；`queued` / `processing` / `succeeded` / `partial_failed` / `failed` / `unknown` / `cancelled` |
+| `min_duration_ms` / `max_duration_ms` | integer | 可选；非负整数，按实测录音时长毫秒筛选 |
+| `start_time` / `end_time` | string | 可选；带时区的 RFC3339 时间字符串 |
+| `cursor` | integer | 可选；非负整数游标，按任务主键倒序分页（`id < cursor ORDER BY id DESC`），每页 50 条 |
+
+服务端自动按设备绑定代次、`owner_only` 主绑权限和结果留存期过滤不可见记录；响应 `data` 为 `{ "items": [Task...], "next_cursor": 123 | null }`。
+
+<a id="recognition-record-detail"></a>
+
+### 查询统一识别记录详情
+
+**接口**：`GET /v1/recognition/records/:public_id`
+
+**调用方**：用户端。
+
+| 路径参数 | 说明 |
+|---|---|
+| public_id | 识别记录公开标识 |
+
+返回单条记录的完整任务对象、关联媒体元数据及当前有效的回放/下载能力标志：
+
+```json
+{
+  "code": 200,
+  "msg": "ok",
+  "data": {
+    "task": {
+      "public_id": "a1b2c3d4e5f60718293a4b5c6d7e8f90",
+      "request_id": "meeting_000001",
+      "device_id": "DEVICE001",
+      "pipeline": "audio_asr_llm",
+      "duration_ms": 912000,
+      "status": "succeeded",
+      "results": [
+        {
+          "item_id": "item_1",
+          "scheme_id": "meeting_01",
+          "name": "AI 会议纪要",
+          "pipeline": "audio_asr_llm",
+          "overall_status": "succeeded",
+          "result": { "summary": "讨论统一 AI 识别方案并确定验收节点。", "alarm": false, "labels": [], "details": {} },
+          "asr": { "status": "succeeded", "segment_count": 148, "diarization": true, "error": null },
+          "summary_stage": {
+            "status": "succeeded",
+            "output_schema": { "title": "会议纪要", "fields": [] },
+            "structured_result": { "brief": "...", "decisions": [], "todos": [] },
+            "error": null
+          }
+        }
+      ]
+    },
+    "media": [
+      {
+        "media_id": 101,
+        "role": "source",
+        "seq": 1,
+        "media_type": "audio",
+        "container": "ogg",
+        "codec": "opus",
+        "mime_type": "audio/ogg",
+        "file_bytes": 2457600,
+        "duration_ms": 912000,
+        "expires_at": "2026-11-28T07:30:07Z",
+        "available": true
+      }
+    ],
+    "capabilities": {
+      "playback_enabled": true,
+      "download_audio_enabled": true,
+      "export_pdf_enabled": true,
+      "export_text_enabled": true
+    }
+  }
+}
+```
+
+<a id="recognition-record-segments"></a>
+
+### 用户分页拉取逐字稿
+
+**接口**：`GET /v1/recognition/records/:public_id/segments`
+
+**调用方**：用户端。
+
+| 路径参数 | 说明 |
+|---|---|
+| public_id | 识别记录公开标识 |
+
+查询参数 `cursor`（非负整数，默认 `0`），按 `seq > cursor ORDER BY seq` 分页，每页 100 句。仅 `audio_asr_llm` 且 ASR 完成后可读；响应 `data` 为 `{ "items": [TranscriptSegment...], "next_cursor": 100 | null }`。
+
+<a id="recognition-record-media-url"></a>
+
+### 获取私有媒体短期签名链接
+
+**接口**：`GET /v1/recognition/records/:public_id/media/:media_id/url`
+
+**调用方**：用户端。
+
+| 路径参数 | 说明 |
+|---|---|
+| public_id | 识别记录公开标识 |
+| media_id | 关联媒体记录 ID |
+
+查询参数 `disposition`：`inline`（默认，用于在线播放原声/试听 TTS）或 `attachment`（用于直接下载原始录音文件，在签名 URL 中注入 `response-content-disposition=attachment`）。服务端校验账号归属、绑定代次、类型开关及媒体留存期，返回 `{ "url": "https://...", "expires_at": "...", "filename": "...", "mime_type": "audio/ogg" }`，响应头 `Cache-Control: no-store`。原声已到期或按 0 天策略清理后返回 `404/40400`。
+
+<a id="recognition-record-export"></a>
+
+### 导出会议纪要文档
+
+**接口**：`GET /v1/recognition/records/:public_id/export`
+
+**调用方**：用户端。
+
+| 路径参数 | 说明 |
+|---|---|
+| public_id | 识别记录公开标识 |
+
+查询参数 `format`：`pdf`（中文字体排版 PDF，含结构化会议总结与带时间戳/说话人的完整逐字稿）、`md`（UTF-8 Markdown）或 `txt`（UTF-8 纯文本）。服务端核验对应 `export_pdf_enabled` / `export_text_enabled` 开关与转写就绪状态，成功直接返回文档二进制与 `Content-Disposition: attachment`（无 JSON 信封）；失败返回标准 JSON 错误。
 
 <a id="recognition-mqtt"></a>
 

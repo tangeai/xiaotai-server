@@ -812,6 +812,24 @@ func (s *HTTPServer) writeConfigTestError(c *gin.Context, namespace, key string,
 	if errors.As(err, &probeErr) {
 		slog.WarnContext(c.Request.Context(), "config connection test failed", "config", definitionID(namespace, key), "err", probeErr.Cause())
 	}
+	if definitionID(namespace, key) == "recognition-server/recognition.storage" {
+		msg := "无法访问 AI 识别对象存储，请检查 Endpoint、区域、Bucket 和凭证权限"
+		if probeErr != nil && probeErr.Cause() != nil {
+			if text := strings.TrimSpace(probeErr.Cause().Error()); text != "" {
+				msg = text
+			}
+		}
+		c.JSON(http.StatusServiceUnavailable, apiresp.JSON{
+			Code: 503,
+			Msg:  msg,
+			Data: gin.H{"suggestions": []string{
+				"确认 Admin 服务器可解析并访问对象存储 Endpoint",
+				"确认 RAM 子账号具备该 Bucket 及前缀的 PutObject、GetObject 和 DeleteObject 权限",
+				"确认 Endpoint、区域、Bucket 与 AccessKey 凭证一致",
+			}},
+		})
+		return
+	}
 	c.JSON(http.StatusServiceUnavailable, apiresp.JSON{
 		Code: 503,
 		Msg:  "MQTT 连接或认证测试失败，请检查 Broker 地址、TLS 证书、认证方式、用户名/ClientID、密码和来源授权",

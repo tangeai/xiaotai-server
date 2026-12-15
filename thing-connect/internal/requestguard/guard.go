@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 	"sync/atomic"
@@ -75,6 +76,30 @@ func New(config Config) (*Guard, error) {
 
 func (g *Guard) MaxTimeout() time.Duration { return g.maxTimeout }
 
+// EnableLongUpload raises the unified upload lane budget (used by recognition-server
+// for up to 25 MiB streaming uploads) while enforcing a 30s per-read idle timeout.
+func (g *Guard) EnableLongUpload(timeout time.Duration) {
+	if l := g.lanes["upload"]; l != nil && timeout > l.limit.Timeout {
+		l.limit.Timeout = timeout
+		g.maxTimeout = max(g.maxTimeout, timeout)
+	}
+}
+
+type idleBody struct {
+	io.ReadCloser
+	controller *http.ResponseController
+	total      time.Time
+}
+
+func (b idleBody) Read(p []byte) (int, error) {
+	deadline := time.Now().Add(30 * time.Second)
+	if deadline.After(b.total) {
+		deadline = b.total
+	}
+	_ = b.controller.SetReadDeadline(deadline)
+	return b.ReadCloser.Read(p)
+}
+
 // Classify uses fixed labels, never a user-controlled URL as a metric key.
 func Classify(r *http.Request) string {
 	p := r.URL.Path
@@ -98,7 +123,8 @@ func Classify(r *http.Request) string {
 
 func (g *Guard) Wrap(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		l := g.lanes[Classify(r)]
+		class := Classify(r)
+		l := g.lanes[class]
 		if l == nil {
 			next.ServeHTTP(w, r)
 			return
@@ -111,6 +137,9 @@ func (g *Guard) Wrap(next http.Handler) http.Handler {
 		controller := http.NewResponseController(w)
 		deadline, _ := ctx.Deadline()
 		_ = controller.SetReadDeadline(deadline)
+		if class == "upload" && r.Body != nil {
+			r.Body = idleBody{r.Body, controller, deadline}
+		}
 		_ = controller.SetWriteDeadline(deadline)
 		if r.Context().Err() != nil {
 			reject(w, r)

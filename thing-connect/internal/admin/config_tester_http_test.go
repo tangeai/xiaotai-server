@@ -66,3 +66,44 @@ func checkMQTTPublishFailure(t *testing.T, namespace string) {
 		}
 	}
 }
+
+func TestRecognitionStorageTestFailureReturnsStorageGuidance(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	server := &HTTPServer{}
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/admin/configs/recognition-server/recognition.storage/test", nil)
+
+	server.writeConfigTestError(c, "recognition-server", "recognition.storage", &configConnectionTestError{
+		cause: errors.New("对象存储删除探测失败，请检查 DeleteObject 权限"),
+	})
+
+	if recorder.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status = %d, body = %s", recorder.Code, recorder.Body.String())
+	}
+	body := recorder.Body.String()
+	if !strings.Contains(body, "对象存储删除探测失败，请检查 DeleteObject 权限") || !strings.Contains(body, "DeleteObject") {
+		t.Fatalf("missing storage error guidance: %s", body)
+	}
+	if strings.Contains(body, "MQTT") {
+		t.Fatalf("recognition storage failure must not show MQTT guidance: %s", body)
+	}
+}
+
+func TestOSSConfigFieldLabelsAreUnified(t *testing.T) {
+	otaFields := defaultConfigFields("system", "ota.storage")
+	recFields := defaultConfigFields("recognition-server", "recognition.storage")
+	labelByKey := func(fields []ConfigFieldDefinition) map[string]string {
+		out := make(map[string]string, len(fields))
+		for _, f := range fields {
+			out[strings.Join(f.Path, ".")] = f.Label
+		}
+		return out
+	}
+	otaLabels, recLabels := labelByKey(otaFields), labelByKey(recFields)
+	for _, key := range []string{"endpoint", "region", "bucket", "access_key_id", "access_key_secret", "key_prefix", "force_path_style"} {
+		if otaLabels[key] == "" || otaLabels[key] != recLabels[key] {
+			t.Fatalf("OSS field %q label mismatch: ota=%q recognition=%q", key, otaLabels[key], recLabels[key])
+		}
+	}
+}

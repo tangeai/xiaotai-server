@@ -9,11 +9,9 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"mime/multipart"
 	"net"
 	"net/http"
-	"net/netip"
 	"net/url"
 	"path"
 	"strings"
@@ -21,6 +19,7 @@ import (
 
 	"github.com/minio/minio-go/v7"
 
+	"thing-connect/internal/objstore"
 	"thing-connect/internal/ota"
 )
 
@@ -49,7 +48,7 @@ func (b *otaBucket) prepare(ctx context.Context, name string, size int64, sha st
 	// S3 POST policies cannot express If-None-Match. Claim this exact key
 	// atomically before handing the client a form that can write to it.
 	endpoint, _ := url.Parse(b.cfg.Endpoint)
-	if !isAliyunOSS(endpoint) {
+	if !objstore.IsAliyunOSS(endpoint) {
 		ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 		defer cancel()
 		opts := minio.PutObjectOptions{ContentType: "application/octet-stream", DisableMultipart: true}
@@ -62,15 +61,11 @@ func (b *otaBucket) prepare(ctx context.Context, name string, size int64, sha st
 	return form, nil
 }
 
-func isAliyunOSS(endpoint *url.URL) bool {
-	return strings.HasPrefix(endpoint.Hostname(), "oss-") && strings.HasSuffix(endpoint.Hostname(), ".aliyuncs.com")
-}
-
 func (b *otaBucket) postPolicy(ctx context.Context, key string, size int64, digest []byte, probe bool) (firmwareForm, error) {
 	endpoint, _ := url.Parse(b.cfg.Endpoint)
 	now := time.Now().UTC()
 	expiry := now.Add(10 * time.Minute)
-	if isAliyunOSS(endpoint) {
+	if objstore.IsAliyunOSS(endpoint) {
 		return b.ossPostPolicy(endpoint, key, size, now, expiry, probe)
 	}
 	policy := minio.NewPostPolicy()
@@ -96,9 +91,10 @@ func (b *otaBucket) postPolicy(ctx context.Context, key string, size int64, dige
 func (b *otaBucket) ossPostPolicy(endpoint *url.URL, key string, size int64, now, expiry time.Time, probe bool) (firmwareForm, error) {
 	endpoint.Host = b.cfg.Bucket + "." + endpoint.Host
 	date := now.Format("20060102")
+	region := objstore.AliyunNativeRegion(b.cfg.Region)
 	fields := map[string]string{
 		"key":                     key,
-		"x-oss-credential":        strings.Join([]string{b.cfg.AccessID, date, b.cfg.Region, "oss", "aliyun_v4_request"}, "/"),
+		"x-oss-credential":        strings.Join([]string{b.cfg.AccessID, date, region, "oss", "aliyun_v4_request"}, "/"),
 		"x-oss-date":              now.Format("20060102T150405Z"),
 		"x-oss-signature-version": "OSS4-HMAC-SHA256",
 	}
@@ -115,7 +111,7 @@ func (b *otaBucket) ossPostPolicy(endpoint *url.URL, key string, size int64, now
 	}
 	fields["policy"] = base64.StdEncoding.EncodeToString(policy)
 	signingKey := []byte("aliyun_v4" + b.cfg.Secret)
-	for _, part := range []string{date, b.cfg.Region, "oss", "aliyun_v4_request", fields["policy"]} {
+	for _, part := range []string{date, region, "oss", "aliyun_v4_request", fields["policy"]} {
 		mac := hmac.New(sha256.New, signingKey)
 		mac.Write([]byte(part))
 		signingKey = mac.Sum(nil)
@@ -138,7 +134,7 @@ func (c OTAStorageConfig) uploadOrigin() string {
 	if err != nil || endpoint.Host == "" {
 		return ""
 	}
-	if !c.PathStyle || isAliyunOSS(endpoint) {
+	if !c.PathStyle || objstore.IsAliyunOSS(endpoint) {
 		endpoint.Host = c.Bucket + "." + endpoint.Host
 	}
 	return endpoint.Scheme + "://" + endpoint.Host
@@ -147,17 +143,6 @@ func (c OTAStorageConfig) uploadOrigin() string {
 // SetOTAProbeStorage allows the storage origin provisioned in the server YAML.
 func (t *ConfigTester) SetOTAProbeStorage(cfg OTAStorageConfig) {
 	t.trustedOTAOrigin = cfg.uploadOrigin()
-}
-
-func publicProbeIP(ip netip.Addr) bool {
-	ip = ip.Unmap()
-	if !ip.IsGlobalUnicast() || ip.IsPrivate() {
-		return false
-	}
-	if ip.Is6() {
-		return netip.MustParsePrefix("2000::/3").Contains(ip) && !netip.MustParsePrefix("2002::/16").Contains(ip) && !netip.MustParsePrefix("2001::/32").Contains(ip)
-	}
-	return !netip.MustParsePrefix("100.64.0.0/10").Contains(ip) && !netip.MustParsePrefix("0.0.0.0/8").Contains(ip) && !netip.MustParsePrefix("240.0.0.0/4").Contains(ip) && ip.String() != "168.63.129.16"
 }
 
 func (b *otaBucket) probeWrite(ctx context.Context, trustedOrigin string) bool {
@@ -186,7 +171,7 @@ func (b *otaBucket) probeWrite(ctx context.Context, trustedOrigin string) bool {
 	if err != nil {
 		return false
 	}
-	address, err := probeAddress(ctx, target, trustedOrigin)
+	address, err := objstore.ProbeAddress(ctx, target, trustedOrigin)
 	if err != nil {
 		return false
 	}
@@ -217,32 +202,4 @@ func (b *otaBucket) probeWrite(ctx context.Context, trustedOrigin string) bool {
 	}
 	defer response.Body.Close()
 	return response.StatusCode >= 200 && response.StatusCode < 300
-}
-
-func probeAddress(ctx context.Context, target *url.URL, trustedOrigin string) (string, error) {
-	host := target.Hostname()
-	port := target.Port()
-	if port == "" {
-		if target.Scheme == "https" {
-			port = "443"
-		} else {
-			port = "80"
-		}
-	}
-	if target.Scheme+"://"+target.Host == trustedOrigin {
-		return net.JoinHostPort(host, port), nil
-	}
-	addresses, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
-	if err != nil {
-		return "", err
-	}
-	if len(addresses) == 0 {
-		return "", errors.New("存储地址无法解析")
-	}
-	for _, ip := range addresses {
-		if !publicProbeIP(ip) {
-			return "", errors.New("内网存储地址须由服务端配置")
-		}
-	}
-	return net.JoinHostPort(addresses[0].String(), port), nil
 }

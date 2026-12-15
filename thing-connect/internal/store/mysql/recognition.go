@@ -7,11 +7,12 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"sync/atomic"
+	"time"
+
 	"github.com/jmoiron/sqlx"
 
-	"sync/atomic"
 	r "thing-connect/internal/recognition"
-	"time"
 )
 
 type RecognitionStore struct {
@@ -22,6 +23,7 @@ type RecognitionStore struct {
 }
 
 func NewRecognitionStore(db *sqlx.DB) *RecognitionStore { return &RecognitionStore{db: db} }
+
 func recID() string {
 	var b [16]byte
 	if _, e := rand.Read(b[:]); e != nil {
@@ -29,8 +31,34 @@ func recID() string {
 	}
 	return hex.EncodeToString(b[:])
 }
+
 func recJSON(v any) string { b, _ := json.Marshal(v); return string(b) }
-func recDeviceAccess(ctx context.Context, tx *sqlx.Tx, a r.Actor, id string) (string, error) {
+
+func asUTC(t time.Time) time.Time {
+	if t.IsZero() {
+		return t
+	}
+	return time.Date(t.Year(), t.Month(), t.Day(), t.Hour(), t.Minute(), t.Second(), t.Nanosecond(), time.UTC)
+}
+
+func asUTCPtr(t *time.Time) *time.Time {
+	if t == nil {
+		return nil
+	}
+	u := asUTC(*t)
+	return &u
+}
+
+func normalizeMediaUTC(m *r.MediaRecord) {
+	m.ExpiresAt = asUTCPtr(m.ExpiresAt)
+	m.PurgedAt = asUTCPtr(m.PurgedAt)
+	m.CreatedAt = asUTC(m.CreatedAt)
+}
+
+// recDeviceAccess locks device_bind and verifies actor access, returning
+// (bindID, ownerUserID, isOwner, err). Device actors are treated as owner for
+// their own current binding; shared guests have isOwner=false.
+func recDeviceAccess(ctx context.Context, tx *sqlx.Tx, a r.Actor, id string) (string, int64, bool, error) {
 	var v struct {
 		ID   string `db:"id"`
 		User int64  `db:"user_id"`
@@ -38,47 +66,67 @@ func recDeviceAccess(ctx context.Context, tx *sqlx.Tx, a r.Actor, id string) (st
 	e := tx.GetContext(ctx, &v, `SELECT CONCAT(id,':',binding_revision) AS id,user_id FROM device_bind WHERE device_id=? FOR UPDATE`, id)
 	if errors.Is(e, sql.ErrNoRows) {
 		if a.DeviceID == id && id != "" {
-			return "", r.ErrUnbound
+			return "", 0, false, r.ErrUnbound
 		}
-		return "", r.ErrForbidden
+		return "", 0, false, r.ErrForbidden
 	}
 	if e != nil {
-		return "", e
+		return "", 0, false, e
 	}
 	if v.User <= 0 && a.DeviceID == id && id != "" {
-		return "", r.ErrUnbound
+		return "", 0, false, r.ErrUnbound
 	}
 	if v.User <= 0 || a.DeviceID != "" && a.DeviceID != id {
-		return "", r.ErrForbidden
+		return "", 0, false, r.ErrForbidden
 	}
+	isOwner := true
 	if a.DeviceID == "" && a.UserID != v.User {
 		allowed, err := lockDeviceShare(ctx, tx, id, a.UserID)
 		if err != nil {
-			return "", err
+			return "", 0, false, err
 		}
 		if !allowed {
-			return "", r.ErrForbidden
+			return "", 0, false, r.ErrForbidden
 		}
+		isOwner = false
 	}
-	return v.ID, nil
+	return v.ID, v.User, isOwner, nil
 }
-func recPolicy(ctx context.Context, tx *sqlx.Tx, id string, bind string) (r.Policy, error) {
+
+func recPolicyAndCaps(ctx context.Context, tx *sqlx.Tx, id string, bind string) (r.Policy, *r.DeviceCapabilities, error) {
 	p := r.DefaultPolicy()
 	var row struct {
-		Bind string `db:"bind_id"`
-		JSON string `db:"policy"`
+		Bind         string         `db:"bind_id"`
+		JSON         string         `db:"policy"`
+		Capabilities sql.NullString `db:"capabilities"`
 	}
-	e := tx.GetContext(ctx, &row, `SELECT bind_id,policy FROM recognition_device WHERE device_id=? FOR UPDATE`, id)
+	e := tx.GetContext(ctx, &row, `SELECT bind_id,policy,capabilities FROM recognition_device WHERE device_id=? FOR UPDATE`, id)
 	if e == nil && row.Bind == bind {
-		e = json.Unmarshal([]byte(row.JSON), &p)
-		return p, e
+		if e = json.Unmarshal([]byte(row.JSON), &p); e != nil {
+			return p, nil, e
+		}
+		var caps *r.DeviceCapabilities
+		if row.Capabilities.Valid && row.Capabilities.String != "" && row.Capabilities.String != "null" {
+			var parsed r.DeviceCapabilities
+			if json.Unmarshal([]byte(row.Capabilities.String), &parsed) == nil {
+				caps = &parsed
+			}
+		}
+		return p, caps, nil
 	}
 	if e != nil && !errors.Is(e, sql.ErrNoRows) {
-		return p, e
+		return p, nil, e
 	}
-	_, e = tx.ExecContext(ctx, `INSERT INTO recognition_device(device_id,bind_id,policy) VALUES(?,?,?) ON DUPLICATE KEY UPDATE bind_id=VALUES(bind_id),policy=VALUES(policy)`, id, bind, recJSON(p))
-	return p, e
+	// New binding resets device policy and negotiated capabilities cleanly.
+	_, e = tx.ExecContext(ctx, `INSERT INTO recognition_device(device_id,bind_id,policy,capabilities) VALUES(?,?,?,NULL) ON DUPLICATE KEY UPDATE bind_id=VALUES(bind_id),policy=VALUES(policy),capabilities=NULL`, id, bind, recJSON(p))
+	return p, nil, e
 }
+
+func recPolicy(ctx context.Context, tx *sqlx.Tx, id string, bind string) (r.Policy, error) {
+	p, _, err := recPolicyAndCaps(ctx, tx, id, bind)
+	return p, err
+}
+
 func recSchemes(ctx context.Context, tx *sqlx.Tx, b []r.Binding, strict bool) ([]r.Scheme, error) {
 	out := []r.Scheme{}
 	for _, v := range b {
@@ -100,17 +148,26 @@ func recSchemes(ctx context.Context, tx *sqlx.Tx, b []r.Binding, strict bool) ([
 		if strict && !row.Enabled {
 			return nil, r.ErrConflict
 		}
+		scheme = scheme.Normalize()
 		scheme.Enabled = row.Enabled
 		out = append(out, scheme)
 	}
 	return out, nil
 }
+
 func recUsage(ctx context.Context, tx *sqlx.Tx, id string) (r.Usage, error) {
 	u := r.Usage{Month: time.Now().UTC().Format("2006-01")}
-	e := tx.GetContext(ctx, &u.Used, `SELECT COALESCE(SUM(units),0) FROM recognition_task WHERE device_id=? AND month=?`, id, u.Month)
+	var agg struct {
+		Used         int64 `db:"used"`
+		AudioSeconds int64 `db:"audio_seconds"`
+	}
+	e := tx.GetContext(ctx, &agg, `SELECT COALESCE(SUM(units),0) AS used, COALESCE(SUM(CASE WHEN pipeline='audio_asr_llm' THEN CEIL(duration_ms/1000) ELSE 0 END),0) AS audio_seconds FROM recognition_task WHERE device_id=? AND month=? AND charged=TRUE`, id, u.Month)
 	if e != nil {
 		return u, e
 	}
+	u.Used = agg.Used
+	u.AudioSeconds = agg.AudioSeconds
+
 	var rows []struct {
 		Usage sql.NullString `db:"usage_json"`
 		Stage string         `db:"stage"`
@@ -122,89 +179,195 @@ func recUsage(ctx context.Context, tx *sqlx.Tx, id string) (r.Usage, error) {
 			u.Unknown++
 			continue
 		}
-		if (v.Stage == "analysis" && (usage.Input == nil || usage.Output == nil)) || (v.Stage == "tts" && usage.Characters == nil) {
-			u.Unknown++
-		}
-		if v.Stage == "analysis" {
+		switch v.Stage {
+		case "analysis":
+			if usage.Input == nil || usage.Output == nil {
+				u.Unknown++
+			}
 			if usage.Input != nil {
 				u.InputTokens += *usage.Input
 			}
 			if usage.Output != nil {
 				u.OutputTokens += *usage.Output
 			}
-		} else if usage.Characters != nil {
-			u.TTSCharacters += *usage.Characters
+		case "summary":
+			u.SummaryCalls++
+			if usage.Input == nil || usage.Output == nil {
+				u.Unknown++
+			}
+			if usage.Input != nil {
+				u.InputTokens += *usage.Input
+			}
+			if usage.Output != nil {
+				u.OutputTokens += *usage.Output
+			}
+		case "tts":
+			if usage.Characters == nil {
+				u.Unknown++
+			} else {
+				u.TTSCharacters += *usage.Characters
+			}
+		case "asr":
+			u.ASRCalls++
 		}
 	}
 	return u, e
 }
-func recState(ctx context.Context, tx *sqlx.Tx, id string, bind string) (r.State, error) {
-	p, e := recPolicy(ctx, tx, id, bind)
+
+func recState(ctx context.Context, tx *sqlx.Tx, id string, bind string, isOwner bool) (r.State, error) {
+	p, caps, e := recPolicyAndCaps(ctx, tx, id, bind)
 	if e != nil {
 		return r.State{}, e
 	}
-	v := r.State{Policy: p, Limits: r.Limits{MaxFileBytes: 5 << 20, MaxAudioSeconds: 60}, Schemes: []r.Scheme{}}
+	v := r.State{
+		Policy:       p,
+		Limits:       r.Limits{MaxFileBytes: r.DefaultDirectMaxBytes, MaxAudioSeconds: r.DefaultDirectMaxSeconds},
+		Schemes:      []r.Scheme{},
+		Capabilities: caps,
+		IsOwner:      isOwner,
+	}
 	schemes, e := recSchemes(ctx, tx, p.Schemes, false)
 	if e != nil && !errors.Is(e, r.ErrConflict) {
 		return v, e
 	}
-	v.EffectiveEnabled = e == nil && p.Enabled && p.Allowed && len(schemes) > 0
+	schemesValid := e == nil
+
+	var directSchemes []r.Scheme
+	var asrSchemes []r.Scheme
+	visibleBindings := make([]r.Binding, 0, len(p.Schemes))
 	for _, x := range schemes {
-		if !x.Enabled {
-			v.EffectiveEnabled = false
+		if !isOwner && x.OwnerOnly {
+			continue
 		}
 		v.Schemes = append(v.Schemes, r.PublicScheme(x))
-		if x.Limits.MaxFileBytes < v.Limits.MaxFileBytes {
+		visibleBindings = append(visibleBindings, r.Binding{ID: x.ID, Version: x.Version})
+		switch x.EffectivePipeline() {
+		case r.PipelineAudioDirect:
+			directSchemes = append(directSchemes, x)
+		case r.PipelineAudioASRLLM:
+			asrSchemes = append(asrSchemes, x)
+		}
+	}
+	if !isOwner {
+		v.Policy.Schemes = visibleBindings
+	}
+
+	// Backward-compatibility invariant: top-level upload_limits and effective_enabled
+	// strictly aggregate ONLY audio_direct schemes so enabling 24 MiB / unlimited-duration
+	// meeting notes never breaks legacy sound-detection firmware.
+	directEnabled := schemesValid && p.Enabled && p.Allowed && len(directSchemes) > 0
+	for _, x := range directSchemes {
+		if !x.Enabled {
+			directEnabled = false
+		}
+		if x.Limits.MaxFileBytes > 0 && x.Limits.MaxFileBytes < v.Limits.MaxFileBytes {
 			v.Limits.MaxFileBytes = x.Limits.MaxFileBytes
 		}
-		if x.Limits.MaxAudioSeconds < v.Limits.MaxAudioSeconds {
+		if x.Limits.MaxAudioSeconds > 0 && x.Limits.MaxAudioSeconds < v.Limits.MaxAudioSeconds {
 			v.Limits.MaxAudioSeconds = x.Limits.MaxAudioSeconds
 		}
 	}
+
 	v.Usage, e = recUsage(ctx, tx, id)
-	v.EffectiveEnabled = v.EffectiveEnabled && v.Usage.Used+int64(len(schemes)) <= p.MonthlyLimit
-	return v, e
+	if e != nil {
+		return v, e
+	}
+	v.EffectiveEnabled = directEnabled && v.Usage.Used+int64(len(directSchemes)) <= p.MonthlyLimit
+
+	// Build unified per-pipeline summary.
+	pipelines := map[string]r.PipelineState{}
+	directRefs := make([]r.NegotiateSchemeRef, 0, len(directSchemes))
+	for _, x := range directSchemes {
+		directRefs = append(directRefs, r.NegotiateSchemeRef{SchemeID: x.ID, SchemeVersion: x.Version, Name: x.Name})
+	}
+	directLimitsCopy := v.Limits
+	pipelines[r.PipelineAudioDirect] = r.PipelineState{
+		EffectiveEnabled: v.EffectiveEnabled,
+		Schemes:          directRefs,
+		Limits:           &directLimitsCopy,
+	}
+
+	if isOwner {
+		asrEnabled := schemesValid && p.Enabled && p.Allowed && len(asrSchemes) > 0 && v.Usage.Used+1 <= p.MonthlyLimit && v.Usage.AudioSeconds < p.MonthlyAudioSeconds
+		asrRefs := make([]r.NegotiateSchemeRef, 0, len(asrSchemes))
+		for _, x := range asrSchemes {
+			if !x.Enabled {
+				asrEnabled = false
+			}
+			asrRefs = append(asrRefs, r.NegotiateSchemeRef{SchemeID: x.ID, SchemeVersion: x.Version, Name: x.Name})
+		}
+		preferred, accepted := negotiateAudioFormats(asrSchemes, caps)
+		pipelines[r.PipelineAudioASRLLM] = r.PipelineState{
+			EffectiveEnabled: asrEnabled,
+			Schemes:          asrRefs,
+			Preferred:        preferred,
+			Accepted:         accepted,
+		}
+	}
+	v.Pipelines = pipelines
+	return v, nil
 }
+
 func (s *RecognitionStore) State(c context.Context, a r.Actor, id string) (r.State, error) {
 	tx, e := s.db.BeginTxx(c, nil)
 	if e != nil {
 		return r.State{}, e
 	}
 	defer tx.Rollback()
-	b, e := recDeviceAccess(c, tx, a, id)
+	b, _, isOwner, e := recDeviceAccess(c, tx, a, id)
 	if e != nil {
 		return r.State{}, e
 	}
-	v, e := recState(c, tx, id, b)
+	v, e := recState(c, tx, id, b, isOwner)
 	if e != nil {
 		return v, e
 	}
 	return v, tx.Commit()
 }
+
 func recEvent(c context.Context, tx *sqlx.Tx, id string, bind string, kind string, data any) error {
 	body := map[string]any{"type": kind, "channel": "recognition", "event_id": recID(), "payload": map[string]any{"code": 200, "msg": "ok", "data": data}}
 	_, e := tx.ExecContext(c, `INSERT INTO recognition_outbox(device_id,bind_id,payload,next_at) VALUES(?,?,?,UTC_TIMESTAMP(6))`, id, bind, recJSON(body))
 	return e
 }
+
 func (s *RecognitionStore) SetSelection(c context.Context, a r.Actor, id string, on bool, b []r.Binding, rev int64) (r.State, error) {
 	tx, e := s.db.BeginTxx(c, nil)
 	if e != nil {
 		return r.State{}, e
 	}
 	defer tx.Rollback()
-	owner, e := recDeviceAccess(c, tx, a, id)
+	bind, _, isOwner, e := recDeviceAccess(c, tx, a, id)
 	if e != nil {
 		return r.State{}, e
 	}
-	p, e := recPolicy(c, tx, id, owner)
+	p, e := recPolicy(c, tx, id, bind)
 	if e != nil {
 		return r.State{}, e
 	}
 	if p.Revision != rev {
 		return r.State{}, r.ErrConflict
 	}
-	if _, e = recSchemes(c, tx, b, on); e != nil {
+	chosen, e := recSchemes(c, tx, b, on)
+	if e != nil {
 		return r.State{}, e
+	}
+	if !isOwner {
+		// Shared guests may never enable or alter owner_only schemes.
+		for _, sc := range chosen {
+			if sc.OwnerOnly {
+				return r.State{}, r.ErrForbidden
+			}
+		}
+		// Preserve any existing owner_only bindings so a guest updating sound detection
+		// cannot silently remove the owner's meeting-notes selection.
+		if existingSchemes, err := recSchemes(c, tx, p.Schemes, false); err == nil {
+			for _, sc := range existingSchemes {
+				if sc.OwnerOnly {
+					b = append(b, r.Binding{ID: sc.ID, Version: sc.Version})
+				}
+			}
+		}
 	}
 	p.Enabled = on
 	p.Schemes = b
@@ -215,15 +378,16 @@ func (s *RecognitionStore) SetSelection(c context.Context, a r.Actor, id string,
 	if _, e = tx.ExecContext(c, `UPDATE recognition_device SET policy=? WHERE device_id=?`, recJSON(p), id); e != nil {
 		return r.State{}, e
 	}
-	if e = recEvent(c, tx, id, owner, "recognition_config_changed", map[string]any{"device_id": id, "revision": p.Revision}); e != nil {
+	if e = recEvent(c, tx, id, bind, "recognition_config_changed", map[string]any{"device_id": id, "revision": p.Revision}); e != nil {
 		return r.State{}, e
 	}
-	v, e := recState(c, tx, id, owner)
+	v, e := recState(c, tx, id, bind, isOwner)
 	if e != nil {
 		return v, e
 	}
 	return v, tx.Commit()
 }
+
 func (s *RecognitionStore) Types(c context.Context) ([]r.Scheme, error) {
 	var raws []string
 	e := s.db.SelectContext(c, &raws, `SELECT v.snapshot FROM recognition_scheme s JOIN recognition_scheme_version v ON v.scheme_id=s.id AND v.version=s.version WHERE s.enabled=TRUE ORDER BY s.id LIMIT 200`)
@@ -233,34 +397,52 @@ func (s *RecognitionStore) Types(c context.Context) ([]r.Scheme, error) {
 		if e = json.Unmarshal([]byte(raw), &v); e != nil {
 			return nil, e
 		}
-		out = append(out, v)
+		out = append(out, v.Normalize())
 	}
 	return out, e
 }
 
 type recSnapshot = r.Snapshot
 type recRow struct {
-	ID             int64  `db:"id"`
-	Bind           string `db:"bind_id"`
-	Fingerprint    string `db:"fingerprint"`
-	ConfigRevision int64  `db:"config_revision"`
-	Snapshot       string `db:"snapshot"`
-	Lease          string `db:"lease"`
-	Media          []byte `db:"media"`
+	ID             int64          `db:"id"`
+	PublicID       sql.NullString `db:"public_id"`
+	DeviceID       string         `db:"device_id"`
+	Bind           string         `db:"bind_id"`
+	Pipeline       string         `db:"pipeline"`
+	Fingerprint    string         `db:"fingerprint"`
+	ConfigRevision int64          `db:"config_revision"`
+	Status         string         `db:"status"`
+	Snapshot       string         `db:"snapshot"`
+	Lease          string         `db:"lease"`
+	ExternalTaskID string         `db:"external_task_id"`
+	Attempts       int            `db:"attempts"`
+	Media          []byte         `db:"media"`
+	CreatedAt      time.Time      `db:"created_at"`
 }
 
 func recDecode(row recRow) (recSnapshot, error) {
 	var v recSnapshot
 	e := json.Unmarshal([]byte(row.Snapshot), &v)
+	if e == nil && row.PublicID.Valid && v.Task.PublicID == "" {
+		v.Task.PublicID = row.PublicID.String
+	}
 	return v, e
 }
+
 func (s *RecognitionStore) Submit(c context.Context, a r.Actor, id string, req r.Request, hash string) (r.Task, bool, error) {
+	return s.SubmitDirectWithMedia(c, a, id, req, hash, nil)
+}
+
+// SubmitDirectWithMedia atomically submits an audio_direct task. When media is
+// non-nil, source audio lives in private OSS (recognition_media) and
+// recognition_task.media is stored as NULL; otherwise legacy BLOB fallback is used.
+func (s *RecognitionStore) SubmitDirectWithMedia(c context.Context, a r.Actor, id string, req r.Request, hash string, media *r.MediaRecord) (r.Task, bool, error) {
 	tx, e := s.db.BeginTxx(c, nil)
 	if e != nil {
 		return r.Task{}, false, e
 	}
 	defer tx.Rollback()
-	bind, e := recDeviceAccess(c, tx, a, id)
+	bind, ownerUserID, _, e := recDeviceAccess(c, tx, a, id)
 	if e != nil {
 		return r.Task{}, false, e
 	}
@@ -269,7 +451,7 @@ func (s *RecognitionStore) Submit(c context.Context, a r.Actor, id string, req r
 		return r.Task{}, false, e
 	}
 	var row recRow
-	e = tx.GetContext(c, &row, `SELECT id,bind_id,fingerprint,config_revision,snapshot FROM recognition_task WHERE device_id=? AND request_id=?`, id, req.ID)
+	e = tx.GetContext(c, &row, `SELECT id,public_id,bind_id,fingerprint,config_revision,snapshot FROM recognition_task WHERE device_id=? AND request_id=?`, id, req.ID)
 	if e == nil {
 		if row.Bind != bind || row.Fingerprint != hash || row.ConfigRevision != req.Revision {
 			return r.Task{}, false, r.ErrConflict
@@ -286,36 +468,92 @@ func (s *RecognitionStore) Submit(c context.Context, a r.Actor, id string, req r
 	if e = r.ValidatePolicy(p, req.Revision); e != nil {
 		return r.Task{}, false, e
 	}
-	schemes, e := recSchemes(c, tx, p.Schemes, true)
+	allSchemes, e := recSchemes(c, tx, p.Schemes, true)
 	if e != nil {
 		return r.Task{}, false, e
+	}
+	// Legacy POST /v1/recognition/requests (no scheme_id) executes ONLY selected audio_direct schemes.
+	var directSchemes []r.Scheme
+	for _, sc := range allSchemes {
+		if sc.EffectivePipeline() == r.PipelineAudioDirect {
+			directSchemes = append(directSchemes, sc)
+		}
 	}
 	u, e := recUsage(c, tx, id)
 	if e != nil {
 		return r.Task{}, false, e
 	}
-	v, e := r.NewSnapshot(id, req, p, schemes, u, time.Now().UTC())
+	now := time.Now().UTC()
+	v, e := r.NewSnapshot(id, req, p, directSchemes, u, now)
 	if e != nil {
 		return r.Task{}, false, e
 	}
-	_, e = tx.ExecContext(c, `INSERT INTO recognition_task(device_id,request_id,bind_id,fingerprint,config_revision,month,units,status,snapshot,media,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)`, id, req.ID, bind, hash, req.Revision, u.Month, len(schemes), "queued", recJSON(v), req.Data, v.Task.CreatedAt)
+	publicID := recID()
+	v.Task.PublicID = publicID
+
+	maxMediaDays := 0
+	maxResultDays := 0
+	hasFiniteResult := false
+	for _, sc := range directSchemes {
+		ret := sc.EffectiveRetention()
+		if ret.MediaDays > maxMediaDays {
+			maxMediaDays = ret.MediaDays
+		}
+		if ret.ResultDays > 0 {
+			hasFiniteResult = true
+			if ret.ResultDays > maxResultDays {
+				maxResultDays = ret.ResultDays
+			}
+		}
+	}
+	// Without OSS, audio_direct with media_days > 0 must not write long-lived BLOBs to MySQL.
+	if media == nil && maxMediaDays > 0 {
+		return r.Task{}, false, r.ErrStorageDisabled
+	}
+	var resultExpires any
+	if hasFiniteResult && maxResultDays > 0 {
+		t := now.Add(time.Duration(maxResultDays) * 24 * time.Hour)
+		v.Task.ResultExpiresAt = &t
+		resultExpires = utcStamp(t)
+	}
+	var blob any
+	if media == nil {
+		blob = req.Data
+	}
+	res, e := tx.ExecContext(c, `INSERT INTO recognition_task(public_id,device_id,user_id,request_id,bind_id,pipeline,primary_scheme_id,media_type,media_count,file_bytes,duration_ms,fingerprint,config_revision,month,units,charged,status,snapshot,media,next_at,result_expires_at,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,TRUE,'queued',?,?,UTC_TIMESTAMP(6),?,?)`,
+		publicID, id, ownerUserID, req.ID, bind, r.PipelineAudioDirect, v.Task.PrimarySchemeID, "audio", 1, v.Task.FileBytes, v.Task.DurationMS, hash, req.Revision, u.Month, len(directSchemes), recJSON(v), blob, resultExpires, utcStamp(v.Task.CreatedAt))
 	if e != nil {
 		return r.Task{}, false, e
+	}
+	if media != nil {
+		taskID, err := res.LastInsertId()
+		if err != nil {
+			return r.Task{}, false, err
+		}
+		expiresAt := now
+		if maxMediaDays > 0 {
+			expiresAt = now.Add(time.Duration(maxMediaDays) * 24 * time.Hour)
+		}
+		if _, err := tx.ExecContext(c, `INSERT INTO recognition_media(task_id,role,item_id,seq,media_type,container,codec,mime_type,storage_scope,object_key,file_bytes,sha256,duration_ms,width,height,expires_at,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,0,0,?,?)`,
+			taskID, r.MediaRoleSource, "", 1, "audio", media.Container, media.Codec, media.MimeType, media.StorageScope, media.ObjectKey, media.FileBytes, media.SHA256, media.DurationMS, utcStamp(expiresAt), utcStamp(now)); err != nil {
+			return r.Task{}, false, err
+		}
 	}
 	return v.Task, true, tx.Commit()
 }
+
 func (s *RecognitionStore) owned(c context.Context, a r.Actor, id, rid string) (recRow, recSnapshot, error) {
 	tx, e := s.db.BeginTxx(c, nil)
 	if e != nil {
 		return recRow{}, recSnapshot{}, e
 	}
 	defer tx.Rollback()
-	bind, e := recDeviceAccess(c, tx, a, id)
+	bind, _, isOwner, e := recDeviceAccess(c, tx, a, id)
 	if e != nil {
 		return recRow{}, recSnapshot{}, e
 	}
 	var row recRow
-	e = tx.GetContext(c, &row, `SELECT id,bind_id,fingerprint,config_revision,snapshot FROM recognition_task WHERE device_id=? AND request_id=? AND bind_id=?`, id, rid, bind)
+	e = tx.GetContext(c, &row, `SELECT id,public_id,bind_id,pipeline,fingerprint,config_revision,status,snapshot FROM recognition_task WHERE device_id=? AND request_id=? AND bind_id=? AND status NOT IN ('uploading','discarded') AND (result_expires_at IS NULL OR result_expires_at>UTC_TIMESTAMP(6))`, id, rid, bind)
 	if errors.Is(e, sql.ErrNoRows) {
 		e = r.ErrNotFound
 	}
@@ -323,16 +561,43 @@ func (s *RecognitionStore) owned(c context.Context, a r.Actor, id, rid string) (
 		return row, recSnapshot{}, e
 	}
 	v, e := recDecode(row)
-	return row, v, e
+	if e != nil {
+		return row, recSnapshot{}, e
+	}
+	if !isOwner && snapshotOwnerOnly(v) {
+		return row, recSnapshot{}, r.ErrNotFound
+	}
+	return row, v, nil
 }
+
+func snapshotOwnerOnly(v recSnapshot) bool {
+	for _, sc := range v.Schemes {
+		if sc.OwnerOnly {
+			return true
+		}
+	}
+	return v.Task.Pipeline == r.PipelineAudioASRLLM
+}
+
 func (s *RecognitionStore) Get(c context.Context, a r.Actor, id, rid string) (r.Task, error) {
 	_, v, e := s.owned(c, a, id, rid)
-	return v.PublicTask(), e
+	if e != nil {
+		return r.Task{}, e
+	}
+	return v.PublicTask(), nil
 }
+
 func (s *RecognitionStore) Audio(c context.Context, a r.Actor, id, rid, item string) ([]byte, error) {
+	_, legacy, err := s.AudioMedia(c, a, id, rid, item)
+	return legacy, err
+}
+
+// AudioMedia returns the OSS recognition_media row for TTS audio if stored in
+// OSS, or falls back to legacy recognition_audio BLOB bytes.
+func (s *RecognitionStore) AudioMedia(c context.Context, a r.Actor, id, rid, item string) (*r.MediaRecord, []byte, error) {
 	row, v, e := s.owned(c, a, id, rid)
 	if e != nil {
-		return nil, e
+		return nil, nil, e
 	}
 	ready := false
 	for _, x := range v.Task.Results {
@@ -341,27 +606,36 @@ func (s *RecognitionStore) Audio(c context.Context, a r.Actor, id, rid, item str
 		}
 	}
 	if !ready {
-		return nil, r.ErrNotFound
+		return nil, nil, r.ErrNotFound
+	}
+	var m r.MediaRecord
+	err := s.db.GetContext(c, &m, `SELECT m.id,m.task_id,m.role,m.item_id,m.seq,m.media_type,m.container,m.codec,m.mime_type,m.storage_scope,m.object_key,m.file_bytes,m.sha256,m.duration_ms,m.width,m.height,m.expires_at,m.purged_at,m.created_at FROM recognition_media m JOIN recognition_task t ON t.id=m.task_id JOIN device_bind d ON CONCAT(d.id,':',d.binding_revision)=t.bind_id AND d.device_id=t.device_id WHERE m.task_id=? AND m.role=? AND m.item_id=? AND m.purged_at IS NULL AND m.object_key<>'' LIMIT 1`, row.ID, r.MediaRoleTTSAudio, item)
+	if err == nil {
+		return &m, nil, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return nil, nil, err
 	}
 	var b []byte
 	e = s.db.GetContext(c, &b, `SELECT a.data FROM recognition_audio a JOIN recognition_task t ON t.id=a.task_id JOIN device_bind d ON CONCAT(d.id,':',d.binding_revision)=t.bind_id AND d.device_id=t.device_id WHERE a.task_id=? AND a.item_id=?`, row.ID, item)
 	if errors.Is(e, sql.ErrNoRows) {
 		e = r.ErrNotFound
 	}
-	return b, e
+	return nil, b, e
 }
+
 func (s *RecognitionStore) List(c context.Context, a r.Actor, id string, cursor int64) ([]r.Task, error) {
 	tx, e := s.db.BeginTxx(c, nil)
 	if e != nil {
 		return nil, e
 	}
 	defer tx.Rollback()
-	bind, e := recDeviceAccess(c, tx, a, id)
+	bind, _, isOwner, e := recDeviceAccess(c, tx, a, id)
 	if e != nil {
 		return nil, e
 	}
 	var rows []recRow
-	e = tx.SelectContext(c, &rows, `SELECT id,snapshot FROM recognition_task WHERE device_id=? AND bind_id=? AND id>? ORDER BY id LIMIT 50`, id, bind, cursor)
+	e = tx.SelectContext(c, &rows, `SELECT id,public_id,snapshot FROM recognition_task WHERE device_id=? AND bind_id=? AND status NOT IN ('uploading','discarded') AND (result_expires_at IS NULL OR result_expires_at>UTC_TIMESTAMP(6)) AND id>? ORDER BY id LIMIT 50`, id, bind, cursor)
 	if e != nil {
 		return nil, e
 	}
@@ -371,6 +645,9 @@ func (s *RecognitionStore) List(c context.Context, a r.Actor, id string, cursor 
 		if e != nil {
 			return nil, e
 		}
+		if !isOwner && snapshotOwnerOnly(v) {
+			continue
+		}
 		task := v.PublicTask()
 		task.Cursor = row.ID
 		out = append(out, task)
@@ -378,22 +655,56 @@ func (s *RecognitionStore) List(c context.Context, a r.Actor, id string, cursor 
 	return out, nil
 }
 
-func recSave(c context.Context, tx *sqlx.Tx, row recRow, v recSnapshot) error {
+func recSave(c context.Context, tx *sqlx.Tx, row recRow, v recSnapshot, emitNotify bool, nextAt *time.Time, externalTaskID *string, bumpAttempts bool, resetAttempts bool) error {
 	v.Task.Revision++
-	_, e := tx.ExecContext(c, `UPDATE recognition_task SET status=?,snapshot=?,lease='',lease_until=NULL,media=IF(? IN ('queued','processing'),media,NULL) WHERE id=?`, v.Task.Status, recJSON(v), v.Task.Status, row.ID)
+	var nextVal any
+	if nextAt != nil {
+		nextVal = utcStamp(*nextAt)
+	}
+	ext := row.ExternalTaskID
+	if externalTaskID != nil {
+		ext = *externalTaskID
+	}
+	attempts := row.Attempts
+	if resetAttempts {
+		attempts = 0
+	} else if bumpAttempts {
+		attempts++
+	}
+	_, e := tx.ExecContext(c, `UPDATE recognition_task SET status=?,snapshot=?,lease='',lease_until=NULL,external_task_id=?,attempts=?,next_at=?,media=IF(? IN ('queued','processing'),media,NULL) WHERE id=?`,
+		v.Task.Status, recJSON(v), ext, attempts, nextVal, v.Task.Status, row.ID)
 	if e != nil {
 		return e
 	}
-	return recEvent(c, tx, v.Task.DeviceID, row.Bind, "recognition_result", v.PublicTask())
+	if emitNotify {
+		return recEvent(c, tx, v.Task.DeviceID, row.Bind, "recognition_result", v.PublicTask())
+	}
+	return nil
 }
+
 func (s *RecognitionStore) Claim(c context.Context) (*r.Work, error) {
+	return s.ClaimStagePool(c, "")
+}
+
+// ClaimStagePool leases one due stage matching pool ("fast", "async", or "" for any).
+func (s *RecognitionStore) ClaimStagePool(c context.Context, pool string) (*r.Work, error) {
 	tx, e := s.db.BeginTxx(c, claimTx)
 	if e != nil {
 		return nil, e
 	}
 	defer tx.Rollback()
+
+	query := `SELECT id,public_id,device_id,bind_id,pipeline,fingerprint,config_revision,status,snapshot,external_task_id,attempts,media,created_at FROM recognition_task WHERE status IN ('queued','processing') AND lease='' AND (next_at IS NULL OR next_at<=UTC_TIMESTAMP(6))`
+	switch pool {
+	case r.PoolAsync:
+		query += ` AND pipeline='audio_asr_llm' AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(snapshot,'$.task.results[0].asr.status')),'') IN ('queued','polling')`
+	case r.PoolFast:
+		query += ` AND (pipeline<>'audio_asr_llm' OR COALESCE(JSON_UNQUOTE(JSON_EXTRACT(snapshot,'$.task.results[0].asr.status')),'')='succeeded')`
+	}
+	query += ` ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED`
+
 	var row recRow
-	e = tx.GetContext(c, &row, `SELECT id,bind_id,fingerprint,config_revision,snapshot,media FROM recognition_task WHERE status IN ('queued','processing') AND lease='' ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED`)
+	e = tx.GetContext(c, &row, query)
 	if errors.Is(e, sql.ErrNoRows) {
 		return nil, r.ErrNotFound
 	}
@@ -411,7 +722,7 @@ func (s *RecognitionStore) Claim(c context.Context) (*r.Work, error) {
 	}
 	if ownerCount == 0 {
 		v.Cancel()
-		if e = recSave(c, tx, row, v); e != nil {
+		if e = recSave(c, tx, row, v, true, nil, nil, false, false); e != nil {
 			return nil, e
 		}
 		if e = tx.Commit(); e != nil {
@@ -419,42 +730,97 @@ func (s *RecognitionStore) Claim(c context.Context) (*r.Work, error) {
 		}
 		return nil, r.ErrNotFound
 	}
+
 	for i := range v.Task.Results {
 		x := &v.Task.Results[i]
 		stage := v.NextStage(i)
 		if stage == "" {
 			continue
 		}
-		var enabled bool
-		e = tx.GetContext(c, &enabled, `SELECT enabled FROM recognition_scheme WHERE id=?`, x.SchemeID)
-		if e != nil {
-			return nil, e
+		if pool != "" && r.StagePool(stage) != pool {
+			continue
 		}
-		if !enabled {
-			v.DisableItem(i)
-			if e = recSave(c, tx, row, v); e != nil {
+		// Once ASR has been submitted externally, allow polling to finish even if scheme was disabled.
+		if stage != "asr_poll" {
+			var enabled bool
+			e = tx.GetContext(c, &enabled, `SELECT enabled FROM recognition_scheme WHERE id=?`, x.SchemeID)
+			if e != nil {
 				return nil, e
 			}
-			if e = tx.Commit(); e != nil {
-				return nil, e
+			if !enabled {
+				v.DisableItem(i)
+				if e = recSave(c, tx, row, v, true, nil, nil, false, false); e != nil {
+					return nil, e
+				}
+				if e = tx.Commit(); e != nil {
+					return nil, e
+				}
+				return nil, r.ErrNotFound
 			}
-			return nil, r.ErrNotFound
 		}
 		lease := recID()
+		leaseSec := 120
+		if stage == "asr_submit" || stage == "asr_poll" {
+			leaseSec = 65
+		}
 		v.Start(i, stage)
-		_, e = tx.ExecContext(c, `UPDATE recognition_task SET status='processing',snapshot=?,lease=?,lease_until=DATE_ADD(UTC_TIMESTAMP(6),INTERVAL 120 SECOND) WHERE id=?`, recJSON(v), lease, row.ID)
+		_, e = tx.ExecContext(c, `UPDATE recognition_task SET status='processing',snapshot=?,lease=?,lease_until=DATE_ADD(UTC_TIMESTAMP(6),INTERVAL ? SECOND) WHERE id=?`,
+			recJSON(v), lease, leaseSec, row.ID)
 		if e != nil {
 			return nil, e
 		}
-		_, e = tx.ExecContext(c, `INSERT INTO recognition_call(task_id,item_id,stage,status,started_at) VALUES(?,?,?,'processing',UTC_TIMESTAMP(6))`, row.ID, x.ID, stage)
-		if e != nil {
-			return nil, e
+		switch stage {
+		case "analysis", "tts", "summary":
+			_, e = tx.ExecContext(c, `INSERT INTO recognition_call(task_id,item_id,stage,status,started_at) VALUES(?,?,?,'processing',UTC_TIMESTAMP(6)) ON DUPLICATE KEY UPDATE status='processing',started_at=UTC_TIMESTAMP(6),finished_at=NULL`, row.ID, x.ID, stage)
+			if e != nil {
+				return nil, e
+			}
+		case "asr_submit":
+			_, e = tx.ExecContext(c, `INSERT INTO recognition_call(task_id,item_id,stage,status,started_at) VALUES(?,?,'asr','processing',UTC_TIMESTAMP(6)) ON DUPLICATE KEY UPDATE status='processing',started_at=UTC_TIMESTAMP(6),finished_at=NULL`, row.ID, x.ID)
+			if e != nil {
+				return nil, e
+			}
 		}
-		w := &r.Work{TaskKey: row.ID, ItemIndex: i, Item: *x, Scheme: v.Schemes[i], Data: row.Media, Stage: stage, InternalResult: v.Internal[i], Lease: lease}
+
+		var mediaRows []r.MediaRecord
+		if stage == "analysis" || stage == "asr_submit" {
+			if err := tx.SelectContext(c, &mediaRows, `SELECT id,task_id,role,item_id,seq,media_type,container,codec,mime_type,storage_scope,object_key,file_bytes,sha256,duration_ms,width,height,expires_at,purged_at,created_at FROM recognition_media WHERE task_id=? AND purged_at IS NULL ORDER BY seq`, row.ID); err != nil {
+				return nil, err
+			}
+		}
+		var segments []r.TranscriptSegment
+		if stage == "summary" {
+			if err := tx.SelectContext(c, &segments, `SELECT seq,speaker_id,start_ms,end_ms,content FROM recognition_transcript_segment WHERE task_id=? AND item_id=? ORDER BY seq`, row.ID, x.ID); err != nil {
+				return nil, err
+			}
+		}
+		pipeline := row.Pipeline
+		if pipeline == "" {
+			pipeline = v.Schemes[i].EffectivePipeline()
+		}
+		w := &r.Work{
+			TaskKey:        row.ID,
+			PublicID:       row.PublicID.String,
+			DeviceID:       v.Task.DeviceID,
+			Pipeline:       pipeline,
+			ItemIndex:      i,
+			Item:           *x,
+			Scheme:         v.Schemes[i].Normalize(),
+			Data:           row.Media,
+			Media:          mediaRows,
+			Stage:          stage,
+			ExternalTaskID: row.ExternalTaskID,
+			Attempts:       row.Attempts,
+			CreatedAt:      asUTC(row.CreatedAt),
+			InternalResult: v.Internal[i],
+			Segments:       segments,
+			Lease:          lease,
+		}
 		return w, tx.Commit()
 	}
+
 	v.Aggregate()
-	if e = recSave(c, tx, row, v); e != nil {
+	if e = recSave(c, tx, row, v, true, nil, nil, false, false); e != nil {
 		return nil, e
 	}
 	if e = tx.Commit(); e != nil {
@@ -462,6 +828,7 @@ func (s *RecognitionStore) Claim(c context.Context) (*r.Work, error) {
 	}
 	return nil, r.ErrNotFound
 }
+
 func (s *RecognitionStore) Complete(c context.Context, done r.Completion) error {
 	tx, e := s.db.BeginTxx(c, claimTx)
 	if e != nil {
@@ -469,7 +836,7 @@ func (s *RecognitionStore) Complete(c context.Context, done r.Completion) error 
 	}
 	defer tx.Rollback()
 	var row recRow
-	e = tx.GetContext(c, &row, `SELECT id,bind_id,snapshot,lease FROM recognition_task WHERE id=? FOR UPDATE`, done.Work.TaskKey)
+	e = tx.GetContext(c, &row, `SELECT id,public_id,device_id,bind_id,pipeline,snapshot,lease,external_task_id,attempts,created_at FROM recognition_task WHERE id=? FOR UPDATE`, done.Work.TaskKey)
 	if e != nil {
 		return e
 	}
@@ -481,11 +848,37 @@ func (s *RecognitionStore) Complete(c context.Context, done r.Completion) error 
 		return e
 	}
 	x := &v.Task.Results[done.Work.ItemIndex]
+
+	// Persist stage artifacts atomically before finalizing snapshot.
 	if done.Work.Stage == "tts" && !done.Failed {
-		if _, e = tx.ExecContext(c, `INSERT INTO recognition_audio(task_id,item_id,data) VALUES(?,?,?)`, row.ID, x.ID, done.Audio); e != nil {
-			return e
+		if done.AudioMedia != nil {
+			m := done.AudioMedia
+			var exp any
+			if m.ExpiresAt != nil {
+				exp = utcStamp(*m.ExpiresAt)
+			}
+			if _, e = tx.ExecContext(c, `INSERT INTO recognition_media(task_id,role,item_id,seq,media_type,container,codec,mime_type,storage_scope,object_key,file_bytes,sha256,duration_ms,width,height,expires_at,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,0,0,?,?) ON DUPLICATE KEY UPDATE storage_scope=VALUES(storage_scope),object_key=VALUES(object_key),file_bytes=VALUES(file_bytes),sha256=VALUES(sha256),expires_at=VALUES(expires_at),purged_at=NULL`,
+				row.ID, r.MediaRoleTTSAudio, x.ID, 1, "audio", m.Container, m.Codec, m.MimeType, m.StorageScope, m.ObjectKey, m.FileBytes, m.SHA256, m.DurationMS, exp, utcStamp(m.CreatedAt)); e != nil {
+				return e
+			}
+		} else if len(done.Audio) > 0 {
+			if _, e = tx.ExecContext(c, `INSERT INTO recognition_audio(task_id,item_id,data) VALUES(?,?,?)`, row.ID, x.ID, done.Audio); e != nil {
+				return e
+			}
 		}
 	}
+	if done.Work.Stage == "asr_poll" && !done.Requeue && !done.Failed {
+		if _, e = tx.ExecContext(c, `DELETE FROM recognition_transcript_segment WHERE task_id=? AND item_id=?`, row.ID, x.ID); e != nil {
+			return e
+		}
+		for _, seg := range done.Segments {
+			if _, e = tx.ExecContext(c, `INSERT INTO recognition_transcript_segment(task_id,item_id,seq,speaker_id,start_ms,end_ms,content) VALUES(?,?,?,?,?,?,?)`,
+				row.ID, x.ID, seg.Seq, seg.SpeakerID, seg.StartMS, seg.EndMS, seg.Content); e != nil {
+				return e
+			}
+		}
+	}
+
 	status := v.Complete(done)
 	text, alarm := v.AlarmNotification(done.Work.ItemIndex, done.Work.Stage)
 	var disposition string
@@ -495,11 +888,58 @@ func (s *RecognitionStore) Complete(c context.Context, done r.Completion) error 
 			return err
 		}
 	}
-	_, e = tx.ExecContext(c, `UPDATE recognition_call SET status=?,usage_json=?,finished_at=UTC_TIMESTAMP(6) WHERE task_id=? AND item_id=? AND stage=?`, status, recJSON(done.Usage), row.ID, x.ID, done.Work.Stage)
+
+	// Update recognition_call ledger.
+	switch done.Work.Stage {
+	case "analysis", "tts":
+		_, e = tx.ExecContext(c, `UPDATE recognition_call SET status=?,usage_json=?,finished_at=UTC_TIMESTAMP(6) WHERE task_id=? AND item_id=? AND stage=?`, status, recJSON(done.Usage), row.ID, x.ID, done.Work.Stage)
+	case "asr_submit":
+		if done.Failed {
+			_, e = tx.ExecContext(c, `UPDATE recognition_call SET status=?,usage_json=?,finished_at=UTC_TIMESTAMP(6) WHERE task_id=? AND item_id=? AND stage='asr'`, status, recJSON(done.Usage), row.ID, x.ID)
+		}
+	case "asr_poll":
+		if !done.Requeue {
+			_, e = tx.ExecContext(c, `UPDATE recognition_call SET status=?,usage_json=?,finished_at=UTC_TIMESTAMP(6) WHERE task_id=? AND item_id=? AND stage='asr'`, status, recJSON(done.Usage), row.ID, x.ID)
+		}
+	case "summary":
+		if !done.Requeue {
+			_, e = tx.ExecContext(c, `UPDATE recognition_call SET status=?,usage_json=?,finished_at=UTC_TIMESTAMP(6) WHERE task_id=? AND item_id=? AND stage='summary'`, status, recJSON(done.Usage), row.ID, x.ID)
+		}
+	}
 	if e != nil {
 		return e
 	}
-	if e = recSave(c, tx, row, v); e != nil {
+
+	// Determine MQTT notification emission, next_at, external_task_id, and attempts.
+	emitNotify := true
+	var extID *string
+	bumpAttempts := false
+	resetAttempts := false
+	switch done.Work.Stage {
+	case "asr_submit":
+		emitNotify = done.Failed // Only notify on terminal submit failure; polling is silent.
+		if !done.Failed {
+			extID = &done.ExternalTaskID
+			resetAttempts = true
+		}
+	case "asr_poll":
+		if done.Requeue {
+			emitNotify = false
+			bumpAttempts = true
+		} else {
+			resetAttempts = true
+			emitNotify = r.IsTerminalStatus(v.Task.Status)
+		}
+	case "summary":
+		if done.Requeue {
+			emitNotify = false
+			bumpAttempts = true
+		} else {
+			emitNotify = r.IsTerminalStatus(v.Task.Status)
+		}
+	}
+
+	if e = recSave(c, tx, row, v, emitNotify, done.NextAt, extID, bumpAttempts, resetAttempts); e != nil {
 		return e
 	}
 	if v.Task.Status != "queued" && v.Task.Status != "processing" {
@@ -524,6 +964,7 @@ func (s *RecognitionStore) NotificationMetrics() map[string]int64 {
 	m["recognition_alarm_total"] = s.alarm.Load()
 	return m
 }
+
 func (s *RecognitionStore) Recover(c context.Context) error {
 	tx, e := s.db.BeginTxx(c, claimTx)
 	if e != nil {
@@ -531,7 +972,7 @@ func (s *RecognitionStore) Recover(c context.Context) error {
 	}
 	defer tx.Rollback()
 	var rows []recRow
-	e = tx.SelectContext(c, &rows, `SELECT id,bind_id,snapshot FROM recognition_task WHERE status='processing' AND lease_until<UTC_TIMESTAMP(6) LIMIT 20 FOR UPDATE SKIP LOCKED`)
+	e = tx.SelectContext(c, &rows, `SELECT id,public_id,device_id,bind_id,pipeline,snapshot,external_task_id,attempts,created_at FROM recognition_task WHERE status='processing' AND lease<>'' AND lease_until<UTC_TIMESTAMP(6) LIMIT 20 FOR UPDATE SKIP LOCKED`)
 	if e != nil {
 		return e
 	}
@@ -544,7 +985,7 @@ func (s *RecognitionStore) Recover(c context.Context) error {
 		if _, e = tx.ExecContext(c, `UPDATE recognition_call SET status='unknown',finished_at=UTC_TIMESTAMP(6) WHERE task_id=? AND status='processing'`, row.ID); e != nil {
 			return e
 		}
-		if e = recSave(c, tx, row, v); e != nil {
+		if e = recSave(c, tx, row, v, true, nil, nil, false, false); e != nil {
 			return e
 		}
 	}
@@ -555,8 +996,7 @@ func (s *RecognitionStore) Recover(c context.Context) error {
 // lease so the snapshot compares exactly.
 const recognitionLeaseFormat = "%Y-%m-%d %H:%i:%s.%f"
 
-// ClaimEvents honors next_at for both initial delivery and retries. The core
-// upgrade migration normalizes legacy first-attempt timestamps once.
+// ClaimEvents honors next_at for both initial delivery and retries.
 func (s *RecognitionStore) ClaimEvents(c context.Context, limit int, lease time.Duration) ([]r.Event, error) {
 	tx, e := s.db.BeginTxx(c, claimTx)
 	if e != nil {
@@ -596,6 +1036,7 @@ func (s *RecognitionStore) ClaimEvents(c context.Context, limit int, lease time.
 	}
 	return out, tx.Commit()
 }
+
 func (s *RecognitionStore) Deliver(c context.Context, v r.Event, ok bool) (bool, error) {
 	res, e := s.db.ExecContext(c, `UPDATE recognition_outbox SET delivered=?,next_at=CASE
 		WHEN ? THEN next_at

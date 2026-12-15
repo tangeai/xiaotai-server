@@ -31,6 +31,7 @@ import (
 	"thing-connect/internal/iplocation"
 	"thing-connect/internal/logging"
 	"thing-connect/internal/mqttc"
+	"thing-connect/internal/objstore"
 	"thing-connect/internal/servicestatus"
 	adminmysql "thing-connect/internal/store/mysql/admin"
 	installermysql "thing-connect/internal/store/mysql/installer"
@@ -280,6 +281,7 @@ func main() {
 	}
 	configTester := adminapp.NewConfigTester(configService, adminMQTTConnectionProbe{})
 	configTester.SetOTAProbeStorage(cfg.OTAStorage)
+	configTester.SetRecognitionStorageProbe(cfg.RecognitionStorage)
 	fleet := servicestatus.NewAggregator(redisClient)
 	adminHTTP := adminapp.NewHTTPServer(store, authService, access, configService, configTester, fleet, redisClient, jobService, deviceService, cfg.Admin.CookieSecure)
 	ipDirectory := cfg.IPLocation.Directory
@@ -300,7 +302,16 @@ func main() {
 	adminHTTP.SetResourceQueries(adminapp.NewResourceService(adminmysql.NewResourceReadStore(sqlDB), admincache.NewAdminPresenceReader(redisClient), ipReader))
 	adminHTTP.SetVoipCancellationQueries(adminmysql.NewVoipCancellationQueries(sqlDB))
 	adminHTTP.SetSMSLogs(adminmysql.NewSMSLogs(sqlDB))
-	adminHTTP.SetRecognitionService(adminapp.NewRecognitionService(adminmysql.NewRecognitionStore(sqlDB)))
+	recService := adminapp.NewRecognitionService(adminmysql.NewRecognitionStore(sqlDB))
+	recService.SetStorageChecker(func(ctx context.Context) bool {
+		val, _, rev, err := configService.Resolved(ctx, "recognition-server", "recognition.storage", "global", "")
+		if err == nil && rev > 0 {
+			parsed, perr := objstore.ParseConfig(val)
+			return perr == nil && parsed.Enabled
+		}
+		return cfg.RecognitionStorage.Enabled
+	})
+	adminHTTP.SetRecognitionService(recService)
 	notifier, err := newDeviceOTANotifier(cfg.DeviceInternalURL, cfg.Internal.Key)
 	if err != nil {
 		log.Fatal(err)

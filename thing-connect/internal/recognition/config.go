@@ -9,29 +9,47 @@ import (
 )
 
 type Config struct {
-	BaseURL  string `json:"base_url" yaml:"base_url"`
-	APIKey   string `json:"api_key,omitempty" yaml:"api_key"`
-	TTSURL   string `json:"tts_url" yaml:"tts_url"`
-	TTSModel string `json:"tts_model" yaml:"tts_model"`
+	BaseURL    string `json:"base_url" yaml:"base_url"`
+	ASRBaseURL string `json:"asr_base_url" yaml:"asr_base_url"`
+	APIKey     string `json:"api_key,omitempty" yaml:"api_key"`
+	ASRAPIKey  string `json:"asr_api_key,omitempty" yaml:"asr_api_key"`
+	TTSURL     string `json:"tts_url" yaml:"tts_url"`
+	TTSModel   string `json:"tts_model" yaml:"tts_model"`
 }
 
 func DefaultConfig() Config {
-	return Config{BaseURL: "https://dashscope.aliyuncs.com/compatible-mode/v1", TTSURL: "https://dashscope.aliyuncs.com/api/v1/services/aigc/multimodal-generation/generation", TTSModel: "qwen3-tts-flash"}
+	return Config{
+		BaseURL:    "https://dashscope.aliyuncs.com/compatible-mode/v1",
+		ASRBaseURL: "https://dashscope.aliyuncs.com",
+		TTSURL:     "https://dashscope.aliyuncs.com/api/v1/services/aigc/multimodal-generation/generation",
+		TTSModel:   "qwen3-tts-flash",
+	}
 }
+
+// EffectiveASRAPIKey returns the dedicated ASR API key when configured, or falls
+// back to the primary Bailian API key.
+func (c Config) EffectiveASRAPIKey() string {
+	if k := strings.TrimSpace(c.ASRAPIKey); k != "" {
+		return k
+	}
+	return strings.TrimSpace(c.APIKey)
+}
+
 func (c Config) Validate() error {
-	for _, raw := range []string{c.BaseURL, c.TTSURL} {
+	for _, raw := range []string{c.BaseURL, c.ASRBaseURL, c.TTSURL} {
 		u, e := url.Parse(raw)
 		if e != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
 			return ErrInvalid
 		}
 	}
-	if strings.TrimSpace(c.TTSModel) == "" || strings.ContainsAny(c.APIKey, "\r\n") {
+	if strings.TrimSpace(c.TTSModel) == "" || strings.ContainsAny(c.APIKey, "\r\n") || strings.ContainsAny(c.ASRAPIKey, "\r\n") {
 		return ErrInvalid
 	}
 	return nil
 }
+
 func DecodeConfig(raw []byte) (Config, error) {
-	var c Config
+	c := Config{ASRBaseURL: DefaultConfig().ASRBaseURL}
 	d := json.NewDecoder(bytes.NewReader(raw))
 	d.DisallowUnknownFields()
 	if d.Decode(&c) != nil {
@@ -43,26 +61,65 @@ func DecodeConfig(raw []byte) (Config, error) {
 	}
 	return c, c.Validate()
 }
+
+// ValidateScheme dispatches validation to the scheme's pipeline implementation.
 func ValidateScheme(s Scheme) error {
-	for kind, labels := range s.EventLabels {
-		if kind != "crying" && kind != "quarrel" || len(labels) > 32 {
-			return ErrInvalid
-		}
-		for _, label := range labels {
-			if strings.TrimSpace(label) == "" || strings.TrimSpace(label) != label || len([]rune(label)) > 64 {
-				return ErrInvalid
-			}
-		}
-	}
-	if strings.TrimSpace(s.Name) == "" || len([]rune(s.Name)) > 50 || len(s.Description) > 1000 || s.MediaType != "audio" || strings.TrimSpace(s.Prompt) == "" || len(s.Prompt) > 8000 || strings.TrimSpace(s.Model) == "" || len(s.Model) > 128 || s.Limits.MaxFileBytes < 1 || s.Limits.MaxFileBytes > 5<<20 || s.Limits.MaxAudioSeconds < 1 || s.Limits.MaxAudioSeconds > 60 {
+	p, ok := PipelineFor(s.EffectivePipeline())
+	if !ok {
 		return ErrInvalid
 	}
-	if s.OutputMode != "text" && s.OutputMode != "audio" && s.OutputMode != "text_audio" {
-		return ErrInvalid
-	}
-	if s.OutputMode != "text" && (strings.TrimSpace(s.Voice) == "" || len(s.Voice) > 128) {
-		return ErrInvalid
-	}
-	return nil
+	return p.ValidateScheme(s)
 }
-func PublicScheme(s Scheme) Scheme { s.Prompt = ""; s.EventLabels = nil; return s }
+
+// PublicScheme strips internal prompts and event label mappings before exposing
+// scheme metadata to devices or end users.
+func PublicScheme(s Scheme) Scheme {
+	s = s.Normalize()
+	s.Prompt = ""
+	s.EventLabels = nil
+	if s.Summary != nil {
+		cp := *s.Summary
+		cp.Prompt = ""
+		s.Summary = &cp
+	}
+	return s
+}
+
+// DefaultMeetingScheme returns a ready-to-save template for an AI 会议纪要 scheme.
+func DefaultMeetingScheme() Scheme {
+	return Scheme{
+		Name:             "AI 会议纪要",
+		Description:      "长录音自动转写并生成结构化会议纪要，支持原声回放、逐字稿查阅与多格式导出",
+		Pipeline:         PipelineAudioASRLLM,
+		MediaType:        "audio",
+		OwnerOnly:        true,
+		OutputSchemaMode: OutputSchemaStructuredDoc,
+		OutputMode:       "text",
+		Limits: Limits{
+			MaxFileBytes:    DefaultWAVMaxBytes,
+			MaxAudioSeconds: 0,
+			FormatLimits:    &FormatLimits{OGG: DefaultOGGMaxBytes, WAV: DefaultWAVMaxBytes},
+		},
+		ASR: &ASRConfig{
+			Model:              "qwen-audio-3.1-asr-flash-filetrans",
+			DiarizationEnabled: true,
+		},
+		Summary: &SummaryConfig{
+			Enabled:       true,
+			Model:         "qwen-plus",
+			Prompt:        MeetingPrompt,
+			OutputSchema:  DefaultMeetingFormat(),
+			MaxInputBytes: 65536,
+		},
+		Capabilities: &SchemeCapabilities{
+			PlaybackEnabled:      true,
+			DownloadAudioEnabled: true,
+			ExportPDFEnabled:     true,
+			ExportTextEnabled:    true,
+		},
+		Retention: &RetentionConfig{
+			MediaDays:  30,
+			ResultDays: 90,
+		},
+	}
+}

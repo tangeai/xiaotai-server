@@ -5,18 +5,22 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/gin-gonic/gin"
 	"log"
 	"net/http"
 	"os/signal"
 	"sync"
 	"syscall"
+	"time"
+
+	"github.com/gin-gonic/gin"
+
 	"thing-connect/internal/cache"
 	"thing-connect/internal/config"
 	"thing-connect/internal/db"
 	"thing-connect/internal/dynamicconfig"
 	"thing-connect/internal/logging"
 	"thing-connect/internal/mqttc"
+	"thing-connect/internal/objstore"
 	"thing-connect/internal/push"
 	"thing-connect/internal/queuehealth"
 	"thing-connect/internal/recognition"
@@ -27,7 +31,6 @@ import (
 	mysqlmigrate "thing-connect/internal/store/mysql/migrate"
 	"thing-connect/internal/userauth"
 	"thing-connect/recognition-server/handler"
-	"time"
 )
 
 type notifier struct{ broker *mqttc.Broker }
@@ -35,6 +38,7 @@ type notifier struct{ broker *mqttc.Broker }
 func (n notifier) Publish(ctx context.Context, id string, payload []byte) error {
 	return n.broker.PublishContext(ctx, "device/sn_"+id+"/notify", 1, json.RawMessage(payload))
 }
+
 func main() {
 	cfg := config.Load(config.ParseFlags())
 	logging.Init(cfg.Log.Level, cfg.Log.Format)
@@ -74,28 +78,48 @@ func main() {
 		log.Fatal(e)
 	}
 	defer broker.Close()
+
 	store := mysqlstore.NewRecognitionStore(sqlDB)
-	service := recognition.New(store, recognitionprovider.New(), cfg.Recognition)
+	provider := recognitionprovider.New()
+	service := recognition.New(store, provider, cfg.Recognition)
 	service.SetNotifier(notifier{broker})
-	refs := []dynamicconfig.Ref{{Namespace: "recognition-server", Key: "recognition.models", Apply: func(s dynamicconfig.Snapshot) error {
-		if s.Revision == 0 {
-			return service.Configure(cfg.Recognition)
-		}
-		v, e := recognition.DecodeConfig(s.Value)
-		if e != nil {
-			return e
-		}
-		var secret struct {
-			APIKey string `json:"api_key"`
-		}
-		if len(s.Secrets) > 0 {
-			if e = json.Unmarshal(s.Secrets, &secret); e != nil {
+	if e = service.ConfigureStorage(cfg.RecognitionStorage); e != nil {
+		log.Fatal(e)
+	}
+
+	refs := []dynamicconfig.Ref{
+		{Namespace: "recognition-server", Key: "recognition.models", Apply: func(s dynamicconfig.Snapshot) error {
+			if s.Revision == 0 {
+				return service.Configure(cfg.Recognition)
+			}
+			v, e := recognition.DecodeConfig(s.Value)
+			if e != nil {
 				return e
 			}
-		}
-		v.APIKey = secret.APIKey
-		return service.Configure(v)
-	}}}
+			var secret struct {
+				APIKey    string `json:"api_key"`
+				ASRAPIKey string `json:"asr_api_key"`
+			}
+			if len(s.Secrets) > 0 {
+				if e = json.Unmarshal(s.Secrets, &secret); e != nil {
+					return e
+				}
+			}
+			v.APIKey = secret.APIKey
+			v.ASRAPIKey = secret.ASRAPIKey
+			return service.Configure(v)
+		}},
+		{Namespace: "recognition-server", Key: "recognition.storage", Apply: func(s dynamicconfig.Snapshot) error {
+			if s.Revision == 0 {
+				return service.ConfigureStorage(cfg.RecognitionStorage)
+			}
+			v, e := objstore.ResolveConfig(s.Value, s.Secrets)
+			if e != nil {
+				return e
+			}
+			return service.ConfigureStorage(v)
+		}},
+	}
 	if dc != nil {
 		startup, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		e = dc.ApplyInitial(startup, refs)
@@ -124,43 +148,77 @@ func main() {
 			}
 		}
 	}
+
 	router := gin.New()
 	if e = router.SetTrustedProxies(cfg.Server.TrustedProxies); e != nil {
 		log.Fatal(e)
 	}
 	router.Use(gin.Recovery(), logging.RequestID("recognition"), gin.Logger(), userauth.EnforceState(sqlDB, cfg.JWTSecret))
-	probes := map[string]servicestatus.DependencyProbe{"database": servicestatus.SQLProbe(sqlDB), "redis": servicestatus.RedisProbe(rdb), "mqtt": func(context.Context) error {
-		if !broker.Connected() {
-			return errors.New("mqtt unavailable")
-		}
-		return nil
-	}}
+	probes := map[string]servicestatus.DependencyProbe{
+		"database": servicestatus.SQLProbe(sqlDB),
+		"redis":    servicestatus.RedisProbe(rdb),
+		"mqtt": func(context.Context) error {
+			if !broker.Connected() {
+				return errors.New("mqtt unavailable")
+			}
+			return nil
+		},
+	}
 	servicestatus.RegisterHealth(router, probes)
 	handler.Register(router, cfg.JWTSecret, service)
-	backlog := queuehealth.New("recognition", mysqlstore.NewRecognitionBacklog(sqlDB))
-	statusProbes := make(map[string]servicestatus.DependencyProbe, len(probes)+1)
+
+	taskBacklog := queuehealth.NewWithMaxAge("recognition_tasks", mysqlstore.NewRecognitionTaskBacklog(sqlDB), 10*time.Minute)
+	outboxBacklog := queuehealth.New("recognition", mysqlstore.NewRecognitionBacklog(sqlDB))
+	queueSample := mysqlstore.NewPushBacklog(sqlDB, true)
+	userBacklog := queuehealth.NewWithMaxAge("recognition_user_event", queueSample, 5*time.Minute)
+
+	statusProbes := make(map[string]servicestatus.DependencyProbe, len(probes)+5)
 	for name, probe := range probes {
 		statusProbes[name] = probe
 	}
-	statusProbes["recognition_outbox"] = backlog.Health
+	statusProbes["recognition_tasks"] = taskBacklog.Health
+	statusProbes["recognition_outbox"] = outboxBacklog.Health
+	statusProbes["source_target"] = store.SourceHealth
+	statusProbes["source_deadline"] = queueSample.TimeBudgetHealth
+	statusProbes["recognition_user_event_outbox"] = userBacklog.Health
+
 	guard, guardErr := requestguard.New(cfg.Server.RequestLimits)
 	if guardErr != nil {
 		log.Fatal(guardErr)
 	}
-	queueSample := mysqlstore.NewPushBacklog(sqlDB, true)
-	userBacklog := queuehealth.NewWithMaxAge("recognition_user_event", queueSample, 5*time.Minute)
-	statusProbes["source_target"] = store.SourceHealth
-	statusProbes["source_deadline"] = queueSample.TimeBudgetHealth
-	statusProbes["recognition_user_event_outbox"] = userBacklog.Health
+	guard.EnableLongUpload(300 * time.Second)
+
 	reporter, e := servicestatus.NewReporter(rdb, "recognition-server", statusProbes, revisions)
 	if e != nil {
 		log.Fatal(e)
 	}
-	reporter.SetMetrics(servicestatus.MergeMetrics(store.NotificationMetrics, queueSample.Metrics, userBacklog.Metrics, broker.Metrics, backlog.Metrics, guard.Metrics, servicestatus.PoolMetrics(sqlDB, rdb)))
+	reporter.SetMetrics(servicestatus.MergeMetrics(
+		store.NotificationMetrics,
+		provider.RuntimeDependencies,
+		queueSample.Metrics,
+		taskBacklog.Metrics,
+		userBacklog.Metrics,
+		broker.Metrics,
+		outboxBacklog.Metrics,
+		guard.Metrics,
+		servicestatus.PoolMetrics(sqlDB, rdb),
+	))
+
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	var wg sync.WaitGroup
-	runners := []func(context.Context){service.Run, reporter.Run, backlog.Run, userBacklog.Run}
+	// Isolated worker pools: 2 fast stage workers, 2 async ASR workers,
+	// 1 maintenance/retention worker, 1 MQTT outbox worker.
+	runners := []func(context.Context){
+		service.RunFast, service.RunFast,
+		service.RunAsync, service.RunAsync,
+		service.RunMaintenance,
+		service.RunOutbox,
+		reporter.Run,
+		taskBacklog.Run,
+		outboxBacklog.Run,
+		userBacklog.Run,
+	}
 	if dc != nil {
 		runners = append(runners, func(c context.Context) { dc.Run(c, refs) })
 	}
@@ -188,7 +246,15 @@ func main() {
 		wg.Add(1)
 		go func(f func(context.Context)) { defer wg.Done(); f(ctx) }(run)
 	}
-	srv := &http.Server{Addr: fmt.Sprintf(":%d", cfg.Server.HTTPPort), Handler: guard.Wrap(router), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: max(30*time.Second, guard.MaxTimeout()), WriteTimeout: max(30*time.Second, guard.MaxTimeout()+5*time.Second), IdleTimeout: 90 * time.Second}
+
+	srv := &http.Server{
+		Addr:              fmt.Sprintf(":%d", cfg.Server.HTTPPort),
+		Handler:           guard.Wrap(router),
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       max(30*time.Second, guard.MaxTimeout()),
+		WriteTimeout:      max(30*time.Second, guard.MaxTimeout()+5*time.Second),
+		IdleTimeout:       90 * time.Second,
+	}
 	go func() {
 		log.Printf("recognition-server listening on %s", srv.Addr)
 		if e := srv.ListenAndServe(); e != nil && !errors.Is(e, http.ErrServerClosed) {
