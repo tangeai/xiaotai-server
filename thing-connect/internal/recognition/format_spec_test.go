@@ -123,4 +123,22 @@ func TestFormatSpecNormalizeResult(t *testing.T) {
 			t.Fatalf("ExampleJSON() failed ValidateResult: %v (%s)", err, ex)
 		}
 	})
+
+	t.Run("rich brief format validates and normalizes cleanly", func(t *testing.T) {
+		rich := DefaultRichBriefFormat()
+		if err := rich.Validate(); err != nil {
+			t.Fatalf("DefaultRichBriefFormat().Validate() failed: %v", err)
+		}
+		ex := rich.ExampleJSON()
+		if err := rich.ValidateResult([]byte(ex)); err != nil {
+			t.Fatalf("rich ExampleJSON() failed ValidateResult: %v", err)
+		}
+		bad := FormatSpec{
+			Title:  "非法样式",
+			Fields: []Field{{Column: Column{Key: "a", Label: "标题"}, Type: "text", Display: "timeline"}},
+		}
+		if err := bad.Validate(); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("expected ErrInvalid for mismatched display/type, got %v", err)
+		}
+	})
 }

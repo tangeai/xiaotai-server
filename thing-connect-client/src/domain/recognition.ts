@@ -1,7 +1,8 @@
 export type Pipeline = 'audio_direct' | 'audio_asr_llm' | 'image_batch_llm';
 
 export type FormatColumn = { key: string; label: string };
-export type FormatField = FormatColumn & { type: 'text' | 'list' | 'table'; columns?: FormatColumn[] };
+export type FormatDisplay = 'headline' | 'lead' | 'tags' | 'timeline' | 'flow' | 'cards' | 'callout';
+export type FormatField = FormatColumn & { type: 'text' | 'list' | 'table'; display?: FormatDisplay; columns?: FormatColumn[] };
 export type FormatSpec = { title: string; fields: FormatField[] };
 
 export interface SchemeCapabilities {
@@ -252,16 +253,20 @@ export function recordsPath(f: RecordFilters, cursor?: number) {
   return '/v1/recognition/records' + (query ? `?${query}` : '');
 }
 
+function cleanBold(value: unknown): string {
+  return typeof value === 'string' && value.trim() ? value.trim().replace(/\*\*/g, '') : '—';
+}
+
 export function formatSummaryPlainText(schema: FormatSpec, result: Record<string, unknown>): string {
   const lines: string[] = [schema.title || '会议纪要'];
   for (const field of schema.fields) {
     lines.push('', `【${field.label}】`);
     const content = result[field.key];
     if (field.type === 'text') {
-      lines.push(typeof content === 'string' && content.trim() ? content.trim() : '—');
+      lines.push(cleanBold(content));
     } else if (field.type === 'list') {
       if (Array.isArray(content) && content.length) {
-        for (const item of content) lines.push(`- ${typeof item === 'string' && item.trim() ? item.trim() : '—'}`);
+        for (const item of content) lines.push(`- ${cleanBold(item)}`);
       } else {
         lines.push('—');
       }
@@ -269,7 +274,7 @@ export function formatSummaryPlainText(schema: FormatSpec, result: Record<string
       if (Array.isArray(content) && content.length && field.columns?.length) {
         for (const row of content) {
           const obj = (row && typeof row === 'object' ? row : {}) as Record<string, unknown>;
-          const cols = field.columns.map(col => `${col.label}：${typeof obj[col.key] === 'string' && String(obj[col.key]).trim() ? String(obj[col.key]).trim() : '—'}`);
+          const cols = field.columns.map(col => `${col.label}：${cleanBold(obj[col.key])}`);
           lines.push(`- ${cols.join(' | ')}`);
         }
       } else {
