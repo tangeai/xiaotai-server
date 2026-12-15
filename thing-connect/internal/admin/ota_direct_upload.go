@@ -91,9 +91,10 @@ func (b *otaBucket) postPolicy(ctx context.Context, key string, size int64, dige
 func (b *otaBucket) ossPostPolicy(endpoint *url.URL, key string, size int64, now, expiry time.Time, probe bool) (firmwareForm, error) {
 	endpoint.Host = b.cfg.Bucket + "." + endpoint.Host
 	date := now.Format("20060102")
+	region := objstore.AliyunNativeRegion(b.cfg.Region)
 	fields := map[string]string{
 		"key":                     key,
-		"x-oss-credential":        strings.Join([]string{b.cfg.AccessID, date, b.cfg.Region, "oss", "aliyun_v4_request"}, "/"),
+		"x-oss-credential":        strings.Join([]string{b.cfg.AccessID, date, region, "oss", "aliyun_v4_request"}, "/"),
 		"x-oss-date":              now.Format("20060102T150405Z"),
 		"x-oss-signature-version": "OSS4-HMAC-SHA256",
 	}
@@ -110,7 +111,7 @@ func (b *otaBucket) ossPostPolicy(endpoint *url.URL, key string, size int64, now
 	}
 	fields["policy"] = base64.StdEncoding.EncodeToString(policy)
 	signingKey := []byte("aliyun_v4" + b.cfg.Secret)
-	for _, part := range []string{date, b.cfg.Region, "oss", "aliyun_v4_request", fields["policy"]} {
+	for _, part := range []string{date, region, "oss", "aliyun_v4_request", fields["policy"]} {
 		mac := hmac.New(sha256.New, signingKey)
 		mac.Write([]byte(part))
 		signingKey = mac.Sum(nil)

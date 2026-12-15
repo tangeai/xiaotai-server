@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/netip"
@@ -230,6 +231,24 @@ func IsAliyunOSS(endpoint *url.URL) bool {
 	return strings.HasPrefix(host, "oss-") && strings.HasSuffix(host, ".aliyuncs.com")
 }
 
+// S3Region returns the region string expected by S3-compatible V4 signing.
+// Aliyun OSS S3 compatibility expects the "oss-" prefix (e.g. "oss-cn-shenzhen"),
+// while users commonly enter the bare region ID ("cn-shenzhen").
+func S3Region(endpoint *url.URL, region string) string {
+	r := strings.TrimSpace(region)
+	if IsAliyunOSS(endpoint) && r != "" && !strings.HasPrefix(r, "oss-") {
+		return "oss-" + r
+	}
+	return r
+}
+
+// AliyunNativeRegion returns the bare region ID expected by Aliyun OSS native
+// V4 PostObject signing (e.g. "cn-shenzhen"), stripping any leading "oss-".
+func AliyunNativeRegion(region string) string {
+	r := strings.TrimSpace(region)
+	return strings.TrimPrefix(r, "oss-")
+}
+
 func isLoopbackHost(host string) bool {
 	h := strings.ToLower(strings.TrimSpace(host))
 	if h == "localhost" {
@@ -277,7 +296,8 @@ func ProbeAddress(ctx context.Context, target *url.URL, trustedOrigin string) (s
 	}
 	addresses, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
 	if err != nil {
-		return "", err
+		slog.WarnContext(ctx, "objstore probe dns lookup failed", "host", host, "err", err)
+		return "", errors.New("存储地址无法解析")
 	}
 	if len(addresses) == 0 {
 		return "", errors.New("存储地址无法解析")
@@ -328,7 +348,7 @@ func newMinioClient(cfg Config, transport http.RoundTripper) (*minio.Client, err
 	opts := &minio.Options{
 		Creds:        credentials.NewStaticV4(strings.TrimSpace(cfg.AccessKeyID), strings.TrimSpace(cfg.AccessKeySecret), ""),
 		Secure:       u.Scheme == "https",
-		Region:       strings.TrimSpace(cfg.Region),
+		Region:       S3Region(u, cfg.Region),
 		BucketLookup: lookup,
 		Transport:    transport,
 	}
@@ -537,6 +557,8 @@ func (c *Client) Probe(ctx context.Context, trustedOrigin string) error {
 	const marker = "ThingConnect recognition storage check\n"
 	opts := minio.PutObjectOptions{ContentType: "text/plain", DisableMultipart: true}
 	if _, err := probeClient.PutObject(ctx, c.cfg.Bucket, key, strings.NewReader(marker), int64(len(marker)), opts); err != nil {
+		resp := minio.ToErrorResponse(err)
+		slog.WarnContext(ctx, "objstore probe PutObject failed", "bucket", c.cfg.Bucket, "region", S3Region(endpointURL, c.cfg.Region), "code", resp.Code, "status", resp.StatusCode, "err", err)
 		return errors.New("对象存储写入探测失败，请检查区域、Bucket、凭证和 PutObject 权限")
 	}
 	signedURL, err := probeClient.PresignedGetObject(ctx, c.cfg.Bucket, key, 60*time.Second, nil)
@@ -567,6 +589,8 @@ func (c *Client) Probe(ctx context.Context, trustedOrigin string) error {
 		return errors.New("对象存储签名链接校验失败，请检查 GetObject 权限")
 	}
 	if err := probeClient.RemoveObject(ctx, c.cfg.Bucket, key, minio.RemoveObjectOptions{}); err != nil {
+		resp := minio.ToErrorResponse(err)
+		slog.WarnContext(ctx, "objstore probe RemoveObject failed", "bucket", c.cfg.Bucket, "region", S3Region(endpointURL, c.cfg.Region), "code", resp.Code, "status", resp.StatusCode, "err", err)
 		return errors.New("对象存储删除探测失败，请检查 DeleteObject 权限")
 	}
 	return nil

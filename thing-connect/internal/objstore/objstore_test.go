@@ -249,6 +249,27 @@ func decodeAWSChunked(raw []byte) []byte {
 	return out.Bytes()
 }
 
+func TestAliyunRegionNormalization(t *testing.T) {
+	ossURL, _ := url.Parse("https://oss-cn-shenzhen.aliyuncs.com")
+	minioURL, _ := url.Parse("https://minio.example.com")
+
+	if got := S3Region(ossURL, "cn-shenzhen"); got != "oss-cn-shenzhen" {
+		t.Fatalf("S3Region(oss, cn-shenzhen) = %q, want oss-cn-shenzhen", got)
+	}
+	if got := S3Region(ossURL, "oss-cn-shenzhen"); got != "oss-cn-shenzhen" {
+		t.Fatalf("S3Region(oss, oss-cn-shenzhen) = %q, want oss-cn-shenzhen", got)
+	}
+	if got := S3Region(minioURL, "cn-shenzhen"); got != "cn-shenzhen" {
+		t.Fatalf("S3Region(minio, cn-shenzhen) = %q, want cn-shenzhen", got)
+	}
+	if got := AliyunNativeRegion("oss-cn-shenzhen"); got != "cn-shenzhen" {
+		t.Fatalf("AliyunNativeRegion(oss-cn-shenzhen) = %q, want cn-shenzhen", got)
+	}
+	if got := AliyunNativeRegion("cn-shenzhen"); got != "cn-shenzhen" {
+		t.Fatalf("AliyunNativeRegion(cn-shenzhen) = %q, want cn-shenzhen", got)
+	}
+}
+
 func itoa(n int) string {
 	if n == 0 {
 		return "0"

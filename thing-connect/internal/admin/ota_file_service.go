@@ -20,6 +20,7 @@ import (
 	"github.com/minio/minio-go/v7/pkg/credentials"
 	"github.com/minio/minio-go/v7/pkg/s3utils"
 
+	"thing-connect/internal/objstore"
 	"thing-connect/internal/ota"
 )
 
@@ -117,7 +118,7 @@ func newOTABucket(c OTAStorageConfig) (*otaBucket, error) {
 		lookup = minio.BucketLookupPath
 	}
 	var err error
-	b.client, err = minio.New(u.Host, &minio.Options{Creds: credentials.NewStaticV4(c.AccessID, c.Secret, ""), Secure: u.Scheme == "https", Region: c.Region, BucketLookup: lookup})
+	b.client, err = minio.New(u.Host, &minio.Options{Creds: credentials.NewStaticV4(c.AccessID, c.Secret, ""), Secure: u.Scheme == "https", Region: objstore.S3Region(u, c.Region), BucketLookup: lookup})
 	return b, err
 }
 
