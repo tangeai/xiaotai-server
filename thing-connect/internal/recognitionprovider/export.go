@@ -198,6 +198,18 @@ func pdfWrapLines(p *fpdf.Fpdf, text string, maxWidth float64) []string {
 	return out
 }
 
+func pdfFitText(p *fpdf.Fpdf, text string, maxWidth float64) string {
+	if maxWidth <= 6 || p.GetStringWidth(text) <= maxWidth {
+		return text
+	}
+	ellipsisW := p.GetStringWidth("…")
+	runes := []rune(text)
+	for len(runes) > 1 && p.GetStringWidth(string(runes))+ellipsisW > maxWidth {
+		runes = runes[:len(runes)-1]
+	}
+	return string(runes) + "…"
+}
+
 func pdfEnsureSpace(p *fpdf.Fpdf, needed float64) {
 	if p.GetY()+needed > 272 {
 		p.AddPage()
@@ -250,7 +262,7 @@ func drawPDFTagPills(p *fpdf.Fpdf, pills []string) {
 		p.RoundedRect(x, y, w, pillH, 3.2, "1234", "FD")
 		p.SetTextColor(32, 46, 58)
 		p.SetXY(x, y+0.6)
-		p.CellFormat(w, pillH-1.2, label, "", 0, "C", false, 0, "")
+		p.CellFormat(w, pillH-1.2, pdfFitText(p, label, w-4), "", 0, "C", false, 0, "")
 		x += w + gapX
 	}
 	p.SetXY(leftX, y+pillH+3.5)
@@ -320,11 +332,16 @@ func drawPDFTimeline(p *fpdf.Fpdf, title string, f r.Field, rows []map[string]st
 		p.SetFont("cn", "", 11)
 		p.SetTextColor(20, 30, 38)
 		p.SetXY(contentX, curY)
-		titleW := p.GetStringWidth(nodeTitle) + 2
-		if titleW > contentW-26 {
-			titleW = contentW - 26
+		maxTitleW := contentW
+		if badge != "" {
+			maxTitleW = contentW - 28
 		}
-		p.CellFormat(titleW, 6.2, nodeTitle, "", 0, "L", false, 0, "")
+		fittedTitle := pdfFitText(p, nodeTitle, maxTitleW)
+		titleW := p.GetStringWidth(fittedTitle) + 2
+		if titleW > maxTitleW {
+			titleW = maxTitleW
+		}
+		p.CellFormat(titleW, 6.2, fittedTitle, "", 0, "L", false, 0, "")
 		if badge != "" {
 			p.SetFont("cn", "", 8)
 			bw := p.GetStringWidth(badge) + 5.5
@@ -426,14 +443,14 @@ func drawPDFFlow(p *fpdf.Fpdf, title string, f r.Field, rows []map[string]string
 		p.SetTextColor(20, 30, 38)
 		if sub == "" {
 			p.SetXY(x, y+4.2)
-			p.CellFormat(nw, 6, node, "", 0, "C", false, 0, "")
+			p.CellFormat(nw, 6, pdfFitText(p, node, nw-4), "", 0, "C", false, 0, "")
 		} else {
 			p.SetXY(x, y+2.0)
-			p.CellFormat(nw, 5.5, node, "", 0, "C", false, 0, "")
+			p.CellFormat(nw, 5.5, pdfFitText(p, node, nw-4), "", 0, "C", false, 0, "")
 			p.SetFont("cn", "", 7.8)
 			p.SetTextColor(104, 119, 133)
 			p.SetXY(x, y+8.0)
-			p.CellFormat(nw, 5.0, sub, "", 0, "C", false, 0, "")
+			p.CellFormat(nw, 5.0, pdfFitText(p, sub, nw-4), "", 0, "C", false, 0, "")
 		}
 		x += nw
 
@@ -521,16 +538,21 @@ func drawPDFMeasureCards(p *fpdf.Fpdf, title string, f r.Field, rows []map[strin
 			p.SetFont("cn", "", 11)
 			p.SetTextColor(20, 30, 38)
 			p.SetXY(bodyX, curY)
-			p.CellFormat(bodyW-28, 6.2, cardTitle, "", 0, "L", false, 0, "")
+			titleMaxW := bodyW
+			if owner != "" {
+				titleMaxW = bodyW - 30
+			}
+			p.CellFormat(titleMaxW, 6.2, pdfFitText(p, cardTitle, titleMaxW), "", 0, "L", false, 0, "")
 			if owner != "" {
 				p.SetFont("cn", "", 8)
-				ow := p.GetStringWidth(owner) + 5.5
+				fittedOwner := pdfFitText(p, owner, 24)
+				ow := p.GetStringWidth(fittedOwner) + 5.5
 				ox := leftX + cardW - 4.0 - ow
 				p.SetFillColor(238, 244, 250)
 				p.RoundedRect(ox, curY+0.6, ow, 5.0, 1.6, "1234", "F")
 				p.SetTextColor(39, 100, 158)
 				p.SetXY(ox, curY+0.6)
-				p.CellFormat(ow, 5.0, owner, "", 0, "C", false, 0, "")
+				p.CellFormat(ow, 5.0, fittedOwner, "", 0, "C", false, 0, "")
 			}
 			curY += 6.6
 		}
