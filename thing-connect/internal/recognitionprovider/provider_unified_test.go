@@ -3,6 +3,7 @@ package recognitionprovider
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -17,16 +18,130 @@ import (
 	r "thing-connect/internal/recognition"
 )
 
-func generateOggOpusFile(t *testing.T, seconds int) *os.File {
-	t.Helper()
-	if _, err := exec.LookPath("ffmpeg"); err != nil {
-		t.Skip("ffmpeg not installed")
+func buildOggPage(headerType byte, granule uint64, serial, seq uint32, packets ...[]byte) []byte {
+	var segs []byte
+	var payload []byte
+	for _, pkt := range packets {
+		for len(pkt) >= 255 {
+			segs = append(segs, 255)
+			payload = append(payload, pkt[:255]...)
+			pkt = pkt[255:]
+		}
+		segs = append(segs, byte(len(pkt)))
+		payload = append(payload, pkt...)
 	}
-	dir := t.TempDir()
-	path := filepath.Join(dir, "sample.ogg")
-	cmd := exec.Command("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "anullsrc=r=16000:cl=mono", "-t", itoa(seconds), "-c:a", "libopus", "-b:a", "12k", "-f", "ogg", path)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("ffmpeg generate ogg failed: %v: %s", err, out)
+	page := make([]byte, 27+len(segs)+len(payload))
+	copy(page[0:4], "OggS")
+	page[4] = 0
+	page[5] = headerType
+	binary.LittleEndian.PutUint64(page[6:14], granule)
+	binary.LittleEndian.PutUint32(page[14:18], serial)
+	binary.LittleEndian.PutUint32(page[18:22], seq)
+	page[26] = byte(len(segs))
+	copy(page[27:27+len(segs)], segs)
+	copy(page[27+len(segs):], payload)
+	var crc uint32
+	for _, octet := range page {
+		crc = crc<<8 ^ oggCRC[byte(crc>>24)^octet]
+	}
+	binary.LittleEndian.PutUint32(page[22:26], crc)
+	return page
+}
+
+func generateOggOpusBytes(seconds int, overrideFinalGranule *uint64) []byte {
+	const (
+		serial  = uint32(0x12345678)
+		preSkip = uint16(312)
+	)
+	head := make([]byte, 19)
+	copy(head[0:8], "OpusHead")
+	head[8] = 1
+	head[9] = 1
+	binary.LittleEndian.PutUint16(head[10:12], preSkip)
+	binary.LittleEndian.PutUint32(head[12:16], 16000)
+
+	tags := make([]byte, 16)
+	copy(tags[0:8], "OpusTags")
+	// Vendor length = 0, comment list length = 0.
+
+	var buf bytes.Buffer
+	buf.Write(buildOggPage(0x02, 0, serial, 0, head))
+	buf.Write(buildOggPage(0x00, 0, serial, 1, tags))
+
+	// Opus TOC byte: config=9 (SILK WB 20ms => 960 samples @ 48kHz), mono, code=0 (1 frame).
+	opusPkt := []byte{9 << 3, 0x00, 0x00}
+	totalPackets := seconds * 50 // 50 packets/sec @ 20ms each
+	var granule uint64
+	seq := uint32(2)
+	for i := 0; i < totalPackets; {
+		batch := 50
+		if totalPackets-i < batch {
+			batch = totalPackets - i
+		}
+		pkts := make([][]byte, batch)
+		for j := 0; j < batch; j++ {
+			pkts[j] = opusPkt
+		}
+		i += batch
+		granule += uint64(batch) * 960
+		ht := byte(0x00)
+		pageGranule := granule
+		if i == totalPackets {
+			ht = 0x04
+			if overrideFinalGranule != nil {
+				pageGranule = *overrideFinalGranule
+			}
+		}
+		buf.Write(buildOggPage(ht, pageGranule, serial, seq, pkts...))
+		seq++
+	}
+	return buf.Bytes()
+}
+
+func generateOggOpusFile(t *testing.T, seconds int, overrideFinalGranule *uint64) *os.File {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "sample.ogg")
+	if err := os.WriteFile(path, generateOggOpusBytes(seconds, overrideFinalGranule), 0600); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = f.Close() })
+	return f
+}
+
+func generateWAVFile(t *testing.T, seconds int, sampleRate uint32, channels uint16, extraChunk bool) *os.File {
+	t.Helper()
+	dataSize := seconds * int(sampleRate) * int(channels) * 2
+	var body bytes.Buffer
+	body.WriteString("WAVE")
+	if extraChunk {
+		body.WriteString("JUNK")
+		_ = binary.Write(&body, binary.LittleEndian, uint32(3))
+		body.Write([]byte{1, 2, 3, 0}) // 3 bytes + 1 pad byte
+	}
+	body.WriteString("fmt ")
+	_ = binary.Write(&body, binary.LittleEndian, uint32(16))
+	_ = binary.Write(&body, binary.LittleEndian, uint16(1))
+	_ = binary.Write(&body, binary.LittleEndian, channels)
+	_ = binary.Write(&body, binary.LittleEndian, sampleRate)
+	_ = binary.Write(&body, binary.LittleEndian, sampleRate*uint32(channels)*2)
+	_ = binary.Write(&body, binary.LittleEndian, channels*2)
+	_ = binary.Write(&body, binary.LittleEndian, uint16(16))
+	body.WriteString("data")
+	_ = binary.Write(&body, binary.LittleEndian, uint32(dataSize))
+	body.Write(make([]byte, dataSize))
+
+	var wav bytes.Buffer
+	wav.WriteString("RIFF")
+	_ = binary.Write(&wav, binary.LittleEndian, uint32(body.Len()))
+	wav.Write(body.Bytes())
+
+	path := filepath.Join(t.TempDir(), "sample.wav")
+	if err := os.WriteFile(path, wav.Bytes(), 0600); err != nil {
+		t.Fatal(err)
 	}
 	f, err := os.Open(path)
 	if err != nil {
@@ -39,7 +154,7 @@ func generateOggOpusFile(t *testing.T, seconds int) *os.File {
 func TestMeasureAudioOverTenMinutesAndCorruptCRC(t *testing.T) {
 	c := New()
 	// 11 minutes (660s) Ogg Opus is well under 8 MiB and must be accepted (10-minute cap removed).
-	longFile := generateOggOpusFile(t, 660)
+	longFile := generateOggOpusFile(t, 660, nil)
 	ms, err := c.MeasureAudio(context.Background(), longFile, r.AudioFormatSpec{Codec: "opus", Container: "ogg", SampleRateHz: 16000, Channels: 1})
 	if err != nil {
 		t.Fatalf("MeasureAudio(660s ogg) failed: %v", err)
@@ -49,7 +164,7 @@ func TestMeasureAudioOverTenMinutesAndCorruptCRC(t *testing.T) {
 	}
 
 	// Corrupt one byte in an Ogg page and confirm CRC check rejects as ErrDamagedMedia.
-	shortFile := generateOggOpusFile(t, 2)
+	shortFile := generateOggOpusFile(t, 2, nil)
 	raw, err := os.ReadFile(shortFile.Name())
 	if err != nil {
 		t.Fatal(err)
@@ -66,6 +181,85 @@ func TestMeasureAudioOverTenMinutesAndCorruptCRC(t *testing.T) {
 	defer badFile.Close()
 	if _, err := c.MeasureAudio(context.Background(), badFile, r.AudioFormatSpec{Codec: "opus", Container: "ogg", SampleRateHz: 16000, Channels: 1}); !errors.Is(err, r.ErrDamagedMedia) {
 		t.Fatalf("expected ErrDamagedMedia for corrupt Ogg CRC, got %v", err)
+	}
+
+	// Tampered granule position (claiming 0.5s for 10s of Opus packets) must be rejected.
+	forgedGranule := uint64(24000)
+	forgedFile := generateOggOpusFile(t, 10, &forgedGranule)
+	if _, err := c.MeasureAudio(context.Background(), forgedFile, r.AudioFormatSpec{Codec: "opus", Container: "ogg", SampleRateHz: 16000, Channels: 1}); !errors.Is(err, r.ErrDamagedMedia) {
+		t.Fatalf("expected ErrDamagedMedia for forged granule, got %v", err)
+	}
+
+	// WAV with non-audio JUNK chunk measures exact duration; wrong sample rate is rejected.
+	wavFile := generateWAVFile(t, 5, 16000, 1, true)
+	wavMS, err := c.MeasureAudio(context.Background(), wavFile, r.AudioFormatSpec{Codec: "pcm_s16le", Container: "wav", SampleRateHz: 16000, Channels: 1})
+	if err != nil || wavMS != 5000 {
+		t.Fatalf("MeasureAudio(5s wav) = %d, err=%v", wavMS, err)
+	}
+	badRateWAV := generateWAVFile(t, 1, 44100, 1, false)
+	if _, err := c.MeasureAudio(context.Background(), badRateWAV, r.AudioFormatSpec{Codec: "pcm_s16le", Container: "wav", SampleRateHz: 16000, Channels: 1}); !errors.Is(err, r.ErrUnsupportedMedia) {
+		t.Fatalf("expected ErrUnsupportedMedia for 44100Hz wav, got %v", err)
+	}
+}
+
+func TestMeasureAudioCrossCheckRealFFmpegSamples(t *testing.T) {
+	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		t.Skip("ffmpeg not installed; skipping real-encoder cross-check")
+	}
+	c := New()
+	cases := []struct {
+		name    string
+		ext     string
+		spec    r.AudioFormatSpec
+		args    []string
+		wantMin int64
+		wantMax int64
+	}{
+		{
+			name:    "ogg_opus_20ms_sine_2.35s",
+			ext:     "ogg",
+			spec:    r.AudioFormatSpec{Codec: "opus", Container: "ogg", SampleRateHz: 16000, Channels: 1},
+			args:    []string{"-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=16000:duration=2.35", "-ac", "1", "-c:a", "libopus", "-frame_duration", "20", "-b:a", "48k", "-f", "ogg"},
+			wantMin: 2300,
+			wantMax: 2400,
+		},
+		{
+			name:    "ogg_opus_60ms_high_bitrate_1.5s",
+			ext:     "ogg",
+			spec:    r.AudioFormatSpec{Codec: "opus", Container: "ogg", SampleRateHz: 16000, Channels: 1},
+			args:    []string{"-v", "error", "-f", "lavfi", "-i", "anoisesrc=sample_rate=16000:duration=1.5", "-ac", "1", "-c:a", "libopus", "-frame_duration", "60", "-b:a", "64k", "-f", "ogg"},
+			wantMin: 1450,
+			wantMax: 1550,
+		},
+		{
+			name:    "wav_pcm_16k_mono_2.35s",
+			ext:     "wav",
+			spec:    r.AudioFormatSpec{Codec: "pcm_s16le", Container: "wav", SampleRateHz: 16000, Channels: 1},
+			args:    []string{"-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=16000:duration=2.35", "-ac", "1", "-c:a", "pcm_s16le", "-f", "wav"},
+			wantMin: 2340,
+			wantMax: 2360,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), tc.name+"."+tc.ext)
+			cmd := exec.Command("ffmpeg", append(tc.args, path)...)
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("ffmpeg failed: %v: %s", err, out)
+			}
+			f, err := os.Open(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer f.Close()
+			ms, err := c.MeasureAudio(context.Background(), f, tc.spec)
+			if err != nil {
+				t.Fatalf("MeasureAudio failed on real ffmpeg output: %v", err)
+			}
+			if ms < tc.wantMin || ms > tc.wantMax {
+				t.Fatalf("MeasureAudio = %d ms, want [%d, %d]", ms, tc.wantMin, tc.wantMax)
+			}
+		})
 	}
 }
 
@@ -213,18 +407,4 @@ func TestExportMarkdownPlainTextAndPDF(t *testing.T) {
 			t.Fatalf("pdf export failed: err=%v len=%d", err, len(pdf.Data))
 		}
 	}
-}
-
-func itoa(n int) string {
-	if n == 0 {
-		return "0"
-	}
-	var b [20]byte
-	i := len(b)
-	for n > 0 {
-		i--
-		b[i] = byte('0' + n%10)
-		n /= 10
-	}
-	return string(b[i:])
 }

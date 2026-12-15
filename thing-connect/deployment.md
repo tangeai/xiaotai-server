@@ -1016,7 +1016,7 @@ user-server 启动时检查 `static/console/index.html` 和 `static/player/index
 | 部署 | 配置模板为 `recognition-server/config.yaml.example`，按 [4.6](#production-update) 补齐配置后发布 |
 | 共享依赖 | 与其他业务服务使用相同 MySQL/Redis、共享 `jwt_secret` 和 `internal.key`，使用独立 MQTT 连接身份。Admin 不与业务服务共用管理员 JWT |
 | Admin 配置 | 在「服务配置 → AI 识别 → 服务配置」配置 `mqtt.connection`、`recognition.models`（千问兼容接口、异步转写 `asr_base_url`、TTS 接口与 API Key）及 `recognition.storage`（私有读 OSS）。只用声音检测且 `media_days=0` 时可暂不启用 OSS；启用 AI 会议纪要或原声留存时必须启用 `recognition.storage` |
-| 运行时外部工具 | `audio_asr_llm` 依赖宿主 `PATH` 中的 `ffmpeg` / `ffprobe` 精确校验并计量音频时长，PDF 导出依赖中文字体文件（可通过环境变量 `RECOGNITION_FONT_TTF` 指定，或安装系统常用开源中文字体）。缺失时仅影响对应会议纪要上传或 PDF 导出，不阻断声音检测启动 |
+| 运行时外部资源 | PDF 导出依赖中文字体文件（可通过环境变量 `RECOGNITION_FONT_TTF` 指定，或安装系统常用开源中文字体）。缺失时仅影响会议纪要 PDF 导出，不阻断声音检测与会议纪要上传 |
 | MQTT 授权 | 发布 `device/+/notify`，单独合并时参考 `deploy/emqx/recognition-acl.conf` |
 | 代理 | Nginx 模板将 `/v1/recognition/` 转发到 9006 并拒绝内部路径；对精确路径 `/v1/recognition/requests` 设置 `client_max_body_size 25m`、`proxy_request_buffering off` 与 `proxy_read_timeout 310s` / `proxy_send_timeout 310s` 以支持大音频流式上传。`user-server` 同步放行 `/recognition`、`/recognition-records`、`/recognition-record` H5 路由 |
 | 服务发现 | `user-server` 的 `discovery.recognition_server_url` 使 `/services` 返回 `recognition-srv`；省略时不影响原服务发现 |

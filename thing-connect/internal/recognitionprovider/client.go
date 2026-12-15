@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
 	"strings"
 	r "thing-connect/internal/recognition"
 	"time"
@@ -36,22 +35,15 @@ func New() *Client {
 // SetFont overrides the TTF font bytes used for PDF export.
 func (c *Client) SetFont(font []byte) { c.Font = font }
 
-// RuntimeDependencies reports optional media/export binary readiness for
-// diagnostics without blocking audio_direct startup.
+// RuntimeDependencies reports optional export dependency readiness for
+// diagnostics without blocking recognition startup.
 func (c *Client) RuntimeDependencies() map[string]int64 {
-	ffmpegOK := int64(0)
-	if _, err := exec.LookPath("ffmpeg"); err == nil {
-		if _, err := exec.LookPath("ffprobe"); err == nil {
-			ffmpegOK = 1
-		}
-	}
 	fontOK := int64(0)
 	if len(c.Font) > 0 {
 		fontOK = 1
 	}
 	return map[string]int64{
-		"recognition_dep_ffmpeg_ready": ffmpegOK,
-		"recognition_dep_font_ready":   fontOK,
+		"recognition_dep_font_ready": fontOK,
 	}
 }
 

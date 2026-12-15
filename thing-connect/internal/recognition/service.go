@@ -229,7 +229,7 @@ func (s *Service) Submit(c context.Context, a Actor, id string, r Request) (Task
 }
 
 // SubmitLongAudio handles explicit-scheme_id audio_asr_llm submissions with
-// format verification, exact ffmpeg/ffprobe measurement, transactional quota reservation,
+// format verification, exact pure-Go duration measurement, transactional quota reservation,
 // private OSS upload, and rollback-on-failure.
 func (s *Service) SubmitLongAudio(ctx context.Context, a Actor, id string, req LongUploadRequest) (Task, bool, error) {
 	if a.DeviceID != id || id == "" {
