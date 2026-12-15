@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 
 	"github.com/go-pdf/fpdf"
@@ -87,10 +88,12 @@ func primarySummaryStage(task r.Task) *r.SummaryStage {
 
 func (c *Client) exportPDF(ctx context.Context, task r.Task, segments []r.TranscriptSegment) (out []byte, err error) {
 	if len(c.Font) == 0 {
+		slog.WarnContext(ctx, "recognition pdf export failed: font unavailable", "public_id", task.PublicID)
 		return nil, fmt.Errorf("%w: 未配置中文字体 RECOGNITION_FONT_TTF", r.ErrUnavailable)
 	}
 	defer func() {
-		if recover() != nil {
+		if rec := recover(); rec != nil {
+			slog.WarnContext(ctx, "recognition pdf export panicked", "public_id", task.PublicID, "font_bytes", len(c.Font), "panic", fmt.Sprint(rec))
 			out = nil
 			err = errors.New("PDF 导出失败")
 		}
@@ -98,6 +101,7 @@ func (c *Client) exportPDF(ctx context.Context, task r.Task, segments []r.Transc
 	p := fpdf.New("P", "mm", "A4", "")
 	p.AddUTF8FontFromBytes("cn", "", c.Font)
 	if p.Error() != nil {
+		slog.WarnContext(ctx, "recognition pdf export font load failed", "public_id", task.PublicID, "font_bytes", len(c.Font), "err", p.Error())
 		return nil, fmt.Errorf("%w: %w", r.ErrUnavailable, p.Error())
 	}
 	p.SetMargins(18, 18, 18)
@@ -154,8 +158,11 @@ func (c *Client) exportPDF(ctx context.Context, task r.Task, segments []r.Transc
 		p.Ln(3)
 	}
 	var buf bytes.Buffer
-	err = p.Output(&buf)
-	return buf.Bytes(), err
+	if err = p.Output(&buf); err != nil {
+		slog.WarnContext(ctx, "recognition pdf export render failed", "public_id", task.PublicID, "err", err)
+		return nil, err
+	}
+	return buf.Bytes(), nil
 }
 
 func renderSummaryPDF(p *fpdf.Fpdf, ss *r.SummaryStage) {

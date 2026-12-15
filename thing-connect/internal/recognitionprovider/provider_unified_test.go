@@ -408,3 +408,67 @@ func TestExportMarkdownPlainTextAndPDF(t *testing.T) {
 		}
 	}
 }
+
+func TestExtractTrueTypeFontFromTTCAndExportPDF(t *testing.T) {
+	// Synthetic TTC with an unsupported CFF ("OTTO") subfont followed by a valid TrueType subfont.
+	var ttc bytes.Buffer
+	ttc.WriteString("ttcf")
+	_ = binary.Write(&ttc, binary.BigEndian, uint16(1)) // major
+	_ = binary.Write(&ttc, binary.BigEndian, uint16(0)) // minor
+	_ = binary.Write(&ttc, binary.BigEndian, uint32(2)) // numFonts
+	// Header(12) + 2 offsets(8) = 20.
+	// Subfont 0 (OTTO) at offset 20 (12 bytes).
+	// Subfont 1 (TTF) at offset 32 (12 header + 16 table dir = 28 bytes; table payload at 60).
+	_ = binary.Write(&ttc, binary.BigEndian, uint32(20))
+	_ = binary.Write(&ttc, binary.BigEndian, uint32(32))
+	// Subfont 0: OTTO header.
+	ttc.WriteString("OTTO")
+	ttc.Write(make([]byte, 8))
+	// Subfont 1: TrueType header with 1 table ("head", 4 bytes at offset 60).
+	ttc.Write([]byte{0x00, 0x01, 0x00, 0x00})
+	_ = binary.Write(&ttc, binary.BigEndian, uint16(1))
+	ttc.Write(make([]byte, 6))
+	ttc.WriteString("head")
+	_ = binary.Write(&ttc, binary.BigEndian, uint32(0x11223344))
+	_ = binary.Write(&ttc, binary.BigEndian, uint32(60))
+	_ = binary.Write(&ttc, binary.BigEndian, uint32(4))
+	ttc.Write([]byte{0xde, 0xad, 0xbe, 0xef})
+
+	ttf, err := extractTrueTypeFont(ttc.Bytes())
+	if err != nil {
+		t.Fatalf("extractTrueTypeFont(synthetic TTC) failed: %v", err)
+	}
+	if !isTrueTypeSFNT(ttf[:4]) || binary.BigEndian.Uint32(ttf[20:24]) != 28 || !bytes.Equal(ttf[28:32], []byte{0xde, 0xad, 0xbe, 0xef}) {
+		t.Fatalf("unexpected extracted TTF layout: len=%d", len(ttf))
+	}
+
+	// Real system TTC test when wqy-zenhei.ttc is present.
+	if rawTTC, err := os.ReadFile("/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc"); err == nil && len(rawTTC) > 0 {
+		c := New()
+		c.SetFont(rawTTC)
+		schema := r.DefaultMeetingFormat()
+		spk := 0
+		task := r.Task{
+			PublicID:   "fedcba9876543210fedcba9876543210",
+			ID:         "req-ttc",
+			DeviceID:   "dev-01",
+			Pipeline:   r.PipelineAudioASRLLM,
+			DurationMS: 70000,
+			CreatedAt:  time.Date(2026, 12, 16, 0, 0, 0, 0, time.UTC),
+			Results: []r.Item{{
+				ID:       "item_1",
+				Pipeline: r.PipelineAudioASRLLM,
+				SummaryStage: &r.SummaryStage{
+					Status:           "succeeded",
+					OutputSchema:     &schema,
+					StructuredResult: json.RawMessage(`{"brief":"测试文泉驿 TTC 字体导出中文 PDF。","decisions":["支持 TTC 自动解包"],"todos":[{"task":"验证中文渲染","owner":"后端","due":"今日"}]}`),
+				},
+			}},
+		}
+		segs := []r.TranscriptSegment{{Seq: 1, SpeakerID: &spk, StartMS: 0, EndMS: 3000, Content: "这是一段包含中文的逐字稿内容。"}}
+		pdf, err := c.ExportDocument(context.Background(), "pdf", task, segs)
+		if err != nil || !bytes.HasPrefix(pdf.Data, []byte("%PDF-")) || len(pdf.Data) < 1000 {
+			t.Fatalf("PDF export with wqy-zenhei.ttc failed: err=%v len=%d", err, len(pdf.Data))
+		}
+	}
+}
