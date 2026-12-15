@@ -3,6 +3,7 @@ package recognition
 import (
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 )
 
@@ -55,16 +56,58 @@ func TestFormatSpecNormalizeResult(t *testing.T) {
 		}
 	})
 
-	t.Run("rejects unrelated json object with zero matching fields", func(t *testing.T) {
-		if _, err := spec.NormalizeResult([]byte(`{"error":"something else"}`)); !errors.Is(err, ErrInvalid) {
+	t.Run("unwraps single outer wrapper and maps chinese labels", func(t *testing.T) {
+		raw := []byte(`{"会议纪要":{"摘要":"确认发布时间。","结论":["本周五发布"],"待办":[{"事项":"更新文档","负责人":"李四","截止时间":"周四"}]}}`)
+		out, err := spec.NormalizeResult(raw)
+		if err != nil {
+			t.Fatalf("NormalizeResult failed: %v", err)
+		}
+		if err := spec.ValidateResult(out); err != nil {
+			t.Fatalf("ValidateResult failed: %v", err)
+		}
+		var parsed struct {
+			Brief     string              `json:"brief"`
+			Decisions []string            `json:"decisions"`
+			Todos     []map[string]string `json:"todos"`
+		}
+		if err := json.Unmarshal(out, &parsed); err != nil {
+			t.Fatalf("unmarshal normalized output: %v", err)
+		}
+		if parsed.Brief != "确认发布时间。" || len(parsed.Decisions) != 1 || len(parsed.Todos) != 1 || parsed.Todos[0]["task"] != "更新文档" || parsed.Todos[0]["owner"] != "李四" {
+			t.Fatalf("unexpected normalized output: %+v", parsed)
+		}
+	})
+
+	t.Run("rejects unrelated json object with zero matching fields and reports keys", func(t *testing.T) {
+		_, err := spec.NormalizeResult([]byte(`{"error":"something else","status":"fail"}`))
+		if !errors.Is(err, ErrInvalid) {
 			t.Fatalf("expected ErrInvalid, got %v", err)
+		}
+		if !strings.Contains(err.Error(), "got_keys=[error,status]") {
+			t.Fatalf("expected got_keys in error, got %v", err)
+		}
+	})
+
+	t.Run("splits multiline string into list items", func(t *testing.T) {
+		out, err := spec.NormalizeResult([]byte(`{"brief":"测试","decisions":"第一项结论\r\n第二项结论","todos":[]}`))
+		if err != nil {
+			t.Fatalf("NormalizeResult failed: %v", err)
+		}
+		var parsed struct {
+			Decisions []string `json:"decisions"`
+		}
+		if err := json.Unmarshal(out, &parsed); err != nil {
+			t.Fatal(err)
+		}
+		if len(parsed.Decisions) != 2 || parsed.Decisions[0] != "第一项结论" || parsed.Decisions[1] != "第二项结论" {
+			t.Fatalf("unexpected decisions: %#v", parsed.Decisions)
 		}
 	})
 
 	t.Run("rejects wrong field container types", func(t *testing.T) {
 		for _, bad := range []string{
 			`{"brief":["not a string"],"decisions":[],"todos":[]}`,
-			`{"brief":"ok","decisions":"not an array","todos":[]}`,
+			`{"brief":"ok","decisions":{"k":"v"},"todos":[]}`,
 			`{"brief":"ok","decisions":[],"todos":["not an object"]}`,
 			`{"brief":"ok","brief":"dup","decisions":[],"todos":[]}`,
 		} {

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"unicode"
@@ -223,6 +224,56 @@ func (f FormatSpec) ExampleJSON() string {
 	return string(raw)
 }
 
+// PromptInstructions renders an unambiguous plain-text field specification for
+// LLM system prompts without leaking the outer FormatSpec wrapper keys
+// ("title"/"fields") that models frequently copy verbatim.
+func (f FormatSpec) PromptInstructions() string {
+	var b strings.Builder
+	b.WriteString("输出 JSON 顶层必须且只能包含以下英文键名（严禁使用中文标签作为键名，严禁在最外层再套一层包装键）：\n")
+	for _, field := range f.Fields {
+		switch field.Type {
+		case "text":
+			fmt.Fprintf(&b, "- %q（%s）：字符串，未知填 \"\"\n", field.Key, field.Label)
+		case "list":
+			fmt.Fprintf(&b, "- %q（%s）：字符串数组，无内容填 []\n", field.Key, field.Label)
+		case "table":
+			cols := make([]string, 0, len(field.Columns))
+			for _, col := range field.Columns {
+				cols = append(cols, fmt.Sprintf("%q（%s）", col.Key, col.Label))
+			}
+			fmt.Fprintf(&b, "- %q（%s）：对象数组，每个对象包含英文键 %s，值均为字符串，未知填 \"\"，无内容填 []\n",
+				field.Key, field.Label, strings.Join(cols, "、"))
+		}
+	}
+	return strings.TrimRight(b.String(), "\n")
+}
+
+func (f FormatSpec) matchesAnyKey(obj map[string]any) bool {
+	for _, field := range f.Fields {
+		if _, ok := obj[field.Key]; ok {
+			return true
+		}
+		if field.Label != "" {
+			if _, ok := obj[field.Label]; ok {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func summarizeObjectKeys(obj map[string]any) string {
+	keys := make([]string, 0, len(obj))
+	for k := range obj {
+		keys = append(keys, truncateRunes(k, 32))
+	}
+	sort.Strings(keys)
+	if len(keys) > 10 {
+		keys = append(keys[:10], "...")
+	}
+	return strings.Join(keys, ",")
+}
+
 func stripJSONCodeFence(raw []byte) []byte {
 	b := bytes.TrimSpace(raw)
 	if !bytes.HasPrefix(b, []byte("```")) {
@@ -274,11 +325,23 @@ func (f FormatSpec) NormalizeResult(raw []byte) (json.RawMessage, error) {
 	if err := json.Unmarshal(cleaned, &obj); err != nil || obj == nil {
 		return nil, fmt.Errorf("%w: response is not a json object", ErrInvalid)
 	}
+	// Unwrap a single outer wrapper object (e.g. {"会议纪要": {...}} or {"result": {...}})
+	// when the outer level does not match any schema field directly.
+	if !f.matchesAnyKey(obj) && len(obj) == 1 {
+		for _, onlyVal := range obj {
+			if inner, ok := onlyVal.(map[string]any); ok && f.matchesAnyKey(inner) {
+				obj = inner
+			}
+		}
+	}
 
 	out := make(map[string]any, len(f.Fields))
 	matched := 0
 	for _, field := range f.Fields {
 		v, exists := obj[field.Key]
+		if !exists && field.Label != "" {
+			v, exists = obj[field.Label]
+		}
 		if exists {
 			matched++
 		}
@@ -294,8 +357,24 @@ func (f FormatSpec) NormalizeResult(raw []byte) (json.RawMessage, error) {
 				out[field.Key] = []string{}
 				continue
 			}
-			if s, ok := v.(string); ok && strings.TrimSpace(s) == "" {
-				out[field.Key] = []string{}
+			if s, ok := v.(string); ok {
+				cleanText, valid := sanitizeStructuredString(s)
+				if !valid {
+					return nil, fmt.Errorf("%w: field %q expected array", ErrInvalid, field.Key)
+				}
+				var lines []string
+				for _, line := range strings.Split(cleanText, "\n") {
+					if trimmed := strings.TrimSpace(line); trimmed != "" {
+						lines = append(lines, trimmed)
+					}
+				}
+				if len(lines) > 100 {
+					return nil, fmt.Errorf("%w: field %q expected array", ErrInvalid, field.Key)
+				}
+				if lines == nil {
+					lines = []string{}
+				}
+				out[field.Key] = lines
 				continue
 			}
 			items, ok := v.([]any)
@@ -338,7 +417,11 @@ func (f FormatSpec) NormalizeResult(raw []byte) (json.RawMessage, error) {
 				}
 				cleanRow := make(map[string]string, len(field.Columns))
 				for _, col := range field.Columns {
-					s, ok := sanitizeStructuredString(row[col.Key])
+					colVal, colExists := row[col.Key]
+					if !colExists && col.Label != "" {
+						colVal = row[col.Label]
+					}
+					s, ok := sanitizeStructuredString(colVal)
 					if !ok {
 						return nil, fmt.Errorf("%w: field %q column %q expected string", ErrInvalid, field.Key, col.Key)
 					}
@@ -352,7 +435,7 @@ func (f FormatSpec) NormalizeResult(raw []byte) (json.RawMessage, error) {
 		}
 	}
 	if len(f.Fields) > 0 && matched == 0 {
-		return nil, fmt.Errorf("%w: no schema fields matched", ErrInvalid)
+		return nil, fmt.Errorf("%w: no schema fields matched (got_keys=[%s])", ErrInvalid, summarizeObjectKeys(obj))
 	}
 	encoded, err := json.Marshal(out)
 	if err != nil {
