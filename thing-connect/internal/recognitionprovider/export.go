@@ -476,11 +476,28 @@ func drawPDFFlow(p *fpdf.Fpdf, title string, f r.Field, rows []map[string]string
 }
 
 func drawPDFMeasureCards(p *fpdf.Fpdf, title string, f r.Field, rows []map[string]string, listItems []string) {
-	count := len(rows)
-	if len(listItems) > 0 {
-		count = len(listItems)
+	type cardItem struct {
+		title  string
+		detail string
+		owner  string
 	}
-	if count == 0 {
+	var cards []cardItem
+	if len(listItems) > 0 {
+		cards = make([]cardItem, 0, len(listItems))
+		for _, item := range listItems {
+			cards = append(cards, cardItem{detail: stripBoldMarkers(strings.TrimSpace(item))})
+		}
+	} else {
+		cards = make([]cardItem, 0, len(rows))
+		for _, row := range rows {
+			cards = append(cards, cardItem{
+				title:  pickRowCol(row, f, 0, "title", "task", "name"),
+				detail: pickRowCol(row, f, 1, "detail", "desc", "description"),
+				owner:  pickRowCol(row, f, 2, "owner", "status", "due"),
+			})
+		}
+	}
+	if len(cards) == 0 {
 		return
 	}
 	pdfEnsureSpace(p, 24)
@@ -497,16 +514,8 @@ func drawPDFMeasureCards(p *fpdf.Fpdf, title string, f r.Field, rows []map[strin
 		bodyX  = 34.0
 		bodyW  = 153.0
 	)
-	for i := 0; i < count; i++ {
-		var cardTitle, detail, owner string
-		if len(listItems) > 0 {
-			detail = stripBoldMarkers(strings.TrimSpace(listItems[i]))
-		} else {
-			row := rows[i]
-			cardTitle = pickRowCol(row, f, 0, "title", "task", "name")
-			detail = pickRowCol(row, f, 1, "detail", "desc", "description")
-			owner = pickRowCol(row, f, 2, "owner", "status", "due")
-		}
+	for i, card := range cards {
+		cardTitle, detail, owner := card.title, card.detail, card.owner
 		p.SetFont("cn", "", 9.5)
 		detailLines := pdfWrapLines(p, detail, bodyW)
 		cardH := 7.0 + float64(len(detailLines))*5.2 + 5.0
