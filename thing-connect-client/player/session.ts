@@ -1,3 +1,5 @@
+import { selectVideoOutput } from './mjpeg422.ts';
+
 export class WatchPermissionError extends Error {}
 
 export interface StreamProfile { [key: string]: unknown }
@@ -19,7 +21,7 @@ export interface Connection {
   subscribeVideo(options: { streamId: number }): unknown;
   unsubscribeVideo(options: { streamId: number }): unknown;
 }
-interface Output { attach(): unknown; detach(): unknown }
+export interface Output { attach(): unknown; detach(): unknown }
 interface Input extends Output { setOptions(options: { sampleRate: number }): void; start(): Promise<void>; stop(): unknown }
 export interface MediaSDK {
   TiRtc: { initialize(options: unknown): void; videoOutputReady(): Promise<void> };
@@ -131,6 +133,7 @@ export class MediaSession {
         if (generation !== this.generation || data.byteLength <= 12) return;
         if (video ? !resources.videoSubscribed : !resources.audioSubscribed || new Uint8Array(data)[0] !== ids.upAudio) return;
         resources.connection.off(mediaEvent, onMedia);
+        if (video) resources.video = selectVideoOutput(video, resources.connection, ids.upVideo, data);
         clearTimeout(this.timeout);
         this.emit({ connected: true, connecting: false, message: '已连接 · 点击声音按钮开启或关闭声音' });
       };
