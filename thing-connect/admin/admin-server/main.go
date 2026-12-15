@@ -697,8 +697,13 @@ func adminWebDirectory(configured string) string {
 
 func serveStatic(r *gin.Engine, configured string) {
 	if candidate := adminWebDirectory(configured); candidate != "" {
-		r.Static("/assets", filepath.Join(candidate, "assets"))
-		r.Static("/admin/assets", filepath.Join(candidate, "assets"))
+		assetsDir := filepath.Join(candidate, "assets")
+		assetsCache := func(c *gin.Context) {
+			c.Header("Cache-Control", "public, max-age=31536000, immutable")
+			c.Next()
+		}
+		r.Group("/assets", assetsCache).Static("/", assetsDir)
+		r.Group("/admin/assets", assetsCache).Static("/", assetsDir)
 		favicon := filepath.Join(candidate, "favicon.svg")
 		if _, err := os.Stat(favicon); err == nil {
 			r.StaticFile("/favicon.svg", favicon)
@@ -718,6 +723,8 @@ func serveStatic(r *gin.Engine, configured string) {
 				c.Status(http.StatusNotFound)
 				return
 			}
+			c.Header("Cache-Control", "no-cache, no-store, must-revalidate")
+			c.Header("Pragma", "no-cache")
 			c.File(index)
 		})
 		return

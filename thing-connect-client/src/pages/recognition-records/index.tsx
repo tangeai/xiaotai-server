@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import Taro, { useLoad } from '@tarojs/taro';
 import { Text, View } from '@tarojs/components';
-import { Action, Notice } from '../../components/ui';
+import { Action, AIGeneratedNotice, Notice } from '../../components/ui';
 import {
   BackAction,
   PIPELINE_NAMES,
@@ -30,14 +30,28 @@ import { tr, usePageLanguage } from '../../platform/translate';
 import { readDevices } from '../../services/device-directory';
 import { errorText, request } from '../../services/api';
 
-const PIPELINE_OPTIONS: ('' | Pipeline)[] = ['', 'audio_direct', 'audio_asr_llm'];
+const PIPELINE_TABS: Array<{ value: '' | Pipeline; label: string }> = [
+  { value: '', label: '全部' },
+  { value: 'audio_asr_llm', label: PIPELINE_NAMES.audio_asr_llm },
+  { value: 'audio_direct', label: PIPELINE_NAMES.audio_direct },
+];
 const STATUS_OPTIONS = ['', ...RECORD_STATUSES] as const;
 
 function recordPreview(task: RecognitionTask): string {
   const summaries = (task.results || [])
     .map(item => item.result?.summary?.trim())
     .filter((s): s is string => Boolean(s));
-  return summaries.join('；');
+  return summaries.join('；').replace(/\*\*/g, '');
+}
+
+function activeAdvancedCount(f: RecordFilters): number {
+  let count = 0;
+  if (f.device) count++;
+  if (f.status) count++;
+  if (f.duration > 0) count++;
+  if (f.start) count++;
+  if (f.end) count++;
+  return count;
 }
 
 export default function RecognitionRecords() {
@@ -45,6 +59,7 @@ export default function RecognitionRecords() {
   const originDevice = useRef(''), generation = useRef(0);
   const [devices, setDevices] = useState<Device[]>([]);
   const [filters, setFilters] = useState<RecordFilters>(INITIAL_RECORD_FILTERS);
+  const [showFilters, setShowFilters] = useState(false);
   const [items, setItems] = useState<RecognitionTask[]>([]);
   const [cursor, setCursor] = useState<number | null>(null);
   const [busy, setBusy] = useState(true);
@@ -53,8 +68,11 @@ export default function RecognitionRecords() {
   useEffect(() => () => { generation.current++; }, []);
 
   useLoad(options => {
-    originDevice.current = options.device_id || '';
-    void load({ ...INITIAL_RECORD_FILTERS, device: originDevice.current });
+    const dev = options.device_id || '';
+    originDevice.current = dev;
+    const initial: RecordFilters = { ...INITIAL_RECORD_FILTERS, device: dev };
+    setFilters(initial);
+    void load(initial);
   });
 
   async function load(next: RecordFilters, after?: number) {
@@ -99,6 +117,7 @@ export default function RecognitionRecords() {
   const names = new Map(devices.map(d => [d.device_id, d.device_name || d.device_id]));
   if (filters.device && !names.has(filters.device)) names.set(filters.device, filters.device);
   const deviceIds = ['', ...names.keys()];
+  const advCount = activeAdvancedCount(filters);
 
   function update(changes: Partial<RecordFilters>) {
     const next: RecordFilters = { ...filters, ...changes };
@@ -112,19 +131,41 @@ export default function RecognitionRecords() {
       <BackAction fallback={originDevice.current ? '/pages/recognition/index?device_id=' + encodeURIComponent(originDevice.current) : '/pages/devices/index'} />
     </View>}
 
-    <View className='card'>
+    {/* Compact pipeline pills + collapsible filter toggle + refresh */}
+    <View className='rec-topbar'>
+      <View className='rec-pills'>
+        {PIPELINE_TABS.map(tab => {
+          const active = filters.pipeline === tab.value;
+          return <Button
+            key={tab.value || 'all'}
+            className={active ? 'rec-pill rec-pill-active' : 'rec-pill'}
+            onClick={() => update({ pipeline: tab.value })}
+          >
+            <Text>{tr(tab.label)}</Text>
+          </Button>;
+        })}
+      </View>
+      <View className='rec-topbar-tools'>
+        <Button
+          className={showFilters || advCount > 0 ? 'rec-tool-btn rec-tool-btn-active' : 'rec-tool-btn'}
+          onClick={() => setShowFilters(v => !v)}
+        >
+          <Text>{tr('筛选')}{advCount > 0 ? ` (${advCount})` : ''}</Text>
+        </Button>
+        <Button className='rec-tool-btn' disabled={busy} onClick={() => void load(filters)}>
+          <Text>{tr('刷新')}</Text>
+        </Button>
+      </View>
+    </View>
+
+    {/* Collapsible advanced filter drawer */}
+    {showFilters && <View className='card rec-filter-panel'>
       <View className='rec-filters'>
         <RecognitionFilterInput
           label={tr('设备')}
           options={[tr('全部设备'), ...Array.from(names.values())]}
           value={String(Math.max(0, deviceIds.indexOf(filters.device)))}
           change={v => update({ device: deviceIds[Number(v)] || '' })}
-        />
-        <RecognitionFilterInput
-          label={tr('场景 / 类型')}
-          options={[tr('全部场景'), tr(PIPELINE_NAMES.audio_direct), tr(PIPELINE_NAMES.audio_asr_llm)]}
-          value={String(Math.max(0, PIPELINE_OPTIONS.indexOf(filters.pipeline)))}
-          change={v => update({ pipeline: PIPELINE_OPTIONS[Number(v)] || '' })}
         />
         <RecognitionFilterInput
           label={tr('状态')}
@@ -152,39 +193,46 @@ export default function RecognitionRecords() {
         />
       </View>
       <View className='row rec-actions'>
-        <Action onClick={() => void load({ ...INITIAL_RECORD_FILTERS, device: originDevice.current })}>{tr('重置')}</Action>
-        <Action primary disabled={busy} onClick={() => void load(filters)}>{tr('刷新')}</Action>
+        <Action onClick={() => void load({ ...INITIAL_RECORD_FILTERS, pipeline: filters.pipeline })}>{tr('清空筛选')}</Action>
+        <Action primary onClick={() => setShowFilters(false)}>{tr('收起')}</Action>
       </View>
-    </View>
+    </View>}
 
-    {!!items.length && <View className='card rec-list'>
+    <AIGeneratedNotice text='以下识别摘要与分析结果由人工智能（AI）生成，仅供参考' />
+
+    {!!items.length && <View className='rec-card-list'>
       {items.map(item => {
         const pipeline = effectivePipeline(item.pipeline);
         const deviceName = names.get(item.device_id) || item.device_id;
         const preview = recordPreview(item);
         const hasAlarm = (item.results || []).some(r => r.result?.alarm);
         const schemeNames = (item.results || []).map(r => r.name || r.scheme_id).filter(Boolean).join('、');
+        const headline = preview || schemeNames || tr(PIPELINE_NAMES[pipeline]);
+        const metaParts = [
+          deviceName,
+          item.duration_ms ? formatClock(item.duration_ms) : '',
+          formatTimestamp(item.created_at),
+        ].filter(Boolean);
         return <Button
           key={item.public_id || item.request_id}
-          className='rec-entry'
+          className='rec-record-card'
           onClick={() => void Taro.navigateTo({ url: '/pages/recognition-record/index?id=' + encodeURIComponent(item.public_id) })}
         >
-          <View className='grow'>
+          <View className='rec-record-head'>
             <View className='rec-badges'>
               <PipelineTag pipeline={pipeline} />
               {pipeline === 'audio_direct' && hasAlarm && <Text className='rec-tag rec-tag-alarm'>{tr('异常告警')}</Text>}
               {pipeline === 'image_batch_llm' && <Text className='rec-tag rec-tag-image'>{item.media_count || 1} {tr('张图片')}</Text>}
-              <Text className='muted'>{formatTimestamp(item.created_at)}</Text>
             </View>
-            <View className='muted'>
-              {pipeline === 'audio_asr_llm'
-                ? `${deviceName}${item.duration_ms ? ` · ${formatClock(item.duration_ms)}` : ''}`
-                : `${deviceName}${schemeNames ? ` · ${schemeNames}` : ''}`}
-            </View>
-            {preview && <View className='rec-preview'>{preview}</View>}
+            <RecognitionStatusBadge value={item.status} />
           </View>
-          <RecognitionStatusBadge value={item.status} />
-          <Text className='muted'>›</Text>
+          <View className='rec-record-title'>
+            <Text>{headline}</Text>
+          </View>
+          <View className='rec-record-foot'>
+            <Text className='rec-record-meta'>{metaParts.join(' · ')}</Text>
+            <Text className='rec-record-chevron'>›</Text>
+          </View>
         </Button>;
       })}
     </View>}
@@ -193,6 +241,6 @@ export default function RecognitionRecords() {
       : error ? <View><Notice error>{error}</Notice>
         <Action onClick={() => void load(filters, cursor ?? undefined)}>{tr('重试')}</Action></View>
         : cursor != null ? <Action secondary onClick={() => void load(filters, cursor)}>{tr('加载更多')}</Action>
-          : <Text className='muted'>{items.length ? tr('没有更多识别记录') : tr('暂无符合条件的识别记录')}</Text>}
+          : <View className='rec-list-end'><Text className='muted'>{items.length ? tr('没有更多识别记录') : tr('暂无符合条件的识别记录')}</Text></View>}
   </View>;
 }

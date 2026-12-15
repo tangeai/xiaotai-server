@@ -134,13 +134,19 @@ func TestManagementRoutesWithoutWebsite(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "index.html"), []byte("management"), 0600); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.MkdirAll(filepath.Join(dir, "assets"), 0750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "assets", "app-abc123.js"), []byte("console.log(1)"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	router := gin.New()
 	refresh, err := registerWebsite(router, dir, dir, nil, nil)
 	if err != nil || refresh != nil {
 		t.Fatal("unexpected website registration", err)
 	}
 	serveStatic(router, dir)
-	for route, want := range map[string]int{"/": 302, "/admin/": 200, "/admin/login": 200, "/boards": 404, "/v1/unknown": 404} {
+	for route, want := range map[string]int{"/": 302, "/admin/": 200, "/admin/login": 200, "/admin/assets/app-abc123.js": 200, "/boards": 404, "/v1/unknown": 404} {
 		res := httptest.NewRecorder()
 		router.ServeHTTP(res, httptest.NewRequest("GET", route, nil))
 		if res.Code != want {
@@ -148,6 +154,12 @@ func TestManagementRoutesWithoutWebsite(t *testing.T) {
 		}
 		if route == "/" && res.Header().Get("Location") != "/admin/" {
 			t.Errorf("management redirect = %q", res.Header().Get("Location"))
+		}
+		if route == "/admin/" && !strings.Contains(res.Header().Get("Cache-Control"), "no-store") {
+			t.Errorf("/admin/ Cache-Control = %q, want no-store", res.Header().Get("Cache-Control"))
+		}
+		if route == "/admin/assets/app-abc123.js" && !strings.Contains(res.Header().Get("Cache-Control"), "immutable") {
+			t.Errorf("hashed asset Cache-Control = %q, want immutable", res.Header().Get("Cache-Control"))
 		}
 	}
 }

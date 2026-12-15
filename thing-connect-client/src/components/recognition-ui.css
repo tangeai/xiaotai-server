@@ -89,6 +89,39 @@
 .rec-brief-callout { padding:20px 22px;border-radius:14px;background:#edf5fc;border-left:6px solid #3a89c9 }
 .rec-brief-callout-title { display:block;margin-bottom:8px;font-size:26px;font-weight:700;color:#1f64a3 }
 .rec-brief-callout-body { font-size:26px;line-height:1.7;color:#263747;overflow-wrap:anywhere }
+/* Redesigned recognition records list & compact detail header */
+.rec-topbar { display:flex;align-items:center;justify-content:space-between;gap:12px;margin:8px 0 12px;flex-wrap:wrap }
+.rec-pills { display:flex;align-items:center;gap:10px;flex-wrap:wrap }
+.rec-pill,.rec-tool-btn,.rec-icon-chip,.rec-play-circle,.rec-seg-tab,.rec-record-card { margin:0;font:inherit;line-height:1.4;border:0 }
+.rec-pill:after,.rec-tool-btn:after,.rec-icon-chip:after,.rec-play-circle:after,.rec-seg-tab:after,.rec-record-card:after { border:0 }
+.rec-pill { padding:10px 22px;border-radius:999px;background:#eef2f0;color:#4a5952;font-size:25px;font-weight:500 }
+.rec-pill-active { background:#07c160;color:#fff;font-weight:600 }
+.rec-topbar-tools { display:flex;align-items:center;gap:10px }
+.rec-tool-btn { padding:10px 18px;border-radius:12px;background:#fff;border:1px solid #dce4df;color:#394741;font-size:24px }
+.rec-tool-btn-active { background:#ebf8ef;border-color:#07c160;color:#08773e;font-weight:600 }
+.rec-filter-panel { margin-bottom:14px }
+.rec-card-list { display:flex;flex-direction:column;gap:16px;margin-top:8px }
+.rec-record-card { display:flex;flex-direction:column;gap:12px;width:100%;padding:22px 24px;border-radius:18px;background:#fff;border:1px solid #e7eeea;box-shadow:0 2px 10px rgba(20,30,38,0.04);text-align:left;white-space:normal;overflow-wrap:anywhere }
+.rec-record-head { display:flex;align-items:center;justify-content:space-between;gap:10px;width:100% }
+.rec-record-title { font-size:30px;font-weight:600;color:#141e26;line-height:1.45;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden }
+.rec-record-foot { display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;padding-top:4px;border-top:1px solid #f1f5f2 }
+.rec-record-meta { font-size:23px;color:#6b7972;overflow-wrap:anywhere }
+.rec-record-chevron { font-size:28px;color:#9aa8a1;flex-shrink:0 }
+.rec-list-end { text-align:center;padding:18px 0 }
+.rec-detail-header { display:flex;flex-direction:column;gap:10px }
+.rec-detail-time { font-size:26px;font-weight:600;color:#1f2b25 }
+.rec-detail-meta { font-size:24px;color:#627069 }
+.rec-player-compact { margin-top:4px;padding:12px 16px }
+.rec-player-inline { display:flex;align-items:center;gap:12px;width:100% }
+.rec-play-circle { width:64px;height:64px;border-radius:50%;background:#07c160;color:#fff;display:flex;align-items:center;justify-content:center;flex-shrink:0;padding:0 }
+.rec-play-glyph { font-size:24px;line-height:1 }
+.rec-player-slider { flex:1;min-width:0 }
+.rec-export-chips { display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:12px;padding-top:8px;border-top:1px solid #edf2ef }
+.rec-icon-chip { display:inline-flex;align-items:center;gap:8px;padding:10px 20px;border-radius:999px;background:#f2f6f4;border:1px solid #dde6e1;color:#283730;font-size:24px;font-weight:500 }
+.rec-chip-icon { font-size:24px;line-height:1;color:#08773e }
+.rec-seg-tabs { display:flex;gap:8px;padding:6px;margin-bottom:18px;border-radius:14px;background:#f1f5f3 }
+.rec-seg-tab { flex:1;padding:12px 16px;border-radius:10px;background:transparent;color:#55645d;font-size:26px;font-weight:500;text-align:center }
+.rec-seg-tab-active { background:#fff;color:#08773e;font-weight:700;box-shadow:0 2px 6px rgba(0,0,0,0.06) }
 @media (max-width: 600PX) {
   .rec-filters .rec-field:first-child { flex-basis:100% }
   .rec-filters .rec-field { flex-basis:44% }
