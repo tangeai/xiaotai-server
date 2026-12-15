@@ -118,8 +118,10 @@ func (c *Client) exportPDF(ctx context.Context, task r.Task, segments []r.Transc
 	})
 	p.SetFooterFunc(func() {
 		p.SetY(-15)
-		p.SetFont("cn", "", 9)
-		p.CellFormat(174, 6, fmt.Sprintf("第 %d 页", p.PageNo()), "", 0, "C", false, 0, "")
+		p.SetFont("cn", "", 8.5)
+		p.SetTextColor(120, 132, 144)
+		p.CellFormat(120, 6, "内容由人工智能（AI）生成，仅供参考", "", 0, "L", false, 0, "")
+		p.CellFormat(54, 6, fmt.Sprintf("第 %d 页", p.PageNo()), "", 0, "R", false, 0, "")
 	})
 	p.AddPage()
 
@@ -169,16 +171,395 @@ func stripBoldMarkers(s string) string {
 	return strings.ReplaceAll(s, "**", "")
 }
 
+func pdfWrapLines(p *fpdf.Fpdf, text string, maxWidth float64) []string {
+	if maxWidth <= 10 {
+		maxWidth = 10
+	}
+	var out []string
+	for _, para := range strings.Split(text, "\n") {
+		if para == "" {
+			out = append(out, "")
+			continue
+		}
+		var line []rune
+		for _, ch := range para {
+			candidate := string(append(line, ch))
+			if len(line) > 0 && p.GetStringWidth(candidate) > maxWidth {
+				out = append(out, string(line))
+				line = []rune{ch}
+			} else {
+				line = append(line, ch)
+			}
+		}
+		if len(line) > 0 {
+			out = append(out, string(line))
+		}
+	}
+	return out
+}
+
+func pdfEnsureSpace(p *fpdf.Fpdf, needed float64) {
+	if p.GetY()+needed > 272 {
+		p.AddPage()
+	}
+}
+
+func pickRowCol(row map[string]string, f r.Field, idx int, preferred ...string) string {
+	for _, k := range preferred {
+		if v := stripBoldMarkers(strings.TrimSpace(row[k])); v != "" {
+			return v
+		}
+	}
+	if idx < len(f.Columns) {
+		return stripBoldMarkers(strings.TrimSpace(row[f.Columns[idx].Key]))
+	}
+	return ""
+}
+
+func drawPDFTagPills(p *fpdf.Fpdf, pills []string) {
+	if len(pills) == 0 {
+		return
+	}
+	p.SetFont("cn", "", 9)
+	const (
+		leftX  = 18.0
+		rightX = 192.0
+		pillH  = 7.2
+		gapX   = 3.0
+		gapY   = 2.6
+	)
+	pdfEnsureSpace(p, pillH+4)
+	x := leftX
+	y := p.GetY()
+	for _, label := range pills {
+		w := p.GetStringWidth(label) + 7.5
+		if w > rightX-leftX {
+			w = rightX - leftX
+		}
+		if x > leftX && x+w > rightX {
+			x = leftX
+			y += pillH + gapY
+			if y+pillH > 272 {
+				p.AddPage()
+				y = p.GetY()
+			}
+		}
+		p.SetFillColor(244, 247, 249)
+		p.SetDrawColor(218, 228, 236)
+		p.SetLineWidth(0.25)
+		p.RoundedRect(x, y, w, pillH, 3.2, "1234", "FD")
+		p.SetTextColor(32, 46, 58)
+		p.SetXY(x, y+0.6)
+		p.CellFormat(w, pillH-1.2, label, "", 0, "C", false, 0, "")
+		x += w + gapX
+	}
+	p.SetXY(leftX, y+pillH+3.5)
+}
+
+func drawPDFTimeline(p *fpdf.Fpdf, title string, f r.Field, rows []map[string]string) {
+	if len(rows) == 0 {
+		return
+	}
+	pdfEnsureSpace(p, 24)
+	p.Ln(2)
+	p.SetFont("cn", "", 12)
+	p.SetTextColor(20, 30, 38)
+	p.CellFormat(174, 7.5, title, "", 1, "L", false, 0, "")
+	p.Ln(1)
+
+	const (
+		leftX    = 18.0
+		railX    = 23.0
+		contentX = 31.0
+		contentW = 161.0
+	)
+	for i, row := range rows {
+		stage := pickRowCol(row, f, 0, "stage", "step", "phase")
+		nodeTitle := pickRowCol(row, f, 1, "title", "node", "name")
+		badge := ""
+		detail := ""
+		if len(f.Columns) >= 4 {
+			badge = pickRowCol(row, f, 2, "badge", "status", "tag")
+			detail = pickRowCol(row, f, 3, "detail", "desc", "description")
+		} else {
+			detail = pickRowCol(row, f, 2, "detail", "desc", "description")
+		}
+		p.SetFont("cn", "", 9.5)
+		detailLines := pdfWrapLines(p, detail, contentW)
+		itemH := 6.5 + float64(len(detailLines))*5.2 + 4.5
+		if stage != "" {
+			itemH += 4.8
+		}
+		pdfEnsureSpace(p, itemH)
+		startY := p.GetY()
+
+		// Vertical connecting line to next node.
+		if i < len(rows)-1 {
+			p.SetDrawColor(216, 225, 232)
+			p.SetLineWidth(0.6)
+			p.Line(railX, startY+4.5, railX, startY+itemH)
+		}
+		// Colored hollow dot.
+		if i < 2 || i == len(rows)-1 {
+			p.SetFillColor(212, 99, 76)
+		} else {
+			p.SetFillColor(58, 137, 201)
+		}
+		p.Circle(railX, startY+3.0, 2.0, "F")
+		p.SetFillColor(255, 255, 255)
+		p.Circle(railX, startY+3.0, 1.0, "F")
+
+		curY := startY
+		if stage != "" {
+			p.SetFont("cn", "", 8.5)
+			p.SetTextColor(116, 131, 145)
+			p.SetXY(contentX, curY)
+			p.CellFormat(contentW, 4.6, stage, "", 1, "L", false, 0, "")
+			curY += 4.8
+		}
+		p.SetFont("cn", "", 11)
+		p.SetTextColor(20, 30, 38)
+		p.SetXY(contentX, curY)
+		titleW := p.GetStringWidth(nodeTitle) + 2
+		if titleW > contentW-26 {
+			titleW = contentW - 26
+		}
+		p.CellFormat(titleW, 6.2, nodeTitle, "", 0, "L", false, 0, "")
+		if badge != "" {
+			p.SetFont("cn", "", 8)
+			bw := p.GetStringWidth(badge) + 5.5
+			bx := contentX + titleW + 2.5
+			if bx+bw <= leftX+174 {
+				p.SetFillColor(253, 238, 233)
+				p.RoundedRect(bx, curY+0.6, bw, 5.0, 1.6, "1234", "F")
+				p.SetTextColor(185, 70, 48)
+				p.SetXY(bx, curY+0.6)
+				p.CellFormat(bw, 5.0, badge, "", 0, "C", false, 0, "")
+			}
+		}
+		curY += 6.6
+		p.SetFont("cn", "", 9.5)
+		p.SetTextColor(74, 88, 102)
+		for _, ln := range detailLines {
+			p.SetXY(contentX, curY)
+			p.CellFormat(contentW, 5.2, ln, "", 1, "L", false, 0, "")
+			curY += 5.2
+		}
+		p.SetXY(leftX, startY+itemH)
+	}
+	p.Ln(1.5)
+}
+
+func drawPDFFlow(p *fpdf.Fpdf, title string, f r.Field, rows []map[string]string) {
+	if len(rows) == 0 {
+		return
+	}
+	pdfEnsureSpace(p, 28)
+	p.Ln(2)
+	p.SetFont("cn", "", 12)
+	p.SetTextColor(20, 30, 38)
+	p.CellFormat(174, 7.5, title, "", 1, "L", false, 0, "")
+	p.Ln(1.5)
+
+	const (
+		leftX  = 18.0
+		rightX = 192.0
+		boxH   = 15.0
+		rowGap = 4.0
+	)
+	x := leftX
+	y := p.GetY()
+	for i, row := range rows {
+		node := pickRowCol(row, f, 0, "node", "title", "step")
+		if node == "" {
+			continue
+		}
+		sub := pickRowCol(row, f, 1, "sub", "detail", "desc")
+		arrow := pickRowCol(row, f, 2, "arrow", "relation", "next")
+
+		p.SetFont("cn", "", 9.5)
+		nw := p.GetStringWidth(node) + 8
+		if sub != "" {
+			p.SetFont("cn", "", 8)
+			if sw := p.GetStringWidth(sub) + 8; sw > nw {
+				nw = sw
+			}
+		}
+		if nw < 30 {
+			nw = 30
+		}
+		if nw > 64 {
+			nw = 64
+		}
+		arrowW := 0.0
+		if i < len(rows)-1 {
+			arrowW = 10.0
+			if arrow != "" {
+				p.SetFont("cn", "", 7.5)
+				if aw := p.GetStringWidth(arrow) + 5; aw > arrowW {
+					arrowW = aw
+				}
+			}
+		}
+		if x > leftX && x+nw > rightX {
+			x = leftX
+			y += boxH + rowGap
+			if y+boxH > 272 {
+				p.AddPage()
+				y = p.GetY()
+			}
+		}
+		switch {
+		case i == 0:
+			p.SetFillColor(240, 250, 247)
+			p.SetDrawColor(59, 140, 124)
+		case i == len(rows)-1:
+			p.SetFillColor(255, 244, 241)
+			p.SetDrawColor(212, 99, 76)
+		default:
+			p.SetFillColor(255, 255, 255)
+			p.SetDrawColor(203, 215, 226)
+		}
+		p.SetLineWidth(0.35)
+		p.RoundedRect(x, y, nw, boxH, 2.5, "1234", "FD")
+		p.SetFont("cn", "", 9.5)
+		p.SetTextColor(20, 30, 38)
+		if sub == "" {
+			p.SetXY(x, y+4.2)
+			p.CellFormat(nw, 6, node, "", 0, "C", false, 0, "")
+		} else {
+			p.SetXY(x, y+2.0)
+			p.CellFormat(nw, 5.5, node, "", 0, "C", false, 0, "")
+			p.SetFont("cn", "", 7.8)
+			p.SetTextColor(104, 119, 133)
+			p.SetXY(x, y+8.0)
+			p.CellFormat(nw, 5.0, sub, "", 0, "C", false, 0, "")
+		}
+		x += nw
+
+		if i < len(rows)-1 && x+arrowW <= rightX {
+			midY := y + boxH/2
+			if arrow != "" {
+				p.SetFont("cn", "", 7.5)
+				p.SetTextColor(90, 107, 122)
+				p.SetXY(x, midY-5.2)
+				p.CellFormat(arrowW, 4.2, arrow, "", 0, "C", false, 0, "")
+			}
+			p.SetDrawColor(145, 160, 175)
+			p.SetLineWidth(0.35)
+			p.Line(x+1.5, midY, x+arrowW-2.0, midY)
+			p.Line(x+arrowW-3.5, midY-1.3, x+arrowW-1.8, midY)
+			p.Line(x+arrowW-3.5, midY+1.3, x+arrowW-1.8, midY)
+			x += arrowW
+		} else if i < len(rows)-1 {
+			x += 3
+		}
+	}
+	p.SetXY(leftX, y+boxH+4)
+}
+
+func drawPDFMeasureCards(p *fpdf.Fpdf, title string, f r.Field, rows []map[string]string, listItems []string) {
+	count := len(rows)
+	if len(listItems) > 0 {
+		count = len(listItems)
+	}
+	if count == 0 {
+		return
+	}
+	pdfEnsureSpace(p, 24)
+	p.Ln(2)
+	p.SetFont("cn", "", 12)
+	p.SetTextColor(20, 30, 38)
+	p.CellFormat(174, 7.5, title, "", 1, "L", false, 0, "")
+	p.Ln(1)
+
+	const (
+		leftX  = 18.0
+		cardW  = 174.0
+		badgeW = 9.0
+		bodyX  = 34.0
+		bodyW  = 153.0
+	)
+	for i := 0; i < count; i++ {
+		var cardTitle, detail, owner string
+		if len(listItems) > 0 {
+			detail = stripBoldMarkers(strings.TrimSpace(listItems[i]))
+		} else {
+			row := rows[i]
+			cardTitle = pickRowCol(row, f, 0, "title", "task", "name")
+			detail = pickRowCol(row, f, 1, "detail", "desc", "description")
+			owner = pickRowCol(row, f, 2, "owner", "status", "due")
+		}
+		p.SetFont("cn", "", 9.5)
+		detailLines := pdfWrapLines(p, detail, bodyW)
+		cardH := 7.0 + float64(len(detailLines))*5.2 + 5.0
+		if cardTitle != "" {
+			cardH += 6.2
+		}
+		if cardH < 17 {
+			cardH = 17
+		}
+		pdfEnsureSpace(p, cardH+3)
+		y := p.GetY()
+
+		// Outer card box.
+		p.SetFillColor(250, 251, 252)
+		p.SetDrawColor(227, 234, 240)
+		p.SetLineWidth(0.3)
+		p.RoundedRect(leftX, y, cardW, cardH, 3.0, "1234", "FD")
+
+		// Left numbered badge.
+		p.SetFillColor(253, 238, 233)
+		p.RoundedRect(leftX+3.5, y+3.8, badgeW, badgeW, 2.2, "1234", "F")
+		p.SetFont("cn", "", 10.5)
+		p.SetTextColor(194, 79, 56)
+		p.SetXY(leftX+3.5, y+4.8)
+		p.CellFormat(badgeW, 7.0, fmt.Sprintf("%d", i+1), "", 0, "C", false, 0, "")
+
+		curY := y + 3.5
+		if cardTitle != "" {
+			p.SetFont("cn", "", 11)
+			p.SetTextColor(20, 30, 38)
+			p.SetXY(bodyX, curY)
+			p.CellFormat(bodyW-28, 6.2, cardTitle, "", 0, "L", false, 0, "")
+			if owner != "" {
+				p.SetFont("cn", "", 8)
+				ow := p.GetStringWidth(owner) + 5.5
+				ox := leftX + cardW - 4.0 - ow
+				p.SetFillColor(238, 244, 250)
+				p.RoundedRect(ox, curY+0.6, ow, 5.0, 1.6, "1234", "F")
+				p.SetTextColor(39, 100, 158)
+				p.SetXY(ox, curY+0.6)
+				p.CellFormat(ow, 5.0, owner, "", 0, "C", false, 0, "")
+			}
+			curY += 6.6
+		}
+		p.SetFont("cn", "", 9.5)
+		p.SetTextColor(74, 88, 102)
+		for _, ln := range detailLines {
+			p.SetXY(bodyX, curY)
+			p.CellFormat(bodyW, 5.2, ln, "", 1, "L", false, 0, "")
+			curY += 5.2
+		}
+		p.SetXY(leftX, y+cardH+3.0)
+	}
+}
+
 func renderSummaryPDF(p *fpdf.Fpdf, ss *r.SummaryStage) {
 	if ss.OutputSchema == nil {
 		return
 	}
 	spec := *ss.OutputSchema
+	isRich := false
+	for _, f := range spec.Fields {
+		if f.Display != "" {
+			isRich = true
+			break
+		}
+	}
 	write := func(txt string, heading bool) {
 		if heading {
-			if p.GetY() > 252 {
-				p.AddPage()
-			}
+			pdfEnsureSpace(p, 16)
 			p.Ln(2)
 			p.SetFont("cn", "", 12)
 			p.SetTextColor(27, 93, 128)
@@ -186,16 +567,26 @@ func renderSummaryPDF(p *fpdf.Fpdf, ss *r.SummaryStage) {
 			p.SetFont("cn", "", 10)
 			p.SetTextColor(32, 42, 52)
 		}
-		for _, para := range strings.Split(txt, "\n") {
-			chars := []rune(para)
-			for len(chars) > 0 {
-				n := min(len(chars), 36)
-				p.CellFormat(174, 6, string(chars[:n]), "", 1, "L", false, 0, "")
-				chars = chars[n:]
-			}
+		for _, ln := range pdfWrapLines(p, txt, 174) {
+			pdfEnsureSpace(p, 7)
+			p.CellFormat(174, 6, ln, "", 1, "L", false, 0, "")
 		}
 	}
-	write(spec.Title, true)
+
+	if isRich {
+		// Editorial eyebrow bar.
+		eyebrowY := p.GetY() + 2
+		p.SetFillColor(201, 89, 66)
+		p.Rect(18, eyebrowY+2.2, 7.5, 0.9, "F")
+		p.SetFont("cn", "", 9)
+		p.SetTextColor(201, 89, 66)
+		p.SetXY(27.5, eyebrowY)
+		p.CellFormat(160, 5.5, spec.Title, "", 1, "L", false, 0, "")
+		p.SetX(18)
+	} else {
+		write(spec.Title, true)
+	}
+
 	var result map[string]json.RawMessage
 	if ss.Status == "succeeded" && json.Unmarshal(ss.StructuredResult, &result) == nil {
 		for _, f := range spec.Fields {
@@ -206,57 +597,54 @@ func renderSummaryPDF(p *fpdf.Fpdf, ss *r.SummaryStage) {
 				_ = json.Unmarshal(raw, &txt)
 				txt = stripBoldMarkers(strings.TrimSpace(txt))
 				if txt == "" {
-					if f.Display == "headline" || f.Display == "lead" {
+					if f.Display == "headline" || f.Display == "lead" || f.Display == "callout" {
 						continue
 					}
 					txt = "—"
 				}
 				switch f.Display {
 				case "headline":
-					if p.GetY() > 248 {
-						p.AddPage()
-					}
-					p.Ln(2)
-					p.SetFont("cn", "", 14)
-					p.SetTextColor(20, 32, 46)
-					for _, para := range strings.Split(txt, "\n") {
-						chars := []rune(para)
-						for len(chars) > 0 {
-							n := min(len(chars), 26)
-							p.CellFormat(174, 7.5, string(chars[:n]), "", 1, "L", false, 0, "")
-							chars = chars[n:]
-						}
+					p.SetFont("cn", "", 15)
+					lines := pdfWrapLines(p, txt, 174)
+					pdfEnsureSpace(p, float64(len(lines))*8+4)
+					p.Ln(1)
+					p.SetTextColor(20, 30, 38)
+					for _, ln := range lines {
+						p.CellFormat(174, 8.0, ln, "", 1, "L", false, 0, "")
 					}
 					p.Ln(1)
 				case "lead":
-					write(txt, false)
-					p.Ln(1)
-				case "callout":
-					if p.GetY() > 240 {
-						p.AddPage()
-					}
-					p.Ln(3)
-					startY := p.GetY()
-					p.SetFillColor(238, 245, 252)
-					p.SetTextColor(24, 90, 148)
-					p.SetFont("cn", "", 11)
-					p.SetX(22)
-					p.CellFormat(168, 7, f.Label, "", 1, "L", true, 0, "")
 					p.SetFont("cn", "", 10)
-					p.SetTextColor(32, 42, 52)
-					for _, para := range strings.Split(txt, "\n") {
-						chars := []rune(para)
-						for len(chars) > 0 {
-							n := min(len(chars), 34)
-							p.SetX(22)
-							p.CellFormat(168, 6, string(chars[:n]), "", 1, "L", true, 0, "")
-							chars = chars[n:]
-						}
+					p.SetTextColor(58, 70, 82)
+					for _, ln := range pdfWrapLines(p, txt, 174) {
+						pdfEnsureSpace(p, 7)
+						p.CellFormat(174, 6.2, ln, "", 1, "L", false, 0, "")
 					}
-					endY := p.GetY()
-					p.SetFillColor(56, 132, 204)
-					p.Rect(18, startY, 2.5, endY-startY, "F")
 					p.Ln(2)
+				case "callout":
+					p.SetFont("cn", "", 9.5)
+					lines := pdfWrapLines(p, txt, 162)
+					boxH := 10.5 + float64(len(lines))*5.6 + 3.5
+					pdfEnsureSpace(p, boxH+4)
+					p.Ln(2)
+					startY := p.GetY()
+					p.SetFillColor(237, 245, 252)
+					p.RoundedRect(18, startY, 174, boxH, 2.5, "1234", "F")
+					p.SetFillColor(58, 137, 201)
+					p.Rect(18, startY, 2.4, boxH, "F")
+					p.SetTextColor(31, 100, 163)
+					p.SetFont("cn", "", 10.5)
+					p.SetXY(24, startY+2.5)
+					p.CellFormat(164, 6.5, f.Label, "", 1, "L", false, 0, "")
+					p.SetFont("cn", "", 9.5)
+					p.SetTextColor(38, 55, 71)
+					curY := startY + 9.5
+					for _, ln := range lines {
+						p.SetXY(24, curY)
+						p.CellFormat(164, 5.6, ln, "", 1, "L", false, 0, "")
+						curY += 5.6
+					}
+					p.SetXY(18, startY+boxH+3)
 				default:
 					write(f.Label, true)
 					write(txt, false)
@@ -264,94 +652,65 @@ func renderSummaryPDF(p *fpdf.Fpdf, ss *r.SummaryStage) {
 			case "list":
 				var list []string
 				_ = json.Unmarshal(raw, &list)
-				if f.Display == "tags" && len(list) > 0 {
+				switch f.Display {
+				case "tags":
 					var clean []string
 					for _, txt := range list {
 						if t := stripBoldMarkers(strings.TrimSpace(txt)); t != "" {
 							clean = append(clean, t)
 						}
 					}
-					if len(clean) > 0 {
-						write(strings.Join(clean, "  ·  "), false)
+					drawPDFTagPills(p, clean)
+				case "cards":
+					drawPDFMeasureCards(p, f.Label, f, nil, list)
+				default:
+					write(f.Label, true)
+					if len(list) == 0 {
+						write("—", false)
 					}
-					continue
-				}
-				write(f.Label, true)
-				if len(list) == 0 {
-					write("—", false)
-				}
-				for i, txt := range list {
-					write(fmt.Sprintf("%d. %s", i+1, stripBoldMarkers(txt)), false)
+					for i, txt := range list {
+						write(fmt.Sprintf("%d. %s", i+1, stripBoldMarkers(txt)), false)
+					}
 				}
 			case "table":
 				var rows []map[string]string
 				_ = json.Unmarshal(raw, &rows)
-				if f.Display == "tags" {
+				switch f.Display {
+				case "tags":
 					var tags []string
 					for _, row := range rows {
-						if len(f.Columns) >= 2 {
-							k := stripBoldMarkers(strings.TrimSpace(row[f.Columns[0].Key]))
-							v := stripBoldMarkers(strings.TrimSpace(row[f.Columns[1].Key]))
-							if k != "" && v != "" {
-								tags = append(tags, k+"："+v)
-							}
+						k := pickRowCol(row, f, 0, "label", "key", "name")
+						v := pickRowCol(row, f, 1, "value", "content", "val")
+						if k != "" && v != "" {
+							tags = append(tags, k+"："+v)
+						} else if v != "" {
+							tags = append(tags, v)
 						}
 					}
-					if len(tags) > 0 {
-						write(strings.Join(tags, "   |   "), false)
-						p.Ln(1)
+					drawPDFTagPills(p, tags)
+				case "timeline":
+					drawPDFTimeline(p, f.Label, f, rows)
+				case "flow":
+					drawPDFFlow(p, f.Label, f, rows)
+				case "cards":
+					drawPDFMeasureCards(p, f.Label, f, rows, nil)
+				default:
+					write(f.Label, true)
+					if len(rows) == 0 {
+						write("—", false)
 					}
-					continue
-				}
-				if f.Display == "flow" && len(rows) == 0 {
-					continue
-				}
-				write(f.Label, true)
-				if len(rows) == 0 {
-					write("—", false)
-				}
-				if f.Display == "flow" && len(rows) > 0 {
-					var chain []string
-					for _, row := range rows {
-						node := stripBoldMarkers(strings.TrimSpace(row[f.Columns[0].Key]))
-						if node == "" {
-							continue
-						}
-						if len(f.Columns) >= 2 {
-							if sub := stripBoldMarkers(strings.TrimSpace(row[f.Columns[1].Key])); sub != "" {
-								node += "（" + sub + "）"
+					for i, row := range rows {
+						var parts []string
+						for _, col := range f.Columns {
+							txt := stripBoldMarkers(strings.TrimSpace(row[col.Key]))
+							if txt == "" {
+								txt = "—"
 							}
-						}
-						if len(f.Columns) >= 3 {
-							if arrow := stripBoldMarkers(strings.TrimSpace(row[f.Columns[2].Key])); arrow != "" {
-								node += " —[" + arrow + "]→"
-							}
-						}
-						chain = append(chain, node)
-					}
-					if len(chain) > 0 {
-						write(strings.Join(chain, " "), false)
-					}
-					continue
-				}
-				for i, row := range rows {
-					var parts []string
-					for _, col := range f.Columns {
-						txt := stripBoldMarkers(strings.TrimSpace(row[col.Key]))
-						if txt == "" {
-							if f.Display != "" {
-								continue
-							}
-							txt = "—"
-						}
-						if f.Display != "" {
-							parts = append(parts, txt)
-						} else {
 							parts = append(parts, col.Label+" "+txt)
 						}
-					}
-					if len(parts) > 0 {
-						write(fmt.Sprintf("%d. %s", i+1, strings.Join(parts, "   ")), false)
+						if len(parts) > 0 {
+							write(fmt.Sprintf("%d. %s", i+1, strings.Join(parts, "   ")), false)
+						}
 					}
 				}
 			}
