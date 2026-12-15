@@ -3,8 +3,10 @@ package recognition
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"regexp"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -198,6 +200,168 @@ func (f FormatSpec) ValidateResult(raw []byte) error {
 		}
 	}
 	return nil
+}
+
+// ExampleJSON builds a minimal JSON skeleton matching f to guide LLM output.
+func (f FormatSpec) ExampleJSON() string {
+	out := make(map[string]any, len(f.Fields))
+	for _, field := range f.Fields {
+		switch field.Type {
+		case "text":
+			out[field.Key] = ""
+		case "list":
+			out[field.Key] = []string{}
+		case "table":
+			row := make(map[string]string, len(field.Columns))
+			for _, col := range field.Columns {
+				row[col.Key] = ""
+			}
+			out[field.Key] = []map[string]string{row}
+		}
+	}
+	raw, _ := json.Marshal(out)
+	return string(raw)
+}
+
+func stripJSONCodeFence(raw []byte) []byte {
+	b := bytes.TrimSpace(raw)
+	if !bytes.HasPrefix(b, []byte("```")) {
+		return b
+	}
+	nl := bytes.IndexByte(b, '\n')
+	if nl < 0 {
+		return b
+	}
+	b = bytes.TrimSpace(b[nl+1:])
+	if bytes.HasSuffix(b, []byte("```")) {
+		b = bytes.TrimSuffix(b, []byte("```"))
+	}
+	return bytes.TrimSpace(b)
+}
+
+func sanitizeStructuredString(v any) (string, bool) {
+	switch x := v.(type) {
+	case nil:
+		return "", true
+	case string:
+		s := strings.ReplaceAll(x, "\r\n", "\n")
+		s = strings.ReplaceAll(s, "\r", "\n")
+		if len(s) > 8192 || strings.IndexFunc(s, func(c rune) bool { return unicode.IsControl(c) && c != '\n' && c != '\t' }) >= 0 {
+			return "", false
+		}
+		return s, true
+	case float64:
+		return strconv.FormatFloat(x, 'f', -1, 64), true
+	case bool:
+		return strconv.FormatBool(x), true
+	default:
+		return "", false
+	}
+}
+
+// NormalizeResult tolerates harmless LLM formatting drift (markdown code fences,
+// CRLF newlines, null/missing optional fields, scalar numbers/booleans, and extra
+// unknown keys) while enforcing strict FormatSpec compliance on the returned JSON.
+func (f FormatSpec) NormalizeResult(raw []byte) (json.RawMessage, error) {
+	cleaned := stripJSONCodeFence(raw)
+	if len(cleaned) == 0 || len(cleaned) > 32768 {
+		return nil, fmt.Errorf("%w: response length out of bounds (%d)", ErrInvalid, len(cleaned))
+	}
+	if !uniqueJSON(cleaned) {
+		return nil, fmt.Errorf("%w: duplicate json keys or malformed syntax", ErrInvalid)
+	}
+	var obj map[string]any
+	if err := json.Unmarshal(cleaned, &obj); err != nil || obj == nil {
+		return nil, fmt.Errorf("%w: response is not a json object", ErrInvalid)
+	}
+
+	out := make(map[string]any, len(f.Fields))
+	matched := 0
+	for _, field := range f.Fields {
+		v, exists := obj[field.Key]
+		if exists {
+			matched++
+		}
+		switch field.Type {
+		case "text":
+			s, ok := sanitizeStructuredString(v)
+			if !ok {
+				return nil, fmt.Errorf("%w: field %q expected string", ErrInvalid, field.Key)
+			}
+			out[field.Key] = s
+		case "list":
+			if !exists || v == nil {
+				out[field.Key] = []string{}
+				continue
+			}
+			if s, ok := v.(string); ok && strings.TrimSpace(s) == "" {
+				out[field.Key] = []string{}
+				continue
+			}
+			items, ok := v.([]any)
+			if !ok || len(items) > 100 {
+				return nil, fmt.Errorf("%w: field %q expected array", ErrInvalid, field.Key)
+			}
+			cleanItems := make([]string, 0, len(items))
+			for _, item := range items {
+				if item == nil {
+					continue
+				}
+				s, ok := sanitizeStructuredString(item)
+				if !ok {
+					return nil, fmt.Errorf("%w: field %q item expected string", ErrInvalid, field.Key)
+				}
+				cleanItems = append(cleanItems, s)
+			}
+			out[field.Key] = cleanItems
+		case "table":
+			if !exists || v == nil {
+				out[field.Key] = []map[string]string{}
+				continue
+			}
+			if s, ok := v.(string); ok && strings.TrimSpace(s) == "" {
+				out[field.Key] = []map[string]string{}
+				continue
+			}
+			items, ok := v.([]any)
+			if !ok || len(items) > 100 {
+				return nil, fmt.Errorf("%w: field %q expected table array", ErrInvalid, field.Key)
+			}
+			cleanRows := make([]map[string]string, 0, len(items))
+			for _, item := range items {
+				if item == nil {
+					continue
+				}
+				row, ok := item.(map[string]any)
+				if !ok {
+					return nil, fmt.Errorf("%w: field %q row expected object", ErrInvalid, field.Key)
+				}
+				cleanRow := make(map[string]string, len(field.Columns))
+				for _, col := range field.Columns {
+					s, ok := sanitizeStructuredString(row[col.Key])
+					if !ok {
+						return nil, fmt.Errorf("%w: field %q column %q expected string", ErrInvalid, field.Key, col.Key)
+					}
+					cleanRow[col.Key] = s
+				}
+				cleanRows = append(cleanRows, cleanRow)
+			}
+			out[field.Key] = cleanRows
+		default:
+			return nil, fmt.Errorf("%w: unsupported field type %q", ErrInvalid, field.Type)
+		}
+	}
+	if len(f.Fields) > 0 && matched == 0 {
+		return nil, fmt.Errorf("%w: no schema fields matched", ErrInvalid)
+	}
+	encoded, err := json.Marshal(out)
+	if err != nil {
+		return nil, fmt.Errorf("%w: marshal normalized result", ErrInvalid)
+	}
+	if err := f.ValidateResult(encoded); err != nil {
+		return nil, fmt.Errorf("%w: post-normalize validation failed", ErrInvalid)
+	}
+	return json.RawMessage(encoded), nil
 }
 
 // ExtractSummaryPreview extracts a concise one-line preview from a validated

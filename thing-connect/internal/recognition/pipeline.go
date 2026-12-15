@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -408,6 +409,13 @@ func (audioASRLLMPipeline) Execute(ctx context.Context, w Work, deps StageDeps) 
 		raw, usage, err := deps.Long.Summarize(ctx, deps.Config, spec, transcriptJSON)
 		done.Usage = usage
 		done.Usage.Model = spec.Model
+		var (
+			normalized json.RawMessage
+			normErr    error
+		)
+		if err == nil {
+			normalized, normErr = spec.OutputSchema.NormalizeResult(raw)
+		}
 		switch {
 		case errors.Is(err, ErrRateLimited) && w.Attempts < 3:
 			delay := time.Duration(1<<max(0, w.Attempts)) * time.Second
@@ -421,7 +429,17 @@ func (audioASRLLMPipeline) Execute(ctx context.Context, w Work, deps StageDeps) 
 			done.FailReason = "provider_rejected"
 			done.FailMessage = "会议纪要模型拒绝或限流，已保留完整逐字稿"
 			return done
-		case errors.Is(err, ErrInvalid) || (err == nil && spec.OutputSchema.ValidateResult(raw) != nil):
+		case errors.Is(err, ErrInvalid) || normErr != nil:
+			reasonErr := err
+			if reasonErr == nil {
+				reasonErr = normErr
+			}
+			slog.WarnContext(ctx, "recognition summary format invalid",
+				"task_key", w.TaskKey,
+				"model", spec.Model,
+				"raw_bytes", len(raw),
+				"reason", reasonErr.Error(),
+			)
 			done.Failed = true
 			done.Unknown = false
 			done.FailReason = "invalid_format"
@@ -434,11 +452,11 @@ func (audioASRLLMPipeline) Execute(ctx context.Context, w Work, deps StageDeps) 
 			done.FailMessage = "会议纪要生成状态待确认，不会自动重复调用"
 			return done
 		default:
-			preview := spec.OutputSchema.ExtractSummaryPreview(raw)
+			preview := spec.OutputSchema.ExtractSummaryPreview(normalized)
 			if preview == "" {
 				preview = fmt.Sprintf("已完成转写（共 %d 句）并生成会议纪要", len(w.Segments))
 			}
-			done.StructuredResult = raw
+			done.StructuredResult = normalized
 			done.Result = &Result{
 				Summary: preview,
 				Alarm:   false,

@@ -96,7 +96,7 @@ curl "$RECOGNITION_SERVER/v1/recognition/requests" \
   -F 'files=@meeting.ogg;type=audio/ogg'
 ```
 
-服务端对上传连接施加 30 秒读空闲超时与 300 秒总超时，执行 OggS 页级 CRC-32 / `OpusHead` 或 WAV 头校验并通过 `ffprobe`/`ffmpeg` 精确计量音频时长，随后写入私有 OSS 并返回 HTTP 202。未启用私有 OSS（`recognition.storage.enabled=false`）时，会议纪要协商返回 `effective_enabled=false`，上传返回 `503/50300`。
+服务端对上传连接施加 30 秒读空闲超时与 300 秒总超时，在进程内执行 OggS 页级 CRC-32 / `OpusHead` / Opus 帧时长或 RIFF/WAVE 头校验并精确计量音频时长，随后写入私有 OSS 并返回 HTTP 202。未启用私有 OSS（`recognition.storage.enabled=false`）时，会议纪要协商返回 `effective_enabled=false`，上传返回 `503/50300`。
 
 ### 幂等与配置版本
 
