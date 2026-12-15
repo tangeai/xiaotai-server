@@ -20,6 +20,12 @@ export function Field({ label, value, onChange, password, numeric, disabled, pla
   return <View className='field'><Text className='label'>{label}</Text><Input className='input field-input' value={value} password={password} type={numeric ? 'number' : 'text'} disabled={disabled} focus={focus} placeholder={placeholder || label} onInput={e => onChange(e.detail.value)} /></View>;
 }
 export function Notice({ children, error }: PropsWithChildren<{ error?: boolean }>) { return children ? <View className={error ? 'notice error' : 'notice'}>{typeof children === 'string' ? tr(children) : children}</View> : null; }
+export function AIGeneratedNotice({ text = '本页内容由人工智能（AI）生成，仅供参考' }: { text?: string }) {
+  return <View className='ai-generated-banner'>
+    <Text className='ai-generated-badge'>{tr('AI生成')}</Text>
+    <Text className='ai-generated-text'>{tr(text)}</Text>
+  </View>;
+}
 export function Sheet({ title, onClose, children, busy, dirty = false }: PropsWithChildren<{ title: string; onClose(): void; busy?: boolean; dirty?: boolean }>) {
   const { dismiss, confirmation } = useSheetDismiss(onClose, dirty, busy);
   return <View className='mask' onClick={dismiss}>

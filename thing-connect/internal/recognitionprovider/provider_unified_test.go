@@ -470,5 +470,36 @@ func TestExtractTrueTypeFontFromTTCAndExportPDF(t *testing.T) {
 		if err != nil || !bytes.HasPrefix(pdf.Data, []byte("%PDF-")) || len(pdf.Data) < 1000 {
 			t.Fatalf("PDF export with wqy-zenhei.ttc failed: err=%v len=%d", err, len(pdf.Data))
 		}
+
+		// Verify full visual rich brief PDF (tags, timeline, flow, measure cards, callout).
+		richSchema := r.DefaultRichBriefFormat()
+		task.Results[0].SummaryStage = &r.SummaryStage{
+			Status:       "succeeded",
+			OutputSchema: &richSchema,
+			StructuredResult: json.RawMessage(`{
+				"headline": "面霜X因子误换，公司启动召回与致歉方案",
+				"summary": "市场调查发现部分顾客使用面霜后**皮肤老化**，内部调查确认系生产环节将**X因子误换成Y因子**所致。",
+				"meta": [{"label":"会议","value":"总经理办公室会议"},{"label":"提案方","value":"公关部"}],
+				"timeline": [
+					{"stage":"起因","title":"生产环节疏忽","badge":"问题根源","detail":"X因子在生产过程中被误换成Y因子。"},
+					{"stage":"发现","title":"市场调查发现反馈","badge":"","detail":"市场营销部人员调查发现上述问题。"},
+					{"stage":"应对","title":"总经理办公室会议","badge":"进行中","detail":"公关部提出召回、公开声明与品质承诺三项方案。"}
+				],
+				"flow": [
+					{"node":"实际使用 Y因子","sub":"生产疏忽·误换","arrow":"生产环节"},
+					{"node":"问题面霜流入市场","sub":"部分顾客使用","arrow":"导致"},
+					{"node":"皮肤老化","sub":"已出现于部分顾客","arrow":""}
+				],
+				"measures": [
+					{"title":"全面召回该面霜","detail":"出发点是**不辜负广大顾客的信任**，收回全部问题产品。","owner":"公关部"},
+					{"title":"官方微博发布致歉声明","detail":"及时承认生产过程中的错误。","owner":""}
+				],
+				"insight": "三项措施构成「止损 → 公开认错 → 长期承诺」的主动担责路径。"
+			}`),
+		}
+		richPDF, err := c.ExportDocument(context.Background(), "pdf", task, segs)
+		if err != nil || !bytes.HasPrefix(richPDF.Data, []byte("%PDF-")) || len(richPDF.Data) < 1500 {
+			t.Fatalf("Rich brief PDF export failed: err=%v len=%d", err, len(richPDF.Data))
+		}
 	}
 }

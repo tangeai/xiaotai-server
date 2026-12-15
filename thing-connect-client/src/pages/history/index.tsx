@@ -3,7 +3,7 @@ import Taro from '@tarojs/taro';
 import { Text, View } from '@tarojs/components';
 import { useState } from 'react';
 import { Button } from '../../platform/button';
-import { Action, DevicePageHeading, Notice } from '../../components/ui';
+import { Action, AIGeneratedNotice, DevicePageHeading, Notice } from '../../components/ui';
 import { useDeviceWorkspace } from '../../hooks/device-workspace';
 import { request } from '../../services/api';
 interface Entry { id: string; started_at: string | null; reference: string }
@@ -44,8 +44,8 @@ export default function History() {
       catch { if (w.alive.current) setNotice(tr("会话已删除，列表更新失败，请点击刷新。")); }
     });
   }
-  return <View className='page content-page history-page'><View className='row between'><DevicePageHeading title='AI 对话记录' device={w.device} />{!entry && <Action disabled={w.busy} onClick={() => { if (w.value) void page(w.value.page); else void w.refresh(); }}>{tr("刷新列表")}</Action>}</View><Notice error>{w.error}</Notice><Notice>{w.busy ? tr("正在加载…") : notice}</Notice>
-    {entry ? <><View className='row between'><Action disabled={w.busy} onClick={() => { setEntry(undefined); setMessages(undefined); w.setError(''); }}>{tr("返回列表")}</Action><Action danger disabled={w.busy || !messages} onClick={() => void remove()}>{tr("删除会话")}</Action></View><Text className='muted'>{stamp(entry.started_at)}</Text>{!w.busy && !messages && <Action onClick={() => void read(entry)}>{tr("重试读取")}</Action>}{messages?.map((m, i) => <View className='card' key={i}><Text className='label'>{({ user: '用户', assistant: 'AI 助手', system: '系统', tool: '工具' } as Record<string,string>)[m.role] || tr("消息")} · {stamp(m.time)}</Text><Text selectable className='conversation-content'>{m.content}</Text></View>)}{messages && !messages.length && <Notice>{tr("这条会话暂无文字内容")}</Notice>}</> : <>{!!w.value?.items.length && <View className='card history-list'>{w.value.items.map(item => {
+  return <View className='page content-page history-page'><View className='row between'><DevicePageHeading title='AI 对话记录' device={w.device} />{!entry && <Action disabled={w.busy} onClick={() => { if (w.value) void page(w.value.page); else void w.refresh(); }}>{tr("刷新列表")}</Action>}</View><AIGeneratedNotice text='本页 AI 助手回复内容由人工智能（AI）生成，仅供参考' /><Notice error>{w.error}</Notice><Notice>{w.busy ? tr("正在加载…") : notice}</Notice>
+    {entry ? <><View className='row between'><Action disabled={w.busy} onClick={() => { setEntry(undefined); setMessages(undefined); w.setError(''); }}>{tr("返回列表")}</Action><Action danger disabled={w.busy || !messages} onClick={() => void remove()}>{tr("删除会话")}</Action></View><Text className='muted'>{stamp(entry.started_at)}</Text>{!w.busy && !messages && <Action onClick={() => void read(entry)}>{tr("重试读取")}</Action>}{messages?.map((m, i) => <View className='card' key={i}><Text className='label'>{({ user: '用户', assistant: 'AI 助手（AI生成）', system: '系统', tool: '工具' } as Record<string,string>)[m.role] || tr("消息")} · {stamp(m.time)}</Text><Text selectable className='conversation-content'>{m.content}</Text></View>)}{messages && !messages.length && <Notice>{tr("这条会话暂无文字内容")}</Notice>}</> : <>{!!w.value?.items.length && <View className='card history-list'>{w.value.items.map(item => {
       const time = stamp(item.started_at);
       return <Button key={item.id} className='history-entry' disabled={w.busy} ariaLabel={tr("查看对话") + ' · ' + time} onClick={() => void read(item)}>
         <Text>{time}</Text><View className='settings-chevron' ariaHidden />

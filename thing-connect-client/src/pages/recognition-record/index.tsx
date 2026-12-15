@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import Taro, { useLoad } from '@tarojs/taro';
 import { Slider, Text, View } from '@tarojs/components';
-import { Action, Notice } from '../../components/ui';
+import { Action, AIGeneratedNotice, Notice } from '../../components/ui';
+import { Button } from '../../platform/button';
 import {
   BackAction,
   PipelineTag,
@@ -91,7 +92,6 @@ function RecordContent({ detail, recordPath }: { detail: RecordDetail; recordPat
   const canPlaySource = Boolean(sourceAudio && sourceAudio.available && capabilities.playback_enabled && !audio.expired);
   const canDownloadAudio = Boolean(sourceAudio && sourceAudio.available && capabilities.download_audio_enabled && !audio.expired);
   const canExportPDF = Boolean(pipeline === 'audio_asr_llm' && capabilities.export_pdf_enabled && asrReady);
-  const canExportText = Boolean(pipeline === 'audio_asr_llm' && capabilities.export_text_enabled && asrReady);
   const totalDurationMs = task.duration_ms || sourceAudio?.duration_ms || 0;
 
   async function handleExport(format: 'pdf' | 'md' | 'txt') {
@@ -130,15 +130,15 @@ function RecordContent({ detail, recordPath }: { detail: RecordDetail; recordPat
   }
 
   return <>
-    <View className='card'>
+    <View className='card rec-detail-header'>
       <View className='row between'>
         <View className='rec-badges'>
           <PipelineTag pipeline={pipeline} />
-          <Text className='rec-heading'>{formatTimestamp(task.created_at)}</Text>
+          <Text className='rec-detail-time'>{formatTimestamp(task.created_at)}</Text>
         </View>
         <RecognitionStatusBadge value={task.status} />
       </View>
-      <Text className='muted'>
+      <Text className='rec-detail-meta'>
         {[
           task.device_id,
           totalDurationMs > 0 ? formatClock(totalDurationMs) : '',
@@ -146,29 +146,34 @@ function RecordContent({ detail, recordPath }: { detail: RecordDetail; recordPat
         ].filter(Boolean).join(' · ')}
       </Text>
 
-      {/* Source Audio Player */}
-      {sourceAudio && <View className='rec-player'>
-        {canPlaySource ? <>
-          <View className='rec-player-controls'>
-            <Action primary disabled={audio.loading} onClick={() => void audio.play()}>
-              {tr(audio.loading ? '加载中…' : audio.playing ? '暂停' : '播放原声')}
-            </Action>
-            <Text className='rec-player-time'>
-              {formatClock(audio.position)} / {formatClock(totalDurationMs)}
-            </Text>
-          </View>
+      {/* Compact Source Audio Player */}
+      {sourceAudio && <View className='rec-player rec-player-compact'>
+        {canPlaySource ? <View className='rec-player-inline'>
+          <Button
+            className='rec-play-circle'
+            ariaLabel={tr(audio.playing ? '暂停' : '播放')}
+            disabled={audio.loading}
+            onClick={() => void audio.play()}
+          >
+            <Text className='rec-play-glyph'>{audio.loading ? '…' : audio.playing ? '❚❚' : '▶'}</Text>
+          </Button>
           {totalDurationMs > 0 && (
-            <Slider
-              min={0}
-              max={totalDurationMs}
-              step={500}
-              value={Math.min(audio.position, totalDurationMs)}
-              activeColor='#07c160'
-              blockSize={18}
-              onChange={e => audio.seek(Number(e.detail.value))}
-            />
+            <View className='rec-player-slider'>
+              <Slider
+                min={0}
+                max={totalDurationMs}
+                step={500}
+                value={Math.min(audio.position, totalDurationMs)}
+                activeColor='#07c160'
+                blockSize={16}
+                onChange={e => audio.seek(Number(e.detail.value))}
+              />
+            </View>
           )}
-        </> : <Text className='muted'>
+          <Text className='rec-player-time'>
+            {formatClock(audio.position)}/{formatClock(totalDurationMs)}
+          </Text>
+        </View> : <Text className='muted'>
           {tr(!sourceAudio.available || audio.expired
             ? '原声已按留存策略清理，不影响查阅文字与导出文档'
             : '当前识别类型未开启原声回放')}
@@ -176,41 +181,44 @@ function RecordContent({ detail, recordPath }: { detail: RecordDetail; recordPat
         <Notice error>{audio.error}</Notice>
       </View>}
 
-      {/* Download & Export Action Bar */}
-      {(canExportPDF || canExportText || canDownloadAudio) && <View className='rec-export-bar'>
+      {/* Minimal Icon Export Bar (PDF + Audio only) */}
+      {(canExportPDF || canDownloadAudio) && <View className='rec-export-chips'>
         {canExportPDF && (
-          <Action secondary disabled={!!exporting} onClick={() => void handleExport('pdf')}>
-            {tr(exporting === 'pdf' ? '导出中…' : '下载会议纪要 PDF')}
-          </Action>
-        )}
-        {canExportText && (
-          <Action secondary disabled={!!exporting} onClick={() => void handleExport('md')}>
-            {tr(exporting === 'md' ? '导出中…' : '下载文本稿（MD）')}
-          </Action>
-        )}
-        {canExportText && (
-          <Action secondary disabled={!!exporting} onClick={() => void handleExport('txt')}>
-            {tr(exporting === 'txt' ? '导出中…' : '下载文本稿（TXT）')}
-          </Action>
+          <Button
+            className='rec-icon-chip'
+            ariaLabel={tr('下载会议纪要 PDF')}
+            disabled={!!exporting}
+            onClick={() => void handleExport('pdf')}
+          >
+            <Text className='rec-chip-icon'>⬇</Text>
+            <Text>{exporting === 'pdf' ? tr('导出中…') : 'PDF'}</Text>
+          </Button>
         )}
         {canDownloadAudio && (
-          <Action secondary disabled={!!exporting} onClick={() => void handleDownloadAudio()}>
-            {tr(exporting === 'audio' ? '准备中…' : '下载原始录音')}
-          </Action>
+          <Button
+            className='rec-icon-chip'
+            ariaLabel={tr('下载原始录音')}
+            disabled={!!exporting}
+            onClick={() => void handleDownloadAudio()}
+          >
+            <Text className='rec-chip-icon'>♫</Text>
+            <Text>{tr(exporting === 'audio' ? '准备中…' : '原声')}</Text>
+          </Button>
         )}
       </View>}
       <Notice error>{exportError}</Notice>
     </View>
 
+    <AIGeneratedNotice text='以下识别、转写与总结内容由人工智能（AI）生成，仅供参考' />
     {pipeline === 'audio_asr_llm' ? (
       <View className='card'>
-        <View className='rec-tabs'>
-          <Action primary={tab === 'summary'} secondary={tab !== 'summary'} onClick={() => setTab('summary')}>
-            {tr('总结文字稿')}
-          </Action>
-          <Action primary={tab === 'transcript'} secondary={tab !== 'transcript'} onClick={() => setTab('transcript')}>
-            {tr('原始文字')}
-          </Action>
+        <View className='rec-seg-tabs'>
+          <Button className={tab === 'summary' ? 'rec-seg-tab rec-seg-tab-active' : 'rec-seg-tab'} onClick={() => setTab('summary')}>
+            <Text>{tr('总结文字稿')}</Text>
+          </Button>
+          <Button className={tab === 'transcript' ? 'rec-seg-tab rec-seg-tab-active' : 'rec-seg-tab'} onClick={() => setTab('transcript')}>
+            <Text>{tr('原始文字')}</Text>
+          </Button>
         </View>
         {tab === 'summary' && <SummaryPanel stage={firstItem?.summary_stage} />}
         <View style={{ display: tab === 'transcript' ? 'block' : 'none' }}>
