@@ -114,7 +114,6 @@ func measureWAV(ctx context.Context, file *os.File, fileSize int64) (int64, erro
 		if advance%2 == 1 {
 			if payloadStart+advance == fileSize {
 				// Tolerate missing trailing pad byte at EOF.
-				offset = fileSize
 				break
 			}
 			advance++
