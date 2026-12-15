@@ -114,7 +114,7 @@ func (f FormatSpec) Validate() error {
 	}
 	seen := map[string]bool{}
 	for _, v := range f.Fields {
-		if !v.Column.valid(seen) {
+		if !v.valid(seen) {
 			return ErrInvalid
 		}
 		switch v.Type {

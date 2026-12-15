@@ -98,7 +98,7 @@ func (c *Client) exportPDF(ctx context.Context, task r.Task, segments []r.Transc
 	p := fpdf.New("P", "mm", "A4", "")
 	p.AddUTF8FontFromBytes("cn", "", c.Font)
 	if p.Error() != nil {
-		return nil, fmt.Errorf("%w: %v", r.ErrUnavailable, p.Error())
+		return nil, fmt.Errorf("%w: %w", r.ErrUnavailable, p.Error())
 	}
 	p.SetMargins(18, 18, 18)
 	p.SetAutoPageBreak(true, 20)

@@ -124,9 +124,12 @@ func (c *Client) PollASR(ctx context.Context, cfg r.Config, externalTaskID strin
 	}
 	link := resp.Output.Results[0].URL
 	u, err := url.Parse(link)
-	if err != nil || u.User != nil || u.Host == "" ||
-		!(u.Scheme == "https" && strings.HasSuffix(strings.ToLower(u.Hostname()), ".aliyuncs.com") ||
-			strings.HasPrefix(base, "http://127.0.0.1:") && strings.HasPrefix(link, base+"/")) {
+	if err != nil || u.User != nil || u.Host == "" {
+		return out, r.ErrUnavailable
+	}
+	allowed := (u.Scheme == "https" && strings.HasSuffix(strings.ToLower(u.Hostname()), ".aliyuncs.com")) ||
+		(strings.HasPrefix(base, "http://127.0.0.1:") && strings.HasPrefix(link, base+"/"))
+	if !allowed {
 		return out, r.ErrUnavailable
 	}
 	var data struct {

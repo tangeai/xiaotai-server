@@ -151,7 +151,7 @@ func (c Config) Validate() error {
 		strings.IndexFunc(u.Host, unicode.IsControl) >= 0 {
 		return errors.New("请检查对象存储 Endpoint 地址")
 	}
-	if u.Scheme != "https" && !(u.Scheme == "http" && isLoopbackHost(u.Hostname())) {
+	if u.Scheme != "https" && (u.Scheme != "http" || !isLoopbackHost(u.Hostname())) {
 		return errors.New("对象存储 Endpoint 必须使用 HTTPS 地址")
 	}
 	if !regionPattern.MatchString(strings.TrimSpace(c.Region)) {
