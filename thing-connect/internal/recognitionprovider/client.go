@@ -10,7 +10,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"os"
 	"strings"
 	r "thing-connect/internal/recognition"
 	"time"
@@ -32,8 +31,18 @@ func New() *Client {
 	return c
 }
 
-// SetFont overrides the TTF font bytes used for PDF export.
-func (c *Client) SetFont(font []byte) { c.Font = font }
+// SetFont overrides the TrueType font bytes (TTF or TTC) used for PDF export.
+func (c *Client) SetFont(font []byte) {
+	if len(font) == 0 {
+		c.Font = nil
+		return
+	}
+	if ttf, err := extractTrueTypeFont(font); err == nil {
+		c.Font = ttf
+		return
+	}
+	c.Font = font
+}
 
 // RuntimeDependencies reports optional export dependency readiness for
 // diagnostics without blocking recognition startup.
@@ -45,26 +54,6 @@ func (c *Client) RuntimeDependencies() map[string]int64 {
 	return map[string]int64{
 		"recognition_dep_font_ready": fontOK,
 	}
-}
-
-func loadConfiguredFont() []byte {
-	candidates := []string{
-		strings.TrimSpace(os.Getenv("RECOGNITION_FONT_TTF")),
-		strings.TrimSpace(os.Getenv("RECORDER_FONT_TTF")),
-		"/usr/share/fonts/truetype/noto/NotoSansSC-Regular.ttf",
-		"/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
-		"/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
-		"/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
-	}
-	for _, p := range candidates {
-		if p == "" {
-			continue
-		}
-		if data, err := os.ReadFile(p); err == nil && len(data) > 0 {
-			return data
-		}
-	}
-	return nil
 }
 func (c *Client) post(ctx context.Context, address, key string, body any) (*http.Response, error) {
 	raw, e := json.Marshal(body)
