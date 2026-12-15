@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import Taro from '@tarojs/taro';
 import { Text, View } from '@tarojs/components';
 import { Action, Notice } from '../../components/ui';
+import { Button } from '../../platform/button';
 import {
   formatClock,
   formatTranscriptPlainText,
@@ -63,7 +64,10 @@ export function TranscriptPanel({
   return <View>
     {!!items.length && <View className='rec-toolbar-row'>
       <Text className='muted'>{tr('已加载')} {items.length} {tr('句')}{seek ? ` · ${tr('点击时间戳可跳转播放')}` : ''}</Text>
-      <Action secondary onClick={() => void copyTranscript()}>{tr('一键复制逐字稿')}</Action>
+      <Button className='rec-icon-chip' ariaLabel={tr('一键复制逐字稿')} onClick={() => void copyTranscript()}>
+        <Text className='rec-chip-icon'>⧉</Text>
+        <Text>{tr('复制原文')}</Text>
+      </Button>
     </View>}
     {items.map(row => {
       const id = row.speaker_id;
@@ -72,7 +76,10 @@ export function TranscriptPanel({
       return <View key={row.seq} className={'rec-block' + (active ? ' rec-current' : '')}>
         <View className='row'>
           {seek
-            ? <Action secondary onClick={() => seek(row.start_ms)}>{formatClock(row.start_ms)}</Action>
+            ? <Button className='rec-time-chip' ariaLabel={`${tr('跳转到')} ${formatClock(row.start_ms)}`} onClick={() => seek(row.start_ms)}>
+              <Text className='rec-time-chip-icon'>▸</Text>
+              <Text>{formatClock(row.start_ms)}</Text>
+            </Button>
             : <Text className='rec-player-time'>{formatClock(row.start_ms)}</Text>}
           <Text className='muted'>{id == null ? tr('未区分说话人') : `${tr('说话人')} ${speakers.get(id)}`}</Text>
         </View>
