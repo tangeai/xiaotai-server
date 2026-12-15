@@ -214,7 +214,7 @@ export function SummaryPanel({ stage }: { stage?: SummaryStage | null }) {
         : <Text className='rec-heading'>{schema.title || tr('会议纪要')}</Text>}
       <Button className='rec-icon-chip' ariaLabel={tr('一键复制总结')} onClick={() => void copySummary()}>
         <Text className='rec-chip-icon'>⧉</Text>
-        <Text>{tr('复制')}</Text>
+        <Text>{tr('复制总结')}</Text>
       </Button>
     </View>
     {schema.fields.map(field => {

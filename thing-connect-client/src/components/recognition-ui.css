@@ -92,8 +92,8 @@
 /* Redesigned recognition records list & compact detail header */
 .rec-page .rec-topbar { display:flex;align-items:center;justify-content:space-between;gap:12px;margin:8px 0 12px;flex-wrap:wrap }
 .rec-page .rec-pills { display:flex;align-items:center;gap:10px;flex-wrap:wrap }
-.rec-page .rec-pill,.rec-page .rec-tool-btn,.rec-page .rec-icon-chip,.rec-page .rec-play-circle,.rec-page .rec-seg-tab,.rec-page .rec-record-card { margin:0;font:inherit;line-height:1.4;border:0;box-sizing:border-box }
-.rec-page .rec-pill:after,.rec-page .rec-tool-btn:after,.rec-page .rec-icon-chip:after,.rec-page .rec-play-circle:after,.rec-page .rec-seg-tab:after,.rec-page .rec-record-card:after { border:0 }
+.rec-page .rec-pill,.rec-page .rec-tool-btn,.rec-page .rec-icon-chip,.rec-page .rec-time-chip,.rec-page .rec-play-circle,.rec-page .rec-seg-tab,.rec-page .rec-record-card { margin:0;font:inherit;line-height:1.4;border:0;box-sizing:border-box }
+.rec-page .rec-pill:after,.rec-page .rec-tool-btn:after,.rec-page .rec-icon-chip:after,.rec-page .rec-time-chip:after,.rec-page .rec-play-circle:after,.rec-page .rec-seg-tab:after,.rec-page .rec-record-card:after { border:0 }
 .rec-page .rec-pill { display:inline-flex;align-items:center;justify-content:center;width:auto;min-height:36PX;padding:0 16PX;border-radius:999px;background:#eef2f0;color:#3d4c45;font-size:14PX;font-weight:500;flex-shrink:0 }
 .rec-page .rec-pill-active { background:#07c160;color:#fff;font-weight:600 }
 .rec-page .rec-topbar-tools { display:flex;align-items:center;gap:8PX;flex-shrink:0 }
@@ -122,6 +122,8 @@
 .rec-page .rec-icon-chip { display:inline-flex;align-items:center;justify-content:center;width:auto;min-height:34PX;gap:6PX;padding:0 14PX;border-radius:999px;background:#f2f6f4;border:1PX solid #d6e2dc;color:#1f2e27;font-size:13PX;font-weight:500;flex-shrink:0 }
 .rec-page .rec-icon-chip[disabled]:not([disabled="false"]) { opacity:0.55;color:#5a6962;background:#f2f6f4 }
 .rec-page .rec-chip-icon { font-size:14PX;line-height:1;color:#08773e }
+.rec-page .rec-time-chip { display:inline-flex;align-items:center;justify-content:center;width:auto;min-height:26PX;gap:4PX;padding:0 10PX;border-radius:999px;background:#ebf8ef;border:1PX solid #cdebd7;color:#08773e;font-size:12PX;font-weight:600;font-variant-numeric:tabular-nums;flex-shrink:0 }
+.rec-page .rec-time-chip-icon { font-size:10PX;line-height:1;color:#08773e }
 .rec-page .rec-seg-tabs { display:flex;gap:6PX;padding:4PX;margin-bottom:16PX;border-radius:12PX;background:#eff3f1 }
 .rec-page .rec-seg-tab { display:flex;align-items:center;justify-content:center;flex:1;width:auto;min-height:38PX;padding:0 12PX;border-radius:9PX;background:transparent;color:#4f5e57;font-size:14PX;font-weight:500;text-align:center }
 .rec-page .rec-seg-tab-active { background:#fff;color:#08773e;font-weight:700;box-shadow:0 2PX 6PX rgba(0,0,0,0.06) }
