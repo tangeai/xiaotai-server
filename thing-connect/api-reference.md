@@ -7778,7 +7778,7 @@ DELETE /v1/call/device/contacts?peer_id=TIRZ00000002
 
 **接口**：`POST /v1/recognition/device/negotiate`
 
-**调用方**：设备（正式设备 JWT）。
+**调用方**：设备。
 
 请求体（`application/json`，拒绝未知字段）：
 
@@ -8096,7 +8096,11 @@ text 类型成功时 speech.status=skipped；audio 类型的 result=null，内�
 
 **接口**：`GET /v1/recognition/requests/:request_id/segments`
 
-**调用方**：设备（正式设备 JWT）。
+**调用方**：设备。
+
+| 路径参数 | 说明 |
+|---|---|
+| request_id | 任务标识 |
 
 查询参数 `cursor`（非负整数，默认 `0`，按句序 `seq > cursor ORDER BY seq` 分页，每页最多 100 句）。仅 `audio_asr_llm` 且 ASR 完成后可读；响应 `data` 为 `{ "items": [{ "seq": 1, "speaker_id": 0, "start_ms": 0, "end_ms": 4200, "content": "..." }], "next_cursor": 100 | null }`。
 
@@ -8123,7 +8127,7 @@ speech.url 为识别服务相对路径，相对 recognition-srv 解析，并携�
 
 **接口**：`GET /v1/recognition/types`
 
-**调用方**：用户 Web。
+**调用方**：用户端。
 
 无请求体，返回启用且已发布的类型列表；data 为数组，每项结构同配置响应的 schemes 条目。不含提示词和模型 Key，停用及未发布草稿不可选。类型名称由管理员定义，不在设备端写死“哭声检测”等名称。
 
@@ -8133,7 +8137,7 @@ speech.url 为识别服务相对路径，相对 recognition-srv 解析，并携�
 
 **接口**：`GET /v1/recognition/devices/:device_id/config`
 
-**调用方**：用户 Web。
+**调用方**：用户端。
 
 | 路径参数 | 说明 |
 |---|---|
@@ -8147,7 +8151,7 @@ speech.url 为识别服务相对路径，相对 recognition-srv 解析，并携�
 
 **接口**：`PUT /v1/recognition/devices/:device_id/config`
 
-**调用方**：用户 Web。
+**调用方**：用户端。
 
 | 路径参数 | 说明 |
 |---|---|
@@ -8176,7 +8180,7 @@ speech.url 为识别服务相对路径，相对 recognition-srv 解析，并携�
 
 **接口**：`GET /v1/recognition/records`
 
-**调用方**：用户端（用户 JWT）。
+**调用方**：用户端。
 
 | 查询参数 | 类型 | 说明 |
 |---|---|---|
@@ -8196,7 +8200,11 @@ speech.url 为识别服务相对路径，相对 recognition-srv 解析，并携�
 
 **接口**：`GET /v1/recognition/records/:public_id`
 
-**调用方**：用户端（用户 JWT）。
+**调用方**：用户端。
+
+| 路径参数 | 说明 |
+|---|---|
+| public_id | 识别记录公开标识 |
 
 返回单条记录的完整任务对象、关联媒体元数据及当前有效的回放/下载能力标志：
 
@@ -8261,7 +8269,11 @@ speech.url 为识别服务相对路径，相对 recognition-srv 解析，并携�
 
 **接口**：`GET /v1/recognition/records/:public_id/segments`
 
-**调用方**：用户端（用户 JWT）。
+**调用方**：用户端。
+
+| 路径参数 | 说明 |
+|---|---|
+| public_id | 识别记录公开标识 |
 
 查询参数 `cursor`（非负整数，默认 `0`），按 `seq > cursor ORDER BY seq` 分页，每页 100 句。仅 `audio_asr_llm` 且 ASR 完成后可读；响应 `data` 为 `{ "items": [TranscriptSegment...], "next_cursor": 100 | null }`。
 
@@ -8271,7 +8283,12 @@ speech.url 为识别服务相对路径，相对 recognition-srv 解析，并携�
 
 **接口**：`GET /v1/recognition/records/:public_id/media/:media_id/url`
 
-**调用方**：用户端（用户 JWT）。
+**调用方**：用户端。
+
+| 路径参数 | 说明 |
+|---|---|
+| public_id | 识别记录公开标识 |
+| media_id | 关联媒体记录 ID |
 
 查询参数 `disposition`：`inline`（默认，用于在线播放原声/试听 TTS）或 `attachment`（用于直接下载原始录音文件，在签名 URL 中注入 `response-content-disposition=attachment`）。服务端校验账号归属、绑定代次、类型开关及媒体留存期，返回 `{ "url": "https://...", "expires_at": "...", "filename": "...", "mime_type": "audio/ogg" }`，响应头 `Cache-Control: no-store`。原声已到期或按 0 天策略清理后返回 `404/40400`。
 
@@ -8281,7 +8298,11 @@ speech.url 为识别服务相对路径，相对 recognition-srv 解析，并携�
 
 **接口**：`GET /v1/recognition/records/:public_id/export`
 
-**调用方**：用户端（用户 JWT）。
+**调用方**：用户端。
+
+| 路径参数 | 说明 |
+|---|---|
+| public_id | 识别记录公开标识 |
 
 查询参数 `format`：`pdf`（中文字体排版 PDF，含结构化会议总结与带时间戳/说话人的完整逐字稿）、`md`（UTF-8 Markdown）或 `txt`（UTF-8 纯文本）。服务端核验对应 `export_pdf_enabled` / `export_text_enabled` 开关与转写就绪状态，成功直接返回文档二进制与 `Content-Disposition: attachment`（无 JSON 信封）；失败返回标准 JSON 错误。
 
