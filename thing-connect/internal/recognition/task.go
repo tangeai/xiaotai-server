@@ -566,3 +566,128 @@ func IsTerminalStatus(status string) bool {
 		return false
 	}
 }
+
+// Reprocess resets a completed/terminal task to run again using the latest
+// scheme definitions (prompts, models, and FormatSpec) without consuming new
+// monthly quota. For audio_asr_llm tasks with an existing transcript, ASR is
+// reused and only the summary stage is re-queued; otherwise source audio is
+// required to rerun from the beginning.
+func (v *Snapshot) Reprocess(latestSchemes map[string]Scheme, hasSourceMedia, hasTranscript bool) error {
+	if !IsTerminalStatus(v.Task.Status) || v.Task.Status == "discarded" {
+		return ErrConflict
+	}
+	if len(v.Task.Results) == 0 || len(v.Schemes) != len(v.Task.Results) {
+		return ErrInvalid
+	}
+	pipeline := v.Task.Pipeline
+	if pipeline == "" {
+		pipeline = v.Schemes[0].EffectivePipeline()
+	}
+
+	switch pipeline {
+	case PipelineAudioASRLLM:
+		x := &v.Task.Results[0]
+		sc, ok := latestSchemes[x.SchemeID]
+		if !ok {
+			return ErrNotFound
+		}
+		sc = sc.Normalize()
+		if !sc.Enabled || sc.EffectivePipeline() != PipelineAudioASRLLM {
+			return ErrConflict
+		}
+		v.Schemes[0] = sc
+		if len(v.Internal) != len(v.Task.Results) {
+			v.Internal = make([]*Result, len(v.Task.Results))
+		}
+		v.Internal[0] = nil
+		v.Cancelled = false
+		x.Name = sc.Name
+		x.SchemeVersion = sc.Version
+		x.Result = nil
+		x.Error = nil
+
+		if hasTranscript {
+			if sc.Summary == nil || !sc.Summary.Enabled {
+				return ErrConflict
+			}
+			schema := sc.Summary.OutputSchema
+			if x.ASR == nil {
+				x.ASR = &ASRStage{}
+			}
+			x.ASR.Status = "succeeded"
+			x.ASR.Error = nil
+			x.SummaryStage = &SummaryStage{
+				Status:       "queued",
+				OutputSchema: &schema,
+			}
+			x.Status = "processing"
+		} else {
+			if !hasSourceMedia {
+				return ErrMediaUnavailable
+			}
+			diarization := true
+			if sc.ASR != nil {
+				diarization = sc.ASR.DiarizationEnabled
+			}
+			x.ASR = &ASRStage{
+				Status:      "queued",
+				Diarization: diarization,
+			}
+			if sc.Summary != nil && sc.Summary.Enabled {
+				schema := sc.Summary.OutputSchema
+				x.SummaryStage = &SummaryStage{
+					Status:       "queued",
+					OutputSchema: &schema,
+				}
+			} else {
+				x.SummaryStage = &SummaryStage{Status: "skipped"}
+			}
+			x.Status = "queued"
+		}
+
+	case PipelineAudioDirect:
+		if !hasSourceMedia {
+			return ErrMediaUnavailable
+		}
+		if len(v.Internal) != len(v.Task.Results) {
+			v.Internal = make([]*Result, len(v.Task.Results))
+		}
+		updated := make([]Scheme, len(v.Schemes))
+		for i := range v.Task.Results {
+			sc, ok := latestSchemes[v.Task.Results[i].SchemeID]
+			if !ok {
+				return ErrNotFound
+			}
+			sc = sc.Normalize()
+			if !sc.Enabled || sc.EffectivePipeline() != PipelineAudioDirect {
+				return ErrConflict
+			}
+			updated[i] = sc
+		}
+		v.Cancelled = false
+		for i := range v.Task.Results {
+			sc := updated[i]
+			v.Schemes[i] = sc
+			v.Internal[i] = nil
+			x := &v.Task.Results[i]
+			x.Name = sc.Name
+			x.SchemeVersion = sc.Version
+			x.OutputMode = sc.OutputMode
+			x.Status = "queued"
+			x.Result = nil
+			x.Error = nil
+			if sc.OutputMode == "text" {
+				x.Speech = Speech{Status: "skipped"}
+			} else {
+				x.Speech = Speech{Status: "pending"}
+			}
+		}
+
+	default:
+		return ErrUnsupportedMedia
+	}
+
+	v.Task.Revision++
+	v.Aggregate()
+	return nil
+}

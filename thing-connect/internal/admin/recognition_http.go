@@ -2,6 +2,7 @@ package admin
 
 import (
 	"errors"
+	"io"
 	"net/url"
 	"strconv"
 	"strings"
@@ -65,6 +66,23 @@ func (s *HTTPServer) recognitionRecords(c *gin.Context) {
 	adminRecognitionResult(c, v, e)
 }
 
+func (s *HTTPServer) recognitionReprocess(c *gin.Context) {
+	taskID, err := strconv.ParseInt(strings.TrimSpace(c.Param("id")), 10, 64)
+	if err != nil || taskID <= 0 {
+		adminRecognitionResult(c, nil, r.ErrInvalid)
+		return
+	}
+	var body struct {
+		Reason string `json:"reason"`
+	}
+	if err := c.ShouldBindJSON(&body); err != nil && !errors.Is(err, io.EOF) {
+		adminRecognitionResult(c, nil, r.ErrInvalid)
+		return
+	}
+	v, e := s.recognition.ReprocessRecord(c.Request.Context(), taskID, boardMeta(c, body.Reason))
+	adminRecognitionResult(c, v, e)
+}
+
 func parseAdminRecognitionFilter(rawQuery string) (RecognitionRecordFilter, error) {
 	var f RecognitionRecordFilter
 	q, err := url.ParseQuery(rawQuery)
@@ -103,12 +121,14 @@ func adminRecognitionResult(c *gin.Context, v any, e error) {
 		apiresp.OK(c, v)
 	case errors.Is(e, ErrRecognitionStorageRequired):
 		apiresp.BadParam(c, e.Error())
+	case errors.Is(e, r.ErrMediaUnavailable):
+		c.JSON(409, apiresp.JSON{Code: 40901, Msg: e.Error()})
 	case errors.Is(e, r.ErrInvalid):
 		apiresp.BadParam(c, "请检查名称、场景、提示词、模型、输出模板、限制和修改原因")
 	case errors.Is(e, ErrNotFound), errors.Is(e, r.ErrNotFound):
-		c.JSON(404, apiresp.JSON{Code: 40400, Msg: "设备或识别类型不存在"})
+		c.JSON(404, apiresp.JSON{Code: 40400, Msg: "设备、识别记录或识别类型不存在"})
 	case errors.Is(e, ErrConflict), errors.Is(e, r.ErrConflict):
-		c.JSON(409, apiresp.JSON{Code: 40901, Msg: "配置已变更，请刷新后重试"})
+		c.JSON(409, apiresp.JSON{Code: 40901, Msg: "配置或记录状态冲突，请确认识别类型已启用且记录未在处理中"})
 	default:
 		apiresp.Internal(c, "读取或保存识别配置失败")
 	}

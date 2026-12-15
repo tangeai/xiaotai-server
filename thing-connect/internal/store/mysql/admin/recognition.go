@@ -349,6 +349,172 @@ func (s *RecognitionStore) Records(c context.Context, f a.RecognitionRecordFilte
 	return a.RecognitionRecordPage{Items: items, NextCursor: next}, nil
 }
 
+func (s *RecognitionStore) ReprocessRecord(c context.Context, mut a.RecognitionReprocessMutation) (a.RecognitionAdminRecord, error) {
+	tx, e := s.db.BeginTxx(c, nil)
+	if e != nil {
+		return a.RecognitionAdminRecord{}, e
+	}
+	defer tx.Rollback()
+
+	var row struct {
+		ID              int64          `db:"id"`
+		PublicID        sql.NullString `db:"public_id"`
+		DeviceID        string         `db:"device_id"`
+		UserID          int64          `db:"user_id"`
+		BindID          string         `db:"bind_id"`
+		Pipeline        string         `db:"pipeline"`
+		PrimarySchemeID string         `db:"primary_scheme_id"`
+		MediaType       string         `db:"media_type"`
+		MediaCount      int            `db:"media_count"`
+		FileBytes       int64          `db:"file_bytes"`
+		DurationMS      int64          `db:"duration_ms"`
+		Status          string         `db:"status"`
+		Raw             string         `db:"snapshot"`
+		Media           []byte         `db:"media"`
+	}
+	e = tx.GetContext(c, &row, `SELECT id,public_id,device_id,user_id,bind_id,pipeline,primary_scheme_id,media_type,media_count,file_bytes,duration_ms,status,snapshot,media FROM recognition_task WHERE id=? FOR UPDATE`, mut.TaskID)
+	if errors.Is(e, sql.ErrNoRows) {
+		return a.RecognitionAdminRecord{}, r.ErrNotFound
+	}
+	if e != nil {
+		return a.RecognitionAdminRecord{}, e
+	}
+
+	var ownerCount int
+	if e = tx.GetContext(c, &ownerCount, `SELECT COUNT(*) FROM device_bind WHERE CONCAT(id,':',binding_revision)=? AND device_id=? AND user_id>0`, row.BindID, row.DeviceID); e != nil {
+		return a.RecognitionAdminRecord{}, e
+	}
+	if ownerCount == 0 {
+		return a.RecognitionAdminRecord{}, a.ErrConflict
+	}
+
+	var snap r.Snapshot
+	if e = json.Unmarshal([]byte(row.Raw), &snap); e != nil {
+		return a.RecognitionAdminRecord{}, e
+	}
+	if row.PublicID.Valid && snap.Task.PublicID == "" {
+		snap.Task.PublicID = row.PublicID.String
+	}
+
+	// Load latest scheme definitions (draft reflects the latest saved prompt & FormatSpec).
+	schemeIDs := make([]string, 0, len(snap.Task.Results))
+	seen := map[string]bool{}
+	for _, item := range snap.Task.Results {
+		if item.SchemeID != "" && !seen[item.SchemeID] {
+			seen[item.SchemeID] = true
+			schemeIDs = append(schemeIDs, item.SchemeID)
+		}
+	}
+	latestSchemes := make(map[string]r.Scheme, len(schemeIDs))
+	if len(schemeIDs) > 0 {
+		q, args, err := sqlx.In(`SELECT id,revision,version,enabled,pipeline,media_type,draft FROM recognition_scheme WHERE id IN (?)`, schemeIDs)
+		if err != nil {
+			return a.RecognitionAdminRecord{}, err
+		}
+		var srows []struct {
+			ID        string `db:"id"`
+			Revision  int64  `db:"revision"`
+			Version   int64  `db:"version"`
+			Enabled   bool   `db:"enabled"`
+			Pipeline  string `db:"pipeline"`
+			MediaType string `db:"media_type"`
+			Raw       string `db:"draft"`
+		}
+		if e = tx.SelectContext(c, &srows, tx.Rebind(q), args...); e != nil {
+			return a.RecognitionAdminRecord{}, e
+		}
+		for _, sr := range srows {
+			var sc r.Scheme
+			if e = json.Unmarshal([]byte(sr.Raw), &sc); e != nil {
+				return a.RecognitionAdminRecord{}, e
+			}
+			sc.ID = sr.ID
+			sc.Revision = sr.Revision
+			sc.Version = sr.Version
+			sc.Enabled = sr.Enabled
+			if sc.Pipeline == "" {
+				sc.Pipeline = sr.Pipeline
+			}
+			if sc.MediaType == "" {
+				sc.MediaType = sr.MediaType
+			}
+			latestSchemes[sr.ID] = sc.Normalize()
+		}
+	}
+
+	hasSourceMedia := len(row.Media) > 0
+	if !hasSourceMedia {
+		var mediaCount int
+		if e = tx.GetContext(c, &mediaCount, `SELECT COUNT(*) FROM recognition_media WHERE task_id=? AND role='source' AND purged_at IS NULL`, row.ID); e != nil {
+			return a.RecognitionAdminRecord{}, e
+		}
+		hasSourceMedia = mediaCount > 0
+	}
+	hasTranscript := false
+	if len(snap.Task.Results) > 0 {
+		var segCount int
+		if e = tx.GetContext(c, &segCount, `SELECT COUNT(*) FROM recognition_transcript_segment WHERE task_id=? AND item_id=?`, row.ID, snap.Task.Results[0].ID); e != nil {
+			return a.RecognitionAdminRecord{}, e
+		}
+		hasTranscript = segCount > 0
+	}
+
+	beforeAudit, _ := json.Marshal(map[string]any{"status": row.Status, "revision": snap.Task.Revision})
+	if e = snap.Reprocess(latestSchemes, hasSourceMedia, hasTranscript); e != nil {
+		return a.RecognitionAdminRecord{}, e
+	}
+	encoded, e := json.Marshal(snap)
+	if e != nil {
+		return a.RecognitionAdminRecord{}, e
+	}
+	if _, e = tx.ExecContext(c, `UPDATE recognition_task SET status=?,snapshot=?,lease='',lease_until=NULL,external_task_id='',attempts=0,next_at=UTC_TIMESTAMP(6) WHERE id=?`,
+		snap.Task.Status, string(encoded), row.ID); e != nil {
+		return a.RecognitionAdminRecord{}, e
+	}
+	afterAudit, _ := json.Marshal(map[string]any{
+		"status":            snap.Task.Status,
+		"revision":          snap.Task.Revision,
+		"reused_transcript": hasTranscript,
+		"pipeline":          row.Pipeline,
+	})
+	mut.Audit.Before = string(beforeAudit)
+	mut.Audit.After = string(afterAudit)
+	if e = insertAuditTx(c, tx, mut.Audit); e != nil {
+		return a.RecognitionAdminRecord{}, e
+	}
+	if e = tx.Commit(); e != nil {
+		return a.RecognitionAdminRecord{}, e
+	}
+
+	ownerOnly := row.Pipeline == r.PipelineAudioASRLLM
+	for _, sc := range snap.Schemes {
+		if sc.OwnerOnly {
+			ownerOnly = true
+			break
+		}
+	}
+	task := snap.PublicTask()
+	if ownerOnly {
+		task = redactOwnerOnlyTaskForAdmin(task)
+	}
+	return a.RecognitionAdminRecord{
+		ID:              row.ID,
+		PublicID:        row.PublicID.String,
+		DeviceID:        row.DeviceID,
+		UserID:          row.UserID,
+		Pipeline:        row.Pipeline,
+		PrimarySchemeID: row.PrimarySchemeID,
+		MediaType:       row.MediaType,
+		MediaCount:      row.MediaCount,
+		FileBytes:       row.FileBytes,
+		DurationMS:      row.DurationMS,
+		Status:          task.Status,
+		OwnerOnly:       ownerOnly,
+		Task:            task,
+		Calls:           []map[string]any{},
+	}, nil
+}
+
 // redactOwnerOnlyTaskForAdmin enforces the admin privacy boundary: administrators
 // can inspect stage statuses and model usage calls, but NEVER audio URLs,
 // transcripts, or meeting summary contents.

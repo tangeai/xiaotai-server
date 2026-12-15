@@ -393,6 +393,14 @@ X-Internal-Key: <shared-internal-key>
 - 每条记录包含 `id`、`public_id`、`device_id`、`user_id`、`pipeline`、`primary_scheme_id`、`media_type`、`media_count`、`file_bytes`、`duration_ms`、`status`、`owner_only`、`task` 及 `calls`（`recognition_call` 逐阶段账本，含 `analysis`/`tts`/`asr`/`summary`）。
 - **隐私边界**：对 `owner_only=true` 的记录（如 AI 会议纪要），服务端自动脱敏 `task.results[].result`、`speech.url` 与 `summary_stage.structured_result`，管理后台不展示原声播放/下载链接、逐字稿原文与会议正文，仅保留状态元信息与模型调用账本供运维排障。
 
+### 重新识别（`POST /v1/admin/recognition/requests/:id/reprocess`）
+
+需要 `recognition.write` 权限，请求体可选 `{ "reason": "..." }`（省略时默认记录「管理后台触发重新识别」）。复用指定终态识别记录的原声或逐字稿，按对应识别类型当前最新保存的提示词与输出模板（`FormatSpec`）重新入队执行，完成后直接覆盖原记录结果，不重复扣减设备月度配额，并写入审计日志（`recognition.reprocess`）：
+
+- `audio_asr_llm`（AI 会议纪要）：已有逐字稿时直接复用逐字稿并仅重跑 `summary` 阶段；无逐字稿但仍保留有效原声时从 `asr_submit` 重跑全链路。
+- `audio_direct`（声音检测）：复用仍保留的源音频，按最新方案重新执行分析与语音合成。
+- 若记录仍在处理中、设备已解绑、方案已禁用或原声与逐字稿均已清理，返回 `409 / 40901`。
+
 ### 设备额度管理（`PUT /v1/admin/devices/:device_id/recognition`）
 
 请求体为 `{ "allowed": true, "monthly_limit": 100, "monthly_audio_seconds": 36000, "expected_revision": 1, "reason": "..." }`（`monthly_audio_seconds` 可选，范围 `0–10000000`，默认 36000 秒）。管理员不覆盖用户开关与类型选择。

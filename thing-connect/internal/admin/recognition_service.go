@@ -3,6 +3,7 @@ package admin
 import (
 	"context"
 	"errors"
+	"strconv"
 	"strings"
 
 	r "thing-connect/internal/recognition"
@@ -58,12 +59,18 @@ type RecognitionRecordPage struct {
 	NextCursor *int64                   `json:"next_cursor"`
 }
 
+type RecognitionReprocessMutation struct {
+	TaskID int64
+	Audit  AuditEvent
+}
+
 type RecognitionAdminStore interface {
 	State(context.Context, string) (r.State, error)
 	Update(context.Context, RecognitionMutation) (r.State, error)
 	Schemes(context.Context) ([]r.Scheme, error)
 	SaveScheme(context.Context, RecognitionSchemeMutation) (r.Scheme, error)
 	Records(context.Context, RecognitionRecordFilter) (RecognitionRecordPage, error)
+	ReprocessRecord(context.Context, RecognitionReprocessMutation) (RecognitionAdminRecord, error)
 }
 
 type RecognitionService struct {
@@ -139,4 +146,16 @@ func (s *RecognitionService) Records(c context.Context, filter RecognitionRecord
 		return RecognitionRecordPage{}, r.ErrInvalid
 	}
 	return s.store.Records(c, filter)
+}
+
+func (s *RecognitionService) ReprocessRecord(c context.Context, taskID int64, meta BoardRequestMeta) (RecognitionAdminRecord, error) {
+	if strings.TrimSpace(meta.Reason) == "" {
+		meta.Reason = "管理后台触发重新识别"
+	}
+	if taskID <= 0 || !validBoardMeta(meta) {
+		return RecognitionAdminRecord{}, r.ErrInvalid
+	}
+	a := boardAudit(meta, "recognition.reprocess", strconv.FormatInt(taskID, 10), "", "")
+	a.Resource = "recognition_task"
+	return s.store.ReprocessRecord(c, RecognitionReprocessMutation{TaskID: taskID, Audit: a})
 }

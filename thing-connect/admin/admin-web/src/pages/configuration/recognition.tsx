@@ -487,7 +487,7 @@ const renderCallUsage = (u: CallRow['usage']) => {
 };
 
 export function RecognitionPage({ mode = 'business' }: { mode?: 'business' | 'configuration' }) {
-  const { message } = AntApp.useApp();
+  const { message, modal } = AntApp.useApp();
   const [access] = useLoad<{ permissions: string[] }>(() => api('/permissions'));
   const can = (permission: string) =>
     !!access?.permissions.some((p) => p === '*' || p === permission);
@@ -520,6 +520,7 @@ export function RecognitionPage({ mode = 'business' }: { mode?: 'business' | 'co
   const [recordsLoading, setRecordsLoading] = useState(false);
   const [recordsLoaded, setRecordsLoaded] = useState(false);
   const [selected, setSelected] = useState<AdminRecord>();
+  const [reprocessingId, setReprocessingId] = useState<number | null>(null);
   const recordRequest = useRef(0);
 
   const watchedPipeline = (Form.useWatch('pipeline', form) ||
@@ -622,6 +623,42 @@ export function RecognitionPage({ mode = 'business' }: { mode?: 'business' | 'co
   const resetRecords = () => {
     setFilters(emptyRecordFilters);
     void fetchRecords(emptyRecordFilters, [0]);
+  };
+
+  const canReprocess = (v: AdminRecord) =>
+    can('recognition.write') &&
+    ['succeeded', 'partial_failed', 'failed', 'unknown', 'cancelled'].includes(v.status);
+
+  const triggerReprocess = (v: AdminRecord) => {
+    modal.confirm({
+      title: '确认重新识别该记录？',
+      content:
+        '将按该识别类型当前最新保存的提示词与输出模板重新执行识别/总结，并用新结果替换原结果（AI 会议纪要已有逐字稿时优先仅重跑总结，不消耗设备月度配额）。',
+      okText: '确认重新识别',
+      cancelText: '取消',
+      onOk: async () => {
+        setReprocessingId(v.id);
+        try {
+          const updated = await api<AdminRecord>(
+            `/recognition/requests/${v.id}/reprocess`,
+            json('POST', { reason: '管理后台触发重新识别' }),
+          );
+          message.success('已提交重新识别，请稍后刷新查看最新结果');
+          setRecords((prev) =>
+            prev.map((row) =>
+              row.id === updated.id ? { ...row, ...updated, calls: row.calls } : row,
+            ),
+          );
+          setSelected((prev) =>
+            prev && prev.id === updated.id ? { ...prev, ...updated, calls: prev.calls } : prev,
+          );
+        } catch (e) {
+          reportError(e);
+        } finally {
+          setReprocessingId(null);
+        }
+      },
+    });
   };
 
   const currentPage = cursorStack.length;
@@ -1106,9 +1143,22 @@ export function RecognitionPage({ mode = 'business' }: { mode?: 'business' | 'co
                     {
                       title: '操作',
                       render: (_, v: AdminRecord) => (
-                        <Button type="link" icon={<EyeOutlined />} onClick={() => setSelected(v)}>
-                          查看
-                        </Button>
+                        <Space size={0}>
+                          <Button type="link" icon={<EyeOutlined />} onClick={() => setSelected(v)}>
+                            查看
+                          </Button>
+                          {can('recognition.write') && (
+                            <Button
+                              type="link"
+                              icon={<ReloadOutlined />}
+                              loading={reprocessingId === v.id}
+                              disabled={!canReprocess(v) || reprocessingId !== null}
+                              onClick={() => triggerReprocess(v)}
+                            >
+                              重新识别
+                            </Button>
+                          )}
+                        </Space>
                       ),
                     },
                   ]}
@@ -1563,6 +1613,21 @@ export function RecognitionPage({ mode = 'business' }: { mode?: 'business' | 'co
         width="min(760px, 100vw)"
         open={!!selected}
         title="任务元信息与逐阶段模型账本"
+        extra={
+          selected &&
+          can('recognition.write') && (
+            <Button
+              type="primary"
+              ghost
+              icon={<ReloadOutlined />}
+              loading={reprocessingId === selected.id}
+              disabled={!canReprocess(selected) || reprocessingId !== null}
+              onClick={() => triggerReprocess(selected)}
+            >
+              重新识别
+            </Button>
+          )
+        }
         onClose={() => setSelected(undefined)}
       >
         {selected && (

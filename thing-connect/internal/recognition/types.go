@@ -25,6 +25,7 @@ var (
 	ErrDamagedMedia     = errors.New("媒体文件损坏或无法解码")
 	ErrRateLimited      = errors.New("模型服务限流")
 	ErrProviderRejected = errors.New("上游模型服务拒绝请求")
+	ErrMediaUnavailable = errors.New("该记录的原声或逐字稿已清理或不可用，无法重新识别")
 )
 
 const (
