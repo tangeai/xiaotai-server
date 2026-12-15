@@ -148,3 +148,91 @@ func TestTaskRemainsProcessingBetweenTypes(t *testing.T) {
 		t.Fatal(v.Task.Status)
 	}
 }
+
+func TestSnapshotReprocess(t *testing.T) {
+	t.Run("audio_asr_llm reuses transcript and applies latest prompt and FormatSpec", func(t *testing.T) {
+		oldScheme := DefaultMeetingScheme()
+		oldScheme.ID = "meeting_1"
+		oldScheme.Version = 1
+		oldScheme.Enabled = true
+		p := DefaultPolicy()
+		p.Enabled = true
+		p.Allowed = true
+		snap, err := NewASRSnapshot("dev-1", "pub1", LongUploadRequest{ID: "req-1", Revision: p.Revision, SchemeID: oldScheme.ID, MediaType: "audio", FileBytes: 1024}, p, oldScheme, Usage{Month: "2026-12"}, 60000, time.Now().UTC())
+		if err != nil {
+			t.Fatal(err)
+		}
+		snap.Task.Status = "partial_failed"
+		snap.Task.Results[0].Status = "failed"
+		snap.Task.Results[0].OverallStatus = "partial_failed"
+		snap.Task.Results[0].ASR.Status = "succeeded"
+		snap.Task.Results[0].SummaryStage.Status = "failed"
+
+		latest := DefaultMeetingScheme()
+		latest.ID = "meeting_1"
+		latest.Version = 2
+		latest.Enabled = true
+		latest.Summary.Prompt = RichBriefPrompt
+		latest.Summary.OutputSchema = DefaultRichBriefFormat()
+
+		if err := snap.Reprocess(map[string]Scheme{"meeting_1": latest}, false, true); err != nil {
+			t.Fatalf("Reprocess failed: %v", err)
+		}
+		if snap.NextStage(0) != "summary" {
+			t.Fatalf("expected NextStage=summary, got %q", snap.NextStage(0))
+		}
+		if snap.Schemes[0].Summary.Prompt != RichBriefPrompt || snap.Task.Results[0].SummaryStage.OutputSchema.Title != "AI 深度纪要" {
+			t.Fatalf("latest scheme was not applied to snapshot")
+		}
+		if snap.Task.Status != "processing" {
+			t.Fatalf("expected task status processing, got %q", snap.Task.Status)
+		}
+	})
+
+	t.Run("audio_asr_llm without transcript reruns from asr_submit when audio exists", func(t *testing.T) {
+		sc := DefaultMeetingScheme()
+		sc.ID = "meeting_1"
+		sc.Version = 1
+		sc.Enabled = true
+		p := DefaultPolicy()
+		p.Enabled = true
+		p.Allowed = true
+		snap, err := NewASRSnapshot("dev-1", "pub2", LongUploadRequest{ID: "req-2", Revision: p.Revision, SchemeID: sc.ID, MediaType: "audio", FileBytes: 1024}, p, sc, Usage{Month: "2026-12"}, 60000, time.Now().UTC())
+		if err != nil {
+			t.Fatal(err)
+		}
+		snap.Task.Status = "failed"
+		snap.Task.Results[0].ASR.Status = "failed"
+
+		if err := snap.Reprocess(map[string]Scheme{"meeting_1": sc}, false, false); !errors.Is(err, ErrMediaUnavailable) {
+			t.Fatalf("expected ErrMediaUnavailable, got %v", err)
+		}
+		if err := snap.Reprocess(map[string]Scheme{"meeting_1": sc}, true, false); err != nil {
+			t.Fatalf("Reprocess with source audio failed: %v", err)
+		}
+		if snap.NextStage(0) != "asr_submit" || snap.Task.Status != "queued" {
+			t.Fatalf("expected asr_submit/queued, got %q/%q", snap.NextStage(0), snap.Task.Status)
+		}
+	})
+
+	t.Run("audio_direct reprocesses with latest scheme and rejects running task", func(t *testing.T) {
+		v := taskFixture(t, "text")
+		// Running/queued task must be rejected.
+		if err := v.Reprocess(map[string]Scheme{v.Schemes[0].ID: v.Schemes[0]}, true, false); !errors.Is(err, ErrConflict) {
+			t.Fatalf("expected ErrConflict for queued task, got %v", err)
+		}
+		v.Task.Status = "succeeded"
+		v.Task.Results[0].Status = "succeeded"
+		v.Task.Results[0].Result = &Result{Summary: "old"}
+		latest := v.Schemes[0]
+		latest.Version = 5
+		latest.Prompt = "new prompt"
+		latest.Enabled = true
+		if err := v.Reprocess(map[string]Scheme{latest.ID: latest}, true, false); err != nil {
+			t.Fatalf("audio_direct Reprocess failed: %v", err)
+		}
+		if v.NextStage(0) != "analysis" || v.Schemes[0].Prompt != "new prompt" || v.Task.Results[0].Result != nil {
+			t.Fatalf("unexpected reprocess state: stage=%q prompt=%q result=%v", v.NextStage(0), v.Schemes[0].Prompt, v.Task.Results[0].Result)
+		}
+	})
+}

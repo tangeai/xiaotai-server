@@ -14,8 +14,10 @@ import (
 )
 
 const (
-	MeetingFormat = `{"title":"会议纪要","fields":[{"key":"brief","label":"摘要","type":"text"},{"key":"decisions","label":"结论","type":"list"},{"key":"todos","label":"待办","type":"table","columns":[{"key":"task","label":"事项"},{"key":"owner","label":"负责人"},{"key":"due","label":"截止时间"}]}]}`
-	MeetingPrompt = "按会议纪要整理已明确的要点、结论和行动项，保留原意。负责人和截止时间未提及时留空，不推测。"
+	MeetingFormat   = `{"title":"会议纪要","fields":[{"key":"brief","label":"摘要","type":"text"},{"key":"decisions","label":"结论","type":"list"},{"key":"todos","label":"待办","type":"table","columns":[{"key":"task","label":"事项"},{"key":"owner","label":"负责人"},{"key":"due","label":"截止时间"}]}]}`
+	MeetingPrompt   = "按会议纪要整理已明确的要点、结论和行动项，保留原意。负责人和截止时间未提及时留空，不推测。"
+	RichBriefFormat = `{"title":"AI 深度纪要","fields":[{"key":"headline","label":"核心标题","type":"text","display":"headline"},{"key":"summary","label":"事件导语","type":"text","display":"lead"},{"key":"meta","label":"关键信息","type":"table","display":"tags","columns":[{"key":"label","label":"维度"},{"key":"value","label":"内容"}]},{"key":"timeline","label":"事件链条","type":"table","display":"timeline","columns":[{"key":"stage","label":"阶段"},{"key":"title","label":"节点"},{"key":"badge","label":"标签"},{"key":"detail","label":"说明"}]},{"key":"flow","label":"机制示意","type":"table","display":"flow","columns":[{"key":"node","label":"环节"},{"key":"sub","label":"补充"},{"key":"arrow","label":"流向"}]},{"key":"measures","label":"核心方案与措施","type":"table","display":"cards","columns":[{"key":"title","label":"措施"},{"key":"detail","label":"具体内容"},{"key":"owner","label":"责任方/状态"}]},{"key":"insight","label":"要点提示","type":"text","display":"callout"}]}`
+	RichBriefPrompt = "请作为专业深度编辑，将这段录音逐字稿整理成类似“可视化深度简报”的结构化纪要。去除口语赘词与重复，严格忠于原意，绝不编造未提及的事实：\n1. headline（核心标题）：用 1 句 15～25 字的新闻式标题点明核心事件与动作。\n2. summary（事件导语）：用 2～3 句精炼概括背景、原因和应对动作，可用 **双星号** 标出 2～4 个最关键的事实短语。\n3. meta（关键信息）：提炼 2～5 个关键元信息维度（如“会议”“提案方”“问题来源”“涉及对象”等），录音中明确提及的才写。\n4. timeline（事件链条）：按事实发生或陈述的因果脉络梳理节点，stage 用简短阶段词（如“起因”“后果”“发现”“核实”“应对”），title 为 6～12 字节点标题，badge 为可选状态徽章（如“问题根源”“进行中”，无则留空 \"\"），detail 为精炼说明。\n5. flow（机制示意）：如果录音存在清晰因果链或流程（2～4 个环节），按顺序填入 node（环节短词）、sub（简短补充，无则留空）、arrow（指向下一环节的连接词，末节点留空）；若无明显因果流程则返回空数组 []。\n6. measures（核心方案与措施）：按陈述顺序提炼提出的具体方案、措施或待办；title 为措施标题，detail 写清出发点与具体做法（可用 **双星号** 标出核心短语），owner 写责任方或状态，未提及留空 \"\"。\n7. insight（要点提示）：用 2～3 句高一层提炼核心逻辑路径（如“止损 → 公开认错 → 长期承诺”），客观指出哪些是可立即执行的具体动作、哪些仍为方向性表述待明确。"
 )
 
 // Column describes one key/label pair in a FormatSpec field or table column.
@@ -25,9 +27,13 @@ type Column struct {
 }
 
 // Field describes one structured output section (text, list, or table).
+// Display is an optional presentation hint (headline, lead, tags, timeline,
+// flow, cards, callout) rendered by visual clients while preserving backward
+// compatibility with plain text/list/table consumers.
 type Field struct {
 	Column
 	Type    string   `json:"type"`
+	Display string   `json:"display,omitempty"`
 	Columns []Column `json:"columns,omitempty"`
 }
 
@@ -47,6 +53,28 @@ func DefaultMeetingFormat() FormatSpec {
 	var spec FormatSpec
 	_ = json.Unmarshal([]byte(MeetingFormat), &spec)
 	return spec
+}
+
+func DefaultRichBriefFormat() FormatSpec {
+	var spec FormatSpec
+	_ = json.Unmarshal([]byte(RichBriefFormat), &spec)
+	return spec
+}
+
+func validFieldDisplay(fieldType, display string) bool {
+	if display == "" {
+		return true
+	}
+	switch fieldType {
+	case "text":
+		return display == "headline" || display == "lead" || display == "callout"
+	case "list":
+		return display == "tags" || display == "cards"
+	case "table":
+		return display == "tags" || display == "timeline" || display == "flow" || display == "cards"
+	default:
+		return false
+	}
 }
 
 func validFormatLabel(s string) bool {
@@ -117,7 +145,7 @@ func (f FormatSpec) Validate() error {
 	}
 	seen := map[string]bool{}
 	for _, v := range f.Fields {
-		if !v.valid(seen) {
+		if !v.valid(seen) || !validFieldDisplay(v.Type, v.Display) {
 			return ErrInvalid
 		}
 		switch v.Type {
@@ -462,7 +490,8 @@ func (f FormatSpec) ExtractSummaryPreview(raw []byte) string {
 		switch field.Type {
 		case "text":
 			if s, ok := v.(string); ok && strings.TrimSpace(s) != "" {
-				return truncateRunes(strings.Join(strings.Fields(s), " "), 200)
+				clean := strings.ReplaceAll(s, "**", "")
+				return truncateRunes(strings.Join(strings.Fields(clean), " "), 200)
 			}
 		case "list":
 			if items, ok := v.([]any); ok && len(items) > 0 {

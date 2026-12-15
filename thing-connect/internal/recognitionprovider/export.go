@@ -165,6 +165,10 @@ func (c *Client) exportPDF(ctx context.Context, task r.Task, segments []r.Transc
 	return buf.Bytes(), nil
 }
 
+func stripBoldMarkers(s string) string {
+	return strings.ReplaceAll(s, "**", "")
+}
+
 func renderSummaryPDF(p *fpdf.Fpdf, ss *r.SummaryStage) {
 	if ss.OutputSchema == nil {
 		return
@@ -195,41 +199,160 @@ func renderSummaryPDF(p *fpdf.Fpdf, ss *r.SummaryStage) {
 	var result map[string]json.RawMessage
 	if ss.Status == "succeeded" && json.Unmarshal(ss.StructuredResult, &result) == nil {
 		for _, f := range spec.Fields {
-			write(f.Label, true)
 			raw := result[f.Key]
 			switch f.Type {
 			case "text":
 				var txt string
 				_ = json.Unmarshal(raw, &txt)
+				txt = stripBoldMarkers(strings.TrimSpace(txt))
 				if txt == "" {
+					if f.Display == "headline" || f.Display == "lead" {
+						continue
+					}
 					txt = "—"
 				}
-				write(txt, false)
+				switch f.Display {
+				case "headline":
+					if p.GetY() > 248 {
+						p.AddPage()
+					}
+					p.Ln(2)
+					p.SetFont("cn", "", 14)
+					p.SetTextColor(20, 32, 46)
+					for _, para := range strings.Split(txt, "\n") {
+						chars := []rune(para)
+						for len(chars) > 0 {
+							n := min(len(chars), 26)
+							p.CellFormat(174, 7.5, string(chars[:n]), "", 1, "L", false, 0, "")
+							chars = chars[n:]
+						}
+					}
+					p.Ln(1)
+				case "lead":
+					write(txt, false)
+					p.Ln(1)
+				case "callout":
+					if p.GetY() > 240 {
+						p.AddPage()
+					}
+					p.Ln(3)
+					startY := p.GetY()
+					p.SetFillColor(238, 245, 252)
+					p.SetTextColor(24, 90, 148)
+					p.SetFont("cn", "", 11)
+					p.SetX(22)
+					p.CellFormat(168, 7, f.Label, "", 1, "L", true, 0, "")
+					p.SetFont("cn", "", 10)
+					p.SetTextColor(32, 42, 52)
+					for _, para := range strings.Split(txt, "\n") {
+						chars := []rune(para)
+						for len(chars) > 0 {
+							n := min(len(chars), 34)
+							p.SetX(22)
+							p.CellFormat(168, 6, string(chars[:n]), "", 1, "L", true, 0, "")
+							chars = chars[n:]
+						}
+					}
+					endY := p.GetY()
+					p.SetFillColor(56, 132, 204)
+					p.Rect(18, startY, 2.5, endY-startY, "F")
+					p.Ln(2)
+				default:
+					write(f.Label, true)
+					write(txt, false)
+				}
 			case "list":
 				var list []string
 				_ = json.Unmarshal(raw, &list)
+				if f.Display == "tags" && len(list) > 0 {
+					var clean []string
+					for _, txt := range list {
+						if t := stripBoldMarkers(strings.TrimSpace(txt)); t != "" {
+							clean = append(clean, t)
+						}
+					}
+					if len(clean) > 0 {
+						write(strings.Join(clean, "  ·  "), false)
+					}
+					continue
+				}
+				write(f.Label, true)
 				if len(list) == 0 {
 					write("—", false)
 				}
 				for i, txt := range list {
-					write(fmt.Sprintf("%d. %s", i+1, txt), false)
+					write(fmt.Sprintf("%d. %s", i+1, stripBoldMarkers(txt)), false)
 				}
 			case "table":
 				var rows []map[string]string
 				_ = json.Unmarshal(raw, &rows)
+				if f.Display == "tags" {
+					var tags []string
+					for _, row := range rows {
+						if len(f.Columns) >= 2 {
+							k := stripBoldMarkers(strings.TrimSpace(row[f.Columns[0].Key]))
+							v := stripBoldMarkers(strings.TrimSpace(row[f.Columns[1].Key]))
+							if k != "" && v != "" {
+								tags = append(tags, k+"："+v)
+							}
+						}
+					}
+					if len(tags) > 0 {
+						write(strings.Join(tags, "   |   "), false)
+						p.Ln(1)
+					}
+					continue
+				}
+				if f.Display == "flow" && len(rows) == 0 {
+					continue
+				}
+				write(f.Label, true)
 				if len(rows) == 0 {
 					write("—", false)
+				}
+				if f.Display == "flow" && len(rows) > 0 {
+					var chain []string
+					for _, row := range rows {
+						node := stripBoldMarkers(strings.TrimSpace(row[f.Columns[0].Key]))
+						if node == "" {
+							continue
+						}
+						if len(f.Columns) >= 2 {
+							if sub := stripBoldMarkers(strings.TrimSpace(row[f.Columns[1].Key])); sub != "" {
+								node += "（" + sub + "）"
+							}
+						}
+						if len(f.Columns) >= 3 {
+							if arrow := stripBoldMarkers(strings.TrimSpace(row[f.Columns[2].Key])); arrow != "" {
+								node += " —[" + arrow + "]→"
+							}
+						}
+						chain = append(chain, node)
+					}
+					if len(chain) > 0 {
+						write(strings.Join(chain, " "), false)
+					}
+					continue
 				}
 				for i, row := range rows {
 					var parts []string
 					for _, col := range f.Columns {
-						txt := row[col.Key]
+						txt := stripBoldMarkers(strings.TrimSpace(row[col.Key]))
 						if txt == "" {
+							if f.Display != "" {
+								continue
+							}
 							txt = "—"
 						}
-						parts = append(parts, col.Label+" "+txt)
+						if f.Display != "" {
+							parts = append(parts, txt)
+						} else {
+							parts = append(parts, col.Label+" "+txt)
+						}
 					}
-					write(fmt.Sprintf("%d. %s", i+1, strings.Join(parts, "   ")), false)
+					if len(parts) > 0 {
+						write(fmt.Sprintf("%d. %s", i+1, strings.Join(parts, "   ")), false)
+					}
 				}
 			}
 		}
@@ -357,7 +480,8 @@ func renderPlainText(task r.Task, segments []r.TranscriptSegment) string {
 				case "text":
 					var txt string
 					_ = json.Unmarshal(raw, &txt)
-					if strings.TrimSpace(txt) == "" {
+					txt = stripBoldMarkers(strings.TrimSpace(txt))
+					if txt == "" {
 						txt = "—"
 					}
 					b.WriteString(txt + "\n")
@@ -368,7 +492,7 @@ func renderPlainText(task r.Task, segments []r.TranscriptSegment) string {
 						b.WriteString("—\n")
 					}
 					for i, item := range list {
-						fmt.Fprintf(&b, "%d. %s\n", i+1, item)
+						fmt.Fprintf(&b, "%d. %s\n", i+1, stripBoldMarkers(item))
 					}
 				case "table":
 					var rows []map[string]string
@@ -379,7 +503,7 @@ func renderPlainText(task r.Task, segments []r.TranscriptSegment) string {
 					for i, row := range rows {
 						var parts []string
 						for _, col := range f.Columns {
-							val := row[col.Key]
+							val := stripBoldMarkers(row[col.Key])
 							if val == "" {
 								val = "—"
 							}

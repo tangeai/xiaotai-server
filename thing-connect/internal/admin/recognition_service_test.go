@@ -15,13 +15,16 @@ import (
 )
 
 type stubRecAdminStore struct {
-	state         r.State
-	lastMutation  RecognitionMutation
-	lastScheme    RecognitionSchemeMutation
-	lastFilter    RecognitionRecordFilter
-	schemes       []r.Scheme
-	recordPage    RecognitionRecordPage
-	saveSchemeErr error
+	state           r.State
+	lastMutation    RecognitionMutation
+	lastScheme      RecognitionSchemeMutation
+	lastFilter      RecognitionRecordFilter
+	lastReprocess   RecognitionReprocessMutation
+	schemes         []r.Scheme
+	recordPage      RecognitionRecordPage
+	reprocessRecord RecognitionAdminRecord
+	saveSchemeErr   error
+	reprocessErr    error
 }
 
 func (s *stubRecAdminStore) State(context.Context, string) (r.State, error) { return s.state, nil }
@@ -40,6 +43,13 @@ func (s *stubRecAdminStore) SaveScheme(_ context.Context, m RecognitionSchemeMut
 func (s *stubRecAdminStore) Records(_ context.Context, f RecognitionRecordFilter) (RecognitionRecordPage, error) {
 	s.lastFilter = f
 	return s.recordPage, nil
+}
+func (s *stubRecAdminStore) ReprocessRecord(_ context.Context, m RecognitionReprocessMutation) (RecognitionAdminRecord, error) {
+	s.lastReprocess = m
+	if s.reprocessErr != nil {
+		return RecognitionAdminRecord{}, s.reprocessErr
+	}
+	return s.reprocessRecord, nil
 }
 
 func TestRecognitionServiceMultiPipelineAndStorageGate(t *testing.T) {
@@ -127,5 +137,41 @@ func TestAdminRecognitionRecordsFilterParsing(t *testing.T) {
 		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "40000") {
 			t.Fatalf("query %s: status=%d body=%s", q, w.Code, w.Body.String())
 		}
+	}
+}
+
+func TestAdminRecognitionReprocessRoute(t *testing.T) {
+	store := &stubRecAdminStore{
+		reprocessRecord: RecognitionAdminRecord{ID: 42, Status: "processing", Pipeline: r.PipelineAudioASRLLM},
+	}
+	srv := &HTTPServer{recognition: NewRecognitionService(store)}
+	gin.SetMode(gin.TestMode)
+	engine := gin.New()
+	engine.Use(func(c *gin.Context) {
+		c.Set("admin_identity", AccessIdentity{UserID: 7, Roles: []string{"super_admin"}})
+		c.Next()
+	})
+	engine.POST("/v1/admin/recognition/requests/:id/reprocess", srv.recognitionReprocess)
+
+	// Empty body uses default reason and succeeds.
+	w := httptest.NewRecorder()
+	engine.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/v1/admin/recognition/requests/42/reprocess", nil))
+	if w.Code != http.StatusOK || store.lastReprocess.TaskID != 42 || store.lastReprocess.Audit.Action != "recognition.reprocess" {
+		t.Fatalf("status=%d body=%s mut=%+v", w.Code, w.Body.String(), store.lastReprocess)
+	}
+
+	// Invalid ID returns 400.
+	w = httptest.NewRecorder()
+	engine.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/v1/admin/recognition/requests/abc/reprocess", nil))
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400, got %d %s", w.Code, w.Body.String())
+	}
+
+	// Media unavailable maps to 409 / 40901 with actionable message.
+	store.reprocessErr = r.ErrMediaUnavailable
+	w = httptest.NewRecorder()
+	engine.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/v1/admin/recognition/requests/42/reprocess", strings.NewReader(`{"reason":"测试新提示词"}`)))
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "40901") {
+		t.Fatalf("expected 409/40901, got %d %s", w.Code, w.Body.String())
 	}
 }
