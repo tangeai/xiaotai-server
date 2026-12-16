@@ -41,7 +41,7 @@ export async function scanDeviceShare() {
   const target = parseDeviceScan(raw, SHARE_WEB_ORIGIN);
   if (!target) throw new Error('请扫描分享二维码或设备二维码');
   if (target.kind === 'device') {
-    await Taro.navigateTo({ url: '/pages/bind/index?device_id=' + encodeURIComponent(target.deviceId) });
+    await Taro.navigateTo({ url: '/pages/bind/index?scan_device_id=' + encodeURIComponent(target.deviceId) });
     return;
   }
   const app = shareState();

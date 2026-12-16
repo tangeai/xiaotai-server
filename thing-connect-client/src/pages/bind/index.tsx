@@ -14,8 +14,8 @@ export default function Bind() {
   const lock = useRef(false), alive = useRef(true);
   useEffect(() => () => { alive.current = false; }, []);
   useLoad(options => {
-    if (!options.device_id) return;
-    let raw = options.device_id;
+    if (!options.scan_device_id) return;
+    let raw = options.scan_device_id;
     try { raw = decodeURIComponent(raw); } catch { /* Keep raw query value if already decoded. */ }
     const id = deviceIdFromScan(raw);
     if (!id) return;
