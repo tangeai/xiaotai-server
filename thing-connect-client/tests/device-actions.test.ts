@@ -54,7 +54,10 @@ test('设备入口顺序和更多菜单保留当前设备', () => {
   const { tree, navigation } = render('authorized', true, true);
   const links = nodes(tree).find(n => n.props?.className === 'device-feature-links')!;
   const header = nodes(tree).find(n => n.props?.className === 'row between device-list-header')!;
-  assert.deepEqual(nodes(header).filter(n => n.type === 'action').map(n => n.props.ariaLabel), ['扫码领取设备', '添加设备']);
+  const headerActions = nodes(header).filter(n => n.type === 'action');
+  assert.deepEqual(headerActions.map(n => n.props.ariaLabel), ['扫一扫', '添加设备']);
+  assert.equal(headerActions[0].props.className, 'device-scan-button');
+  assert.equal(headerActions[0].props.children.props.className, 'device-scan-icon');
   assert.equal(nodes(header).some(n => n.type === 'account-alarm'), false);
   const buttons = nodes(links).filter(n => n.type === 'action');
   assert.equal(buttons.length, 3);

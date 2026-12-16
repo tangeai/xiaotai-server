@@ -1,5 +1,6 @@
 import Taro from '@tarojs/taro';
-import { sharePage, shareQRPath, tokenFromShareLink } from '../domain/device-sharing';
+import { parseDeviceScan } from '../domain/device-scan';
+import { sharePage, shareQRPath } from '../domain/device-sharing';
 
 export async function supportsOrdinaryShareLink(origin: string) {
   try {
@@ -32,20 +33,24 @@ export function clearScannedShare(token: string) {
 export async function scanDeviceShare() {
   let raw: string;
   try {
-    raw = (await Taro.scanCode({ scanType: ['qrCode'], onlyFromCamera: false })).result;
+    raw = (await Taro.scanCode({ scanType: ['qrCode', 'barCode'], onlyFromCamera: false })).result;
   } catch (error) {
     if (String((error as { errMsg?: string })?.errMsg).includes('cancel')) return;
     throw new Error('无法扫码，请检查相机权限后重试');
   }
-  const token = tokenFromShareLink(raw, SHARE_WEB_ORIGIN);
-  if (!token) throw new Error('请扫描当前小钛站点生成的分享二维码');
+  const target = parseDeviceScan(raw, SHARE_WEB_ORIGIN);
+  if (!target) throw new Error('请扫描分享二维码或设备二维码');
+  if (target.kind === 'device') {
+    await Taro.navigateTo({ url: '/pages/bind/index?scan_device_id=' + encodeURIComponent(target.deviceId) });
+    return;
+  }
   const app = shareState();
   if (!app) throw new Error('无法扫码，请检查相机权限后重试');
-  setScannedShare(token);
+  setScannedShare(target.token);
   try {
     await Taro.navigateTo({ url: sharePage });
   } catch (error) {
-    clearScannedShare(token);
+    clearScannedShare(target.token);
     throw error;
   }
 }

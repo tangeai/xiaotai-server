@@ -9,16 +9,42 @@ function decodeUTF8(data: ArrayBuffer): string {
   }
 }
 
+const EXPORT_PDF_PATTERN = /^meeting-[a-zA-Z0-9._-]+\.pdf$/;
+
+function isUserCancel(error: unknown): boolean {
+  const msg = typeof error === 'object' && error !== null
+    ? String((error as { errMsg?: unknown; message?: unknown }).errMsg || (error as { message?: unknown }).message || '')
+    : String(error || '');
+  return /\bcancel\b/i.test(msg);
+}
+
+function cleanupOldExportPDFs(fs: Taro.FileSystemManager, dir: string, keepName: string) {
+  try {
+    const entries = fs.readdirSync(dir);
+    for (const name of entries) {
+      if (name !== keepName && EXPORT_PDF_PATTERN.test(name)) {
+        try { fs.unlinkSync(`${dir}/${name}`); } catch { /* Best-effort cleanup of stale exports. */ }
+      }
+    }
+  } catch {
+    /* Ignore directory read failures when cleaning up stale exports. */
+  }
+}
+
 export async function saveExportFile(data: ArrayBuffer, filename: string, _mimeType: string, format: 'pdf' | 'md' | 'txt') {
   if (format === 'pdf') {
+    const dir = Taro.env.USER_DATA_PATH;
+    if (!dir) throw new Error('当前环境不支持导出 PDF 文件');
     const fs = Taro.getFileSystemManager();
     const safeName = filename.replace(/[^a-zA-Z0-9._-]/g, '_') || `meeting-${Date.now()}.pdf`;
-    const filePath = `${Taro.env.USER_DATA_PATH}/${safeName}`;
+    cleanupOldExportPDFs(fs, dir, safeName);
+    const filePath = `${dir}/${safeName}`;
     fs.writeFileSync(filePath, data);
     try {
       await Taro.openDocument({ filePath, fileType: 'pdf', showMenu: true });
-    } finally {
-      fs.unlink({ filePath });
+    } catch (error) {
+      try { fs.unlinkSync(filePath); } catch { /* Ignore cleanup failure on openDocument error. */ }
+      throw error;
     }
     return;
   }
@@ -34,7 +60,12 @@ export async function downloadRemoteAudio(url: string, filename: string) {
   }
   const wxApi = Taro as unknown as { shareFileMessage?: (opts: { filePath: string; fileName: string }) => Promise<unknown> };
   if (typeof wxApi.shareFileMessage === 'function') {
-    await wxApi.shareFileMessage({ filePath: res.tempFilePath, fileName: filename });
+    try {
+      await wxApi.shareFileMessage({ filePath: res.tempFilePath, fileName: filename });
+    } catch (error) {
+      if (isUserCancel(error)) return;
+      throw error;
+    }
     return;
   }
   await Taro.showToast({ title: '录音已下载到临时目录', icon: 'none' });

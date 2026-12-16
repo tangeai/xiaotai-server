@@ -280,9 +280,9 @@ export default function RecognitionRecord() {
   }
 
   return <View className='page content-page rec-page'>
-    <View className='row between'>
+    <View className='row between rec-detail-topbar'>
       {process.env.TARO_ENV === 'h5' && <Text className='title'>{tr(detail?.task.pipeline === 'audio_asr_llm' ? 'AI 会议纪要' : 'AI 识别详情')}</Text>}
-      <View className='row'>
+      <View className='row rec-detail-topbar-actions'>
         {!!recordPath.current && <Action disabled={busy} onClick={() => void load()}>{tr(error ? '重试' : '刷新')}</Action>}
         <BackAction fallback={'/pages/recognition-records/index' + (detail?.task.device_id ? '?device_id=' + encodeURIComponent(detail.task.device_id) : '')} />
       </View>

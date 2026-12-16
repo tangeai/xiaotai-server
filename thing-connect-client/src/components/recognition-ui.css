@@ -109,6 +109,8 @@
 .rec-page .rec-record-meta { font-size:13PX;color:#6b7972;overflow-wrap:anywhere }
 .rec-page .rec-record-chevron { font-size:18PX;color:#9aa8a1;flex-shrink:0 }
 .rec-page .rec-list-end { text-align:center;padding:18px 0 }
+.rec-page .rec-detail-topbar { margin-bottom:12PX }
+.rec-page .rec-detail-topbar-actions { margin-left:auto }
 .rec-page .rec-detail-header { display:flex;flex-direction:column;gap:10PX }
 .rec-page .rec-detail-time { font-size:15PX;font-weight:600;color:#1f2b25 }
 .rec-page .rec-detail-meta { font-size:13PX;color:#627069 }
