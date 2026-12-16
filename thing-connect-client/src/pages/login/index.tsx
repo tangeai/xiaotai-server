@@ -63,9 +63,11 @@ export function AuthPage({ initialMode }: { initialMode?: Mode } = {}) {
   const english = isEnglish(language);
   const tr = (copy: string) => translate(copy, language);
   useEffect(() => {
-    if (process.env.TARO_ENV !== 'h5') {
-      void Taro.setNavigationBarTitle({ title: mode === 'reset' ? tr('找回密码') : tr('登录 / 注册') });
-    }
+    if (process.env.TARO_ENV === 'h5') return;
+    if (mode !== 'reset' && token()) return;
+    const route = Taro.getCurrentPages().at(-1)?.route;
+    if (route && !['pages/login/index', 'pages/register/index', 'pages/forgot-password/index'].includes(route)) return;
+    void Taro.setNavigationBarTitle({ title: mode === 'reset' ? tr('找回密码') : tr('登录 / 注册') });
   }, [mode, language]);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   useEffect(() => {
