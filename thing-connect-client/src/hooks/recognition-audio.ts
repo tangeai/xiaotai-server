@@ -3,6 +3,10 @@ import { useEffect, useRef, useState } from 'react';
 import type { MediaURLResult } from '../domain/recognition';
 import { ApiError, errorText, request } from '../services/api';
 
+const PLAYBACK_ERROR = process.env.TARO_ENV === 'h5'
+  ? '播放失败，请重试或换用其他浏览器'
+  : '音频播放失败，请稍后重试';
+
 export function useRecognitionAudio(mediaUrlPath: string, expiresAtIso?: string | null) {
   const player = useRef<Taro.InnerAudioContext>(), generation = useRef(0);
   const signedUntil = useRef(0);
@@ -67,7 +71,7 @@ export function useRecognitionAudio(mediaUrlPath: string, expiresAtIso?: string 
         audio.onPause(() => { if (player.current === audio) setPlaying(false); });
         audio.onEnded(() => { if (player.current === audio) stop(); });
         audio.onTimeUpdate(() => { if (player.current === audio) setPosition(audio.currentTime * 1000); });
-        audio.onError(() => fail('播放失败，请重试或换用其他浏览器'));
+        audio.onError(() => fail(PLAYBACK_ERROR));
         if (ms != null && ms > 0) {
           audio.startTime = ms / 1000;
           setPosition(ms);
@@ -81,7 +85,7 @@ export function useRecognitionAudio(mediaUrlPath: string, expiresAtIso?: string 
     } catch (e) {
       if (current !== generation.current) return;
       if (e instanceof ApiError && e.code === 40400) { stop(); setExpired(true); return; }
-      fail(e instanceof ApiError ? errorText(e) : '播放失败，请重试或换用其他浏览器');
+      fail(e instanceof ApiError ? errorText(e) : PLAYBACK_ERROR);
     }
   }
 

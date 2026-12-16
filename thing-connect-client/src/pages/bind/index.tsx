@@ -1,9 +1,10 @@
 import { tr, usePageLanguage } from '../../platform/translate';
 import { CodeInput } from '../../components/code-input';
-import Taro from '@tarojs/taro';
+import Taro, { useLoad } from '@tarojs/taro';
 import { Text, View } from '@tarojs/components';
 import { useEffect, useRef, useState } from 'react';
 import { Action, Field, Notice } from '../../components/ui';
+import { deviceIdFromScan } from '../../domain/device-scan';
 import { request, errorText } from '../../services/api';
 import { devicesChanged } from '../../services/device-events';
 export default function Bind() {
@@ -12,6 +13,16 @@ export default function Bind() {
   const [helpOpen, setHelpOpen] = useState(false);
   const lock = useRef(false), alive = useRef(true);
   useEffect(() => () => { alive.current = false; }, []);
+  useLoad(options => {
+    if (!options.device_id) return;
+    let raw = options.device_id;
+    try { raw = decodeURIComponent(raw); } catch { /* Keep raw query value if already decoded. */ }
+    const id = deviceIdFromScan(raw);
+    if (!id) return;
+    setMode('id');
+    setValue(id);
+    setError('');
+  });
   async function submit() {
     if (lock.current) return;
     const input = value.trim().toUpperCase();
@@ -26,12 +37,10 @@ export default function Bind() {
   }
   async function scan() {
     try {
-      const result = await Taro.scanCode({ scanType: ['qrCode'] });
-      const raw = result.result.trim();
-      const query = raw.match(/[?&](?:device_id|deviceid|sn|id)=([^&#]+)/i);
-      let id = query ? decodeURIComponent(query[1]) : raw;
-      if (!id || /[/?=&]/.test(id)) { setError(tr("未识别到设备 ID，请手动输入")); return; }
-      if (alive.current) setValue(id.toUpperCase());
+      const result = await Taro.scanCode({ scanType: ['qrCode', 'barCode'] });
+      const id = deviceIdFromScan(result.result);
+      if (!id) { setError(tr("未识别到设备 ID，请手动输入")); return; }
+      if (alive.current) { setValue(id); setError(''); }
     } catch { /* User cancellation leaves the input unchanged. */ }
   }
   return <View className='page content-page bind-page'><View className='tabs'>{[['code', '使用绑定码'], ['id', '设备 ID 绑定']].map(([key, label]) => <Action key={key} primary={mode === key} disabled={busy} onClick={() => { setMode(key); setValue(''); setError(''); }}>{tr(label)}</Action>)}</View>

@@ -214,7 +214,9 @@ export default function Devices() {
         <View className='device-list-heading'><Text className='title'>{tr("我的设备")}</Text>{(cards.length > 0 || initialized && !loading && !error) && <Text className='device-count'>{tr('（')}{cards.length}{tr(' 台）')}</Text>}</View>
         <View className='row device-list-tools'>
           {capabilities.platform === 'h5' && <Action disabled={busy || loading} onClick={() => void load()}>{tr("刷新")}</Action>}
-          {capabilities.platform === 'weapp' && <Action disabled={busy} ariaLabel={tr('扫码领取设备')} onClick={() => void scanDeviceShare().catch(e => setShareError(errorText(e)))}>{tr('扫一扫')}</Action>}
+          {capabilities.platform === 'weapp' && <Action className='device-scan-button' disabled={busy} ariaLabel={tr('扫一扫')} onClick={() => void scanDeviceShare().catch(e => setShareError(errorText(e)))}>
+            <View className='device-scan-icon' ariaHidden />
+          </Action>}
           <Action primary disabled={busy} ariaLabel={tr("添加设备")} onClick={() => void addDevice()}>
             <View className='device-add-icon' ariaHidden /><Text>{tr("添加设备")}</Text>
           </Action>

@@ -566,5 +566,8 @@
   "文本稿已复制，可粘贴保存": "Text copied to clipboard",
   "下载原始录音失败，请检查小程序 downloadFile 合法域名配置": "Audio download failed. Check mini program downloadFile domain configuration.",
   "录音已下载到临时目录": "Audio downloaded to temporary storage",
-  "播放失败，请重试或换用其他浏览器": "Playback failed. Try again or use another browser."
+  "当前环境不支持导出 PDF 文件": "PDF export is not supported in this environment.",
+  "播放失败，请重试或换用其他浏览器": "Playback failed. Try again or use another browser.",
+  "音频播放失败，请稍后重试": "Audio playback failed. Please try again later.",
+  "请扫描分享二维码或设备二维码": "Please scan a share QR code or device QR code."
 }
