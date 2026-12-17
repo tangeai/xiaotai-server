@@ -187,15 +187,17 @@ func (s *RecognitionStore) SaveScheme(c context.Context, m a.RecognitionSchemeMu
 		v.Version = old.Version
 	}
 	v.Revision = m.Revision + 1
-	if m.Action == "publish" {
+	if m.Action == "save" || m.Action == "publish" {
 		if e = r.ValidateScheme(v); e != nil {
 			return v, e
 		}
 		if !m.StorageEnabled && v.EffectivePipeline() == r.PipelineAudioDirect && v.EffectiveRetention().MediaDays > 0 {
 			return v, a.ErrRecognitionStorageRequired
 		}
+		if m.Action == "publish" || v.Version == 0 {
+			v.Enabled = true
+		}
 		v.Version++
-		v.Enabled = true
 		raw, _ := json.Marshal(v)
 		if _, e = tx.ExecContext(c, `INSERT INTO recognition_scheme_version(scheme_id,version,snapshot) VALUES(?,?,?)`, v.ID, v.Version, string(raw)); e != nil {
 			return v, e

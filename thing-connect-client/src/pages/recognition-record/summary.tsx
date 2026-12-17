@@ -1,7 +1,14 @@
 import Taro from '@tarojs/taro';
 import { Text, View } from '@tarojs/components';
 import { Button } from '../../platform/button';
-import { formatSummaryPlainText, type FormatField, type SummaryStage } from '../../domain/recognition';
+import {
+  formatSummaryPlainText,
+  type FormatField,
+  type RichBlock,
+  type RichCard,
+  type RichDocument,
+  type SummaryStage,
+} from '../../domain/recognition';
 import { tr } from '../../platform/translate';
 
 function textOf(value: unknown): string {
@@ -175,6 +182,163 @@ function renderRichField(field: FormatField, content: unknown) {
   return undefined;
 }
 
+function renderRichDocBlock(blk: RichBlock, idx: number) {
+  switch (blk.type) {
+    case 'paragraph':
+      if (!blk.text) return null;
+      return <View key={idx} className='rdoc-paragraph'><RichText text={blk.text} /></View>;
+
+    case 'callout':
+      if (!blk.text) return null;
+      return <View key={idx} className='rdoc-callout'>
+        <Text className='rdoc-callout-label'>{blk.label || tr('提示')}</Text>
+        <View className='rdoc-callout-body'><RichText text={blk.text} /></View>
+      </View>;
+
+    case 'two_col_cards': {
+      const cols = blk.columns || [];
+      if (!cols.length) return null;
+      return <View key={idx} className='rdoc-cols'>
+        {cols.map((col, ci) => (
+          <View key={ci} className='rdoc-col-card'>
+            {(col.title || col.badge) && (
+              <View className='rdoc-col-head'>
+                {col.title && <Text userSelect className='rdoc-col-title'>{col.title}</Text>}
+                {col.badge && <Text className='rdoc-badge rdoc-badge-blue'>{col.badge}</Text>}
+              </View>
+            )}
+            {col.subtitle && <Text userSelect className='rdoc-col-sub'>{col.subtitle}</Text>}
+            <View className='rdoc-col-items'>
+              {(col.items || []).map((it, ii) => (
+                <View key={ii} className='rdoc-col-item'>
+                  <Text className='rdoc-bullet'>•</Text>
+                  <View className='rdoc-col-item-text'><RichText text={it} /></View>
+                </View>
+              ))}
+            </View>
+          </View>
+        ))}
+      </View>;
+    }
+
+    case 'layer_diagram': {
+      const layers = blk.layers || [];
+      if (!layers.length) return null;
+      return <View key={idx} className='rdoc-layers'>
+        {layers.map((layer, li) => (
+          <View key={li} className='rdoc-layer-wrap'>
+            <View className={layer.highlight ? 'rdoc-layer rdoc-layer-hi' : 'rdoc-layer'}>
+              {layer.title && <Text userSelect className='rdoc-layer-title'>{layer.title}</Text>}
+              {layer.detail && <Text userSelect className='rdoc-layer-detail'>{layer.detail}</Text>}
+            </View>
+            {li < layers.length - 1 && (
+              <View className='rdoc-layer-arrow'>
+                <Text className='rdoc-layer-arrow-glyph'>↓</Text>
+                {layer.arrow && <Text className='rdoc-layer-arrow-label'>{layer.arrow}</Text>}
+              </View>
+            )}
+          </View>
+        ))}
+        {blk.note && <Text userSelect className='rdoc-note'>{blk.note}</Text>}
+      </View>;
+    }
+
+    case 'step_flow': {
+      const steps = blk.steps || [];
+      if (!steps.length) return null;
+      return <View key={idx} className='rdoc-steps'>
+        {steps.map((st, si) => (
+          <View key={si} className='rdoc-step'>
+            <View className='rdoc-step-num'><Text>{st.num || String(si + 1)}</Text></View>
+            <View className='rdoc-step-body'>
+              <View className='rdoc-step-head'>
+                <Text userSelect className='rdoc-step-title'>{st.title}</Text>
+                {st.badge && <Text className='rdoc-badge rdoc-badge-blue'>{st.badge}</Text>}
+              </View>
+              {st.detail && <View className='rdoc-step-detail'><RichText text={st.detail} /></View>}
+            </View>
+          </View>
+        ))}
+      </View>;
+    }
+
+    case 'metric_bars': {
+      const bars = blk.bars || [];
+      if (!bars.length) return null;
+      return <View key={idx} className='rdoc-bars'>
+        {bars.map((bar, bi) => {
+          const pct = Math.max(4, Math.min(100, Number(bar.percent) || 0));
+          return <View key={bi} className='rdoc-bar-row'>
+            <View className='rdoc-bar-head'>
+              <Text userSelect className='rdoc-bar-label'>{bar.label}</Text>
+              <Text userSelect className={bar.highlight ? 'rdoc-bar-val rdoc-bar-val-hi' : 'rdoc-bar-val'}>{bar.value}</Text>
+            </View>
+            <View className='rdoc-bar-track'>
+              <View className={bar.highlight ? 'rdoc-bar-fill rdoc-bar-fill-hi' : 'rdoc-bar-fill'} style={{ width: `${pct}%` }} />
+            </View>
+          </View>;
+        })}
+        {blk.note && <Text userSelect className='rdoc-note'>{blk.note}</Text>}
+      </View>;
+    }
+
+    case 'badge_table': {
+      const rows = blk.rows || [];
+      if (!rows.length) return null;
+      const headers = blk.headers || [];
+      return <View key={idx} className='rdoc-table'>
+        {headers.length > 0 && (
+          <View className='rdoc-table-head'>
+            {headers.map((h, hi) => (
+              <Text key={hi} className='rdoc-table-th'>{h}</Text>
+            ))}
+          </View>
+        )}
+        {rows.map((row, ri) => (
+          <View key={ri} className='rdoc-table-row'>
+            {(row.cells || []).map((cell, ci) => {
+              const isBadge = row.badge_col != null && row.badge_col >= 0 && row.badge_col === ci && cell;
+              const tone = row.badge_tone || 'blue';
+              return <View key={ci} className='rdoc-table-td'>
+                {isBadge
+                  ? <Text className={`rdoc-badge rdoc-badge-${tone}`}>{cell}</Text>
+                  : <RichText text={cell || '—'} className={ci === 0 ? 'rdoc-table-strong' : 'rdoc-table-text'} />}
+              </View>;
+            })}
+          </View>
+        ))}
+      </View>;
+    }
+
+    case 'kv_list': {
+      const items = blk.items || [];
+      if (!items.length) return null;
+      return <View key={idx} className='rdoc-kv-list'>
+        {items.map((it, ii) => (
+          <View key={ii} className='rdoc-kv-item'>
+            {it.key && <Text userSelect className='rdoc-kv-key'>{it.key}：</Text>}
+            <RichText text={it.value} className='rdoc-kv-val' />
+          </View>
+        ))}
+      </View>;
+    }
+
+    default:
+      return blk.text ? <View key={idx} className='rdoc-paragraph'><RichText text={blk.text} /></View> : null;
+  }
+}
+
+function renderRichDocCard(card: RichCard, key: string) {
+  return <View key={key} className='rdoc-card'>
+    {card.title && <Text userSelect className='rdoc-card-title'>{card.title}</Text>}
+    {card.intro && <View className='rdoc-card-intro'><RichText text={card.intro} /></View>}
+    <View className='rdoc-card-blocks'>
+      {(card.blocks || []).map((blk, bi) => renderRichDocBlock(blk, bi))}
+    </View>
+    {card.footer && <View className='rdoc-card-footer'><RichText text={card.footer} /></View>}
+  </View>;
+}
+
 export function SummaryPanel({ stage }: { stage?: SummaryStage | null }) {
   if (!stage || stage.status === 'skipped') {
     return <Text className='muted'>{tr('该类型未启用会议总结，请查看「原始文字」逐字稿。')}</Text>;
@@ -193,7 +357,8 @@ export function SummaryPanel({ stage }: { stage?: SummaryStage | null }) {
 
   const schema = stage.output_schema;
   const result = stage.structured_result;
-  const isRichBrief = schema.fields.some(f => Boolean(f.display));
+  const isRichDoc = schema.mode === 'rich_doc';
+  const isRichBrief = isRichDoc || (schema.fields || []).some(f => Boolean(f.display));
 
   async function copySummary() {
     try {
@@ -202,6 +367,34 @@ export function SummaryPanel({ stage }: { stage?: SummaryStage | null }) {
     } catch {
       await Taro.showToast({ title: tr('复制失败，请手动长按复制'), icon: 'none' });
     }
+  }
+
+  if (isRichDoc) {
+    const doc = result as unknown as RichDocument;
+    return <View className='rec-summary rdoc'>
+      <View className='rec-toolbar-row'>
+        <Text className='rdoc-eyebrow'>{doc.eyebrow || schema.title || tr('AI 深度纪要')}</Text>
+        <Button className='rec-icon-chip' ariaLabel={tr('一键复制总结')} onClick={() => void copySummary()}>
+          <Text className='rec-chip-icon'>⧉</Text>
+          <Text>{tr('复制总结')}</Text>
+        </Button>
+      </View>
+      {doc.title && <View className='rdoc-title'><Text userSelect>{doc.title.replace(/\*\*/g, '')}</Text></View>}
+      {doc.subtitle && <View className='rdoc-subtitle'><RichText text={doc.subtitle} /></View>}
+      {doc.overview && renderRichDocCard(doc.overview, 'overview')}
+      {(doc.parts || []).map((part, pi) => (
+        <View key={pi} className='rdoc-part'>
+          <View className='rdoc-part-head'>
+            <Text className='rdoc-part-label'>{part.label || `PART ${pi + 1}`}</Text>
+            <Text userSelect className='rdoc-part-title'>{part.title}</Text>
+          </View>
+          {part.subtitle && <Text userSelect className='rdoc-part-sub'>{part.subtitle}</Text>}
+          <View className='rdoc-part-cards'>
+            {(part.cards || []).map((card, ci) => renderRichDocCard(card, `p${pi}-c${ci}`))}
+          </View>
+        </View>
+      ))}
+    </View>;
   }
 
   return <View className={isRichBrief ? 'rec-summary rec-brief' : 'rec-summary'}>

@@ -3,7 +3,30 @@ export type Pipeline = 'audio_direct' | 'audio_asr_llm' | 'image_batch_llm';
 export type FormatColumn = { key: string; label: string };
 export type FormatDisplay = 'headline' | 'lead' | 'tags' | 'timeline' | 'flow' | 'cards' | 'callout';
 export type FormatField = FormatColumn & { type: 'text' | 'list' | 'table'; display?: FormatDisplay; columns?: FormatColumn[] };
-export type FormatSpec = { title: string; fields: FormatField[] };
+export type FormatSpec = { title: string; mode?: 'rich_doc'; fields: FormatField[] };
+
+export interface RichColumnCard { title: string; badge?: string; subtitle?: string; items: string[] }
+export interface RichLayer { title: string; detail?: string; highlight?: boolean; arrow?: string }
+export interface RichStep { num?: string; title: string; badge?: string; detail: string }
+export interface RichMetricBar { label: string; value: string; percent: number; highlight?: boolean }
+export interface RichTableRow { cells: string[]; badge_col?: number; badge_tone?: 'blue' | 'green' | 'amber' | 'gray' }
+export interface RichKVItem { key: string; value: string }
+export interface RichBlock {
+  type: 'paragraph' | 'callout' | 'two_col_cards' | 'layer_diagram' | 'step_flow' | 'metric_bars' | 'badge_table' | 'kv_list' | string;
+  text?: string;
+  label?: string;
+  note?: string;
+  columns?: RichColumnCard[];
+  layers?: RichLayer[];
+  steps?: RichStep[];
+  bars?: RichMetricBar[];
+  headers?: string[];
+  rows?: RichTableRow[];
+  items?: RichKVItem[];
+}
+export interface RichCard { title?: string; intro?: string; blocks: RichBlock[]; footer?: string }
+export interface RichPart { label: string; title: string; subtitle?: string; cards: RichCard[] }
+export interface RichDocument { eyebrow?: string; title: string; subtitle?: string; overview?: RichCard; parts: RichPart[] }
 
 export interface SchemeCapabilities {
   playback_enabled: boolean;
@@ -257,7 +280,59 @@ function cleanBold(value: unknown): string {
   return typeof value === 'string' && value.trim() ? value.trim().replace(/\*\*/g, '') : '—';
 }
 
+function formatRichCardPlainText(card: RichCard, lines: string[]) {
+  if (card.title) lines.push('', `[${cleanBold(card.title)}]`);
+  if (card.intro) lines.push(cleanBold(card.intro));
+  for (const blk of card.blocks || []) {
+    if (blk.type === 'paragraph' && blk.text) lines.push(cleanBold(blk.text));
+    else if (blk.type === 'callout' && blk.text) lines.push(`【${blk.label || '提示'}】${cleanBold(blk.text)}`);
+    else if (blk.type === 'two_col_cards') {
+      for (const col of blk.columns || []) {
+        lines.push(`${col.title}${col.badge ? `（${col.badge}）` : ''}：`);
+        for (const it of col.items || []) lines.push(`- ${cleanBold(it)}`);
+      }
+    } else if (blk.type === 'layer_diagram') {
+      const layers = blk.layers || [];
+      layers.forEach((l, i) => {
+        lines.push(`${cleanBold(l.title)}${l.detail ? `：${cleanBold(l.detail)}` : ''}`);
+        if (i < layers.length - 1) lines.push(l.arrow ? `  ↓ ${l.arrow}` : '  ↓');
+      });
+      if (blk.note) lines.push(cleanBold(blk.note));
+    } else if (blk.type === 'step_flow') {
+      for (const st of blk.steps || []) {
+        lines.push(`${st.num || '•'}. ${cleanBold(st.title)}${st.badge ? ` [${st.badge}]` : ''}：${cleanBold(st.detail)}`);
+      }
+    } else if (blk.type === 'metric_bars') {
+      for (const bar of blk.bars || []) lines.push(`- ${bar.label}：${bar.value}`);
+      if (blk.note) lines.push(cleanBold(blk.note));
+    } else if (blk.type === 'badge_table') {
+      const headers = blk.headers || [];
+      for (const row of blk.rows || []) {
+        const cols = (row.cells || []).map((c, i) => (headers[i] ? `${headers[i]}：${cleanBold(c)}` : cleanBold(c)));
+        lines.push(`- ${cols.join(' | ')}`);
+      }
+    } else if (blk.type === 'kv_list') {
+      for (const it of blk.items || []) lines.push(`- ${cleanBold(it.key)}：${cleanBold(it.value)}`);
+    }
+  }
+  if (card.footer) lines.push(cleanBold(card.footer));
+}
+
 export function formatSummaryPlainText(schema: FormatSpec, result: Record<string, unknown>): string {
+  if (schema.mode === 'rich_doc') {
+    const doc = result as unknown as RichDocument;
+    const lines: string[] = [];
+    if (doc.eyebrow) lines.push(cleanBold(doc.eyebrow));
+    lines.push(cleanBold(doc.title || schema.title || 'AI 深度纪要'));
+    if (doc.subtitle) lines.push(cleanBold(doc.subtitle));
+    if (doc.overview) formatRichCardPlainText(doc.overview, lines);
+    for (const part of doc.parts || []) {
+      lines.push('', `=== ${part.label} ${part.title} ===`);
+      if (part.subtitle) lines.push(cleanBold(part.subtitle));
+      for (const card of part.cards || []) formatRichCardPlainText(card, lines);
+    }
+    return lines.join('\n');
+  }
   const lines: string[] = [schema.title || '会议纪要'];
   for (const field of schema.fields) {
     lines.push('', `【${field.label}】`);

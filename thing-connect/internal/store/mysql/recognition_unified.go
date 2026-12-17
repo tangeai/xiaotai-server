@@ -87,7 +87,7 @@ func (s *RecognitionStore) Negotiate(ctx context.Context, a r.Actor, id string, 
 	if _, err := tx.ExecContext(ctx, `UPDATE recognition_device SET capabilities=? WHERE device_id=?`, recJSON(caps), id); err != nil {
 		return r.NegotiateResponse{}, err
 	}
-	schemes, err := recSchemes(ctx, tx, p.Schemes, false)
+	schemes, err := recLatestSchemes(ctx, tx, p.Schemes, false)
 	if err != nil && !errors.Is(err, r.ErrConflict) {
 		return r.NegotiateResponse{}, err
 	}
@@ -194,7 +194,7 @@ func (s *RecognitionStore) PrepareLongUpload(ctx context.Context, a r.Actor, id 
 	if targetBinding == nil {
 		return r.PrepareLongUploadResult{}, r.ErrConflict
 	}
-	matched, err := recSchemes(ctx, tx, []r.Binding{*targetBinding}, true)
+	matched, err := recLatestSchemes(ctx, tx, []r.Binding{*targetBinding}, true)
 	if err != nil {
 		return r.PrepareLongUploadResult{}, err
 	}

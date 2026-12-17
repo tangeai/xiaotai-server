@@ -236,7 +236,7 @@ func (audioASRLLMPipeline) ValidateScheme(s Scheme) error {
 		if strings.TrimSpace(s.Summary.Prompt) == "" || len(s.Summary.Prompt) > 8000 {
 			return ErrInvalid
 		}
-		if s.Summary.MaxInputBytes < 1024 || s.Summary.MaxInputBytes > 131072 {
+		if s.Summary.MaxInputBytes < 1024 || s.Summary.MaxInputBytes > 524288 {
 			return ErrInvalid
 		}
 		if err := s.Summary.OutputSchema.Validate(); err != nil {
@@ -398,15 +398,15 @@ func (audioASRLLMPipeline) Execute(ctx context.Context, w Work, deps StageDeps) 
 			done.FailMessage = "转写内容为空，无法生成会议纪要"
 			return done
 		}
-		transcriptJSON, err := json.Marshal(w.Segments)
-		if err != nil || len(transcriptJSON) > spec.MaxInputBytes {
+		cleanedTranscript := CleanTranscriptForSummary(w.Segments)
+		if cleanedTranscript == "" || len(cleanedTranscript) > spec.MaxInputBytes {
 			done.Failed = true
 			done.Unknown = false
 			done.FailReason = "input_limit"
 			done.FailMessage = "逐字稿超过总结输入长度上限，已保留完整逐字稿"
 			return done
 		}
-		raw, usage, err := deps.Long.Summarize(ctx, deps.Config, spec, transcriptJSON)
+		raw, usage, err := deps.Long.Summarize(ctx, deps.Config, spec, []byte(cleanedTranscript))
 		done.Usage = usage
 		done.Usage.Model = spec.Model
 		var (

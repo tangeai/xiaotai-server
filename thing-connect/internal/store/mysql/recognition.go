@@ -155,6 +155,37 @@ func recSchemes(ctx context.Context, tx *sqlx.Tx, b []r.Binding, strict bool) ([
 	return out, nil
 }
 
+// recLatestSchemes resolves each bound scheme_id to its latest published
+// snapshot (recognition_scheme.version) so newly published admin changes take
+// effect automatically for devices already bound to the scheme.
+func recLatestSchemes(ctx context.Context, tx *sqlx.Tx, b []r.Binding, strict bool) ([]r.Scheme, error) {
+	out := []r.Scheme{}
+	for _, v := range b {
+		var row struct {
+			Raw     string `db:"snapshot"`
+			Enabled bool   `db:"enabled"`
+		}
+		e := tx.GetContext(ctx, &row, `SELECT v.snapshot,s.enabled FROM recognition_scheme s JOIN recognition_scheme_version v ON v.scheme_id=s.id AND v.version=s.version WHERE s.id=? FOR SHARE`, v.ID)
+		if errors.Is(e, sql.ErrNoRows) {
+			return nil, r.ErrConflict
+		}
+		if e != nil {
+			return nil, e
+		}
+		var scheme r.Scheme
+		if e = json.Unmarshal([]byte(row.Raw), &scheme); e != nil {
+			return nil, e
+		}
+		if strict && !row.Enabled {
+			return nil, r.ErrConflict
+		}
+		scheme = scheme.Normalize()
+		scheme.Enabled = row.Enabled
+		out = append(out, scheme)
+	}
+	return out, nil
+}
+
 func recUsage(ctx context.Context, tx *sqlx.Tx, id string) (r.Usage, error) {
 	u := r.Usage{Month: time.Now().UTC().Format("2006-01")}
 	var agg struct {
@@ -226,7 +257,7 @@ func recState(ctx context.Context, tx *sqlx.Tx, id string, bind string, isOwner 
 		Capabilities: caps,
 		IsOwner:      isOwner,
 	}
-	schemes, e := recSchemes(ctx, tx, p.Schemes, false)
+	schemes, e := recLatestSchemes(ctx, tx, p.Schemes, false)
 	if e != nil && !errors.Is(e, r.ErrConflict) {
 		return v, e
 	}
@@ -248,7 +279,7 @@ func recState(ctx context.Context, tx *sqlx.Tx, id string, bind string, isOwner 
 			asrSchemes = append(asrSchemes, x)
 		}
 	}
-	if !isOwner {
+	if schemesValid || !isOwner {
 		v.Policy.Schemes = visibleBindings
 	}
 
@@ -361,7 +392,7 @@ func (s *RecognitionStore) SetSelection(c context.Context, a r.Actor, id string,
 		}
 		// Preserve any existing owner_only bindings so a guest updating sound detection
 		// cannot silently remove the owner's meeting-notes selection.
-		if existingSchemes, err := recSchemes(c, tx, p.Schemes, false); err == nil {
+		if existingSchemes, err := recLatestSchemes(c, tx, p.Schemes, false); err == nil {
 			for _, sc := range existingSchemes {
 				if sc.OwnerOnly {
 					b = append(b, r.Binding{ID: sc.ID, Version: sc.Version})
@@ -468,7 +499,7 @@ func (s *RecognitionStore) SubmitDirectWithMedia(c context.Context, a r.Actor, i
 	if e = r.ValidatePolicy(p, req.Revision); e != nil {
 		return r.Task{}, false, e
 	}
-	allSchemes, e := recSchemes(c, tx, p.Schemes, true)
+	allSchemes, e := recLatestSchemes(c, tx, p.Schemes, true)
 	if e != nil {
 		return r.Task{}, false, e
 	}

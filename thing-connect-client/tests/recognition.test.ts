@@ -70,6 +70,55 @@ test('formatSummaryPlainText and formatTranscriptPlainText produce readable copy
   assert.equal(formatClock(3661000), '01:01:01');
 });
 
+test('formatSummaryPlainText supports rich_doc multi-part blocks', () => {
+  const txt = formatSummaryPlainText(
+    { title: 'AI 深度纪要', mode: 'rich_doc', fields: [] },
+    {
+      eyebrow: '会谈纪要 · 合作推进',
+      title: '超低成本 AIOS × 探鸽音视频云',
+      subtitle: '先做**视频通话 + AI 对话**两个 demo。',
+      overview: {
+        title: '会谈双方速览',
+        blocks: [
+          {
+            type: 'two_col_cards',
+            columns: [
+              { title: '系统方', badge: '主推', items: ['RTOS 微内核'] },
+              { title: '探鸽', items: ['自研 RTC 协议'] },
+            ],
+          },
+        ],
+      },
+      parts: [
+        {
+          label: 'PART 1',
+          title: '共识与下一步',
+          cards: [
+            {
+              title: '推进节奏与成本',
+              blocks: [
+                { type: 'step_flow', steps: [{ num: '1', title: '对接研发', badge: '本周', detail: '拉群联调' }] },
+                { type: 'metric_bars', bars: [{ label: '本系统方案', value: '约 100 元', percent: 25, highlight: true }] },
+                { type: 'badge_table', headers: ['品类', '判定'], rows: [{ cells: ['平板', '主业'], badge_col: 1, badge_tone: 'blue' }] },
+                { type: 'kv_list', items: [{ key: '风险', value: '非洲支付门槛高' }] },
+                { type: 'callout', label: '提示', text: '厂商拿分成大头是关键。' },
+              ],
+            },
+          ],
+        },
+      ],
+    },
+  );
+  assert.match(txt, /会谈纪要 · 合作推进/);
+  assert.match(txt, /超低成本 AIOS × 探鸽音视频云/);
+  assert.match(txt, /先做视频通话 \+ AI 对话两个 demo。/);
+  assert.match(txt, /=== PART 1 共识与下一步 ===/);
+  assert.match(txt, /1\. 对接研发 \[本周\]：拉群联调/);
+  assert.match(txt, /本系统方案：约 100 元/);
+  assert.match(txt, /品类：平板 \| 判定：主业/);
+  assert.match(txt, /【提示】厂商拿分成大头是关键。/);
+});
+
 test('recognitionPayload enforces max 8 types and uniqueness', () => {
   const payload = recognitionPayload(true, [{ scheme_id: 's1', scheme_version: 2, name: 'A', output_mode: 'text' }], 3);
   assert.deepEqual(payload, { enabled: true, schemes: [{ scheme_id: 's1', scheme_version: 2 }], expected_revision: 3 });
