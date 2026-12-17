@@ -107,9 +107,9 @@ func DefaultMeetingScheme() Scheme {
 		Summary: &SummaryConfig{
 			Enabled:       true,
 			Model:         "qwen-plus",
-			Prompt:        MeetingPrompt,
-			OutputSchema:  DefaultMeetingFormat(),
-			MaxInputBytes: 65536,
+			Prompt:        RichBriefPrompt,
+			OutputSchema:  DefaultRichBriefFormat(),
+			MaxInputBytes: 262144,
 		},
 		Capabilities: &SchemeCapabilities{
 			PlaybackEnabled:      true,

@@ -245,7 +245,7 @@ func (p *fakeUnifiedProvider) Summarize(_ context.Context, _ r.Config, _ r.Summa
 		return nil, r.CallUsage{}, err
 	}
 	in, out := int64(180), int64(90)
-	return json.RawMessage(`{"brief":"决议将 AI 会议纪要统一收敛至 AI 识别架构并取消 10 分钟限制。","decisions":["统一使用私有 OSS","取消 10 分钟时长限制"],"todos":[{"task":"完成 M1-M3 后端重构","owner":"服务端","due":"本周"}]}`), r.CallUsage{Input: &in, Output: &out}, nil
+	return json.RawMessage(`{"eyebrow":"架构评审 · 统一收敛","title":"AI 会议纪要统一收敛至 AI 识别架构","subtitle":"决议将 AI 会议纪要统一收敛至 **AI 识别架构** 并取消 10 分钟限制。","parts":[{"label":"PART 1","title":"共识与下一步","cards":[{"title":"核心措施","blocks":[{"type":"step_flow","steps":[{"num":"1","title":"完成 M1-M3 后端重构","badge":"本周","detail":"服务端按阶段落地统一识别架构与私有 OSS 存储"}]}]}]}]}`), r.CallUsage{Input: &in, Output: &out}, nil
 }
 
 func (p *fakeUnifiedProvider) ExportDocument(ctx context.Context, format string, task r.Task, segments []r.TranscriptSegment) (r.ExportDocument, error) {
@@ -324,24 +324,16 @@ func TestUnifiedAIRecognitionEndToEndIntegration(t *testing.T) {
 		Limits:     r.Limits{MaxFileBytes: 5 << 20, MaxAudioSeconds: 15},
 		Retention:  &r.RetentionConfig{MediaDays: 0, ResultDays: 0},
 	}
-	directSaved, err := adminSvc.SaveScheme(ctx, directScheme, "save", 0, meta)
-	if err != nil {
-		t.Fatalf("save direct scheme: %v", err)
-	}
-	directPub, err := adminSvc.SaveScheme(ctx, directSaved, "publish", directSaved.Revision, meta)
-	if err != nil {
-		t.Fatalf("publish direct scheme: %v", err)
+	directPub, err := adminSvc.SaveScheme(ctx, directScheme, "save", 0, meta)
+	if err != nil || directPub.Version != 1 || !directPub.Enabled {
+		t.Fatalf("save direct scheme: %+v err=%v", directPub, err)
 	}
 
 	meetingDraft := r.DefaultMeetingScheme()
 	meetingDraft.Name = "AI 会议纪要-统一测试"
-	meetingSaved, err := adminSvc.SaveScheme(ctx, meetingDraft, "save", 0, meta)
-	if err != nil {
-		t.Fatalf("save meeting scheme: %v", err)
-	}
-	meetingPub, err := adminSvc.SaveScheme(ctx, meetingSaved, "publish", meetingSaved.Revision, meta)
-	if err != nil {
-		t.Fatalf("publish meeting scheme: %v", err)
+	meetingPub, err := adminSvc.SaveScheme(ctx, meetingDraft, "save", 0, meta)
+	if err != nil || meetingPub.Version != 1 || !meetingPub.Enabled {
+		t.Fatalf("save meeting scheme: %+v err=%v", meetingPub, err)
 	}
 	defer func() {
 		_, _ = db.Exec(`DELETE FROM recognition_scheme_version WHERE scheme_id IN (?,?)`, directPub.ID, meetingPub.ID)
@@ -452,7 +444,20 @@ func TestUnifiedAIRecognitionEndToEndIntegration(t *testing.T) {
 		t.Fatalf("expected source audio purged after terminal state, purgedCount=%d err=%v", purgedCount, err)
 	}
 
-	// 5. audio_asr_llm end-to-end with >10 min (660s = 11 min) real Ogg Opus audio!
+	// 5. Save v2 of meeting scheme directly (save takes effect immediately without a separate publish)
+	//    and without re-calling SetSelection on the device: State, Negotiate, and SubmitLongAudio MUST resolve v2!
+	meetingV2Draft := meetingPub
+	meetingV2Draft.Summary.OutputSchema.Title = "AI 深度纪要"
+	meetingV2Pub, err := adminSvc.SaveScheme(ctx, meetingV2Draft, "save", meetingPub.Revision, meta)
+	if err != nil || meetingV2Pub.Version != 2 || !meetingV2Pub.Enabled {
+		t.Fatalf("save meeting v2 failed: %+v err=%v", meetingV2Pub, err)
+	}
+	devStateV2, err := svc.State(ctx, devActor, devID)
+	if err != nil || len(devStateV2.Pipelines[r.PipelineAudioASRLLM].Schemes) != 1 || devStateV2.Pipelines[r.PipelineAudioASRLLM].Schemes[0].SchemeVersion != 2 {
+		t.Fatalf("expected State to resolve latest published scheme v2, got %+v err=%v", devStateV2.Pipelines[r.PipelineAudioASRLLM], err)
+	}
+
+	// audio_asr_llm end-to-end with >10 min (660s = 11 min) real Ogg Opus audio!
 	negResp, err := svc.Negotiate(ctx, devActor, devID, r.NegotiateRequest{
 		Pipelines: []string{r.PipelineAudioASRLLM},
 		AudioFormats: []r.AudioFormatSpec{
@@ -460,7 +465,7 @@ func TestUnifiedAIRecognitionEndToEndIntegration(t *testing.T) {
 			{Codec: "pcm_s16le", Container: "wav", SampleRateHz: 16000, Channels: 1},
 		},
 	})
-	if err != nil || !negResp.Pipelines[r.PipelineAudioASRLLM].EffectiveEnabled || negResp.Pipelines[r.PipelineAudioASRLLM].Preferred.Container != "ogg" {
+	if err != nil || !negResp.Pipelines[r.PipelineAudioASRLLM].EffectiveEnabled || negResp.Pipelines[r.PipelineAudioASRLLM].Preferred.Container != "ogg" || len(negResp.Pipelines[r.PipelineAudioASRLLM].Schemes) != 1 || negResp.Pipelines[r.PipelineAudioASRLLM].Schemes[0].SchemeVersion != 2 {
 		t.Fatalf("Negotiate failed: %+v err=%v", negResp, err)
 	}
 
@@ -478,7 +483,7 @@ func TestUnifiedAIRecognitionEndToEndIntegration(t *testing.T) {
 		FileBytes:   oggBytes,
 		SHA256:      oggSHA,
 	})
-	if err != nil || !fresh || longTask.Status != "queued" || longTask.DurationMS < 659000 {
+	if err != nil || !fresh || longTask.Status != "queued" || longTask.DurationMS < 659000 || len(longTask.Results) != 1 || longTask.Results[0].SchemeVersion != 2 || longTask.Results[0].SummaryStage == nil || longTask.Results[0].SummaryStage.OutputSchema == nil || longTask.Results[0].SummaryStage.OutputSchema.Title != "AI 深度纪要" {
 		t.Fatalf("SubmitLongAudio(660s) failed: task=%+v fresh=%v err=%v", longTask, fresh, err)
 	}
 	// Idempotent retry returns same task with fresh=false without double-charging!

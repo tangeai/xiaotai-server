@@ -16,8 +16,8 @@ import (
 const (
 	MeetingFormat   = `{"title":"会议纪要","fields":[{"key":"brief","label":"摘要","type":"text"},{"key":"decisions","label":"结论","type":"list"},{"key":"todos","label":"待办","type":"table","columns":[{"key":"task","label":"事项"},{"key":"owner","label":"负责人"},{"key":"due","label":"截止时间"}]}]}`
 	MeetingPrompt   = "按会议纪要整理已明确的要点、结论和行动项，保留原意。负责人和截止时间未提及时留空，不推测。"
-	RichBriefFormat = `{"title":"AI 深度纪要","fields":[{"key":"headline","label":"核心标题","type":"text","display":"headline"},{"key":"summary","label":"事件导语","type":"text","display":"lead"},{"key":"meta","label":"关键信息","type":"table","display":"tags","columns":[{"key":"label","label":"维度"},{"key":"value","label":"内容"}]},{"key":"timeline","label":"事件链条","type":"table","display":"timeline","columns":[{"key":"stage","label":"阶段"},{"key":"title","label":"节点"},{"key":"badge","label":"标签"},{"key":"detail","label":"说明"}]},{"key":"flow","label":"机制示意","type":"table","display":"flow","columns":[{"key":"node","label":"环节"},{"key":"sub","label":"补充"},{"key":"arrow","label":"流向"}]},{"key":"measures","label":"核心方案与措施","type":"table","display":"cards","columns":[{"key":"title","label":"措施"},{"key":"detail","label":"具体内容"},{"key":"owner","label":"责任方/状态"}]},{"key":"insight","label":"要点提示","type":"text","display":"callout"}]}`
-	RichBriefPrompt = "请作为专业深度编辑，将这段录音逐字稿整理成类似“可视化深度简报”的结构化纪要。去除口语赘词与重复，严格忠于原意，绝不编造未提及的事实：\n1. headline（核心标题）：用 1 句 15～25 字的新闻式标题点明核心事件与动作。\n2. summary（事件导语）：用 2～3 句精炼概括背景、原因和应对动作，可用 **双星号** 标出 2～4 个最关键的事实短语。\n3. meta（关键信息）：提炼 2～5 个关键元信息维度（如“会议”“提案方”“问题来源”“涉及对象”等），录音中明确提及的才写。\n4. timeline（事件链条）：按事实发生或陈述的因果脉络梳理节点，stage 用简短阶段词（如“起因”“后果”“发现”“核实”“应对”），title 为 6～12 字节点标题，badge 为可选状态徽章（如“问题根源”“进行中”，无则留空 \"\"），detail 为精炼说明。\n5. flow（机制示意）：如果录音存在清晰因果链或流程（2～4 个环节），按顺序填入 node（环节短词）、sub（简短补充，无则留空）、arrow（指向下一环节的连接词，末节点留空）；若无明显因果流程则返回空数组 []。\n6. measures（核心方案与措施）：按陈述顺序提炼提出的具体方案、措施或待办；title 为措施标题，detail 写清出发点与具体做法（可用 **双星号** 标出核心短语），owner 写责任方或状态，未提及留空 \"\"。\n7. insight（要点提示）：用 2～3 句高一层提炼核心逻辑路径（如“止损 → 公开认错 → 长期承诺”），客观指出哪些是可立即执行的具体动作、哪些仍为方向性表述待明确。"
+	RichBriefFormat = `{"title":"AI 深度纪要","mode":"rich_doc","fields":[]}`
+	RichBriefPrompt = "你是一位顶级咨询顾问兼深度编辑。请将录音对话整理为高信息密度、结构清晰、可视化呈现的「AI 深度纪要」。\n核心原则：\n1. 严格忠于录音事实，绝不编造未提及的数据、人名或结论；保留所有关键数字（价格、成本、时长、容量、比例、日期、出货量等）。\n2. 角色与术语纠偏：根据上下文推断说话人身份（如“系统方”“探鸽方”“产品负责人”），严禁输出 speaker_id:0 等内部编号；对 ASR 同音错字（如品牌名、芯片型号、技术缩写）结合上下文统一纠正。\n3. 倒金字塔结构：首页给出直击核心的大标题、2～3 句高层导语和「速览卡片」（如会谈双方速览/核心结论）；PART 1 优先呈现「共识与下一步 / 核心结论与行动」，后续 PART 按主题逻辑展开（短语音 1 个 PART 即可，长会谈自动拆为 2～4 个 PART）。\n4. 善用可视化组件：双方/方案对比优先用 two_col_cards，架构/流程/调用链用 layer_diagram，时间节奏/落地步骤用 step_flow，成本/体积/份额对比用 metric_bars，品类/竞品判定矩阵用 badge_table，风险/细则用 kv_list，高一层商业或技术洞察用 callout。"
 )
 
 // Column describes one key/label pair in a FormatSpec field or table column.
@@ -39,9 +39,15 @@ type Field struct {
 
 // FormatSpec defines a declarative structured output schema validated strictly
 // against LLM responses and rendered consistently in UI and PDF/Markdown exports.
+// Mode "" uses fixed Fields; Mode "rich_doc" uses the dynamic RichDocument AST.
 type FormatSpec struct {
 	Title  string  `json:"title"`
+	Mode   string  `json:"mode,omitempty"`
 	Fields []Field `json:"fields"`
+}
+
+func (f FormatSpec) IsRichDoc() bool {
+	return f.Mode == FormatModeRichDoc
 }
 
 var (
@@ -99,7 +105,7 @@ func uniqueJSON(raw []byte) bool {
 	d := json.NewDecoder(bytes.NewReader(raw))
 	var read func(int) bool
 	read = func(depth int) bool {
-		if depth > 8 {
+		if depth > 16 {
 			return false
 		}
 		tok, err := d.Token()
@@ -140,7 +146,16 @@ func (f FormatSpec) Validate() error {
 	if err != nil || len(raw) > 8192 || !uniqueJSON(raw) {
 		return ErrInvalid
 	}
-	if !validFormatLabel(f.Title) || len(f.Fields) < 1 || len(f.Fields) > 12 {
+	if !validFormatLabel(f.Title) {
+		return ErrInvalid
+	}
+	if f.Mode != "" && f.Mode != FormatModeRichDoc {
+		return ErrInvalid
+	}
+	if f.IsRichDoc() {
+		return nil
+	}
+	if len(f.Fields) < 1 || len(f.Fields) > 12 {
 		return ErrInvalid
 	}
 	seen := map[string]bool{}
@@ -191,6 +206,10 @@ func validStructuredString(v any) bool {
 
 // ValidateResult strictly validates an LLM JSON object against f.
 func (f FormatSpec) ValidateResult(raw []byte) error {
+	if f.IsRichDoc() {
+		_, err := NormalizeRichDocument(raw)
+		return err
+	}
 	var obj map[string]any
 	if len(raw) > 32768 || !uniqueJSON(raw) || json.Unmarshal(raw, &obj) != nil || len(obj) != len(f.Fields) {
 		return ErrInvalid
@@ -233,6 +252,9 @@ func (f FormatSpec) ValidateResult(raw []byte) error {
 
 // ExampleJSON builds a minimal JSON skeleton matching f to guide LLM output.
 func (f FormatSpec) ExampleJSON() string {
+	if f.IsRichDoc() {
+		return RichDocExampleJSON()
+	}
 	out := make(map[string]any, len(f.Fields))
 	for _, field := range f.Fields {
 		switch field.Type {
@@ -256,6 +278,9 @@ func (f FormatSpec) ExampleJSON() string {
 // LLM system prompts without leaking the outer FormatSpec wrapper keys
 // ("title"/"fields") that models frequently copy verbatim.
 func (f FormatSpec) PromptInstructions() string {
+	if f.IsRichDoc() {
+		return RichDocPromptInstructions()
+	}
 	var b strings.Builder
 	b.WriteString("输出 JSON 顶层必须且只能包含以下英文键名（严禁使用中文标签作为键名，严禁在最外层再套一层包装键）：\n")
 	for _, field := range f.Fields {
@@ -342,6 +367,9 @@ func sanitizeStructuredString(v any) (string, bool) {
 // CRLF newlines, null/missing optional fields, scalar numbers/booleans, and extra
 // unknown keys) while enforcing strict FormatSpec compliance on the returned JSON.
 func (f FormatSpec) NormalizeResult(raw []byte) (json.RawMessage, error) {
+	if f.IsRichDoc() {
+		return NormalizeRichDocument(raw)
+	}
 	cleaned := stripJSONCodeFence(raw)
 	if len(cleaned) == 0 || len(cleaned) > 32768 {
 		return nil, fmt.Errorf("%w: response length out of bounds (%d)", ErrInvalid, len(cleaned))
@@ -478,6 +506,9 @@ func (f FormatSpec) NormalizeResult(raw []byte) (json.RawMessage, error) {
 // ExtractSummaryPreview extracts a concise one-line preview from a validated
 // structured result for display in unified recognition record lists.
 func (f FormatSpec) ExtractSummaryPreview(raw []byte) string {
+	if f.IsRichDoc() {
+		return ExtractRichDocPreview(raw)
+	}
 	var obj map[string]any
 	if json.Unmarshal(raw, &obj) != nil {
 		return ""

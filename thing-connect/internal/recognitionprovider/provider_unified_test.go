@@ -311,7 +311,7 @@ func TestSubmitPollASRAndSummarize(t *testing.T) {
 				"choices": []map[string]any{{
 					"finish_reason": "stop",
 					"message": map[string]any{
-						"content": `{"brief":"拍板统一 AI 识别重构方案。","decisions":["统一使用私有 OSS"],"todos":[{"task":"完成 M1-M3","owner":"后端","due":"本周"}]}`,
+						"content": `{"eyebrow":"项目评审 · 架构拍板","title":"拍板统一 AI 识别重构方案","subtitle":"会议确定统一使用 **私有 OSS** 并按阶段推进重构。","parts":[{"label":"PART 1","title":"共识与下一步","cards":[{"title":"落地措施","blocks":[{"type":"step_flow","steps":[{"num":"1","title":"完成 M1-M3","badge":"本周","detail":"后端团队推进统一识别架构重构"}]}],"footer":""}]}]}`,
 					},
 				}},
 				"usage": map[string]any{"prompt_tokens": 120, "completion_tokens": 60, "total_tokens": 180},
@@ -471,35 +471,127 @@ func TestExtractTrueTypeFontFromTTCAndExportPDF(t *testing.T) {
 			t.Fatalf("PDF export with wqy-zenhei.ttc failed: err=%v len=%d", err, len(pdf.Data))
 		}
 
-		// Verify full visual rich brief PDF (tags, timeline, flow, measure cards, callout).
+		// Verify full rich_doc PDF with all 8 visual blocks (two_col_cards, layer_diagram, step_flow, metric_bars, badge_table, kv_list, callout, paragraph).
 		richSchema := r.DefaultRichBriefFormat()
 		task.Results[0].SummaryStage = &r.SummaryStage{
 			Status:       "succeeded",
 			OutputSchema: &richSchema,
 			StructuredResult: json.RawMessage(`{
-				"headline": "面霜X因子误换，公司启动召回与致歉方案",
-				"summary": "市场调查发现部分顾客使用面霜后**皮肤老化**，内部调查确认系生产环节将**X因子误换成Y因子**所致。",
-				"meta": [{"label":"会议","value":"总经理办公室会议"},{"label":"提案方","value":"公关部"}],
-				"timeline": [
-					{"stage":"起因","title":"生产环节疏忽","badge":"问题根源","detail":"X因子在生产过程中被误换成Y因子。"},
-					{"stage":"发现","title":"市场调查发现反馈","badge":"","detail":"市场营销部人员调查发现上述问题。"},
-					{"stage":"应对","title":"总经理办公室会议","badge":"进行中","detail":"公关部提出召回、公开声明与品质承诺三项方案。"}
-				],
-				"flow": [
-					{"node":"实际使用 Y因子","sub":"生产疏忽·误换","arrow":"生产环节"},
-					{"node":"问题面霜流入市场","sub":"部分顾客使用","arrow":"导致"},
-					{"node":"皮肤老化","sub":"已出现于部分顾客","arrow":""}
-				],
-				"measures": [
-					{"title":"全面召回该面霜","detail":"出发点是**不辜负广大顾客的信任**，收回全部问题产品。","owner":"公关部"},
-					{"title":"官方微博发布致歉声明","detail":"及时承认生产过程中的错误。","owner":""}
-				],
-				"insight": "三项措施构成「止损 → 公开认错 → 长期承诺」的主动担责路径。"
+				"eyebrow": "会谈纪要 · 合作推进",
+				"title": "超低成本 AIOS × 探鸽音视频云",
+				"subtitle": "共识是先做**视频通话 + AI 对话**两个 demo，以三方分成把能力预装进系统生态。",
+				"overview": {
+					"title": "会谈双方速览",
+					"blocks": [
+						{"type":"two_col_cards","columns":[
+							{"title":"系统方 · 超低成本 AIOS","badge":"主推","subtitle":"RTOS 微内核","items":["主打功能机智能化与超低成本平板","16MB + 32MB 内存即可运行"]},
+							{"title":"探鸽 · IoT 音视频云","badge":"底座","subtitle":"2018 年至今","items":["端到端 SDK + 自研 RTC 协议 + 全球节点","微信电话官方合作方，多云不绑云"]}
+						]}
+					]
+				},
+				"parts": [
+					{
+						"label": "PART 1",
+						"title": "共识与下一步",
+						"subtitle": "当场敲定的切入应用、推进节奏与商务框架。",
+						"cards": [
+							{
+								"title": "技术分层与推进节奏",
+								"intro": "先在系统开发板上做 demo（预计约 1 周可演示），优先级上**视频通话先行**。",
+								"blocks": [
+									{"type":"layer_diagram","layers":[
+										{"title":"探鸽云底座 · 服务器闭源 · 标准 API 开放","highlight":true,"arrow":"系统方编译链"},
+										{"title":"系统内独立应用 · 出厂预装 · 支持二开","detail":"安卓 8MB 重编后约 100KB","arrow":""}
+									],"note":"系统方相当于探鸽的超级开发者。"},
+									{"type":"step_flow","steps":[
+										{"num":"1","title":"对接研发","badge":"本周","detail":"双方各自拉群明确负责人并约定联调时间。"},
+										{"num":"2","title":"Demo 开发","badge":"约 1 周","detail":"在开发板上实现视频通话与 AI 对话两个应用。"}
+									]},
+									{"type":"metric_bars","bars":[
+										{"label":"本系统方案","value":"约 100 元","percent":25,"highlight":true},
+										{"label":"安卓方案","value":"约 400-500 元","percent":100}
+									],"note":"口径：整机成本概数。"},
+									{"type":"badge_table","headers":["品类","判定","说明"],"rows":[
+										{"cells":["平板","主业","超低成本平板进行中"],"badge_col":1,"badge_tone":"blue"},
+										{"cells":["家居中控机","合适","5W 音箱 + AI 语音点播"],"badge_col":1,"badge_tone":"green"},
+										{"cells":["门锁","暂缓","7259 成本偏高，未排除未来切入"],"badge_col":1,"badge_tone":"amber"}
+									]},
+									{"type":"kv_list","items":[
+										{"key":"非洲支付门槛高","value":"需厂商侧代收后通知开通。"},
+										{"key":"微信消息层未提供","value":"当前仅语音 + 视频通话。"}
+									]},
+									{"type":"callout","label":"提示","text":"厂商拿分成大头是预装意愿的关键。"},
+									{"type":"paragraph","text":"其余商务细节待双方研发联调后进一步确认。"}
+								],
+								"footer": "切入逻辑：设备互通是探鸽能明确补位的空白。"
+							}
+						]
+					}
+				]
 			}`),
 		}
 		richPDF, err := c.ExportDocument(context.Background(), "pdf", task, segs)
 		if err != nil || !bytes.HasPrefix(richPDF.Data, []byte("%PDF-")) || len(richPDF.Data) < 1500 {
-			t.Fatalf("Rich brief PDF export failed: err=%v len=%d", err, len(richPDF.Data))
+			t.Fatalf("Rich doc PDF export failed: err=%v len=%d", err, len(richPDF.Data))
 		}
+	}
+}
+
+func TestSummarizeTwoStageForLongRichDoc(t *testing.T) {
+	var calls int
+	var secondUserMsg string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		calls++
+		var body struct {
+			Messages []struct {
+				Role    string `json:"role"`
+				Content string `json:"content"`
+			} `json:"messages"`
+		}
+		_ = json.NewDecoder(req.Body).Decode(&body)
+		if calls == 1 {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id": "outline-1",
+				"choices": []map[string]any{{
+					"finish_reason": "stop",
+					"message":       map[string]string{"content": `{"theme":"超低成本 AIOS × 探鸽音视频云","speakers":[{"raw":"说话人1","role":"系统方"}],"key_facts":["约100元 vs 400-500元"]}`},
+				}},
+				"usage": map[string]any{"prompt_tokens": 200, "completion_tokens": 80, "total_tokens": 280},
+			})
+			return
+		}
+		if len(body.Messages) >= 2 {
+			secondUserMsg = body.Messages[1].Content
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"id": "brief-2",
+			"choices": []map[string]any{{
+				"finish_reason": "stop",
+				"message":       map[string]string{"content": `{"eyebrow":"会谈纪要","title":"超低成本 AIOS × 探鸽音视频云","subtitle":"先做两个 demo。","parts":[{"label":"PART 1","title":"共识","cards":[{"title":"成本","blocks":[{"type":"paragraph","text":"约 100 元对比 400-500 元。"}]}]}]}`},
+			}},
+			"usage": map[string]any{"prompt_tokens": 300, "completion_tokens": 150, "total_tokens": 450},
+		})
+	}))
+	defer srv.Close()
+
+	c := New()
+	cfg := r.Config{BaseURL: srv.URL, APIKey: "k"}
+	spec := *r.DefaultMeetingScheme().Summary
+	longTranscript := []byte(strings.Repeat("[00:10] 说话人1：这是关于超低成本 AIOS 与探鸽音视频云合作的详细讨论内容。\n", 120))
+	raw, u, err := c.Summarize(context.Background(), cfg, spec, longTranscript)
+	if err != nil {
+		t.Fatalf("two-stage Summarize failed: %v", err)
+	}
+	if calls != 2 {
+		t.Fatalf("expected 2 LLM calls for long rich_doc, got %d", calls)
+	}
+	if !strings.Contains(secondUserMsg, "全局大纲与实体对齐参考") || !strings.Contains(secondUserMsg, "约100元 vs 400-500元") {
+		t.Fatalf("expected stage 1 outline injected into stage 2 prompt, got %q", secondUserMsg[:min(200, len(secondUserMsg))])
+	}
+	if u.Input == nil || *u.Input != 500 || u.Output == nil || *u.Output != 230 || u.Total == nil || *u.Total != 730 {
+		t.Fatalf("expected merged token usage (500/230/730), got %+v", u)
+	}
+	if err := spec.OutputSchema.ValidateResult(raw); err != nil {
+		t.Fatalf("stage 2 result failed validation: %v", err)
 	}
 }

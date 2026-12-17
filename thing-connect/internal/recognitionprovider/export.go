@@ -131,33 +131,36 @@ func (c *Client) exportPDF(ctx context.Context, task r.Task, segments []r.Transc
 	p.CellFormat(174, 6, meta, "", 1, "L", false, 0, "")
 	p.Ln(2)
 
+	richDocRendered := false
 	if ss := primarySummaryStage(task); ss != nil && ss.Status != "" && ss.Status != "skipped" {
-		renderSummaryPDF(p, ss)
+		richDocRendered = renderSummaryPDF(p, ss)
 	}
 
-	labels := map[int]int{}
-	for _, l := range segments {
-		if e := ctx.Err(); e != nil {
-			return nil, e
-		}
-		if p.GetY() > 258 {
-			p.AddPage()
-		}
-		name := speakerLabel(l.SpeakerID, labels)
-		p.SetFont("cn", "", 10)
-		p.SetTextColor(27, 93, 128)
-		p.CellFormat(174, 7, formatStamp(l.StartMS)+" - "+formatStamp(l.EndMS)+"     "+name, "", 1, "L", false, 0, "")
-		p.SetFont("cn", "", 11)
-		p.SetTextColor(32, 42, 52)
-		for _, para := range strings.Split(l.Content, "\n") {
-			chars := []rune(para)
-			for len(chars) > 0 {
-				end := min(len(chars), 38)
-				p.CellFormat(174, 6, string(chars[:end]), "", 1, "L", false, 0, "")
-				chars = chars[end:]
+	if !richDocRendered {
+		labels := map[int]int{}
+		for _, l := range segments {
+			if e := ctx.Err(); e != nil {
+				return nil, e
 			}
+			if p.GetY() > 258 {
+				p.AddPage()
+			}
+			name := speakerLabel(l.SpeakerID, labels)
+			p.SetFont("cn", "", 10)
+			p.SetTextColor(27, 93, 128)
+			p.CellFormat(174, 7, formatStamp(l.StartMS)+" - "+formatStamp(l.EndMS)+"     "+name, "", 1, "L", false, 0, "")
+			p.SetFont("cn", "", 11)
+			p.SetTextColor(32, 42, 52)
+			for _, para := range strings.Split(l.Content, "\n") {
+				chars := []rune(para)
+				for len(chars) > 0 {
+					end := min(len(chars), 38)
+					p.CellFormat(174, 6, string(chars[:end]), "", 1, "L", false, 0, "")
+					chars = chars[end:]
+				}
+			}
+			p.Ln(3)
 		}
-		p.Ln(3)
 	}
 	var buf bytes.Buffer
 	if err = p.Output(&buf); err != nil {
@@ -576,11 +579,16 @@ func drawPDFMeasureCards(p *fpdf.Fpdf, title string, f r.Field, rows []map[strin
 	}
 }
 
-func renderSummaryPDF(p *fpdf.Fpdf, ss *r.SummaryStage) {
+func renderSummaryPDF(p *fpdf.Fpdf, ss *r.SummaryStage) bool {
 	if ss.OutputSchema == nil {
-		return
+		return false
 	}
 	spec := *ss.OutputSchema
+	if spec.IsRichDoc() && ss.Status == "succeeded" {
+		if renderRichDocPDF(p, ss.StructuredResult) {
+			return true
+		}
+	}
 	isRich := false
 	for _, f := range spec.Fields {
 		if f.Display != "" {
@@ -764,6 +772,7 @@ func renderSummaryPDF(p *fpdf.Fpdf, ss *r.SummaryStage) {
 	}
 	write("逐字稿", true)
 	p.Ln(3)
+	return false
 }
 
 func renderMarkdown(task r.Task, segments []r.TranscriptSegment) string {
@@ -776,63 +785,72 @@ func renderMarkdown(task r.Task, segments []r.TranscriptSegment) string {
 
 	if ss := primarySummaryStage(task); ss != nil && ss.OutputSchema != nil && ss.Status != "skipped" {
 		spec := *ss.OutputSchema
-		fmt.Fprintf(&b, "## %s\n\n", spec.Title)
-		var result map[string]json.RawMessage
-		if ss.Status == "succeeded" && json.Unmarshal(ss.StructuredResult, &result) == nil {
-			for _, f := range spec.Fields {
-				fmt.Fprintf(&b, "### %s\n\n", f.Label)
-				raw := result[f.Key]
-				switch f.Type {
-				case "text":
-					var txt string
-					_ = json.Unmarshal(raw, &txt)
-					if strings.TrimSpace(txt) == "" {
-						txt = "—"
-					}
-					b.WriteString(txt + "\n\n")
-				case "list":
-					var list []string
-					_ = json.Unmarshal(raw, &list)
-					if len(list) == 0 {
-						b.WriteString("—\n\n")
-					} else {
-						for _, item := range list {
-							fmt.Fprintf(&b, "- %s\n", item)
+		if spec.IsRichDoc() {
+			var doc r.RichDocument
+			if ss.Status == "succeeded" && json.Unmarshal(ss.StructuredResult, &doc) == nil {
+				renderRichDocMarkdown(&b, doc)
+			} else {
+				fmt.Fprintf(&b, "## %s\n\n（当前记录尚未生成结构化总结）\n\n", spec.Title)
+			}
+		} else {
+			fmt.Fprintf(&b, "## %s\n\n", spec.Title)
+			var result map[string]json.RawMessage
+			if ss.Status == "succeeded" && json.Unmarshal(ss.StructuredResult, &result) == nil {
+				for _, f := range spec.Fields {
+					fmt.Fprintf(&b, "### %s\n\n", f.Label)
+					raw := result[f.Key]
+					switch f.Type {
+					case "text":
+						var txt string
+						_ = json.Unmarshal(raw, &txt)
+						if strings.TrimSpace(txt) == "" {
+							txt = "—"
 						}
-						b.WriteString("\n")
-					}
-				case "table":
-					var rows []map[string]string
-					_ = json.Unmarshal(raw, &rows)
-					if len(rows) == 0 {
-						b.WriteString("—\n\n")
-					} else {
-						b.WriteString("|")
-						for _, col := range f.Columns {
-							fmt.Fprintf(&b, " %s |", escapeMDCell(col.Label))
-						}
-						b.WriteString("\n|")
-						for range f.Columns {
-							b.WriteString(" --- |")
-						}
-						b.WriteString("\n")
-						for _, row := range rows {
-							b.WriteString("|")
-							for _, col := range f.Columns {
-								val := row[col.Key]
-								if val == "" {
-									val = "—"
-								}
-								fmt.Fprintf(&b, " %s |", escapeMDCell(val))
+						b.WriteString(txt + "\n\n")
+					case "list":
+						var list []string
+						_ = json.Unmarshal(raw, &list)
+						if len(list) == 0 {
+							b.WriteString("—\n\n")
+						} else {
+							for _, item := range list {
+								fmt.Fprintf(&b, "- %s\n", item)
 							}
 							b.WriteString("\n")
 						}
-						b.WriteString("\n")
+					case "table":
+						var rows []map[string]string
+						_ = json.Unmarshal(raw, &rows)
+						if len(rows) == 0 {
+							b.WriteString("—\n\n")
+						} else {
+							b.WriteString("|")
+							for _, col := range f.Columns {
+								fmt.Fprintf(&b, " %s |", escapeMDCell(col.Label))
+							}
+							b.WriteString("\n|")
+							for range f.Columns {
+								b.WriteString(" --- |")
+							}
+							b.WriteString("\n")
+							for _, row := range rows {
+								b.WriteString("|")
+								for _, col := range f.Columns {
+									val := row[col.Key]
+									if val == "" {
+										val = "—"
+									}
+									fmt.Fprintf(&b, " %s |", escapeMDCell(val))
+								}
+								b.WriteString("\n")
+							}
+							b.WriteString("\n")
+						}
 					}
 				}
+			} else {
+				b.WriteString("（当前记录尚未生成结构化总结）\n\n")
 			}
-		} else {
-			b.WriteString("（当前记录尚未生成结构化总结）\n\n")
 		}
 	}
 
@@ -861,50 +879,59 @@ func renderPlainText(task r.Task, segments []r.TranscriptSegment) string {
 	if ss := primarySummaryStage(task); ss != nil && ss.OutputSchema != nil && ss.Status != "skipped" {
 		spec := *ss.OutputSchema
 		fmt.Fprintf(&b, "【%s】\n", spec.Title)
-		var result map[string]json.RawMessage
-		if ss.Status == "succeeded" && json.Unmarshal(ss.StructuredResult, &result) == nil {
-			for _, f := range spec.Fields {
-				fmt.Fprintf(&b, "\n%s：\n", f.Label)
-				raw := result[f.Key]
-				switch f.Type {
-				case "text":
-					var txt string
-					_ = json.Unmarshal(raw, &txt)
-					txt = stripBoldMarkers(strings.TrimSpace(txt))
-					if txt == "" {
-						txt = "—"
-					}
-					b.WriteString(txt + "\n")
-				case "list":
-					var list []string
-					_ = json.Unmarshal(raw, &list)
-					if len(list) == 0 {
-						b.WriteString("—\n")
-					}
-					for i, item := range list {
-						fmt.Fprintf(&b, "%d. %s\n", i+1, stripBoldMarkers(item))
-					}
-				case "table":
-					var rows []map[string]string
-					_ = json.Unmarshal(raw, &rows)
-					if len(rows) == 0 {
-						b.WriteString("—\n")
-					}
-					for i, row := range rows {
-						var parts []string
-						for _, col := range f.Columns {
-							val := stripBoldMarkers(row[col.Key])
-							if val == "" {
-								val = "—"
-							}
-							parts = append(parts, col.Label+"："+val)
-						}
-						fmt.Fprintf(&b, "%d. %s\n", i+1, strings.Join(parts, " | "))
-					}
-				}
+		if spec.IsRichDoc() {
+			var doc r.RichDocument
+			if ss.Status == "succeeded" && json.Unmarshal(ss.StructuredResult, &doc) == nil {
+				renderRichDocPlainText(&b, doc)
+			} else {
+				b.WriteString("（当前记录尚未生成结构化总结）\n")
 			}
 		} else {
-			b.WriteString("（当前记录尚未生成结构化总结）\n")
+			var result map[string]json.RawMessage
+			if ss.Status == "succeeded" && json.Unmarshal(ss.StructuredResult, &result) == nil {
+				for _, f := range spec.Fields {
+					fmt.Fprintf(&b, "\n%s：\n", f.Label)
+					raw := result[f.Key]
+					switch f.Type {
+					case "text":
+						var txt string
+						_ = json.Unmarshal(raw, &txt)
+						txt = stripBoldMarkers(strings.TrimSpace(txt))
+						if txt == "" {
+							txt = "—"
+						}
+						b.WriteString(txt + "\n")
+					case "list":
+						var list []string
+						_ = json.Unmarshal(raw, &list)
+						if len(list) == 0 {
+							b.WriteString("—\n")
+						}
+						for i, item := range list {
+							fmt.Fprintf(&b, "%d. %s\n", i+1, stripBoldMarkers(item))
+						}
+					case "table":
+						var rows []map[string]string
+						_ = json.Unmarshal(raw, &rows)
+						if len(rows) == 0 {
+							b.WriteString("—\n")
+						}
+						for i, row := range rows {
+							var parts []string
+							for _, col := range f.Columns {
+								val := stripBoldMarkers(row[col.Key])
+								if val == "" {
+									val = "—"
+								}
+								parts = append(parts, col.Label+"："+val)
+							}
+							fmt.Fprintf(&b, "%d. %s\n", i+1, strings.Join(parts, " | "))
+						}
+					}
+				}
+			} else {
+				b.WriteString("（当前记录尚未生成结构化总结）\n")
+			}
 		}
 		b.WriteString("\n")
 	}

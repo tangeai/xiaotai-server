@@ -7,7 +7,6 @@ import {
   ReloadOutlined,
   SaveOutlined,
   EyeOutlined,
-  CloudUploadOutlined,
   LeftOutlined,
   RightOutlined,
   UndoOutlined,
@@ -56,7 +55,7 @@ type FormatField = FormatColumn & {
   display?: FormatDisplay;
   columns?: FormatColumn[];
 };
-type FormatSpec = { title: string; fields: FormatField[] };
+type FormatSpec = { title: string; mode?: 'rich_doc'; fields: FormatField[] };
 
 type Scheme = {
   scheme_id: string;
@@ -221,67 +220,18 @@ const DEFAULT_MEETING_SCHEMA: FormatSpec = {
 };
 
 const RICH_BRIEF_PROMPT = [
-  '请作为专业深度编辑，将这段录音逐字稿整理成类似“可视化深度简报”的结构化纪要。去除口语赘词与重复，严格忠于原意，绝不编造未提及的事实：',
-  '1. headline（核心标题）：用 1 句 15～25 字的新闻式标题点明核心事件与动作。',
-  '2. summary（事件导语）：用 2～3 句精炼概括背景、原因和应对动作，可用 **双星号** 标出 2～4 个最关键的事实短语。',
-  '3. meta（关键信息）：提炼 2～5 个关键元信息维度（如“会议”“提案方”“问题来源”“涉及对象”等），录音中明确提及的才写。',
-  '4. timeline（事件链条）：按事实发生或陈述的因果脉络梳理节点，stage 用简短阶段词（如“起因”“后果”“发现”“核实”“应对”），title 为 6～12 字节点标题，badge 为可选状态徽章（如“问题根源”“进行中”，无则留空 ""），detail 为精炼说明。',
-  '5. flow（机制示意）：如果录音存在清晰因果链或流程（2～4 个环节），按顺序填入 node（环节短词）、sub（简短补充，无则留空）、arrow（指向下一环节的连接词，末节点留空）；若无明显因果流程则返回空数组 []。',
-  '6. measures（核心方案与措施）：按陈述顺序提炼提出的具体方案、措施或待办；title 为措施标题，detail 写清出发点与具体做法（可用 **双星号** 标出核心短语），owner 写责任方或状态，未提及留空 ""。',
-  '7. insight（要点提示）：用 2～3 句高一层提炼核心逻辑路径（如“止损 → 公开认错 → 长期承诺”），客观指出哪些是可立即执行的具体动作、哪些仍为方向性表述待明确。',
+  '你是一位顶级咨询顾问兼深度编辑。请将录音对话整理为高信息密度、结构清晰、可视化呈现的「AI 深度纪要」。',
+  '核心原则：',
+  '1. 严格忠于录音事实，绝不编造未提及的数据、人名或结论；保留所有关键数字（价格、成本、时长、容量、比例、日期、出货量等）。',
+  '2. 角色与术语纠偏：根据上下文推断说话人身份（如“系统方”“探鸽方”“产品负责人”），严禁输出 speaker_id:0 等内部编号；对 ASR 同音错字（如品牌名、芯片型号、技术缩写）结合上下文统一纠正。',
+  '3. 倒金字塔结构：首页给出直击核心的大标题、2～3 句高层导语和「速览卡片」（如会谈双方速览/核心结论）；PART 1 优先呈现「共识与下一步 / 核心结论与行动」，后续 PART 按主题逻辑展开（短语音 1 个 PART 即可，长会谈自动拆为 2～4 个 PART）。',
+  '4. 善用可视化组件：双方/方案对比优先用 two_col_cards，架构/流程/调用链用 layer_diagram，时间节奏/落地步骤用 step_flow，成本/体积/份额对比用 metric_bars，品类/竞品判定矩阵用 badge_table，风险/细则用 kv_list，高一层商业或技术洞察用 callout。',
 ].join('\n');
 
 const RICH_BRIEF_SCHEMA: FormatSpec = {
   title: 'AI 深度纪要',
-  fields: [
-    { key: 'headline', label: '核心标题', type: 'text', display: 'headline' },
-    { key: 'summary', label: '事件导语', type: 'text', display: 'lead' },
-    {
-      key: 'meta',
-      label: '关键信息',
-      type: 'table',
-      display: 'tags',
-      columns: [
-        { key: 'label', label: '维度' },
-        { key: 'value', label: '内容' },
-      ],
-    },
-    {
-      key: 'timeline',
-      label: '事件链条',
-      type: 'table',
-      display: 'timeline',
-      columns: [
-        { key: 'stage', label: '阶段' },
-        { key: 'title', label: '节点' },
-        { key: 'badge', label: '标签' },
-        { key: 'detail', label: '说明' },
-      ],
-    },
-    {
-      key: 'flow',
-      label: '机制示意',
-      type: 'table',
-      display: 'flow',
-      columns: [
-        { key: 'node', label: '环节' },
-        { key: 'sub', label: '补充' },
-        { key: 'arrow', label: '流向' },
-      ],
-    },
-    {
-      key: 'measures',
-      label: '核心方案与措施',
-      type: 'table',
-      display: 'cards',
-      columns: [
-        { key: 'title', label: '措施' },
-        { key: 'detail', label: '具体内容' },
-        { key: 'owner', label: '责任方/状态' },
-      ],
-    },
-    { key: 'insight', label: '要点提示', type: 'text', display: 'callout' },
-  ],
+  mode: 'rich_doc',
+  fields: [],
 };
 
 const PIPELINE_META: Record<string, { label: string; color: string }> = {
@@ -391,9 +341,9 @@ const buildTemplateScheme = (pipeline: 'audio_direct' | 'audio_asr_llm'): Scheme
         summary: {
           enabled: true,
           model: 'qwen-plus',
-          prompt: DEFAULT_MEETING_PROMPT,
-          output_schema: DEFAULT_MEETING_SCHEMA,
-          max_input_bytes: 65536,
+          prompt: RICH_BRIEF_PROMPT,
+          output_schema: RICH_BRIEF_SCHEMA,
+          max_input_bytes: 262144,
         },
         capabilities: {
           playback_enabled: true,
@@ -450,10 +400,12 @@ const schemeToFormValues = (v: Scheme) => {
     diarization_enabled: v.asr?.diarization_enabled ?? true,
     summary_enabled: v.summary?.enabled ?? true,
     summary_model: v.summary?.model || 'qwen-plus',
-    summary_prompt: v.summary?.prompt ?? DEFAULT_MEETING_PROMPT,
-    summary_max_input_bytes: v.summary?.max_input_bytes ?? 65536,
+    summary_prompt: v.summary?.prompt ?? RICH_BRIEF_PROMPT,
+    summary_max_input_bytes: v.summary?.max_input_bytes ?? 262144,
     summary_schema_json: JSON.stringify(
-      v.summary?.output_schema?.fields?.length ? v.summary.output_schema : DEFAULT_MEETING_SCHEMA,
+      v.summary?.output_schema?.mode === 'rich_doc' || v.summary?.output_schema?.fields?.length
+        ? v.summary.output_schema
+        : RICH_BRIEF_SCHEMA,
       null,
       2,
     ),
@@ -556,7 +508,7 @@ export function RecognitionPage({ mode = 'business' }: { mode?: 'business' | 'co
         json('POST', { scheme, action, expected_revision: scheme.revision, reason }),
       );
       message.success(
-        action === 'save' ? '草稿已保存' : action === 'publish' ? '识别类型已发布' : '状态已更新',
+        action === 'save' ? '已保存并生效' : action === 'publish' ? '识别类型已发布' : '状态已更新',
       );
       setEdit(undefined);
       await reload();
@@ -694,9 +646,8 @@ export function RecognitionPage({ mode = 'business' }: { mode?: 'business' | 'co
                 }
               >
                 <Typography.Paragraph type="secondary">
-                  统一管理声音检测与 AI
-                  会议纪要识别类型，支持草稿保存、不可变版本发布与留存策略配置；列表显示最近 200
-                  个类型。
+                  统一管理声音检测与 AI 会议纪要识别类型，保存后立即生成新版本并生效；列表显示最近
+                  200 个类型。
                 </Typography.Paragraph>
                 <Table
                   pagination={localPagination}
@@ -783,7 +734,7 @@ export function RecognitionPage({ mode = 'business' }: { mode?: 'business' | 'co
                       render: (_, s: Scheme) => (
                         <Space wrap>
                           <Button icon={<EditOutlined />} type="link" onClick={() => open(s)}>
-                            编辑 / 发布
+                            编辑
                           </Button>
                           <Button
                             icon={s.enabled ? <StopOutlined /> : <CheckCircleOutlined />}
@@ -1240,15 +1191,15 @@ export function RecognitionPage({ mode = 'business' }: { mode?: 'business' | 'co
                 message.error('按格式文件上限不能超过总文件大小上限');
                 return;
               }
-              let parsedSchema: FormatSpec = DEFAULT_MEETING_SCHEMA;
+              let parsedSchema: FormatSpec = RICH_BRIEF_SCHEMA;
               if (v.summary_enabled || String(v.summary_schema_json || '').trim()) {
                 try {
                   parsedSchema = JSON.parse(String(v.summary_schema_json || '')) as FormatSpec;
                   if (
                     !parsedSchema ||
                     typeof parsedSchema.title !== 'string' ||
-                    !Array.isArray(parsedSchema.fields) ||
-                    parsedSchema.fields.length < 1
+                    (parsedSchema.mode !== 'rich_doc' &&
+                      (!Array.isArray(parsedSchema.fields) || parsedSchema.fields.length < 1))
                   ) {
                     throw new Error('bad');
                   }
@@ -1283,7 +1234,7 @@ export function RecognitionPage({ mode = 'business' }: { mode?: 'business' | 'co
                   model: String(v.summary_model || '').trim(),
                   prompt: String(v.summary_prompt || ''),
                   output_schema: parsedSchema,
-                  max_input_bytes: Number(v.summary_max_input_bytes || 65536),
+                  max_input_bytes: Number(v.summary_max_input_bytes || 262144),
                 },
                 capabilities: {
                   playback_enabled: Boolean(v.playback_enabled),
@@ -1477,10 +1428,10 @@ export function RecognitionPage({ mode = 'business' }: { mode?: 'business' | 'co
                     </Form.Item>
                     <Form.Item
                       name="summary_max_input_bytes"
-                      label="逐字稿输入上限（字节，1024–131072）"
+                      label="逐字稿输入上限（字节，1024–524288）"
                       rules={[{ required: true }]}
                     >
-                      <InputNumber min={1024} max={131072} style={{ width: 220 }} />
+                      <InputNumber min={1024} max={524288} style={{ width: 220 }} />
                     </Form.Item>
                   </Space>
                   <Form.Item
@@ -1493,7 +1444,7 @@ export function RecognitionPage({ mode = 'business' }: { mode?: 'business' | 'co
                   <Form.Item
                     name="summary_schema_json"
                     label="结构化输出模板（FormatSpec JSON）"
-                    extra="支持 text、list、table，以及可选 display 视觉组件（headline/lead/tags/timeline/flow/cards/callout）；最多 12 个字段、不超过 8192 字节。"
+                    extra="支持 mode: rich_doc（动态分 PART + 8 种可视化组件，微信 AI 录音笔风格）或传统固定 fields 模式（text/list/table，最多 12 个字段、不超过 8192 字节）。"
                     rules={[{ required: true, whitespace: true }]}
                   >
                     <Input.TextArea rows={8} style={{ fontFamily: 'monospace' }} />
@@ -1583,26 +1534,11 @@ export function RecognitionPage({ mode = 'business' }: { mode?: 'business' | 'co
           </Form.Item>
           <Space wrap>
             <Button icon={<SaveOutlined />} type="primary" htmlType="submit" loading={busy}>
-              保存草稿
-            </Button>
-            <Button
-              icon={<CloudUploadOutlined />}
-              disabled={!edit?.scheme_id || busy}
-              onClick={async () => {
-                if (!edit) return;
-                try {
-                  const reason = await form.validateFields(['reason']);
-                  await mutate(edit, 'publish', reason.reason);
-                } catch {
-                  /* Form displays validation errors. */
-                }
-              }}
-            >
-              发布已保存草稿
+              保存并生效
             </Button>
           </Space>
           <Typography.Paragraph type="secondary" style={{ marginTop: 12 }}>
-            发布会使用服务器已保存的草稿，生成不可变版本快照。模型 Key 与私有 OSS
+            保存后立即生成新版本并生效；已绑定设备下次识别自动使用最新版本。模型 Key 与私有 OSS
             在本页「服务配置」页签中设置。
           </Typography.Paragraph>
         </Form>
