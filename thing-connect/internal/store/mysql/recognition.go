@@ -791,8 +791,11 @@ func (s *RecognitionStore) ClaimStagePool(c context.Context, pool string) (*r.Wo
 		}
 		lease := recID()
 		leaseSec := 120
-		if stage == "asr_submit" || stage == "asr_poll" {
+		switch stage {
+		case "asr_submit", "asr_poll":
 			leaseSec = 65
+		case "summary":
+			leaseSec = 270
 		}
 		v.Start(i, stage)
 		_, e = tx.ExecContext(c, `UPDATE recognition_task SET status='processing',snapshot=?,lease=?,lease_until=DATE_ADD(UTC_TIMESTAMP(6),INTERVAL ? SECOND) WHERE id=?`,
