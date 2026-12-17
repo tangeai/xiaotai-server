@@ -3,6 +3,8 @@ package recognition
 import (
 	"encoding/json"
 	"fmt"
+	"math"
+	"strconv"
 	"strings"
 )
 
@@ -69,16 +71,50 @@ type RichStep struct {
 	Detail string `json:"detail"`
 }
 
+// flexInt tolerates integer, floating-point (e.g. 1.25 from 100KB/8MB), and
+// numeric/percentage string values returned by LLMs while always marshaling as
+// a canonical JSON int.
+type flexInt int
+
+func (fi *flexInt) UnmarshalJSON(data []byte) error {
+	s := strings.TrimSpace(string(data))
+	if s == "" || s == "null" {
+		*fi = 0
+		return nil
+	}
+	if len(s) >= 2 && s[0] == '"' && s[len(s)-1] == '"' {
+		var str string
+		if err := json.Unmarshal(data, &str); err != nil {
+			return err
+		}
+		s = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(str), "%"))
+		if s == "" {
+			*fi = 0
+			return nil
+		}
+	}
+	if i, err := strconv.Atoi(s); err == nil {
+		*fi = flexInt(i)
+		return nil
+	}
+	f, err := strconv.ParseFloat(s, 64)
+	if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
+		return fmt.Errorf("invalid numeric value %q", s)
+	}
+	*fi = flexInt(math.Round(f))
+	return nil
+}
+
 type RichMetricBar struct {
-	Label     string `json:"label"`
-	Value     string `json:"value"`
-	Percent   int    `json:"percent"`
-	Highlight bool   `json:"highlight,omitempty"`
+	Label     string  `json:"label"`
+	Value     string  `json:"value"`
+	Percent   flexInt `json:"percent"`
+	Highlight bool    `json:"highlight,omitempty"`
 }
 
 type RichTableRow struct {
 	Cells     []string `json:"cells"`
-	BadgeCol  int      `json:"badge_col,omitempty"`
+	BadgeCol  flexInt  `json:"badge_col,omitempty"`
 	BadgeTone string   `json:"badge_tone,omitempty"`
 }
 
@@ -88,7 +124,7 @@ type RichKVItem struct {
 }
 
 func RichDocPromptInstructions() string {
-	return `输出 JSON 顶层必须是一个对象，包含以下英文键名（严禁套外层包装键，严禁使用 null）：
+	return `输出 JSON 顶层必须是一个对象，包含以下英文键名（严禁套外层包装键，严禁使用 null，正文与表格中禁止使用 Emoji 表情符号）：
 - eyebrow（字符串）：简短分类眉标，如 "会谈纪要 · 合作推进" 或 "项目评审 · 架构决策"。
 - title（字符串）：1 句精炼有力的核心大标题（10～26 字），概括整场录音的最高层主题，不要只抓开头某一句细节。
 - subtitle（字符串）：2～3 句高层导语，讲清背景、核心共识与结论，可用 **双星号** 标出 2～4 个最关键短语。
@@ -254,7 +290,7 @@ func normalizeRichBlock(b RichBlock) (RichBlock, bool) {
 			if label == "" && val == "" {
 				continue
 			}
-			pct := bar.Percent
+			pct := int(bar.Percent)
 			if pct < 0 {
 				pct = 0
 			}
@@ -264,7 +300,7 @@ func normalizeRichBlock(b RichBlock) (RichBlock, bool) {
 			bars = append(bars, RichMetricBar{
 				Label:     label,
 				Value:     val,
-				Percent:   pct,
+				Percent:   flexInt(pct),
 				Highlight: bar.Highlight,
 			})
 		}
@@ -301,7 +337,7 @@ func normalizeRichBlock(b RichBlock) (RichBlock, bool) {
 			if !nonEmpty {
 				continue
 			}
-			bc := row.BadgeCol
+			bc := int(row.BadgeCol)
 			if bc < 0 || bc >= len(cells) {
 				bc = -1
 			}
@@ -311,7 +347,7 @@ func normalizeRichBlock(b RichBlock) (RichBlock, bool) {
 			}
 			rows = append(rows, RichTableRow{
 				Cells:     cells,
-				BadgeCol:  bc,
+				BadgeCol:  flexInt(bc),
 				BadgeTone: tone,
 			})
 		}

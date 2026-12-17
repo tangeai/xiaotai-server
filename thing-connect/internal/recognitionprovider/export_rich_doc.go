@@ -481,7 +481,7 @@ func renderPDFBadgeTable(p *fpdf.Fpdf, headers []string, rows []r.RichTableRow, 
 
 		cx := leftX
 		for i := 0; i < colCount; i++ {
-			isBadge := row.BadgeCol >= 0 && row.BadgeCol == i && i < len(row.Cells) && strings.TrimSpace(row.Cells[i]) != ""
+			isBadge := int(row.BadgeCol) >= 0 && int(row.BadgeCol) == i && i < len(row.Cells) && strings.TrimSpace(row.Cells[i]) != ""
 			if isBadge {
 				drawPDFBadge(p, cx+2.5, y+2.0, row.Cells[i], row.BadgeTone)
 			} else {

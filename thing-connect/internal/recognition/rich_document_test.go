@@ -75,7 +75,7 @@ func TestRichDocumentNormalizeAndPreview(t *testing.T) {
 									{"title": "系统内预装应用", "arrow": "应被清空"}
 								]},
 								{"type": "metric_bars", "bars": [
-									{"label": "本系统方案", "value": "约 100 元", "percent": 25, "highlight": true},
+									{"label": "本系统方案", "value": "约 100 元", "percent": 1.25, "highlight": true},
 									{"label": "安卓方案", "value": "约 400-500 元", "percent": 150}
 								]},
 								{"type": "step_flow", "steps": [{"title": "对接研发", "detail": "拉群明确负责人"}]},
