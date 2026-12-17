@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"time"
 
 	r "thing-connect/internal/recognition"
 )
@@ -146,7 +147,9 @@ func (c *Client) Summarize(ctx context.Context, cfg r.Config, spec r.SummaryConf
 	hasStage1 := false
 
 	if spec.OutputSchema.IsRichDoc() && len(transcriptJSON) > twoStageMinBytes {
-		outlineRaw, u1, err1 := c.callChatJSON(ctx, cfg, spec.Model, outlineSystemPrompt, userContent, 2048)
+		stage1Ctx, stage1Cancel := context.WithTimeout(ctx, 90*time.Second)
+		outlineRaw, u1, err1 := c.callChatJSON(stage1Ctx, cfg, spec.Model, outlineSystemPrompt, userContent, 2048)
+		stage1Cancel()
 		if err1 == nil && len(outlineRaw) > 2 {
 			stage1Usage = u1
 			hasStage1 = true

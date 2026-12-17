@@ -692,7 +692,7 @@ func (s *Service) PurgeDueMedia(ctx context.Context) error {
 // Stage timeouts bound upstream calls inside each worker pool.
 const (
 	modelCallTimeout   = 90 * time.Second
-	summaryCallTimeout = 40 * time.Second
+	summaryCallTimeout = 240 * time.Second
 	asrCallTimeout     = 50 * time.Second
 )
 
