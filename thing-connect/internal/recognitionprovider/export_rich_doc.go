@@ -261,8 +261,25 @@ func pdfBadgeColors(tone string) (bgR, bgG, bgB, fgR, fgG, fgB int) {
 	}
 }
 
+func pdfCleanText(s string) string {
+	s = stripBoldMarkers(strings.TrimSpace(s))
+	if s == "" {
+		return ""
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	for _, rn := range s {
+		// Strip emoji & variation selectors unsupported by wqy-zenhei.ttc to avoid tofu boxes in PDF.
+		if rn == 0xfe0f || rn == 0x200d || (rn >= 0x1f000 && rn <= 0x1fbff) || (rn >= 0x2600 && rn <= 0x27bf) {
+			continue
+		}
+		b.WriteRune(rn)
+	}
+	return strings.TrimSpace(b.String())
+}
+
 func drawPDFBadge(p *fpdf.Fpdf, x, y float64, text, tone string) float64 {
-	text = stripBoldMarkers(strings.TrimSpace(text))
+	text = pdfCleanText(text)
 	if text == "" {
 		return 0
 	}
@@ -292,37 +309,50 @@ func renderPDFTwoColCards(p *fpdf.Fpdf, cols []r.RichColumnCard, leftX, fullW fl
 
 		// Measure each column height to render equal-height rounded cards side by side.
 		type colLayout struct {
-			titleLines []string
-			subLines   []string
-			itemLines  [][]string
-			height     float64
+			titleLines  []string
+			badgeInline bool
+			badgeLines  []string
+			subLines    []string
+			itemLines   [][]string
+			height      float64
 		}
 		layouts := make([]colLayout, len(pair))
 		maxH := 0.0
 		for ci, col := range pair {
 			h := 7.5
+			badge := pdfCleanText(col.Badge)
+			badgeW := 0.0
+			if badge != "" {
+				p.SetFont("cn", "", 7.8)
+				badgeW = p.GetStringWidth(badge) + 5.0
+			}
+			// Only place badge inline when it is short and leaves comfortable room for title.
+			badgeInline := badge != "" && badgeW <= innerW*0.32
 			p.SetFont("cn", "", 9.8)
 			tW := innerW
-			if col.Badge != "" {
-				tW = innerW - 18
-				if tW < 30 {
-					tW = innerW
-				}
+			if badgeInline {
+				tW = innerW - badgeW - 3.0
 			}
-			tLines := pdfWrapLines(p, stripBoldMarkers(col.Title), tW)
+			tLines := pdfWrapLines(p, pdfCleanText(col.Title), tW)
 			if len(tLines) > 0 {
 				h += float64(len(tLines))*5.2 + 1.5
 			}
+			var badgeLines []string
+			if badge != "" && !badgeInline {
+				p.SetFont("cn", "", 7.8)
+				badgeLines = pdfWrapLines(p, badge, innerW-4.0)
+				h += float64(len(badgeLines))*4.6 + 2.4
+			}
 			var sLines []string
-			if col.Subtitle != "" {
+			if sub := pdfCleanText(col.Subtitle); sub != "" {
 				p.SetFont("cn", "", 8.3)
-				sLines = pdfWrapLines(p, stripBoldMarkers(col.Subtitle), innerW)
-				h += float64(len(sLines))*4.6 + 1.0
+				sLines = pdfWrapLines(p, sub, innerW)
+				h += float64(len(sLines))*4.6 + 1.2
 			}
 			p.SetFont("cn", "", 8.8)
 			var iLines [][]string
 			for _, it := range col.Items {
-				ls := pdfWrapLines(p, stripBoldMarkers(it), innerW-4.0)
+				ls := pdfWrapLines(p, pdfCleanText(it), innerW-4.0)
 				if len(ls) > 0 {
 					iLines = append(iLines, ls)
 					h += float64(len(ls))*4.9 + 1.4
@@ -331,7 +361,14 @@ func renderPDFTwoColCards(p *fpdf.Fpdf, cols []r.RichColumnCard, leftX, fullW fl
 			if h < 18 {
 				h = 18
 			}
-			layouts[ci] = colLayout{titleLines: tLines, subLines: sLines, itemLines: iLines, height: h}
+			layouts[ci] = colLayout{
+				titleLines:  tLines,
+				badgeInline: badgeInline,
+				badgeLines:  badgeLines,
+				subLines:    sLines,
+				itemLines:   iLines,
+				height:      h,
+			}
 			if h > maxH {
 				maxH = h
 			}
@@ -348,25 +385,40 @@ func renderPDFTwoColCards(p *fpdf.Fpdf, cols []r.RichColumnCard, leftX, fullW fl
 			p.RoundedRect(x, startY, colW, maxH, 2.8, "1234", "FD")
 
 			cy := startY + 3.8
+			badge := pdfCleanText(col.Badge)
 			if len(lay.titleLines) > 0 {
 				p.SetFont("cn", "", 9.8)
 				p.SetTextColor(17, 24, 39)
 				for li, ln := range lay.titleLines {
 					p.SetXY(x+4.0, cy)
 					p.CellFormat(innerW, 5.2, ln, "", 0, "L", false, 0, "")
-					if li == 0 && col.Badge != "" {
+					if li == 0 && lay.badgeInline {
 						p.SetFont("cn", "", 7.8)
-						bw := p.GetStringWidth(stripBoldMarkers(col.Badge)) + 5.0
+						bw := p.GetStringWidth(badge) + 5.0
 						if bw < 10 {
 							bw = 10
 						}
-						drawPDFBadge(p, x+colW-4.0-bw, cy+0.2, col.Badge, "blue")
+						drawPDFBadge(p, x+colW-4.0-bw, cy+0.2, badge, "blue")
 						p.SetFont("cn", "", 9.8)
 						p.SetTextColor(17, 24, 39)
 					}
 					cy += 5.2
 				}
 				cy += 1.5
+			}
+			if len(lay.badgeLines) > 0 {
+				bh := float64(len(lay.badgeLines))*4.6 + 1.4
+				p.SetFillColor(239, 246, 255)
+				p.RoundedRect(x+4.0, cy, innerW, bh, 1.4, "1234", "F")
+				p.SetFont("cn", "", 7.8)
+				p.SetTextColor(37, 99, 235)
+				by := cy + 0.7
+				for _, ln := range lay.badgeLines {
+					p.SetXY(x+6.0, by)
+					p.CellFormat(innerW-4.0, 4.6, ln, "", 0, "L", false, 0, "")
+					by += 4.6
+				}
+				cy += bh + 1.5
 			}
 			if len(lay.subLines) > 0 {
 				p.SetFont("cn", "", 8.3)
@@ -376,7 +428,7 @@ func renderPDFTwoColCards(p *fpdf.Fpdf, cols []r.RichColumnCard, leftX, fullW fl
 					p.CellFormat(innerW, 4.6, ln, "", 0, "L", false, 0, "")
 					cy += 4.6
 				}
-				cy += 1.0
+				cy += 1.2
 			}
 			for _, ls := range lay.itemLines {
 				p.SetFillColor(37, 99, 235)
@@ -454,7 +506,7 @@ func renderPDFBadgeTable(p *fpdf.Fpdf, headers []string, rows []r.RichTableRow, 
 		for i := 0; i < colCount; i++ {
 			val := ""
 			if i < len(row.Cells) {
-				val = stripBoldMarkers(row.Cells[i])
+				val = pdfCleanText(row.Cells[i])
 			}
 			if val == "" {
 				val = "—"
@@ -514,7 +566,7 @@ func renderRichDocPDF(p *fpdf.Fpdf, raw json.RawMessage) bool {
 	const fullW = 174.0
 
 	writeLines := func(x, w float64, txt string, size float64, rCol, gCol, bCol int, lineH float64) {
-		txt = stripBoldMarkers(strings.TrimSpace(txt))
+		txt = pdfCleanText(txt)
 		if txt == "" {
 			return
 		}
@@ -737,6 +789,7 @@ func renderRichDocPDF(p *fpdf.Fpdf, raw json.RawMessage) bool {
 					cy += 5.9
 				}
 				if blk.Note != "" {
+					p.SetY(cy + 1.0)
 					writeLines(leftX+5.0, fullW-10.0, blk.Note, 8.3, 100, 116, 139, 4.8)
 				}
 				p.SetXY(leftX, startY+boxH+3.0)
@@ -746,9 +799,9 @@ func renderRichDocPDF(p *fpdf.Fpdf, raw json.RawMessage) bool {
 
 			case "kv_list":
 				for _, it := range blk.Items {
-					line := stripBoldMarkers(it.Value)
+					line := pdfCleanText(it.Value)
 					if it.Key != "" {
-						line = stripBoldMarkers(it.Key) + "：" + line
+						line = pdfCleanText(it.Key) + "：" + line
 					}
 					p.SetFont("cn", "", 9.2)
 					ls := pdfWrapLines(p, line, fullW-5.0)
