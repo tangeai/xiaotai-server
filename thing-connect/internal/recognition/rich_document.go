@@ -440,7 +440,7 @@ func NormalizeRichDocument(raw []byte) (json.RawMessage, error) {
 
 	var doc RichDocument
 	if err := json.Unmarshal(cleaned, &doc); err != nil {
-		return nil, fmt.Errorf("%w: rich_doc unmarshal failed: %v", ErrInvalid, err)
+		return nil, fmt.Errorf("%w: rich_doc unmarshal failed: %w", ErrInvalid, err)
 	}
 
 	out := RichDocument{
