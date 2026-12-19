@@ -375,7 +375,7 @@ X-Internal-Key: <shared-internal-key>
 | GET | `/v1/admin/recognition/schemes` | `recognition.read` | 查询最近 200 个识别类型草稿、流水线、留存策略与发布状态 |
 | POST | `/v1/admin/recognition/schemes` | `recognition.write` | 按 `pipeline` 保存草稿、发布不可变版本或启停 |
 | GET | `/v1/admin/recognition/requests` | `recognition.read` | 服务端筛选与游标分页查询统一识别记录（每页 50 条）及 `recognition_call` 账本 |
-| GET | `/v1/admin/recognition/requests/:id/media/:media_id/url` | `recognition.read` | 获取非 `owner_only` 识图记录的原图短期签名链接（`owner_only=true` 返回 `403/40300`） |
+| GET | `/v1/admin/recognition/requests/:id/media/:media_id/url` | `recognition.media.read` | 获取非 `owner_only` 识图记录的原图短期签名链接（`owner_only=true` 返回 `403/40300`；每次签发写入 `recognition.media.view` 审计日志，按管理员限流超限返回 `429`） |
 | GET | `/v1/admin/devices/:device_id/recognition` | `device.read` | 查询设备选择、协商能力、月次数、月录音秒数与月识图张数用量 |
 | PUT | `/v1/admin/devices/:device_id/recognition` | `device.recognition.write` | 调整设备许可、`monthly_limit`、`monthly_audio_seconds` 与 `monthly_image_limit` |
 
@@ -393,7 +393,7 @@ X-Internal-Key: <shared-internal-key>
 支持查询参数：`device_id`、`user_id`（正整数）、`pipeline`（`audio_direct`|`audio_asr_llm`|`image_batch_llm`）、`scheme_id`、`status`、`cursor`（非负整数游标，按任务主键倒序分页）。返回 `{ "items": [...], "next_cursor": 123 | null }`，每页最多 50 条。
 
 - 每条记录包含 `id`、`public_id`、`device_id`、`user_id`、`pipeline`、`primary_scheme_id`、`media_type`、`media_count`、`file_bytes`、`duration_ms`、`status`、`owner_only`、`task`、`calls`（`recognition_call` 逐阶段账本，含 `analysis`/`tts`/`asr`/`summary`/`vision`/`vision_repair`）及 `media`（`image_batch_llm` 记录的源图元数据列表，含 `media_id`/`seq`/`container`/`width`/`height`/`file_bytes`/`available`，不含对象路径或链接）。
-- **隐私边界**：对 `owner_only=true` 的记录，服务端自动脱敏 `task.question`、`task.results[].result`、`speech.url`、`summary_stage.structured_result` 与 `vision_stage.fallback_text`，管理后台不展示原声/原图链接、提问、逐字稿与正文，仅保留状态元信息与模型调用账本供运维排障。对 `owner_only=false` 的 `image_batch_llm` 记录，管理员可通过 `GET /v1/admin/recognition/requests/:id/media/:media_id/url` 获取短期签名链接预览原图（响应 `Cache-Control: no-store`）。
+- **隐私边界与审计**：对 `owner_only=true` 的记录（包含全部 `audio_asr_llm` 会议纪要与默认开启 `owner_only` 的识图记录），服务端自动脱敏 `task.question`、`task.results[].result`、`speech.url`、`summary_stage.structured_result` 与 `vision_stage.fallback_text`，管理后台不展示原声/原图链接、提问、逐字稿与正文，仅保留状态元信息与模型调用账本供运维排障。对 `owner_only=false` 的 `image_batch_llm` 记录，具备 `recognition.media.read` 权限的管理员可通过 `GET /v1/admin/recognition/requests/:id/media/:media_id/url` 获取短期签名链接预览原图（响应 `Cache-Control: no-store`）；每次成功签发强制写入 `recognition.media.view` 审计事件（记录操作者、`task_id`、`media_id` 与序号，不记录签名链接或对象路径），并按管理员维度限流（默认每分钟 60 次，超限返回 `429`）。
 
 ### 重新识别（`POST /v1/admin/recognition/requests/:id/reprocess`）
 

@@ -153,13 +153,13 @@ HTTP 与 MQTT 结果均使用 `code/msg/data` 信封。`data` 包含 `public_id`
   - ASR 成功但总结失败（如超输入上限 `input_limit`）→ `overall_status=partial_failed`（保留已交付的逐字稿与原声）；
   - 任一阶段进入 `unknown` → `overall_status=unknown`（暂停自动重试，防重复扣费）。
 
-- **`image_batch_llm` 子项**：额外包含 `schema_version` 与 `vision_stage`（`status`、`batch_mode`、`schema_version`、`output_schema`、`reason`、`repaired`、`alarm_downgraded`、`fallback_text`、`error`），并冻结受理时的 `scheme_id`、`scheme_version`、`schema_version` 与 `output_schema` 快照。所有图片方案共用统一结果外壳 `results[0].result`：
+- **`image_batch_llm` 子项**：额外包含 `schema_version` 与 `vision_stage`（`status`、`batch_mode`、`schema_version`、`output_schema`、`reason`、`repaired`、`alarm_downgraded`、`fallback_text`、`error`），并冻结受理时的 `scheme_id`、`scheme_version`、`schema_version` 与 `output_schema` 快照。服务端向视觉模型注入的可信上下文包含服务端收到时间、设备名称与设备型号（当前阶段不提供设备位置来源，模型禁止编造地点并须对画面地点推断标明「推测」；位置来源留待后续阶段规划）。所有图片方案共用统一结果外壳 `results[0].result`：
   - `summary`：一句话摘要（列表预览）；
-  - `speech_text`：面向设备语音播报的简短口语文本；
-  - `alarm`：对象 `{ "level": "none|info|warning|critical", "type": "fire|smoke|fall|water|intrusion|other|...", "reason": "...", "confidence": 0.0-1.0 }`；当 `critical` 置信度低于方案门槛（默认 `0.8`）时自动降级为 `warning` 并置 `vision_stage.alarm_downgraded=true`。警告记录在结果中并随现有 MQTT/HTTP 通道下发设备播报，不触发微信推送；
+  - `speech_text`：面向设备本地语音播报的简短口语文本（服务端会剥离链接、电话号码样式数字串、控制字符与 Markdown 符号）。图片任务 `speech.status` 固定为 `skipped`、服务端不合成 TTS 音频，任务完成后通过现有 MQTT 完成通知（`channel=recognition`、`type=recognition_result`）与 HTTP 查询下发结果，由设备自行播报 `speech_text`；
+  - `alarm`：对象 `{ "level": "none|info|warning|critical", "type": "fire|smoke|fall|water|intrusion|other|...", "reason": "...", "confidence": 0.0-1.0 }`；当 `critical` 置信度低于方案门槛（默认 `0.8`）时自动降级为 `warning` 并置 `vision_stage.alarm_downgraded=true`。`alarm` 与 `speech_text` 均为不可信模型输出，仅用于界面强调与语音提示，不触发自动控制动作，也不触发微信推送；
   - `labels`：标签字符串数组；
   - `details`：方案专属结构化字段（由方案的 `FormatSpec` / `rich_doc` 定义）。
-  - 模型输出不合格式时，服务端自动执行 1 次纯文本格式纠错（不重传图片，记入 `recognition_call.stage='vision_repair'`）；仍不合格时默认标为 `failed`，开启降级开关的方案标为 `partial_failed` 并在 `vision_stage.fallback_text` 保留模型文本。
+  - 模型输出不合格式时，服务端自动执行 1 次纯文本格式纠错（不重传图片，记入 `recognition_call.stage='vision_repair'`）；仍不合格时默认标为 `failed`，开启降级开关的方案标为 `partial_failed`，在 `vision_stage.fallback_text` 保留模型文本，并将 `result.alarm` 标为 `{"level":"info","type":"unverified","reason":"模型输出未通过格式校验，安全警告未判定，请查看保留原文"}`（不以 `none` 吞掉潜在安全线索）。
 
 MQTT topic 沿用 `device/sn_{device_id}/notify`，QoS1、`retain=false`，`channel=recognition`，`type=recognition_result`（含 `pipeline`、`public_id`、`request_id`、`status`、`status_revision`）或 `type=recognition_config_changed`。服务端重试或多个实例投递时，同一版本可能重复到达，不同版本也可能乱序到达；设备按任务记录已处理的最大 `status_revision`，忽略不大于它的通知。通知最多尝试投递 8 次，失败后由查询补偿。
 

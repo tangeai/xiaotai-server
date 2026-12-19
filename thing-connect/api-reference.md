@@ -8039,11 +8039,11 @@ curl "$RECOGNITION_SERVER/v1/recognition/requests" \
 | results[].status | **仅分析阶段状态**，succeeded 不代表语音也已完成 |
 | results[].result | 文字分析对象；未完成、失败或纯语音类型时为 null |
 | result.summary | 中文一句话摘要，用于列表预览 |
-| result.speech_text | 仅 `image_batch_llm` 返回；面向设备语音播报的简短口语文本 |
-| result.alarm | 音频流水线为布尔值；`image_batch_llm` 为对象 `{level, type, reason, confidence}`（`level` 取值 `none|info|warning|critical`，低于方案置信度门槛的 `critical` 自动降级为 `warning`） |
+| result.speech_text | 仅 `image_batch_llm` 返回；面向设备本地语音播报的简短口语文本（服务端剥离链接、电话号码样式数字串与 Markdown；图片任务 `speech.status=skipped`，服务端不合成 TTS，设备收到结果后自行播报） |
+| result.alarm | 音频流水线为布尔值；`image_batch_llm` 为对象 `{level, type, reason, confidence}`（`level` 取值 `none|info|warning|critical`，低于方案置信度门槛的 `critical` 自动降级为 `warning`；降级保留文本时为 `level=info, type=unverified` 以提示警告未判定；`alarm` 与 `speech_text` 为不可信模型输出，仅作提示用途） |
 | result.labels | 类别/标签数组；由模型生成，不是固定枚举 |
 | result.details | 扩展说明对象；`image_batch_llm` 严格按冻结的 `vision_stage.output_schema`（`FormatSpec` / `rich_doc`）校验并归一化 |
-| results[].schema_version / vision_stage | 仅 `image_batch_llm` 返回；记录冻结的 `schema_version`、`output_schema`、`batch_mode`、`repaired`（是否经 1 次纯文本纠错）、`alarm_downgraded` 与可选 `fallback_text` |
+| results[].schema_version / vision_stage | 仅 `image_batch_llm` 返回；记录冻结的 `schema_version`、`output_schema`、`batch_mode`、`repaired`（是否经 1 次纯文本纠错）、`alarm_downgraded` 与可选 `fallback_text`。服务端上下文注入收到时间、设备名称与设备型号（当前不含位置来源，模型禁止编造地点） |
 | data.question / data.trigger | 仅 `image_batch_llm` 返回；记录用户提问原话与触发方式 |
 | results[].speech | 语音处理状态；url/format 仅在就绪时返回，不应在 pending 时读取 |
 | data.error / results[].error / speech.error | 对应层级的错误，正常为 null；错误对象为 code/msg |
