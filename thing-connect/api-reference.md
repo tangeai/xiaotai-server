@@ -11,7 +11,7 @@
 | 注册登录、绑定设备、用户配置 | [user-server](#user-server) | [开发者文档](README.md) |
 | 查询官网开发板及固件资源 | Admin 匿名接口 | 官网 `/boards` 页面 |
 | 微信 VoIP 呼叫与授权 | [voip-server](#voip-server) | [微信 VoIP](device-voip.md) |
-| 统一 AI 识别（声音检测与 AI 会议纪要） | [recognition-server](#recognition-server统一-ai-识别) | [AI 识别接入](device-recognition.md) |
+| 统一 AI 识别（声音检测、AI 会议纪要与 AI 识图） | [recognition-server](#recognition-server统一-ai-识别) | [AI 识别接入](device-recognition.md) |
 | 订阅 AI 异常提醒、设置提醒间隔 | [小程序设备提醒](#小程序设备提醒) | [推送服务部署](deployment.md#小程序设备提醒服务) |
 | AI 对话、角色与知识库 | [ai-server](#ai-server) | [AI 接入](device-ai.md) |
 | 设备互呼、联系人管理 | [call-server](#call-server) | [设备互呼](device-call.md) |
@@ -7656,7 +7656,7 @@ DELETE /v1/call/device/contacts?peer_id=TIRZ00000002
 
 ## recognition-server：统一 AI 识别
 
-服务发现可选字段 `recognition-srv` 提供独立识别服务根地址，HTTP 前缀 `/v1/recognition`。同一套接口承载环境声音检测（`audio_direct`）、AI 会议纪要（`audio_asr_llm`）以及预留的 AI 识图（`image_batch_llm`）。设备默认关闭识别。完整业务规则、留存策略、异步 MQTT 通知和错误约定见 [设备 AI 识别接入](device-recognition.md)。
+服务发现可选字段 `recognition-srv` 提供独立识别服务根地址，HTTP 前缀 `/v1/recognition`。同一套接口承载环境声音检测（`audio_direct`）、AI 会议纪要（`audio_asr_llm`）与 AI 识图（`image_batch_llm`）。设备默认关闭识别。完整业务规则、留存策略、异步 MQTT 通知和错误约定见 [设备 AI 识别接入](device-recognition.md)。
 
 | 接口 | 调用方 | 方法 | 路径 | 鉴权 |
 |---|---|---|---|---|
@@ -7681,13 +7681,13 @@ DELETE /v1/call/device/contacts?peer_id=TIRZ00000002
 
 #### 接入约定
 
-- 当前执行流水线为 `audio_direct`（环境声音检测）与 `audio_asr_llm`（AI 会议纪要）；`image_batch_llm`（单请求多图识图）保留协议扩展位，不接受实时流式输入。
+- 执行流水线为 `audio_direct`（环境声音检测）、`audio_asr_llm`（AI 会议纪要）与 `image_batch_llm`（单请求多图识图），均不接受实时流式输入。
 - HTTP 根地址取服务发现的 `recognition-srv`，统一代理可使用站点根地址；不是 AI 通话服务地址。
 - 设备使用 `Authorization: Bearer <mqtt_token>`，用户页面使用用户 JWT；设备身份从令牌读取，上传不传 `device_id`。临时设备（`tmp_`）不能使用。
-- JSON 成功响应统一为 `code/msg/data`。`code=200` 表示请求或通知正常，**不表示任务完成，也不表示没有异常**；报警判断看子项 `result.alarm`。
-- 上传受理、单个任务查询和 MQTT 结果通知复用相同的任务对象：HTTP 放在 `data`，MQTT 放在 `payload.data`。任务内的多类型结果为 `results[]`，文字分析为 `results[].result`，语音状态及下载地址为 `results[].speech`，会议纪要阶段状态为 `results[].asr` 与 `results[].summary_stage`。
+- JSON 成功响应统一为 `code/msg/data`。`code=200` 表示请求或通知正常，**不表示任务完成，也不表示没有异常**；报警判断看子项 `result.alarm`（音频流水线为布尔值；图片流水线为对象 `{level, type, reason, confidence}`）。
+- 上传受理、单个任务查询和 MQTT 结果通知复用相同的任务对象：HTTP 放在 `data`，MQTT 放在 `payload.data`。任务内的多类型结果为 `results[]`，文字分析为 `results[].result`，语音状态及下载地址为 `results[].speech`，会议纪要阶段状态为 `results[].asr` 与 `results[].summary_stage`，AI 识图阶段状态为 `results[].vision_stage`。
 - 客户端按数值 `code`、状态枚举处理业务，不比较 `msg`。忽略未知扩展字段。字段顺序无意义。
-- 用户可以选择最多 8 个识别类型。`audio_direct` 一次选 N 个类型占用 N 次额度；`audio_asr_llm` 每次提交占用 1 次额度及对应实测录音秒数（受 `monthly_audio_seconds` 约束）。分析 Token、TTS 字符、ASR 音频秒数分别统计。
+- 用户可以选择最多 8 个识别类型。`audio_direct` 一次选 N 个类型占用 N 次额度；`audio_asr_llm` 每次提交占用 1 次额度及对应实测录音秒数（受 `monthly_audio_seconds` 约束）；`image_batch_llm` 每次提交占用 1 次额度及实际图片张数（受 `monthly_image_limit` 约束）。分析/总结/识图 Token、TTS 字符、ASR 音频秒数与图片张数分别统计。
 - HTTP 获取数据、签名链接与媒体均需鉴权；接口响应设置 `Cache-Control: no-store`。模型 Key、OSS 凭证和提示词不下发设备或用户接口。
 
 <a id="recognition-config"></a>
@@ -7762,12 +7762,13 @@ DELETE /v1/call/device/contacts?peer_id=TIRZ00000002
 | schemes | 选中类型的公开详情，名称由后台定义；不含提示词。model、voice 等字段当前也会返回，设备无需据此选模型 |
 | effective_enabled | 综合开关、类型可用性、模型配置与剩余额度后的 `audio_direct` 有效状态；仅聚合声音检测类型，防止会议纪要影响既有声音检测固件 |
 | upload_limits | 所选 `audio_direct` 类型共同允许的最小大小和时长上限，仍受平台 5 MiB / 60 秒上限约束 |
-| pipelines | 按流水线（`audio_direct`、`audio_asr_llm`）汇总的有效开关、启用类型及格式上限 |
-| capabilities | 设备最近一次通过 `/device/negotiate` 上报的识别流水线与格式能力 |
+| pipelines | 按流水线（`audio_direct`、`audio_asr_llm`、`image_batch_llm`）汇总的有效开关、启用类型及格式上限（`image_batch_llm` 返回 `accepted_images`） |
+| capabilities | 设备最近一次通过 `/device/negotiate` 上报的识别流水线与音频/图片格式能力 |
 | policy.monthly_audio_seconds | UTC 自然月会议录音时长上限（秒），默认 36000 |
-| usage.used / usage.audio_seconds | 已占用次数与已占用会议录音累计秒数，受理后的失败和结果未知任务仍计入 |
-| usage.input_tokens / output_tokens | 已知分析/总结 Token 累计，不包含未上报的用量 |
-| usage.tts_characters / asr_calls / summary_calls | 已知语音合成字符累计、ASR 调用次数与总结调用次数 |
+| policy.monthly_image_limit | UTC 自然月识图张数上限，默认 300 |
+| usage.used / usage.audio_seconds / usage.image_count | 已占用次数、会议录音累计秒数与识图累计张数，受理后的失败和结果未知任务仍计入 |
+| usage.input_tokens / output_tokens | 已知分析/总结/识图 Token 累计，不包含未上报的用量 |
+| usage.tts_characters / asr_calls / summary_calls / vision_calls | 已知语音合成字符累计、ASR 调用次数、总结调用次数与识图主调用次数 |
 | usage.unknown_calls | 用量未获得或不完整的调用数；不应把未知用量视为0 |
 
 `policy.revision`、类型的 `scheme_version` 和任务的 `status_revision` 是三个独立版本，不能互相替代。每次新上传前获取有效配置；超时重试原任务时保留原 request_id 和原 config_revision。
@@ -7784,15 +7785,20 @@ DELETE /v1/call/device/contacts?peer_id=TIRZ00000002
 
 ```json
 {
-  "pipelines": ["audio_asr_llm"],
+  "pipelines": ["audio_asr_llm", "image_batch_llm"],
   "audio_formats": [
     { "codec": "opus", "container": "ogg", "sample_rate_hz": 16000, "channels": 1 },
     { "codec": "pcm_s16le", "container": "wav", "sample_rate_hz": 16000, "channels": 1 }
+  ],
+  "image_formats": [
+    { "container": "jpeg" },
+    { "container": "png" },
+    { "container": "webp" }
   ]
 }
 ```
 
-服务端持久化设备能力至 `recognition_device.capabilities`，返回当前 `config_revision` 与各流水线的启用状态、已启用类型清单及协商后的首选/可接受格式与对应字节上限：
+服务端持久化设备能力至 `recognition_device.capabilities`，返回当前 `config_revision` 与各流水线的启用状态、已启用类型清单及协商后的首选/可接受格式与对应字节/张数上限：
 
 ```json
 {
@@ -7809,6 +7815,15 @@ DELETE /v1/call/device/contacts?peer_id=TIRZ00000002
           { "codec": "opus", "container": "ogg", "sample_rate_hz": 16000, "channels": 1, "max_file_bytes": 8388608 },
           { "codec": "pcm_s16le", "container": "wav", "sample_rate_hz": 16000, "channels": 1, "max_file_bytes": 25165824 }
         ]
+      },
+      "image_batch_llm": {
+        "effective_enabled": true,
+        "schemes": [{ "scheme_id": "image-general", "scheme_version": 1, "name": "通用看图（默认）" }],
+        "accepted_images": [
+          { "container": "jpeg", "max_file_bytes": 4194304, "max_batch_files": 9, "max_batch_bytes": 25165824 },
+          { "container": "png", "max_file_bytes": 4194304, "max_batch_files": 9, "max_batch_bytes": 25165824 },
+          { "container": "webp", "max_file_bytes": 4194304, "max_batch_files": 9, "max_batch_bytes": 25165824 }
+        ]
       }
     }
   }
@@ -7823,21 +7838,25 @@ DELETE /v1/call/device/contacts?peer_id=TIRZ00000002
 
 **调用方**：设备。
 
-Content-Type 为 `multipart/form-data`，不是 JSON，也不是把裸音频直接作为整个 HTTP body。省略 `scheme_id` 时走 `audio_direct`（执行设备已选全部声音检测类型）；显式传 `scheme_id` 时走 `audio_asr_llm`（执行指定会议纪要类型）。
+Content-Type 为 `multipart/form-data`，不是 JSON，也不是把裸音频/图片直接作为整个 HTTP body。`media_type=image` 时走 `image_batch_llm`（多图批次识图）；`media_type=audio` 时省略 `scheme_id` 走 `audio_direct`（执行设备已选全部声音检测类型），显式传 `scheme_id` 走 `audio_asr_llm`（执行指定会议纪要类型）。
 
 | 表单字段 | 类型 | 必填 | 说明 |
 |---|---|---|---|
 | request_id | string | 是 | 设备范围内唯一，1–64位字母、数字、下划线或连字符；超时后使用原编号查询/重试 |
 | config_revision | integer | 是 | 最近读取的 `policy.revision`；不一致时拒绝新任务 |
-| scheme_id | string | 会议纪要必填 | 省略时路由至 `audio_direct`；传入已启用的 `audio_asr_llm` 类型 ID 时走 AI 会议纪要流水线 |
-| media_type | string | 是 | 固定 `audio` |
-| audio_format | string | 条件必填 | `audio_direct`：`pcm_s16le` 或 `wav`；`audio_asr_llm`：`opus` 或 `pcm_s16le` |
+| scheme_id | string | 会议纪要必填，识图可选 | 音频省略时路由至 `audio_direct`，传入 `audio_asr_llm` 类型 ID 时走 AI 会议纪要；图片传入目标 `image_batch_llm` 类型 ID，省略时选择设备绑定的首个启用识图方案 |
+| media_type | string | 是 | `audio` 或 `image` |
+| question | string | 否（仅图片） | 用户原话（最多 500 字符），用于 AI 识图自由问答；留空时按方案提示词分析 |
+| trigger | string | 否（仅图片） | 触发方式：`manual`（默认）、`voice`、`scheduled`、`motion` |
+| audio_format | string | 音频条件必填 | `audio_direct`：`pcm_s16le` 或 `wav`；`audio_asr_llm`：`opus` 或 `pcm_s16le` |
 | container | string | 会议纪要必填 | `audio_asr_llm` 填 `ogg` 或 `wav` |
-| sample_rate | integer | 条件必填 | `audio_direct` PCM 必填 8000–48000 Hz；`audio_asr_llm` 填 `16000` |
-| channels | integer | 条件必填 | `audio_direct` PCM 必填 `1` 或 `2`；`audio_asr_llm` 填 `1` |
-| files | binary file | 是 | 恰好一个文件；`audio_direct` 上限 5 MiB（1–60 秒）；`audio_asr_llm` 网关请求体上限 25 MiB、单文件硬上限 24 MiB（按格式受类型上限约束，不限制录音时长） |
+| sample_rate | integer | 音频条件必填 | `audio_direct` PCM 必填 8000–48000 Hz；`audio_asr_llm` 填 `16000` |
+| channels | integer | 音频条件必填 | `audio_direct` PCM 必填 `1` 或 `2`；`audio_asr_llm` 填 `1` |
+| files | binary file | 是 | 音频须为恰好一个文件（`audio_direct` ≤ 5 MiB 且 1–60 秒；`audio_asr_llm` ≤ 24 MiB）；图片允许 1–16 个同名 `files` 分段（受方案 `max_batch_files`、单图 ≤ 10 MiB、整批 ≤ 24 MiB、完整请求体 ≤ 25 MiB 约束，按出现顺序编号 `seq=1..N`） |
 
-约束：1–60秒，平台大小上限5MiB，完整 multipart 请求体上限6MiB；实际必须同时满足 upload_limits。PCM 字节数须为 `channels × 2` 的整数倍，时长按 `字节数 / (sample_rate × channels × 2)` 校验。服务端只为 PCM 加44字节 WAV 头，采样数据不改变；大小限制按包含文件头的字节数计算。当前拒绝 MP3、A-law；不能通过改文件名或声明不同格式绕过。
+约束：
+- 音频（`audio_direct`）：1–60 秒，平台大小上限 5 MiB，完整 multipart 请求体上限 6 MiB；实际必须同时满足 `upload_limits`。PCM 字节数须为 `channels × 2` 的整数倍，时长按 `字节数 / (sample_rate × channels × 2)` 校验。服务端只为 PCM 加 44 字节 WAV 头，采样数据不改变；拒绝 MP3、A-law。
+- 图片（`image_batch_llm`）：仅接受 JPEG/PNG/WebP（按文件魔数识别，忽略文件名与客户端 `Content-Type`），像素边界 `16×16` 至单边 `8192 px` 且总像素 ≤ 36MP，截断/损坏图返回 `422/42200` 且不扣额度；受理时强制剥离 EXIF（含 GPS），保留原分辨率（仅在非正常方向标记或长边 > `4096 px` 时旋正/缩放）。幂等指纹按原始上传字节顺序摘要计算，重传相同批次返回原任务（HTTP 200），增删改序或变更 `question`/`trigger`/`scheme_id`/`config_revision` 返回 `409/40901`。
 
 ```bash
 curl "$RECOGNITION_SERVER/v1/recognition/requests" \
@@ -8019,10 +8038,13 @@ curl "$RECOGNITION_SERVER/v1/recognition/requests" \
 | results[].output_mode | text、audio、text_audio，分别表示文字、语音、两者 |
 | results[].status | **仅分析阶段状态**，succeeded 不代表语音也已完成 |
 | results[].result | 文字分析对象；未完成、失败或纯语音类型时为 null |
-| result.summary | 中文说明，最多500字 |
-| result.alarm | 模型按该类型提示词判断是否需要提醒；不是接口错误或人工确认结论 |
-| result.labels | 声音类别数组；当前由模型生成，不是固定枚举 |
-| result.details | 扩展说明对象，键不固定；uncertainty 仅为示例，不保证存在 |
+| result.summary | 中文一句话摘要，用于列表预览 |
+| result.speech_text | 仅 `image_batch_llm` 返回；面向设备语音播报的简短口语文本 |
+| result.alarm | 音频流水线为布尔值；`image_batch_llm` 为对象 `{level, type, reason, confidence}`（`level` 取值 `none|info|warning|critical`，低于方案置信度门槛的 `critical` 自动降级为 `warning`） |
+| result.labels | 类别/标签数组；由模型生成，不是固定枚举 |
+| result.details | 扩展说明对象；`image_batch_llm` 严格按冻结的 `vision_stage.output_schema`（`FormatSpec` / `rich_doc`）校验并归一化 |
+| results[].schema_version / vision_stage | 仅 `image_batch_llm` 返回；记录冻结的 `schema_version`、`output_schema`、`batch_mode`、`repaired`（是否经 1 次纯文本纠错）、`alarm_downgraded` 与可选 `fallback_text` |
+| data.question / data.trigger | 仅 `image_batch_llm` 返回；记录用户提问原话与触发方式 |
 | results[].speech | 语音处理状态；url/format 仅在就绪时返回，不应在 pending 时读取 |
 | data.error / results[].error / speech.error | 对应层级的错误，正常为 null；错误对象为 code/msg |
 | data.created_at | 任务创建时间，带时区的 RFC3339 字符串，可能有小数秒 |
@@ -8263,6 +8285,8 @@ speech.url 为识别服务相对路径，相对 recognition-srv 解析，并携�
 }
 ```
 
+对于 `image_batch_llm` 记录，`media[]` 按 `seq=1..N` 返回每张图片的 `media_id`、`container`、`mime_type`、`file_bytes`、`width`、`height`、`expires_at` 与 `available`；`capabilities` 包含 `view_media_enabled` 与 `download_media_enabled`；`task.results[0]` 包含结果外壳 `result`（`summary`/`speech_text`/`alarm`/`labels`/`details`）与 `vision_stage`（含冻结的 `schema_version` 与 `output_schema`）。
+
 <a id="recognition-record-segments"></a>
 
 ### 用户分页拉取逐字稿
@@ -8290,7 +8314,7 @@ speech.url 为识别服务相对路径，相对 recognition-srv 解析，并携�
 | public_id | 识别记录公开标识 |
 | media_id | 关联媒体记录 ID |
 
-查询参数 `disposition`：`inline`（默认，用于在线播放原声/试听 TTS）或 `attachment`（用于直接下载原始录音文件，在签名 URL 中注入 `response-content-disposition=attachment`）。服务端校验账号归属、绑定代次、类型开关及媒体留存期，返回 `{ "url": "https://...", "expires_at": "...", "filename": "...", "mime_type": "audio/ogg" }`，响应头 `Cache-Control: no-store`。原声已到期或按 0 天策略清理后返回 `404/40400`。
+查询参数 `disposition`：`inline`（默认，用于在线播放原声、试听 TTS 或查看原图）或 `attachment`（用于直接下载原始录音或原图文件，在签名 URL 中注入 `response-content-disposition=attachment`；多图文件名按 `image-<UTC时间戳>-<public_id前8位>-NN.<ext>` 编号）。服务端校验账号归属、绑定代次、类型开关（音频校验 `playback_enabled`/`download_audio_enabled`，图片校验 `view_media_enabled`/`download_media_enabled`）及媒体留存期，返回 `{ "url": "https://...", "expires_at": "...", "filename": "...", "mime_type": "..." }`，响应头 `Cache-Control: no-store`。原声或原图已到期或按 0 天策略清理后返回 `404/40400`。
 
 <a id="recognition-record-export"></a>
 

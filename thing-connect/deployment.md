@@ -1009,16 +1009,17 @@ user-server 启动时检查 `static/console/index.html` 和 `static/player/index
 
 ### AI 识别服务
 
-`recognition-server` 是独立业务服务，默认端口 9006，与 `ai-server`、`voip-server`、`call-server` 并列，统一承载环境声音检测（`audio_direct`）与 AI 会议纪要（`audio_asr_llm`）。
+`recognition-server` 是独立业务服务，默认端口 9006，与 `ai-server`、`voip-server`、`call-server` 并列，统一承载环境声音检测（`audio_direct`）、AI 会议纪要（`audio_asr_llm`）与 AI 识图（`image_batch_llm`）。
 
 | 项目 | 要求 |
 |---|---|
 | 部署 | 配置模板为 `recognition-server/config.yaml.example`，按 [4.6](#production-update) 补齐配置后发布 |
 | 共享依赖 | 与其他业务服务使用相同 MySQL/Redis、共享 `jwt_secret` 和 `internal.key`，使用独立 MQTT 连接身份。Admin 不与业务服务共用管理员 JWT |
-| Admin 配置 | 在「服务配置 → AI 识别 → 服务配置」配置 `mqtt.connection`、`recognition.models`（千问兼容接口、异步转写 `asr_base_url`、TTS 接口与 API Key）及 `recognition.storage`（私有读 OSS）。只用声音检测且 `media_days=0` 时可暂不启用 OSS；启用 AI 会议纪要或原声留存时必须启用 `recognition.storage` |
-| 运行时外部资源 | PDF 导出依赖中文字体文件（可通过环境变量 `RECOGNITION_FONT_TTF` 指定，或安装系统常用开源中文字体）。缺失时仅影响会议纪要 PDF 导出，不阻断声音检测与会议纪要上传 |
+| Admin 配置 | 在「服务配置 → AI 识别 → 服务配置」配置 `mqtt.connection`、`recognition.models`（千问兼容接口、异步转写 `asr_base_url`、TTS 接口、主 `api_key` 及可选 AI 识图 `vision_base_url`/`vision_api_key`）及 `recognition.storage`（私有读 OSS）。只用声音检测且 `media_days=0` 时可暂不启用 OSS；启用 AI 会议纪要、AI 识图或原声留存时必须启用 `recognition.storage` |
+| 运行时外部资源 | PDF 导出依赖中文字体文件（可通过环境变量 `RECOGNITION_FONT_TTF` 指定，或安装系统常用开源中文字体）。缺失时仅影响会议纪要 PDF 导出，不阻断声音检测、会议纪要与 AI 识图上传 |
+| 工作池与内存 | 进程内置 2 个快速音频池、2 个异步转写池与 2 个独立识图池（`PoolVision`），图片方向旋正/缩放最多 2 并发以控制内存峰值。AI 识图通过私有 OSS 短期签名 URL（默认 300 秒，方案可配 60–600 秒）供多模态视觉模型拉图，要求视觉模型服务可访问 OSS 签名域名 |
 | MQTT 授权 | 发布 `device/+/notify`，单独合并时参考 `deploy/emqx/recognition-acl.conf` |
-| 代理 | Nginx 模板将 `/v1/recognition/` 转发到 9006 并拒绝内部路径；对精确路径 `/v1/recognition/requests` 设置 `client_max_body_size 25m`、`proxy_request_buffering off` 与 `proxy_read_timeout 310s` / `proxy_send_timeout 310s` 以支持大音频流式上传。`user-server` 同步放行 `/recognition`、`/recognition-records`、`/recognition-record` H5 路由 |
+| 代理 | Nginx 模板将 `/v1/recognition/` 转发到 9006 并拒绝内部路径；对精确路径 `/v1/recognition/requests` 设置 `client_max_body_size 25m`、`proxy_request_buffering off` 与 `proxy_read_timeout 310s` / `proxy_send_timeout 310s` 以支持大音频与多图批次流式上传。`user-server` 同步放行 `/recognition`、`/recognition-records`、`/recognition-record` H5 路由 |
 | 服务发现 | `user-server` 的 `discovery.recognition_server_url` 使 `/services` 返回 `recognition-srv`；省略时不影响原服务发现 |
 | 健康与状态 | `/health/ready` 检查 MySQL、Redis、MQTT 及队列健康。服务状态名称为 `recognition-server`，动态模型与存储配置 revision 随心跳上报 |
 
@@ -1026,26 +1027,26 @@ user-server 启动时检查 `static/console/index.html` 和 `static/player/index
 
 AI 识别媒体存储（`recognition.storage`）独立于公开的 `system/ota.storage`，必须使用**私有读 Bucket** 与最小权限 RAM 子账号（仅授予该桶下 `<key_prefix>/*` 的 `PutObject`、`GetObject`、`DeleteObject` 权限），禁止开启公网匿名读。阿里云 OSS 域名保持 `force_path_style: false`（Virtual-Host 模式）；自建 MinIO 可设为 `true`。
 
-1. **私有桶 CORS 规则（支持浏览器原声播放、Range 拖动与直下）**：
-   - 来源（Allowed Origins）：填用户 H5 站点源站（如 `https://xiaotai.chat`），不建议通配 `*`；
+1. **私有桶 CORS 规则（支持浏览器原声播放、原图预览、Range 拖动与直下）**：
+   - 来源（Allowed Origins）：填用户 H5 与管理后台站点源站（如 `https://xiaotai.chat`），不建议通配 `*`；
    - 允许方法（Allowed Methods）：`GET`、`HEAD`；
    - 允许请求头（Allowed Headers）：`Range`、`If-Range`、`Origin`；
    - 暴露响应头（Expose Headers）：`Content-Length`、`Content-Range`、`Accept-Ranges`、`ETag`、`Content-Disposition`；
    - 缓存时间（Max Age）：如 `3600` 秒。
 2. **OSS Lifecycle 兜底规则**：
-   - 识别服务后台 `MediaRetentionWorker` 按每个类型的 `retention.media_days`（含 `0` 天终态即删）物理清理对象，并按 `storage_scope` 防止切换桶后跨桶误删；
+   - 识别服务后台 `MediaRetentionWorker` 按每个类型的 `retention.media_days`（含 `0` 天终态即删）物理清理对象，并按 `storage_scope` 防止切换桶后跨桶误删；上传失败或超时废弃的批次会立即过期其媒体行以进入清理；
    - 建议在 OSS 控制台为 `<key_prefix>/` 前缀额外配置一条桶级 Lifecycle 过期删除兜底规则（天数 ≥ 业务最大留存天数，例如 365 天或按合规要求），防止意外孤儿对象长期堆积。
 3. **微信小程序 `downloadFile` 合法域名**：
-   - 小程序用户端点击「下载原始录音」会直接请求私有 OSS 短期签名链接；须在微信公众平台「开发管理 → 开发设置 → 服务器域名」中将私有 OSS 的 Bucket 域名（如 `https://<bucket>.oss-<region>.aliyuncs.com`）加入 **`downloadFile` 合法域名**。
+   - 小程序用户端点击「下载原始录音」或「保存原图」会直接请求私有 OSS 短期签名链接；须在微信公众平台「开发管理 → 开发设置 → 服务器域名」中将私有 OSS 的 Bucket 域名（如 `https://<bucket>.oss-<region>.aliyuncs.com`）加入 **`downloadFile` 合法域名**。
 
 #### 升级迁移顺序
 
-涉及统一 AI 识别架构（核心迁移 `037_unified_ai_recognition.sql` 与 `recognition.storage` 配置项）的发布须严格按以下顺序执行：
+涉及统一 AI 识别架构（核心迁移 `037_unified_ai_recognition.sql`、`038_image_recognition.sql` 与 `recognition.storage` 配置项）的发布须严格按以下顺序执行：
 
-1. **执行数据库迁移**：运行新版 `admin-server -migrate-only` 完成 `037_unified_ai_recognition.sql` 增量迁移（保留全部既有声音检测数据并幂等回填 `public_id` 与 `user_id`；schema 变更后不可直接回滚旧二进制）。
-2. **升级 `admin-server` 与管理后台静态资源**：先上线新版 Admin，在「服务配置 → AI 识别 → 服务配置」中配置 `recognition.models`（补充 `asr_base_url`）与 `recognition.storage`，点击「测试连接」验证通过并发布。
+1. **执行数据库迁移**：运行新版 `admin-server -migrate-only` 完成增量迁移（`037` 保留全部既有声音检测数据；`038` 为纯 DML 迁移，幂等预置 3 个默认停用的 AI 识图方案并回填历史会议纪要的 `owner_only=true`，可重复执行）。
+2. **升级 `admin-server` 与管理后台静态资源**：先上线新版 Admin，在「服务配置 → AI 识别 → 服务配置」中配置 `recognition.models`（`asr_base_url` 及可选 `vision_base_url`/`vision_api_key`）与 `recognition.storage`，点击「测试连接」验证通过并发布。
 3. **升级反向代理配置**：同步 Nginx 对 `/v1/recognition/requests` 的 `25m` / `proxy_request_buffering off` / `310s` 超时设置并平滑 reload。
-4. **升级 `recognition-server` 与 `user-server`（含新版用户端 H5 静态资源）**：确认 `/health/ready` 正常且管理后台「识别类型」可创建/发布会议纪要类型。
+4. **升级 `recognition-server` 与 `user-server`（含新版用户端 H5 静态资源）**：确认 `/health/ready` 正常后，在管理后台「服务配置 → AI 识别 → 识别类型」按需启用预置识图方案或创建自定义方案。
 
 > [!IMPORTANT]
 > 设备使用的服务发现若由静态文件或其他网关提供（例如按环境区分的 `/pre/services`、`/prod/services`），每个环境的响应都要包含 `recognition-srv`，值为设备可访问的识别服务根地址。缺少该字段时设备没有识别入口，也不会向识别服务发请求。
