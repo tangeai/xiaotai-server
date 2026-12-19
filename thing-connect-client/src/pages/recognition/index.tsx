@@ -41,17 +41,24 @@ export default function Recognition() {
   const meetingSelected = allSelected.filter(s => effectivePipeline(s) === 'audio_asr_llm');
   const meetingSelectedIds = new Set(meetingSelected.map(s => s.scheme_id));
 
+  const imageCatalog = isSharedGuest
+    ? catalog.filter(s => effectivePipeline(s) === 'image_batch_llm' && !s.owner_only)
+    : catalog.filter(s => effectivePipeline(s) === 'image_batch_llm');
+  const imageSelected = allSelected.filter(s => effectivePipeline(s) === 'image_batch_llm');
+  const imageSelectedIds = new Set(imageSelected.map(s => s.scheme_id));
+
   const otherSelected = allSelected.filter(s => {
     const p = effectivePipeline(s);
-    return p !== 'audio_direct' && p !== 'audio_asr_llm';
+    return p !== 'audio_direct' && p !== 'audio_asr_llm' && p !== 'image_batch_llm';
   });
 
   const deviceDeclaresMeeting = Boolean(w.value?.config.capabilities?.pipelines?.includes('audio_asr_llm'));
+  const deviceDeclaresImage = Boolean(w.value?.config.capabilities?.pipelines?.includes('image_batch_llm'));
   const locked = w.busy || conflict;
 
-  async function saveAll(nextDirect: Scheme[], nextMeeting: Scheme[]) {
+  async function saveAll(nextDirect: Scheme[], nextMeeting: Scheme[], nextImage: Scheme[]) {
     if (!w.value || !w.device) return;
-    const merged = [...nextDirect, ...nextMeeting, ...otherSelected];
+    const merged = [...nextDirect, ...nextMeeting, ...nextImage, ...otherSelected];
     let payload;
     try { payload = recognitionPayload(merged.length > 0, merged, w.value.config.policy.revision); }
     catch (e) { w.setError(e instanceof Error ? e.message : '请检查识别设置'); return; }
@@ -72,6 +79,8 @@ export default function Recognition() {
 
   const monthlyAudioSec = w.value?.config.policy.monthly_audio_seconds ?? 36000;
   const usedAudioSec = w.value?.config.usage.audio_seconds ?? 0;
+  const monthlyImageLimit = w.value?.config.policy.monthly_image_limit ?? 300;
+  const usedImageCount = w.value?.config.usage.image_count ?? 0;
 
   return <View className='page content-page settings-page'>
     <View className='row'><DevicePageHeading title='AI 识别' device={w.device} /></View>
@@ -83,7 +92,7 @@ export default function Recognition() {
         <Button className='rec-shortcut' onClick={() => void Taro.navigateTo({ url: '/pages/recognition-records/index?device_id=' + encodeURIComponent(w.device!.device_id) })}>
           <View className='grow'>
             <Text className='rec-shortcut-title'>{tr('查看识别记录')}</Text>
-            <Text className='rec-shortcut-desc'>{tr('查看当前设备的声音检测与 AI 会议纪要记录')}</Text>
+            <Text className='rec-shortcut-desc'>{tr('查看当前设备的声音检测、AI 会议纪要与 AI 识图记录')}</Text>
           </View>
           <View className='settings-chevron' ariaHidden />
         </Button>
@@ -96,7 +105,7 @@ export default function Recognition() {
           catalog={directCatalog}
           totalSelected={allSelected.length}
           locked={locked}
-          change={nextDirect => void saveAll(nextDirect, meetingSelected)}
+          change={nextDirect => void saveAll(nextDirect, meetingSelected, imageSelected)}
         />
       </View>
 
@@ -127,19 +136,52 @@ export default function Recognition() {
                     const nextMeeting = on
                       ? meetingSelected.filter(s => s.scheme_id !== item.scheme_id)
                       : [...meetingSelected, item];
-                    void saveAll(directSelected, nextMeeting);
+                    void saveAll(directSelected, nextMeeting, imageSelected);
                   }
                 }}
               />
             </View>;
           })}
         </View>
-        <Text className='settings-footnote'>{tr('开启任一类型即可识别，全部关闭即停止。修改后自动保存。')}</Text>
       </View>}
 
-      {(isSharedGuest || (!meetingCatalog.length && !meetingSelected.length)) && (
-        <Text className='settings-footnote'>{tr('开启任一类型即可识别，全部关闭即停止。修改后自动保存。')}</Text>
-      )}
+      {(imageCatalog.length > 0 || imageSelected.length > 0) && <View className='settings-section'>
+        <View className='card scheme-list'>
+          <View className='scheme-header'>
+            <Text className='reminder-heading'>{tr('AI 识图')}</Text>
+            <Text className='scheme-count'>{tr('已开')} {imageSelected.length}</Text>
+          </View>
+          {!deviceDeclaresImage && <Text className='reminder-caption'>{tr('当前设备固件暂未声明 AI 识图能力，完成能力协商后即可上传图片识别。')}</Text>}
+          {imageCatalog.map(item => {
+            const on = imageSelectedIds.has(item.scheme_id);
+            const retDesc = item.retention
+              ? (item.retention.media_days === 0 ? '原图识别后即删' : `原图留存 ${item.retention.media_days} 天`)
+              : '';
+            return <View key={item.scheme_id} className={'scheme-row' + (on ? ' scheme-selected' : '')}>
+              <View className='grow'>
+                <Text>{item.name}</Text>
+                <Text className='reminder-caption'>{[item.description, retDesc].filter(Boolean).join(' · ')}</Text>
+              </View>
+              <Switch
+                ariaLabel={item.name}
+                checked={on}
+                disabled={locked || (!on && allSelected.length >= 8)}
+                color='#07c160'
+                onChange={e => {
+                  if (e.detail.value !== on) {
+                    const nextImage = on
+                      ? imageSelected.filter(s => s.scheme_id !== item.scheme_id)
+                      : [...imageSelected, item];
+                    void saveAll(directSelected, meetingSelected, nextImage);
+                  }
+                }}
+              />
+            </View>;
+          })}
+        </View>
+      </View>}
+
+      <Text className='settings-footnote'>{tr('开启任一类型即可识别，全部关闭即停止。修改后自动保存。')}</Text>
 
       {conflict && <View className='card'>
         <Notice error>{tr("设备配置已更新，载入最新设置后可继续修改。")}</Notice>
@@ -158,6 +200,10 @@ export default function Recognition() {
             <Text className='muted'>{tr("会议录音累计时长")}</Text>
             <Text className='recognition-audio-usage-value'>{formatDurationLabel(usedAudioSec * 1000)} / {formatDurationLabel(monthlyAudioSec * 1000)}</Text>
           </View>}
+          <View className='rec-usage-row'>
+            <Text className='muted'>{tr("本月识图张数")}</Text>
+            <Text className='recognition-audio-usage-value'>{usedImageCount} / {monthlyImageLimit} {tr("张")}</Text>
+          </View>
         </View>
         <Text className='settings-footnote'>{tr("每执行一个识别类型计一次，按 UTC 自然月统计。")}</Text>
       </View>

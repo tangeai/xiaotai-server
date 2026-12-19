@@ -4,6 +4,7 @@ import { Button } from '../../platform/button';
 import {
   formatSummaryPlainText,
   type FormatField,
+  type FormatSpec,
   type RichBlock,
   type RichCard,
   type RichDocument,
@@ -339,31 +340,22 @@ function renderRichDocCard(card: RichCard, key: string) {
   </View>;
 }
 
-export function SummaryPanel({ stage }: { stage?: SummaryStage | null }) {
-  if (!stage || stage.status === 'skipped') {
-    return <Text className='muted'>{tr('该类型未启用会议总结，请查看「原始文字」逐字稿。')}</Text>;
-  }
-  if (stage.status !== 'succeeded' || !stage.output_schema || !stage.structured_result) {
-    const hint = stage.status === 'failed'
-      ? (stage.reason === 'input_limit'
-        ? '逐字稿超过总结输入上限，未生成总结，仍可查看完整原始文字。'
-        : (stage.error?.msg || '总结生成失败，仍可查看完整原始文字。'))
-      : stage.status === 'queued' ? '总结排队中，请稍后点击右上角「刷新」。'
-        : stage.status === 'processing' ? '总结生成中，请稍后点击右上角「刷新」。'
-          : stage.status === 'unknown' ? '总结结果待确认，可先查看原始文字。'
-            : '总结暂不可用。';
-    return <Text className='muted'>{tr(hint)}</Text>;
-  }
-
-  const schema = stage.output_schema;
-  const result = stage.structured_result;
+export function StructuredContent({
+  schema,
+  result,
+  copyLabel = '复制内容',
+}: {
+  schema: FormatSpec;
+  result: Record<string, unknown>;
+  copyLabel?: string;
+}) {
   const isRichDoc = schema.mode === 'rich_doc';
   const isRichBrief = isRichDoc || (schema.fields || []).some(f => Boolean(f.display));
 
-  async function copySummary() {
+  async function copyContent() {
     try {
       await Taro.setClipboardData({ data: formatSummaryPlainText(schema, result) });
-      await Taro.showToast({ title: tr('已复制总结'), icon: 'none' });
+      await Taro.showToast({ title: tr('已复制内容'), icon: 'none' });
     } catch {
       await Taro.showToast({ title: tr('复制失败，请手动长按复制'), icon: 'none' });
     }
@@ -374,9 +366,9 @@ export function SummaryPanel({ stage }: { stage?: SummaryStage | null }) {
     return <View className='rec-summary rdoc'>
       <View className='rec-toolbar-row'>
         <Text className='rdoc-eyebrow'>{doc.eyebrow || schema.title || tr('AI 深度纪要')}</Text>
-        <Button className='rec-icon-chip' ariaLabel={tr('一键复制总结')} onClick={() => void copySummary()}>
+        <Button className='rec-icon-chip' ariaLabel={tr(copyLabel)} onClick={() => void copyContent()}>
           <Text className='rec-chip-icon'>⧉</Text>
-          <Text>{tr('复制总结')}</Text>
+          <Text>{tr(copyLabel)}</Text>
         </Button>
       </View>
       {doc.title && <View className='rdoc-title'><Text userSelect>{doc.title.replace(/\*\*/g, '')}</Text></View>}
@@ -402,12 +394,12 @@ export function SummaryPanel({ stage }: { stage?: SummaryStage | null }) {
       {isRichBrief
         ? <View className='rec-brief-eyebrow'>
           <View className='rec-brief-eyebrow-dash' />
-          <Text>{schema.title || tr('AI 深度纪要')}</Text>
+          <Text>{schema.title || tr('AI 识别详情')}</Text>
         </View>
-        : <Text className='rec-heading'>{schema.title || tr('会议纪要')}</Text>}
-      <Button className='rec-icon-chip' ariaLabel={tr('一键复制总结')} onClick={() => void copySummary()}>
+        : <Text className='rec-heading'>{schema.title || tr('AI 识别详情')}</Text>}
+      <Button className='rec-icon-chip' ariaLabel={tr(copyLabel)} onClick={() => void copyContent()}>
         <Text className='rec-chip-icon'>⧉</Text>
-        <Text>{tr('复制总结')}</Text>
+        <Text>{tr(copyLabel)}</Text>
       </Button>
     </View>
     {schema.fields.map(field => {
@@ -435,4 +427,22 @@ export function SummaryPanel({ stage }: { stage?: SummaryStage | null }) {
       </View>;
     })}
   </View>;
+}
+
+export function SummaryPanel({ stage }: { stage?: SummaryStage | null }) {
+  if (!stage || stage.status === 'skipped') {
+    return <Text className='muted'>{tr('该类型未启用会议总结，请查看「原始文字」逐字稿。')}</Text>;
+  }
+  if (stage.status !== 'succeeded' || !stage.output_schema || !stage.structured_result) {
+    const hint = stage.status === 'failed'
+      ? (stage.reason === 'input_limit'
+        ? '逐字稿超过总结输入上限，未生成总结，仍可查看完整原始文字。'
+        : (stage.error?.msg || '总结生成失败，仍可查看完整原始文字。'))
+      : stage.status === 'queued' ? '总结排队中，请稍后点击右上角「刷新」。'
+        : stage.status === 'processing' ? '总结生成中，请稍后点击右上角「刷新」。'
+          : stage.status === 'unknown' ? '总结结果待确认，可先查看原始文字。'
+            : '总结暂不可用。';
+    return <Text className='muted'>{tr(hint)}</Text>;
+  }
+  return <StructuredContent schema={stage.output_schema} result={stage.structured_result} copyLabel='复制总结' />;
 }

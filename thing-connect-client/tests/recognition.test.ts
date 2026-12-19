@@ -1,13 +1,17 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  alarmLevelLabel,
   effectivePipeline,
   formatClock,
   formatSummaryPlainText,
   formatTranscriptPlainText,
   INITIAL_RECORD_FILTERS,
+  isAlarmActive,
+  parseAlarmInfo,
   recognitionPayload,
   recordsPath,
+  triggerLabel,
 } from '../src/domain/recognition.ts';
 
 test('effectivePipeline defaults legacy schemes to audio_direct', () => {
@@ -123,4 +127,36 @@ test('recognitionPayload enforces max 8 types and uniqueness', () => {
   const payload = recognitionPayload(true, [{ scheme_id: 's1', scheme_version: 2, name: 'A', output_mode: 'text' }], 3);
   assert.deepEqual(payload, { enabled: true, schemes: [{ scheme_id: 's1', scheme_version: 2 }], expected_revision: 3 });
   assert.throws(() => recognitionPayload(true, [], 1));
+});
+
+test('image recognition helpers parse alarm shell, trigger labels, and image filter paths', () => {
+  assert.equal(parseAlarmInfo(true), null);
+  assert.equal(isAlarmActive(true), true);
+  assert.equal(isAlarmActive(false), false);
+
+  const crit = { level: 'critical', type: 'fire', reason: '灶台明火', confidence: 0.92 };
+  assert.deepEqual(parseAlarmInfo(crit), crit);
+  assert.equal(isAlarmActive(crit), true);
+  assert.equal(isAlarmActive({ level: 'warning', type: 'smoke' }), true);
+  assert.equal(isAlarmActive({ level: 'info', type: 'other' }), false);
+  assert.equal(isAlarmActive({ level: 'none' }), false);
+
+  assert.equal(alarmLevelLabel('critical'), '严重警告');
+  assert.equal(alarmLevelLabel('warning'), '警告');
+  assert.equal(alarmLevelLabel('info'), '提示');
+  assert.equal(alarmLevelLabel('none'), '无警告');
+
+  assert.equal(triggerLabel('voice'), '语音唤起');
+  assert.equal(triggerLabel('scheduled'), '定时触发');
+  assert.equal(triggerLabel('motion'), '移动侦测');
+  assert.equal(triggerLabel('manual'), '手动触发');
+  assert.equal(triggerLabel(undefined), '手动触发');
+
+  const imagePath = recordsPath({
+    ...INITIAL_RECORD_FILTERS,
+    device: 'DEV-IMG',
+    pipeline: 'image_batch_llm',
+    duration: 3,
+  });
+  assert.equal(imagePath, '/v1/recognition/records?device_id=DEV-IMG&pipeline=image_batch_llm');
 });

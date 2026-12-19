@@ -33,6 +33,8 @@ export interface SchemeCapabilities {
   download_audio_enabled: boolean;
   export_pdf_enabled: boolean;
   export_text_enabled: boolean;
+  view_media_enabled?: boolean;
+  download_media_enabled?: boolean;
 }
 
 export interface RetentionConfig {
@@ -57,13 +59,21 @@ export interface Scheme {
 export interface DeviceCapabilities {
   pipelines?: string[];
   audio_formats?: { codec: string; container: string; sample_rate_hz: number; channels: number }[];
+  image_formats?: { container: string; max_file_bytes?: number; max_batch_files?: number; max_batch_bytes?: number }[];
   updated_at?: string;
 }
 
 export interface RecognitionConfig {
-  policy: { enabled: boolean; allowed?: boolean; revision: number; monthly_limit: number; monthly_audio_seconds?: number };
+  policy: {
+    enabled: boolean;
+    allowed?: boolean;
+    revision: number;
+    monthly_limit: number;
+    monthly_audio_seconds?: number;
+    monthly_image_limit?: number;
+  };
   schemes: Scheme[];
-  usage: { used: number; audio_seconds?: number; month?: string };
+  usage: { used: number; audio_seconds?: number; image_count?: number; month?: string };
   effective_enabled?: boolean;
   capabilities?: DeviceCapabilities;
   is_owner?: boolean;
@@ -73,7 +83,19 @@ export const RECORD_STATUSES = ['queued', 'processing', 'succeeded', 'partial_fa
 export type RecordStatus = typeof RECORD_STATUSES[number];
 
 export interface RecognitionFailure { code: number; msg: string }
-export interface RecognitionResultData { summary: string; alarm: boolean; labels?: string[]; details?: Record<string, unknown> }
+export interface AlarmInfo {
+  level: 'none' | 'info' | 'warning' | 'critical' | string;
+  type?: string;
+  reason?: string;
+  confidence?: number;
+}
+export interface RecognitionResultData {
+  summary: string;
+  speech_text?: string;
+  alarm: boolean | AlarmInfo;
+  labels?: string[];
+  details?: Record<string, unknown>;
+}
 export interface ASRStage { status: string; segment_count: number; diarization: boolean; error?: RecognitionFailure | null }
 export interface SummaryStage {
   status: string;
@@ -82,12 +104,24 @@ export interface SummaryStage {
   reason?: string;
   error?: RecognitionFailure | null;
 }
+export interface VisionStage {
+  status: string;
+  batch_mode?: string;
+  schema_version?: number;
+  output_schema?: FormatSpec | null;
+  reason?: string;
+  repaired?: boolean;
+  alarm_downgraded?: boolean;
+  fallback_text?: string;
+  error?: RecognitionFailure | null;
+}
 
 export interface RecognitionItem {
   item_id: string;
   order: number;
   scheme_id: string;
   scheme_version: number;
+  schema_version?: number;
   name: string;
   pipeline?: Pipeline | string;
   output_mode: string;
@@ -97,6 +131,7 @@ export interface RecognitionItem {
   error?: RecognitionFailure | null;
   asr?: ASRStage | null;
   summary_stage?: SummaryStage | null;
+  vision_stage?: VisionStage | null;
   speech?: { status: string; url?: string; format?: string; error?: RecognitionFailure | null };
 }
 
@@ -112,6 +147,8 @@ export interface RecognitionTask {
   file_bytes?: number;
   duration_ms?: number;
   result_expires_at?: string | null;
+  question?: string;
+  trigger?: string;
   status: RecordStatus | string;
   status_revision?: number;
   results: RecognitionItem[];
@@ -130,6 +167,8 @@ export interface MediaView {
   mime_type: string;
   file_bytes: number;
   duration_ms?: number;
+  width?: number;
+  height?: number;
   expires_at?: string | null;
   available: boolean;
 }
@@ -192,6 +231,43 @@ export function effectivePipeline(value?: { pipeline?: string } | string): Pipel
   if (raw === 'audio_asr_llm') return 'audio_asr_llm';
   if (raw === 'image_batch_llm') return 'image_batch_llm';
   return 'audio_direct';
+}
+
+export function parseAlarmInfo(alarm?: boolean | AlarmInfo | null): AlarmInfo | null {
+  if (!alarm || typeof alarm !== 'object') return null;
+  return alarm;
+}
+
+export function isAlarmActive(alarm?: boolean | AlarmInfo | null): boolean {
+  if (typeof alarm === 'boolean') return alarm;
+  const info = parseAlarmInfo(alarm);
+  return Boolean(info && (info.level === 'warning' || info.level === 'critical'));
+}
+
+export function alarmLevelLabel(level?: string): string {
+  switch (level) {
+    case 'critical':
+      return '严重警告';
+    case 'warning':
+      return '警告';
+    case 'info':
+      return '提示';
+    default:
+      return '无警告';
+  }
+}
+
+export function triggerLabel(trigger?: string): string {
+  switch (trigger) {
+    case 'voice':
+      return '语音唤起';
+    case 'scheduled':
+      return '定时触发';
+    case 'motion':
+      return '移动侦测';
+    default:
+      return '手动触发';
+  }
 }
 
 export function recognitionPayload(enabled: boolean, selected: Scheme[], revision: number) {

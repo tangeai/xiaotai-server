@@ -10,11 +10,15 @@ import {
   STATUS_NAMES,
 } from '../../components/recognition-ui';
 import {
+  alarmLevelLabel,
   DURATION_FILTER_OPTIONS,
   effectivePipeline,
+  formatBytes,
   formatClock,
   formatTimestamp,
   INITIAL_RECORD_FILTERS,
+  isAlarmActive,
+  parseAlarmInfo,
   RECORD_STATUSES,
   recordsPath,
   type Pipeline,
@@ -33,6 +37,7 @@ import { errorText, request } from '../../services/api';
 const PIPELINE_TABS: Array<{ value: '' | Pipeline; label: string }> = [
   { value: '', label: '全部' },
   { value: 'audio_asr_llm', label: PIPELINE_NAMES.audio_asr_llm },
+  { value: 'image_batch_llm', label: PIPELINE_NAMES.image_batch_llm },
   { value: 'audio_direct', label: PIPELINE_NAMES.audio_direct },
 ];
 const STATUS_OPTIONS = ['', ...RECORD_STATUSES] as const;
@@ -205,12 +210,15 @@ export default function RecognitionRecords() {
         const pipeline = effectivePipeline(item.pipeline);
         const deviceName = names.get(item.device_id) || item.device_id;
         const preview = recordPreview(item);
-        const hasAlarm = (item.results || []).some(r => r.result?.alarm);
+        const firstAlarm = parseAlarmInfo(item.results?.[0]?.result?.alarm);
+        const hasAlarm = (item.results || []).some(r => isAlarmActive(r.result?.alarm));
         const schemeNames = (item.results || []).map(r => r.name || r.scheme_id).filter(Boolean).join('、');
         const headline = preview || schemeNames || tr(PIPELINE_NAMES[pipeline]);
         const metaParts = [
           deviceName,
-          item.duration_ms ? formatClock(item.duration_ms) : '',
+          pipeline === 'image_batch_llm'
+            ? [item.media_count ? `${item.media_count} 张图片` : '', formatBytes(item.file_bytes)].filter(Boolean).join(' · ')
+            : (item.duration_ms ? formatClock(item.duration_ms) : ''),
           formatTimestamp(item.created_at),
         ].filter(Boolean);
         return <Button
@@ -223,6 +231,11 @@ export default function RecognitionRecords() {
               <PipelineTag pipeline={pipeline} />
               {pipeline === 'audio_direct' && hasAlarm && <Text className='rec-tag rec-tag-alarm'>{tr('异常告警')}</Text>}
               {pipeline === 'image_batch_llm' && <Text className='rec-tag rec-tag-image'>{item.media_count || 1} {tr('张图片')}</Text>}
+              {pipeline === 'image_batch_llm' && hasAlarm && (
+                <Text className={firstAlarm?.level === 'critical' ? 'rec-tag rec-tag-alarm-critical' : 'rec-tag rec-tag-alarm'}>
+                  {tr(alarmLevelLabel(firstAlarm?.level))}{firstAlarm?.type ? `·${firstAlarm.type}` : ''}
+                </Text>
+              )}
             </View>
             <RecognitionStatusBadge value={item.status} />
           </View>
