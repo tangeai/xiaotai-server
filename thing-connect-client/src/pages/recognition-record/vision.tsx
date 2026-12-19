@@ -275,7 +275,7 @@ export function ImageRecordView({
             <Text className='rec-lightbox-counter'>
               #{activeLightbox.media.seq}（{lightboxIndex + 1} / {loadedEntries.length}）
             </Text>
-            <View className='row' style={{ gap: '8px' }}>
+            <View className='rec-lightbox-actions'>
               {canDownload && activeLightbox.media.available && (
                 <Button
                   className='rec-lightbox-btn'

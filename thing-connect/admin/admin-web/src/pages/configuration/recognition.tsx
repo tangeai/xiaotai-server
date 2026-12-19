@@ -404,13 +404,22 @@ const STATUS_OPTIONS = [
   { value: 'cancelled', label: '已取消' },
 ];
 
+const STAGE_STATUS_LABELS: Record<string, string> = {
+  fallback: '已降级',
+  skipped: '已跳过',
+};
+
 const recognitionStatus = (value: string) =>
-  STATUS_OPTIONS.find((item) => item.value === value)?.label || value || '未知状态';
+  STATUS_OPTIONS.find((item) => item.value === value)?.label ||
+  STAGE_STATUS_LABELS[value] ||
+  value ||
+  '未知状态';
 
 const statusColor = (value: string) =>
   ({
     succeeded: 'success',
     partial_failed: 'warning',
+    fallback: 'warning',
     processing: 'processing',
     queued: 'default',
     failed: 'error',
