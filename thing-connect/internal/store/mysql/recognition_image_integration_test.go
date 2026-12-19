@@ -80,6 +80,10 @@ func TestImageRecognitionEndToEndMySQL(t *testing.T) {
 	if err != nil {
 		t.Fatalf("enable general scheme: %v", err)
 	}
+	defer func() {
+		gen.Enabled = false
+		_, _ = adminSvc.SaveScheme(ctx, gen, "status", gen.Revision, meta)
+	}()
 	sharedDraft := r.DefaultImageScheme()
 	sharedDraft.ID = ""
 	sharedDraft.Name = "客厅公共看图"
@@ -88,6 +92,10 @@ func TestImageRecognitionEndToEndMySQL(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create shared image scheme: %v", err)
 	}
+	defer func() {
+		_, _ = db.Exec(`DELETE FROM recognition_scheme_version WHERE scheme_id=?`, sharedScheme.ID)
+		_, _ = db.Exec(`DELETE FROM recognition_scheme WHERE id=?`, sharedScheme.ID)
+	}()
 
 	recStore := m.NewRecognitionStore(db)
 	ownerActor := r.Actor{UserID: ownerID}
@@ -142,7 +150,7 @@ func TestImageRecognitionEndToEndMySQL(t *testing.T) {
 	}
 
 	// PoolFast must NOT claim image_batch_llm; PoolVision claims it with both media rows and trusted context.
-	if fastWork, err := recStore.ClaimStagePool(ctx, r.PoolFast); err != nil || fastWork != nil {
+	if fastWork, err := recStore.ClaimStagePool(ctx, r.PoolFast); !errors.Is(err, r.ErrNotFound) || fastWork != nil {
 		t.Fatalf("PoolFast must not claim vision task: %+v %v", fastWork, err)
 	}
 	visionWork, err := recStore.ClaimStagePool(ctx, r.PoolVision)
