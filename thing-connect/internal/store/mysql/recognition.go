@@ -636,9 +636,13 @@ func (s *RecognitionStore) owned(c context.Context, a r.Actor, id, rid string) (
 	return row, v, nil
 }
 
-// snapshotOwnerOnly is driven by the frozen scheme: privacy is a scheme
-// property (always on for meeting notes, configurable for image schemes).
+// snapshotOwnerOnly always enforces owner-only privacy for audio_asr_llm
+// (protecting legacy/empty-scheme snapshots and rolling-upgrade tasks), and
+// delegates privacy for image_batch_llm to the frozen scheme's owner_only flag.
 func snapshotOwnerOnly(v recSnapshot) bool {
+	if v.Task.Pipeline == r.PipelineAudioASRLLM {
+		return true
+	}
 	for _, sc := range v.Schemes {
 		if sc.Normalize().OwnerOnly {
 			return true

@@ -3,9 +3,11 @@ package admin
 import (
 	"errors"
 	"io"
+	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
@@ -84,6 +86,51 @@ func (s *HTTPServer) recognitionReprocess(c *gin.Context) {
 	adminRecognitionResult(c, v, e)
 }
 
+const (
+	defaultAdminMediaURLWindow = time.Minute
+	defaultAdminMediaURLMax    = int64(60)
+)
+
+func (s *HTTPServer) allowAdminMediaURL(c *gin.Context, actorID int64) bool {
+	s.mediaLimitMu.Lock()
+	window := s.mediaLimitWindow
+	maxReq := s.mediaLimitMax
+	s.mediaLimitMu.Unlock()
+	if window <= 0 {
+		window = defaultAdminMediaURLWindow
+	}
+	if maxReq <= 0 {
+		maxReq = defaultAdminMediaURLMax
+	}
+	subject := strconv.FormatInt(actorID, 10)
+	if actorID <= 0 {
+		subject = "ip:" + strings.TrimSpace(c.ClientIP())
+	}
+	if s.redis != nil {
+		key := "thingconnect:admin:rec-media-limit:" + subject
+		count, err := s.redis.Incr(c.Request.Context(), key).Result()
+		if err == nil {
+			if count == 1 {
+				_ = s.redis.Expire(c.Request.Context(), key, window).Err()
+			}
+			return count <= maxReq
+		}
+	}
+	now := time.Now()
+	s.mediaLimitMu.Lock()
+	defer s.mediaLimitMu.Unlock()
+	if s.mediaLimitBuckets == nil {
+		s.mediaLimitBuckets = map[string]mediaRateBucket{}
+	}
+	b := s.mediaLimitBuckets[subject]
+	if b.windowStart.IsZero() || now.Sub(b.windowStart) >= window {
+		b = mediaRateBucket{windowStart: now, count: 0}
+	}
+	b.count++
+	s.mediaLimitBuckets[subject] = b
+	return b.count <= maxReq
+}
+
 func (s *HTTPServer) recognitionRecordMediaURL(c *gin.Context) {
 	taskID, err := strconv.ParseInt(strings.TrimSpace(c.Param("id")), 10, 64)
 	mediaID, merr := strconv.ParseInt(strings.TrimSpace(c.Param("media_id")), 10, 64)
@@ -91,7 +138,12 @@ func (s *HTTPServer) recognitionRecordMediaURL(c *gin.Context) {
 		adminRecognitionResult(c, nil, r.ErrInvalid)
 		return
 	}
-	v, e := s.recognition.RecordMediaURL(c.Request.Context(), taskID, mediaID)
+	meta := boardMeta(c, "管理后台查看非主绑隐私识图原图")
+	if !s.allowAdminMediaURL(c, meta.Actor.UserID) {
+		c.JSON(http.StatusTooManyRequests, apiresp.JSON{Code: 429, Msg: "查看识图原图过于频繁，请稍后重试"})
+		return
+	}
+	v, e := s.recognition.RecordMediaURL(c.Request.Context(), taskID, mediaID, meta)
 	if e == nil {
 		c.Header("Cache-Control", "no-store")
 	}

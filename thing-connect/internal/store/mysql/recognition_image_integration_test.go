@@ -189,6 +189,45 @@ func TestImageRecognitionEndToEndMySQL(t *testing.T) {
 	if err != nil || len(guestRecs) != 0 {
 		t.Fatalf("guest must not see owner_only image record: %d err=%v", len(guestRecs), err)
 	}
+	// S8: shared guest calling UserRecordMedia on an owner_only image task must be denied.
+	if _, _, _, err := recStore.UserRecordMedia(ctx, guestID, prep.Task.PublicID, prep.Media[0].ID, "inline"); !errors.Is(err, r.ErrNotFound) && !errors.Is(err, r.ErrForbidden) {
+		t.Fatalf("guest must be denied owner_only image media: got err=%v", err)
+	}
+	// I2: audio_asr_llm tasks with missing schemes OR without owner_only (e.g. rolling upgrade / legacy row)
+	// MUST remain hidden from shared guests in UserRecords & UserRecordDetail AND redacted for Admin.
+	var bindGen string
+	if err := db.Get(&bindGen, `SELECT CONCAT(id,':',binding_revision) FROM device_bind WHERE id=?`, bindDBID); err != nil {
+		t.Fatal(err)
+	}
+	legacyEmptySnap := `{"task":{"public_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","request_id":"asr-empty-schemes","device_id":"` + devID + `","pipeline":"audio_asr_llm","status":"succeeded","results":[{"item_id":"item_1","name":"会议纪要","status":"succeeded","result":{"summary":"机密会议内容"}}]},"schemes":[]}`
+	legacyOldBinSnap := `{"task":{"public_id":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","request_id":"asr-old-bin","device_id":"` + devID + `","pipeline":"audio_asr_llm","status":"succeeded","results":[{"item_id":"item_1","name":"会议纪要","status":"succeeded","result":{"summary":"旧版二进制机密会议"}}]},"schemes":[{"scheme_id":"m1","pipeline":"audio_asr_llm","owner_only":false}]}`
+	for _, row := range []struct{ pub, req, snap string }{
+		{"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "asr-empty-schemes", legacyEmptySnap},
+		{"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "asr-old-bin", legacyOldBinSnap},
+	} {
+		if _, err := db.Exec(`INSERT INTO recognition_task(public_id,device_id,user_id,request_id,bind_id,pipeline,primary_scheme_id,media_type,media_count,file_bytes,duration_ms,fingerprint,config_revision,month,units,charged,status,snapshot,created_at) VALUES(?,?,?,?,?,'audio_asr_llm','m1','audio',1,100,1000,'fp',1,'2026-12',1,TRUE,'succeeded',?,UTC_TIMESTAMP(6))`,
+			row.pub, devID, ownerID, row.req, bindGen, row.snap); err != nil {
+			t.Fatalf("insert legacy asr row %s: %v", row.req, err)
+		}
+	}
+	guestASR, err := recStore.UserRecords(ctx, guestID, r.RecordFilter{DeviceID: devID, Pipeline: r.PipelineAudioASRLLM})
+	if err != nil || len(guestASR) != 0 {
+		t.Fatalf("guest must NEVER see audio_asr_llm rows even with empty schemes or owner_only=false: got %d err=%v", len(guestASR), err)
+	}
+	for _, pub := range []string{"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"} {
+		if _, err := recStore.UserRecordDetail(ctx, guestID, pub); !errors.Is(err, r.ErrNotFound) && !errors.Is(err, r.ErrForbidden) {
+			t.Fatalf("guest UserRecordDetail on legacy audio_asr_llm %s must be denied, got err=%v", pub, err)
+		}
+	}
+	adminASRPage, err := adminSvc.Records(ctx, admin.RecognitionRecordFilter{DeviceID: devID, Pipeline: r.PipelineAudioASRLLM})
+	if err != nil || len(adminASRPage.Items) != 2 {
+		t.Fatalf("admin ASR records: len=%d err=%v", len(adminASRPage.Items), err)
+	}
+	for _, item := range adminASRPage.Items {
+		if !item.OwnerOnly || item.Task.Results[0].Result != nil {
+			t.Fatalf("admin legacy audio_asr_llm record must be owner_only and redacted: %+v", item)
+		}
+	}
 	adminPage, err := adminSvc.Records(ctx, admin.RecognitionRecordFilter{DeviceID: devID, Pipeline: r.PipelineImageBatchLLM})
 	if err != nil || len(adminPage.Items) != 1 || !adminPage.Items[0].OwnerOnly || adminPage.Items[0].Task.Question != "" || adminPage.Items[0].Task.Results[0].Result != nil || len(adminPage.Items[0].Media) != 2 {
 		raw, _ := json.Marshal(adminPage)

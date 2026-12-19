@@ -303,6 +303,7 @@ func main() {
 	adminHTTP.SetVoipCancellationQueries(adminmysql.NewVoipCancellationQueries(sqlDB))
 	adminHTTP.SetSMSLogs(adminmysql.NewSMSLogs(sqlDB))
 	recService := adminapp.NewRecognitionService(adminmysql.NewRecognitionStore(sqlDB))
+	recService.SetAuditor(store.Audit)
 	recService.SetStorageChecker(func(ctx context.Context) bool {
 		val, _, rev, err := configService.Resolved(ctx, "recognition-server", "recognition.storage", "global", "")
 		if err == nil && rev > 0 {

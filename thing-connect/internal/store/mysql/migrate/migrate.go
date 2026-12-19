@@ -9,6 +9,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/go-sql-driver/mysql"
@@ -41,7 +42,30 @@ type migrationConn interface {
 	SelectContext(context.Context, any, string, ...any) error
 }
 
+func isBatchedDML(stmt string) bool {
+	upper := strings.ToUpper(strings.TrimSpace(stmt))
+	return strings.HasPrefix(upper, "UPDATE ") && strings.Contains(upper, " ORDER BY ID LIMIT ")
+}
+
 func execIgnoreDup(ctx context.Context, db migrationConn, stmt string) error {
+	if isBatchedDML(stmt) {
+		for {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			res, err := db.ExecContext(ctx, stmt)
+			if err != nil {
+				if IsIgnorableDDLError(err) {
+					return nil
+				}
+				return err
+			}
+			affected, err := res.RowsAffected()
+			if err != nil || affected == 0 {
+				return nil
+			}
+		}
+	}
 	_, err := db.ExecContext(ctx, stmt)
 	if err == nil || IsIgnorableDDLError(err) {
 		return nil

@@ -2,6 +2,7 @@ package admin
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strconv"
@@ -84,6 +85,7 @@ type RecognitionService struct {
 	store          RecognitionAdminStore
 	storageEnabled func(context.Context) bool
 	storageClient  func(context.Context) (*objstore.Client, error)
+	auditor        func(context.Context, AuditEvent) error
 }
 
 func NewRecognitionService(s RecognitionAdminStore) *RecognitionService {
@@ -96,6 +98,10 @@ func (s *RecognitionService) SetStorageChecker(fn func(context.Context) bool) {
 
 func (s *RecognitionService) SetStorageClient(fn func(context.Context) (*objstore.Client, error)) {
 	s.storageClient = fn
+}
+
+func (s *RecognitionService) SetAuditor(fn func(context.Context, AuditEvent) error) {
+	s.auditor = fn
 }
 
 func (s *RecognitionService) State(c context.Context, id string) (r.State, error) {
@@ -178,7 +184,8 @@ func (s *RecognitionService) ReprocessRecord(c context.Context, taskID int64, me
 
 // RecordMediaURL issues a short-lived signed image URL for Admin inspection of
 // non-owner-only image_batch_llm records. Owner-only records are strictly denied.
-func (s *RecognitionService) RecordMediaURL(c context.Context, taskID, mediaID int64) (r.MediaURLResult, error) {
+// Every issued URL is audited (actor, task_id, media_id) without recording the URL.
+func (s *RecognitionService) RecordMediaURL(c context.Context, taskID, mediaID int64, meta BoardRequestMeta) (r.MediaURLResult, error) {
 	if taskID <= 0 || mediaID <= 0 {
 		return r.MediaURLResult{}, r.ErrInvalid
 	}
@@ -213,6 +220,21 @@ func (s *RecognitionService) RecordMediaURL(c context.Context, taskID, mediaID i
 	u, exp, err := client.PresignGet(c, media.ObjectKey, ttl, "")
 	if err != nil {
 		return r.MediaURLResult{}, err
+	}
+	if s.auditor != nil {
+		if strings.TrimSpace(meta.Reason) == "" {
+			meta.Reason = "管理后台查看非主绑隐私识图原图"
+		}
+		detail, _ := json.Marshal(map[string]any{
+			"task_id":  taskID,
+			"media_id": mediaID,
+			"seq":      media.Seq,
+		})
+		a := boardAudit(meta, "recognition.media.view", strconv.FormatInt(taskID, 10), "", string(detail))
+		a.Resource = "recognition_task"
+		if err := s.auditor(c, a); err != nil {
+			return r.MediaURLResult{}, err
+		}
 	}
 	return r.MediaURLResult{
 		URL:       u,

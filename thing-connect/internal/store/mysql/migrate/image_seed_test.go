@@ -2,6 +2,8 @@ package migrate
 
 import (
 	"bytes"
+	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -18,9 +20,9 @@ const imageMigrationHeader = `-- AI 识图（image_batch_llm）一期数据迁�
 -- 1. 预置三个识图方案（通用看图、识物百科、场景描述）。固定 id + INSERT IGNORE：
 --    已存在同 id 的方案（包括管理员改过的）不会被覆盖。预置方案默认停用，
 --    管理员在「服务配置 → AI 识别 → 识别类型」中启用后才对用户可见。
--- 2. 会议纪要（audio_asr_llm）的 owner_only 显式写入方案草稿、发布版本与任务快照。
---    此前该约束由代码按流水线名称硬编码，现在统一由方案的 owner_only 驱动；
---    回填只把既有行为落到数据上，不改变任何可见性。
+-- 2. 会议纪要（audio_asr_llm）的 owner_only 显式回填至方案草稿、发布版本与任务快照
+--    （任务快照按 id 分批 LIMIT 500 执行，避免长锁表），同时代码保留 audio_asr_llm 硬编码兜底，
+--    防止滚动升级或空 schemes 快照越权；图片方案由各自的 owner_only 字段驱动。
 --
 -- 回滚：本迁移无 DDL。回退二进制前先在后台停用识图方案并等待识图任务结束，
 -- 旧版本会把遗留的识图任务标记为失败。预置方案可用
@@ -34,7 +36,7 @@ const imageMigrationHeader = `-- AI 识图（image_batch_llm）一期数据迁�
 
 const imageOwnerOnlyBackfill = `UPDATE recognition_scheme SET draft = JSON_SET(draft, '$.owner_only', TRUE) WHERE pipeline = 'audio_asr_llm' AND (JSON_EXTRACT(draft, '$.owner_only') IS NULL OR JSON_UNQUOTE(JSON_EXTRACT(draft, '$.owner_only')) <> 'true');
 UPDATE recognition_scheme_version v JOIN recognition_scheme s ON s.id = v.scheme_id SET v.snapshot = JSON_SET(v.snapshot, '$.owner_only', TRUE) WHERE s.pipeline = 'audio_asr_llm' AND (JSON_EXTRACT(v.snapshot, '$.owner_only') IS NULL OR JSON_UNQUOTE(JSON_EXTRACT(v.snapshot, '$.owner_only')) <> 'true');
-UPDATE recognition_task SET snapshot = JSON_SET(snapshot, '$.schemes[0].owner_only', TRUE) WHERE pipeline = 'audio_asr_llm' AND JSON_EXTRACT(snapshot, '$.schemes[0]') IS NOT NULL AND (JSON_EXTRACT(snapshot, '$.schemes[0].owner_only') IS NULL OR JSON_UNQUOTE(JSON_EXTRACT(snapshot, '$.schemes[0].owner_only')) <> 'true');
+UPDATE recognition_task SET snapshot = JSON_SET(snapshot, '$.schemes[0].owner_only', TRUE) WHERE pipeline = 'audio_asr_llm' AND JSON_EXTRACT(snapshot, '$.schemes[0]') IS NOT NULL AND (JSON_EXTRACT(snapshot, '$.schemes[0].owner_only') IS NULL OR JSON_UNQUOTE(JSON_EXTRACT(snapshot, '$.schemes[0].owner_only')) <> 'true') ORDER BY id LIMIT 500;
 `
 
 func marshalSeed(t *testing.T, v recognition.Scheme) string {
@@ -85,5 +87,42 @@ func TestImageSeedMigrationMatchesTemplates(t *testing.T) {
 	statements, err := statementsFromFiles(imageMigrationPath)
 	if err != nil || len(statements) != 9 {
 		t.Fatalf("statements=%d err=%v", len(statements), err)
+	}
+	if !isBatchedDML(statements[len(statements)-1]) {
+		t.Fatalf("expected final recognition_task backfill statement to use batched ORDER BY id LIMIT, got: %s", statements[len(statements)-1])
+	}
+}
+
+type fakeBatchConn struct {
+	remaining []int64
+	calls     int
+}
+
+type fakeRowsAffected int64
+
+func (r fakeRowsAffected) LastInsertId() (int64, error) { return 0, nil }
+func (r fakeRowsAffected) RowsAffected() (int64, error) { return int64(r), nil }
+
+func (f *fakeBatchConn) ExecContext(context.Context, string, ...any) (sql.Result, error) {
+	f.calls++
+	if len(f.remaining) == 0 {
+		return fakeRowsAffected(0), nil
+	}
+	n := f.remaining[0]
+	f.remaining = f.remaining[1:]
+	return fakeRowsAffected(n), nil
+}
+
+func (f *fakeBatchConn) GetContext(context.Context, any, string, ...any) error    { return nil }
+func (f *fakeBatchConn) SelectContext(context.Context, any, string, ...any) error { return nil }
+
+func TestExecIgnoreDupBatchedDMLLoopsUntilDrained(t *testing.T) {
+	conn := &fakeBatchConn{remaining: []int64{500, 500, 42, 0}}
+	stmt := "UPDATE recognition_task SET snapshot = JSON_SET(snapshot, '$.schemes[0].owner_only', TRUE) WHERE pipeline = 'audio_asr_llm' ORDER BY id LIMIT 500"
+	if err := execIgnoreDup(context.Background(), conn, stmt); err != nil {
+		t.Fatalf("batched DML failed: %v", err)
+	}
+	if conn.calls != 4 {
+		t.Fatalf("expected 4 batch executions (500, 500, 42, 0), got %d", conn.calls)
 	}
 }

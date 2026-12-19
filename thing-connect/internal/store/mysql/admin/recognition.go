@@ -540,6 +540,9 @@ func (s *RecognitionStore) ReprocessRecord(c context.Context, mut a.RecognitionR
 }
 
 func snapshotOwnerOnly(snap r.Snapshot) bool {
+	if snap.Task.Pipeline == r.PipelineAudioASRLLM {
+		return true
+	}
 	for _, sc := range snap.Schemes {
 		if sc.Normalize().OwnerOnly {
 			return true

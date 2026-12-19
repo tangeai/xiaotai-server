@@ -242,20 +242,37 @@ func TestAdminRecognitionRecordMediaURLPrivacyAndSigning(t *testing.T) {
 	}
 	svc := NewRecognitionService(store)
 	svc.SetStorageClient(func(context.Context) (*objstore.Client, error) { return ossClient, nil })
+	var auditEvents []AuditEvent
+	var auditErr error
+	svc.SetAuditor(func(_ context.Context, ev AuditEvent) error {
+		if auditErr != nil {
+			return auditErr
+		}
+		auditEvents = append(auditEvents, ev)
+		return nil
+	})
 	srv := &HTTPServer{recognition: svc}
 	gin.SetMode(gin.TestMode)
 	engine := gin.New()
+	engine.Use(func(c *gin.Context) {
+		c.Set(identityKey, AccessIdentity{UserID: 7, Email: "auditor@example.com", Roles: []string{"super_admin"}})
+		c.Next()
+	})
 	engine.GET("/v1/admin/recognition/requests/:id/media/:media_id/url", srv.recognitionRecordMediaURL)
 
-	// owner_only=true MUST be strictly denied.
+	// owner_only=true MUST be strictly denied and must not emit a view audit event.
 	store.mediaOwnerOnly = true
 	w := httptest.NewRecorder()
 	engine.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/v1/admin/recognition/requests/42/media/11/url", nil))
 	if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "40300") {
 		t.Fatalf("owner_only must be forbidden, got %d %s", w.Code, w.Body.String())
 	}
+	if len(auditEvents) != 0 {
+		t.Fatalf("denied request must not emit media view audit, got %+v", auditEvents)
+	}
 
-	// owner_only=false returns a short-lived signed URL with Cache-Control: no-store.
+	// owner_only=false returns a short-lived signed URL with Cache-Control: no-store
+	// and writes an audit event with actor/task_id/media_id (strictly no signed URL).
 	store.mediaOwnerOnly = false
 	w = httptest.NewRecorder()
 	engine.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/v1/admin/recognition/requests/42/media/11/url", nil))
@@ -269,6 +286,28 @@ func TestAdminRecognitionRecordMediaURLPrivacyAndSigning(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil || !strings.Contains(resp.Data.URL, "02.jpg") || resp.Data.Filename != "image-42-02.jpg" {
 		t.Fatalf("unexpected url response: %s", w.Body.String())
 	}
+	if len(auditEvents) != 1 {
+		t.Fatalf("expected 1 media view audit event, got %d", len(auditEvents))
+	}
+	ev := auditEvents[0]
+	if ev.AdminUserID != 7 || ev.Action != "recognition.media.view" || ev.Resource != "recognition_task" || ev.ResourceID != "42" {
+		t.Fatalf("unexpected audit event: %+v", ev)
+	}
+	if !strings.Contains(ev.After, `"task_id":42`) || !strings.Contains(ev.After, `"media_id":11`) {
+		t.Fatalf("audit detail missing task_id/media_id: %s", ev.After)
+	}
+	if strings.Contains(ev.After, "https://") || strings.Contains(ev.After, "X-Amz") || strings.Contains(ev.After, "02.jpg") {
+		t.Fatalf("audit detail must never contain signed URL or object key: %s", ev.After)
+	}
+
+	// Audit persistence failure must fail closed and refuse issuing the URL.
+	auditErr = errors.New("audit db unavailable")
+	w = httptest.NewRecorder()
+	engine.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/v1/admin/recognition/requests/42/media/11/url", nil))
+	if w.Code != http.StatusInternalServerError {
+		t.Fatalf("audit failure must block URL issuance, got %d %s", w.Code, w.Body.String())
+	}
+	auditErr = nil
 
 	// Audio media is rejected even when not owner_only.
 	store.mediaRow.MediaType = "audio"
@@ -285,5 +324,22 @@ func TestAdminRecognitionRecordMediaURLPrivacyAndSigning(t *testing.T) {
 	engine.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/v1/admin/recognition/requests/42/media/11/url", nil))
 	if w.Code != http.StatusConflict {
 		t.Fatalf("scope mismatch must return 409, got %d %s", w.Code, w.Body.String())
+	}
+	store.mediaRow.StorageScope = ossClient.Scope()
+
+	// Rate limit returns 429 once per-admin burst limit is exceeded.
+	srv.mediaLimitMax = 2
+	srv.mediaLimitWindow = time.Minute
+	srv.mediaLimitBuckets = nil
+	for i := 1; i <= 3; i++ {
+		w = httptest.NewRecorder()
+		engine.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/v1/admin/recognition/requests/42/media/11/url", nil))
+		wantCode := http.StatusOK
+		if i == 3 {
+			wantCode = http.StatusTooManyRequests
+		}
+		if w.Code != wantCode {
+			t.Fatalf("rate-limit request %d: got %d want %d body=%s", i, w.Code, wantCode, w.Body.String())
+		}
 	}
 }

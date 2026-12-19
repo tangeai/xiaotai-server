@@ -578,7 +578,7 @@ func (s *RecognitionStore) UserRecords(ctx context.Context, userID int64, f r.Re
 	where := []string{
 		`t.status NOT IN ('uploading','discarded')`,
 		`(t.result_expires_at IS NULL OR t.result_expires_at>UTC_TIMESTAMP(6))`,
-		`(d.user_id=? OR (EXISTS (SELECT 1 FROM device_shares sh WHERE sh.device_id=d.device_id AND sh.binding_id=d.id AND sh.binding_revision=d.binding_revision AND sh.claimed_by=?) AND NOT EXISTS (SELECT 1 FROM JSON_TABLE(t.snapshot,'$.schemes[*]' COLUMNS(oo BOOLEAN PATH '$.owner_only')) jt WHERE jt.oo=TRUE)))`,
+		`(d.user_id=? OR (EXISTS (SELECT 1 FROM device_shares sh WHERE sh.device_id=d.device_id AND sh.binding_id=d.id AND sh.binding_revision=d.binding_revision AND sh.claimed_by=?) AND t.pipeline<>'audio_asr_llm' AND NOT EXISTS (SELECT 1 FROM JSON_TABLE(t.snapshot,'$.schemes[*]' COLUMNS(oo BOOLEAN PATH '$.owner_only')) jt WHERE jt.oo=TRUE)))`,
 	}
 	if f.Cursor > 0 {
 		where = append(where, `t.id<?`)
