@@ -11,7 +11,7 @@ import {
   RightOutlined,
   UndoOutlined,
 } from '@ant-design/icons';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Alert,
   Button,
@@ -24,6 +24,7 @@ import {
   Empty,
   App as AntApp,
   Form,
+  Image,
   Input,
   InputNumber,
   Radio,
@@ -87,12 +88,24 @@ type Scheme = {
     max_input_bytes: number;
   };
   capabilities?: {
-    playback_enabled: boolean;
-    download_audio_enabled: boolean;
-    export_pdf_enabled: boolean;
-    export_text_enabled: boolean;
+    playback_enabled?: boolean;
+    download_audio_enabled?: boolean;
+    export_pdf_enabled?: boolean;
+    export_text_enabled?: boolean;
+    view_media_enabled?: boolean;
+    download_media_enabled?: boolean;
   };
   retention?: { media_days: number; result_days: number };
+  vision?: {
+    batch_mode?: string;
+    max_output_tokens?: number;
+    output_schema: FormatSpec;
+    schema_version?: number;
+    fallback_on_invalid?: boolean;
+    critical_min_confidence?: number;
+    url_ttl_seconds?: number;
+    formats?: string[];
+  };
   enabled: boolean;
 };
 
@@ -102,6 +115,7 @@ type DeviceState = {
     allowed: boolean;
     monthly_limit: number;
     monthly_audio_seconds?: number;
+    monthly_image_limit?: number;
     revision: number;
     schemes: { scheme_id: string; scheme_version: number }[];
   };
@@ -110,12 +124,14 @@ type DeviceState = {
     used: number;
     month: string;
     audio_seconds?: number;
+    image_count?: number;
     input_tokens: number;
     output_tokens: number;
     unknown_calls: number;
     tts_characters: number;
     asr_calls?: number;
     summary_calls?: number;
+    vision_calls?: number;
   };
   capabilities?: {
     pipelines?: string[];
@@ -125,21 +141,69 @@ type DeviceState = {
       sample_rate_hz: number;
       channels: number;
     }[];
+    image_formats?: {
+      container: string;
+      max_file_bytes?: number;
+      max_batch_files?: number;
+      max_batch_bytes?: number;
+    }[];
     updated_at?: string;
   };
+};
+
+type AlarmInfo = {
+  level: 'none' | 'info' | 'warning' | 'critical' | string;
+  type?: string;
+  reason?: string;
+  confidence?: number;
+};
+
+type VisionStage = {
+  status: string;
+  batch_mode?: string;
+  schema_version?: number;
+  output_schema?: FormatSpec;
+  reason?: string;
+  repaired?: boolean;
+  alarm_downgraded?: boolean;
+  fallback_text?: string;
+  error?: { msg?: string } | null;
 };
 
 type RecognitionItem = {
   item_id: string;
   scheme_id: string;
+  scheme_version?: number;
+  schema_version?: number;
   name?: string;
   pipeline?: string;
   status: string;
   overall_status?: string;
-  result?: { summary?: string; alarm?: boolean; labels?: string[] };
-  error?: { code?: number; msg?: string };
+  result?: {
+    summary?: string;
+    speech_text?: string;
+    alarm?: boolean | AlarmInfo;
+    labels?: string[];
+    details?: Record<string, unknown>;
+  } | null;
+  error?: { code?: number; msg?: string } | null;
   asr?: { status: string; segment_count: number; diarization: boolean; error?: { msg?: string } };
   summary_stage?: { status: string; reason?: string; error?: { msg?: string } };
+  vision_stage?: VisionStage;
+};
+
+type MediaView = {
+  media_id: number;
+  role: string;
+  seq: number;
+  media_type: string;
+  container: string;
+  mime_type: string;
+  file_bytes: number;
+  width?: number;
+  height?: number;
+  expires_at?: string | null;
+  available: boolean;
 };
 
 type CallRow = {
@@ -177,10 +241,13 @@ type AdminRecord = {
     request_id: string;
     device_id: string;
     status: string;
+    question?: string;
+    trigger?: string;
     created_at?: string;
     results: RecognitionItem[];
   };
   calls: CallRow[];
+  media?: MediaView[];
 };
 
 type RecordPage = {
@@ -234,10 +301,69 @@ const RICH_BRIEF_SCHEMA: FormatSpec = {
   fields: [],
 };
 
+const IMAGE_PRESETS: Record<
+  'general' | 'wiki' | 'scene',
+  { name: string; description: string; prompt: string; schema: FormatSpec }
+> = {
+  general: {
+    name: '通用看图',
+    description:
+      '回答你对图片的提问；没有提问时描述画面，并同时留意火、烟、有人摔倒等需要提醒的情况',
+    prompt:
+      '你是智能设备的视觉助手。请结合全部图片回答用户的问题；用户没有提问时，用简洁的中文描述画面里有什么。无论用户是否提问，都要主动检查画面中是否出现火焰、烟雾、有人摔倒或倒地等需要提醒的危险迹象：发现时在 alarm 中使用 warning 或 critical，写明 type 和判断依据；没有危险迹象时 alarm.level 填 none。回答要直接、准确、口语化，不确定的地方明确说明。',
+    schema: {
+      title: '看图回答',
+      fields: [
+        { key: 'answer', label: '回答', type: 'text', display: 'lead' },
+        { key: 'points', label: '要点', type: 'list' },
+      ],
+    },
+  },
+  wiki: {
+    name: '识物百科',
+    description: '识别图中的物品、植物、动物等，给出名称、类别、可信度、百科解释和注意事项',
+    prompt:
+      '你是识物百科助手。请识别图片中最主要的物体，给出它的名称、类别、识别可信度、通俗的百科解释、关键知识点和使用或接触时的注意事项。可信度要如实反映把握程度并说明依据；看不清或无法确定时直接说明，不要编造。仅当物体本身存在明显危险（例如有毒植物、危险物品）时才在 alarm 中给出 warning，否则 alarm.level 填 none。',
+    schema: {
+      title: '识物百科',
+      fields: [
+        { key: 'name', label: '名称', type: 'text', display: 'headline' },
+        { key: 'category', label: '类别', type: 'text' },
+        { key: 'confidence', label: '可信度', type: 'text' },
+        { key: 'encyclopedia', label: '百科解释', type: 'text', display: 'lead' },
+        { key: 'key_points', label: '关键知识点', type: 'list' },
+        { key: 'notes', label: '注意事项', type: 'list' },
+      ],
+    },
+  },
+  scene: {
+    name: '场景描述',
+    description: '描述画面里有什么、正在发生什么、是什么样的地方，并提示发现和警告',
+    prompt:
+      '你是场景描述助手。请结合全部图片，说明画面里有什么、正在发生什么、这是什么样的地方（只能写推测并标明“推测”）、有什么值得注意的发现，以及需要提醒的警告。拍摄时间和设备信息以系统上下文为准，不要自行猜测。发现火焰、烟雾、有人摔倒或其他危险迹象时，在 alarm 中给出 warning 或 critical 并写明依据，同时在 warnings 中用一句话说明；没有警告时 warnings 为空数组、alarm.level 填 none。',
+    schema: {
+      title: '场景描述',
+      fields: [
+        { key: 'items', label: '有什么', type: 'list', display: 'tags' },
+        { key: 'happening', label: '正在发生什么', type: 'text', display: 'lead' },
+        { key: 'place', label: '什么样的地方（推测）', type: 'text' },
+        { key: 'findings', label: '发现了什么', type: 'list' },
+        { key: 'warnings', label: '警告', type: 'list' },
+      ],
+    },
+  },
+};
+
+const IMAGE_RICH_DOC_SCHEMA: FormatSpec = {
+  title: 'AI 识图简报',
+  mode: 'rich_doc',
+  fields: [],
+};
+
 const PIPELINE_META: Record<string, { label: string; color: string }> = {
   audio_direct: { label: '声音检测', color: 'blue' },
   audio_asr_llm: { label: 'AI 会议纪要', color: 'purple' },
-  image_batch_llm: { label: 'AI 识图（预留）', color: 'cyan' },
+  image_batch_llm: { label: 'AI 识图', color: 'cyan' },
 };
 
 const STAGE_LABELS: Record<string, string> = {
@@ -245,6 +371,27 @@ const STAGE_LABELS: Record<string, string> = {
   tts: '语音合成',
   asr: '文件转写（ASR）',
   summary: '会议总结（LLM）',
+  vision: '多图分析（VL）',
+  vision_repair: '格式纠错（LLM）',
+};
+
+const TRIGGER_LABELS: Record<string, string> = {
+  manual: '手动触发',
+  voice: '语音唤起',
+  scheduled: '定时触发',
+  motion: '移动侦测',
+};
+
+const ALARM_LEVEL_META: Record<string, { label: string; color: string }> = {
+  none: { label: '无警告', color: 'default' },
+  info: { label: '提示', color: 'processing' },
+  warning: { label: '警告', color: 'warning' },
+  critical: { label: '严重警告', color: 'error' },
+};
+
+const parseAlarmInfo = (alarm?: boolean | AlarmInfo): AlarmInfo | null => {
+  if (!alarm || typeof alarm !== 'object') return null;
+  return alarm;
 };
 
 const STATUS_OPTIONS = [
@@ -282,13 +429,15 @@ const effectivePipeline = (s: Pick<Scheme, 'pipeline'>): Pipeline =>
 
 const effectiveRetention = (s: Scheme) =>
   s.retention ||
-  (effectivePipeline(s) === 'audio_asr_llm'
+  (effectivePipeline(s) === 'audio_asr_llm' || effectivePipeline(s) === 'image_batch_llm'
     ? { media_days: 30, result_days: 90 }
     : { media_days: 0, result_days: 0 });
 
 const formatRetention = (s: Scheme) => {
   const ret = effectiveRetention(s);
-  const media = ret.media_days === 0 ? '原声 0天即删' : `原声 ${ret.media_days}天`;
+  const mediaLabel = effectivePipeline(s) === 'image_batch_llm' ? '原图' : '原声';
+  const media =
+    ret.media_days === 0 ? `${mediaLabel} 0天即删` : `${mediaLabel} ${ret.media_days}天`;
   const result = ret.result_days === 0 ? '结果 长期保留' : `结果 ${ret.result_days}天`;
   return `${media} / ${result}`;
 };
@@ -316,8 +465,48 @@ const formatBytes = (bytes?: number) => {
   return `${bytes} B`;
 };
 
-const buildTemplateScheme = (pipeline: 'audio_direct' | 'audio_asr_llm'): Scheme =>
-  pipeline === 'audio_asr_llm'
+const buildTemplateScheme = (pipeline: Pipeline): Scheme => {
+  if (pipeline === 'image_batch_llm') {
+    const preset = IMAGE_PRESETS.general;
+    return {
+      scheme_id: '',
+      scheme_version: 0,
+      revision: 0,
+      name: preset.name,
+      description: preset.description,
+      pipeline: 'image_batch_llm',
+      media_type: 'image',
+      owner_only: true,
+      output_schema_mode: 'standard_alert',
+      model: 'qwen3-vl-plus',
+      prompt: preset.prompt,
+      output_mode: 'text',
+      voice: '',
+      limits: {
+        max_file_bytes: 4 * MIB,
+        max_audio_seconds: 0,
+        max_batch_files: 9,
+        max_batch_bytes: 24 * MIB,
+      },
+      capabilities: {
+        view_media_enabled: true,
+        download_media_enabled: true,
+      },
+      retention: { media_days: 30, result_days: 90 },
+      vision: {
+        batch_mode: 'single_request',
+        max_output_tokens: 4096,
+        output_schema: preset.schema,
+        schema_version: 1,
+        fallback_on_invalid: false,
+        critical_min_confidence: 0.8,
+        url_ttl_seconds: 300,
+        formats: ['jpeg', 'png', 'webp'],
+      },
+      enabled: false,
+    };
+  }
+  return pipeline === 'audio_asr_llm'
     ? {
         scheme_id: '',
         scheme_version: 0,
@@ -372,6 +561,7 @@ const buildTemplateScheme = (pipeline: 'audio_direct' | 'audio_asr_llm'): Scheme
         retention: { media_days: 0, result_days: 0 },
         enabled: false,
       };
+};
 
 const schemeToFormValues = (v: Scheme) => {
   const pipeline = effectivePipeline(v);
@@ -381,13 +571,15 @@ const schemeToFormValues = (v: Scheme) => {
     download_audio_enabled: pipeline === 'audio_asr_llm',
     export_pdf_enabled: pipeline === 'audio_asr_llm',
     export_text_enabled: pipeline === 'audio_asr_llm',
+    view_media_enabled: pipeline === 'image_batch_llm' && retention.media_days > 0,
+    download_media_enabled: pipeline === 'image_batch_llm' && retention.media_days > 0,
   };
   return {
     pipeline,
     name: v.name,
     description: v.description || '',
     owner_only: Boolean(v.owner_only),
-    model: v.model || 'qwen3-omni-flash',
+    model: v.model || (pipeline === 'image_batch_llm' ? 'qwen3-vl-plus' : 'qwen3-omni-flash'),
     prompt: v.prompt || '',
     outputs: v.output_mode === 'text_audio' ? ['text', 'audio'] : [v.output_mode || 'text'],
     voice: v.voice || 'Cherry',
@@ -396,6 +588,23 @@ const schemeToFormValues = (v: Scheme) => {
     meeting_max_mib: Math.max(1, Math.round((v.limits?.max_file_bytes || 24 * MIB) / MIB)),
     ogg_max_mib: Math.round((v.limits?.format_limits?.ogg ?? 8 * MIB) / MIB),
     wav_max_mib: Math.round((v.limits?.format_limits?.wav ?? 24 * MIB) / MIB),
+    image_max_batch_files: v.limits?.max_batch_files || 9,
+    image_max_file_mib: Math.max(1, Math.round((v.limits?.max_file_bytes || 4 * MIB) / MIB)),
+    image_max_batch_mib: Math.max(1, Math.round((v.limits?.max_batch_bytes || 24 * MIB) / MIB)),
+    image_formats: v.vision?.formats?.length ? v.vision.formats : ['jpeg', 'png', 'webp'],
+    vision_max_output_tokens: v.vision?.max_output_tokens || 4096,
+    vision_url_ttl_seconds: v.vision?.url_ttl_seconds || 300,
+    vision_critical_min_confidence: v.vision?.critical_min_confidence ?? 0.8,
+    vision_fallback_on_invalid: Boolean(v.vision?.fallback_on_invalid),
+    vision_schema_json: JSON.stringify(
+      v.vision?.output_schema?.mode === 'rich_doc' || v.vision?.output_schema?.fields?.length
+        ? v.vision.output_schema
+        : IMAGE_PRESETS.general.schema,
+      null,
+      2,
+    ),
+    view_media_enabled: caps.view_media_enabled ?? retention.media_days > 0,
+    download_media_enabled: caps.download_media_enabled ?? retention.media_days > 0,
     asr_model: v.asr?.model || 'qwen-audio-3.1-asr-flash-filetrans',
     diarization_enabled: v.asr?.diarization_enabled ?? true,
     summary_enabled: v.summary?.enabled ?? true,
@@ -409,10 +618,10 @@ const schemeToFormValues = (v: Scheme) => {
       null,
       2,
     ),
-    playback_enabled: caps.playback_enabled,
-    download_audio_enabled: caps.download_audio_enabled,
-    export_pdf_enabled: caps.export_pdf_enabled,
-    export_text_enabled: caps.export_text_enabled,
+    playback_enabled: Boolean(caps.playback_enabled),
+    download_audio_enabled: Boolean(caps.download_audio_enabled),
+    export_pdf_enabled: Boolean(caps.export_pdf_enabled),
+    export_text_enabled: Boolean(caps.export_text_enabled),
     media_days: retention.media_days,
     result_days: retention.result_days,
     reason: '',
@@ -472,8 +681,49 @@ export function RecognitionPage({ mode = 'business' }: { mode?: 'business' | 'co
   const [recordsLoading, setRecordsLoading] = useState(false);
   const [recordsLoaded, setRecordsLoaded] = useState(false);
   const [selected, setSelected] = useState<AdminRecord>();
+  const [mediaUrls, setMediaUrls] = useState<Record<number, string>>({});
+  const [mediaUrlsLoading, setMediaUrlsLoading] = useState(false);
+  const [mediaUrlError, setMediaUrlError] = useState('');
   const [reprocessingId, setReprocessingId] = useState<number | null>(null);
   const recordRequest = useRef(0);
+
+  useEffect(() => {
+    setMediaUrls({});
+    setMediaUrlError('');
+    if (!selected || selected.owner_only || selected.pipeline !== 'image_batch_llm') {
+      setMediaUrlsLoading(false);
+      return;
+    }
+    const available = (selected.media || []).filter((m) => m.available);
+    if (!available.length) {
+      setMediaUrlsLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setMediaUrlsLoading(true);
+    void Promise.allSettled(
+      available.map(async (m) => {
+        const res = await api<{ url: string }>(
+          `/recognition/requests/${selected.id}/media/${m.media_id}/url`,
+        );
+        return [m.media_id, res.url] as const;
+      }),
+    ).then((results) => {
+      if (cancelled) return;
+      const next: Record<number, string> = {};
+      let failed = 0;
+      for (const r of results) {
+        if (r.status === 'fulfilled') next[r.value[0]] = r.value[1];
+        else failed++;
+      }
+      setMediaUrls(next);
+      if (failed > 0) setMediaUrlError(`有 ${failed} 张图片暂无法加载预览链接`);
+      setMediaUrlsLoading(false);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [selected]);
 
   const watchedPipeline = (Form.useWatch('pipeline', form) ||
     (edit ? effectivePipeline(edit) : 'audio_direct')) as Pipeline;
@@ -488,13 +738,13 @@ export function RecognitionPage({ mode = 'business' }: { mode?: 'business' | 'co
     setDeviceLoading(false);
   };
 
-  const open = (s?: Scheme, template: 'audio_direct' | 'audio_asr_llm' = 'audio_direct') => {
+  const open = (s?: Scheme, template: Pipeline = 'audio_direct') => {
     const v = s ? { ...s, pipeline: effectivePipeline(s) } : buildTemplateScheme(template);
     setEdit(v);
     form.setFieldsValue(schemeToFormValues(v));
   };
 
-  const applyTemplate = (pipeline: 'audio_direct' | 'audio_asr_llm') => {
+  const applyTemplate = (pipeline: Pipeline) => {
     const tpl = buildTemplateScheme(pipeline);
     setEdit(tpl);
     form.setFieldsValue(schemeToFormValues(tpl));
@@ -579,6 +829,7 @@ export function RecognitionPage({ mode = 'business' }: { mode?: 'business' | 'co
 
   const canReprocess = (v: AdminRecord) =>
     can('recognition.write') &&
+    v.pipeline !== 'image_batch_llm' &&
     ['succeeded', 'partial_failed', 'failed', 'unknown', 'cancelled'].includes(v.status);
 
   const triggerReprocess = (v: AdminRecord) => {
@@ -620,7 +871,7 @@ export function RecognitionPage({ mode = 'business' }: { mode?: 'business' | 'co
       {pageTitle(
         'AI识别',
         mode === 'configuration'
-          ? '统一识别类型（声音检测 / AI 会议纪要）、版本发布与模型/存储服务配置'
+          ? '统一识别类型（声音检测 / AI 会议纪要 / AI 识图）、版本发布与模型/存储服务配置'
           : '统一管理设备识别额度、多流水线识别记录与模型调用账本',
       )}
       <Tabs
@@ -646,8 +897,8 @@ export function RecognitionPage({ mode = 'business' }: { mode?: 'business' | 'co
                 }
               >
                 <Typography.Paragraph type="secondary">
-                  统一管理声音检测与 AI 会议纪要识别类型，保存后立即生成新版本并生效；列表显示最近
-                  200 个类型。
+                  统一管理声音检测、AI 会议纪要与 AI
+                  识图识别类型，保存后立即生成新版本并生效；列表显示最近 200 个类型。
                 </Typography.Paragraph>
                 <Table
                   pagination={localPagination}
@@ -697,6 +948,26 @@ export function RecognitionPage({ mode = 'business' }: { mode?: 'business' | 'co
                                   ? `总结：${s.summary.model}`
                                   : '仅转写（未开启总结）'}
                                 {s.asr?.diarization_enabled ? ' · 说话人分离' : ''}
+                              </Typography.Text>
+                            </>
+                          );
+                        }
+                        if (p === 'image_batch_llm') {
+                          const maxFiles = s.limits?.max_batch_files || 9;
+                          const maxFileMiB = Math.round(
+                            (s.limits?.max_file_bytes || 4 * MIB) / MIB,
+                          );
+                          const maxBatchMiB = Math.round(
+                            (s.limits?.max_batch_bytes || 24 * MIB) / MIB,
+                          );
+                          return (
+                            <>
+                              <div>{s.model || '—'}</div>
+                              <Typography.Text type="secondary">
+                                最多 {maxFiles} 张 · 单图 ≤{maxFileMiB}MiB · 批次 ≤{maxBatchMiB}MiB
+                                {s.vision?.schema_version
+                                  ? ` · schema v${s.vision.schema_version}`
+                                  : ''}
                               </Typography.Text>
                             </>
                           );
@@ -792,7 +1063,7 @@ export function RecognitionPage({ mode = 'business' }: { mode?: 'business' | 'co
                   </Space>
                 </Form>
                 {!state && !deviceLoading && (
-                  <Empty description="输入设备 ID 并查询，查看该设备的月次数、会议录音秒数用量与额度上限" />
+                  <Empty description="输入设备 ID 并查询，查看该设备的月次数、会议录音秒数、识图张数用量与额度上限" />
                 )}
                 {state && (
                   <>
@@ -814,14 +1085,19 @@ export function RecognitionPage({ mode = 'business' }: { mode?: 'business' | 'co
                           children: `${formatSeconds(state.usage.audio_seconds)} / ${formatSeconds(state.policy.monthly_audio_seconds ?? 36000)}`,
                         },
                         {
+                          key: 'images',
+                          label: '本月识图张数 / 上限',
+                          children: `${state.usage.image_count ?? 0} / ${state.policy.monthly_image_limit ?? 300} 张`,
+                        },
+                        {
                           key: 'tokens',
-                          label: '分析/总结 Token（输入 / 输出）',
+                          label: '分析/总结/识图 Token（输入 / 输出）',
                           children: `${state.usage.input_tokens} / ${state.usage.output_tokens}`,
                         },
                         {
                           key: 'stages',
-                          label: '阶段调用（ASR / 总结 / TTS字符）',
-                          children: `ASR ${state.usage.asr_calls ?? 0} 次 · 总结 ${state.usage.summary_calls ?? 0} 次 · TTS ${state.usage.tts_characters} 字符`,
+                          label: '阶段调用（ASR / 总结 / 识图 / TTS）',
+                          children: `ASR ${state.usage.asr_calls ?? 0} 次 · 总结 ${state.usage.summary_calls ?? 0} 次 · 识图 ${state.usage.vision_calls ?? 0} 次 · TTS ${state.usage.tts_characters} 字符`,
                         },
                         {
                           key: 'unknown',
@@ -831,7 +1107,7 @@ export function RecognitionPage({ mode = 'business' }: { mode?: 'business' | 'co
                         {
                           key: 'selection',
                           label: '用户开关与已选类型',
-                          span: 3,
+                          span: 2,
                           children: `${state.policy.enabled ? '已开启' : '已关闭'}；${state.schemes.map((s) => s.name).join(' → ') || '未选择'}`,
                         },
                         {
@@ -841,7 +1117,11 @@ export function RecognitionPage({ mode = 'business' }: { mode?: 'business' | 'co
                           children: state.capabilities?.pipelines?.length
                             ? `${state.capabilities.pipelines.map((p) => PIPELINE_META[p]?.label || p).join('、')}${
                                 state.capabilities.audio_formats?.length
-                                  ? `（${state.capabilities.audio_formats.map((f) => `${f.container}/${f.codec} ${f.sample_rate_hz}Hz ${f.channels}ch`).join('，')}）`
+                                  ? `（音频：${state.capabilities.audio_formats.map((f) => `${f.container}/${f.codec} ${f.sample_rate_hz}Hz ${f.channels}ch`).join('，')}）`
+                                  : ''
+                              }${
+                                state.capabilities.image_formats?.length
+                                  ? `（图片：${state.capabilities.image_formats.map((f) => f.container).join('、')}）`
                                   : ''
                               }`
                             : '设备暂未上报协商能力（默认支持声音检测）',
@@ -857,6 +1137,7 @@ export function RecognitionPage({ mode = 'business' }: { mode?: 'business' | 'co
                         allowed: state.policy.allowed,
                         monthly_limit: state.policy.monthly_limit,
                         monthly_audio_seconds: state.policy.monthly_audio_seconds ?? 36000,
+                        monthly_image_limit: state.policy.monthly_image_limit ?? 300,
                         reason: '',
                       }}
                       onFinish={async (v) => {
@@ -870,6 +1151,7 @@ export function RecognitionPage({ mode = 'business' }: { mode?: 'business' | 'co
                               allowed: v.allowed,
                               monthly_limit: v.monthly_limit,
                               monthly_audio_seconds: v.monthly_audio_seconds,
+                              monthly_image_limit: v.monthly_image_limit,
                               expected_revision: state.policy.revision,
                               reason: v.reason,
                             }),
@@ -897,6 +1179,13 @@ export function RecognitionPage({ mode = 'business' }: { mode?: 'business' | 'co
                         <Form.Item
                           name="monthly_audio_seconds"
                           label="每月会议录音时长上限（秒，默认 36000 秒 = 600 分钟）"
+                          rules={[{ required: true }]}
+                        >
+                          <InputNumber min={0} max={10000000} style={{ width: 240 }} />
+                        </Form.Item>
+                        <Form.Item
+                          name="monthly_image_limit"
+                          label="每月识图张数上限（默认 300 张，按实际张数累加）"
                           rules={[{ required: true }]}
                         >
                           <InputNumber min={0} max={10000000} style={{ width: 240 }} />
@@ -969,7 +1258,7 @@ export function RecognitionPage({ mode = 'business' }: { mode?: 'business' | 'co
                       options={[
                         { value: 'audio_direct', label: '声音检测' },
                         { value: 'audio_asr_llm', label: 'AI 会议纪要' },
-                        { value: 'image_batch_llm', label: 'AI 识图（预留）' },
+                        { value: 'image_batch_llm', label: 'AI 识图' },
                       ]}
                     />
                   </Form.Item>
@@ -1012,8 +1301,8 @@ export function RecognitionPage({ mode = 'business' }: { mode?: 'business' | 'co
                   </Space>
                 </Form>
                 <Typography.Paragraph type="secondary">
-                  服务端游标分页，每页 50 条。主绑隐私类型（如 AI
-                  会议纪要）仅展示状态元信息与各阶段模型账本，不展示原声与正文内容。
+                  服务端游标分页，每页 50 条。主绑隐私类型（如 AI 会议纪要与默认 AI
+                  识图）仅展示状态元信息与各阶段模型账本，不展示原声/原图与正文内容；关闭主绑隐私的识图方案可在详情中查看多图与结果。
                 </Typography.Paragraph>
                 <Table
                   pagination={false}
@@ -1063,9 +1352,19 @@ export function RecognitionPage({ mode = 'business' }: { mode?: 'business' | 'co
                       title: '状态',
                       render: (_, v: AdminRecord) => {
                         const first = v.task.results?.[0];
+                        const alarmInfo = !v.owner_only
+                          ? parseAlarmInfo(first?.result?.alarm)
+                          : null;
                         return (
                           <>
                             <Tag color={statusColor(v.status)}>{recognitionStatus(v.status)}</Tag>
+                            {alarmInfo &&
+                              (alarmInfo.level === 'warning' || alarmInfo.level === 'critical') && (
+                                <Tag color={ALARM_LEVEL_META[alarmInfo.level]?.color || 'warning'}>
+                                  {ALARM_LEVEL_META[alarmInfo.level]?.label || alarmInfo.level}
+                                  {alarmInfo.type ? `·${alarmInfo.type}` : ''}
+                                </Tag>
+                              )}
                             {first?.asr && (
                               <div>
                                 <Typography.Text type="secondary" style={{ fontSize: 12 }}>
@@ -1073,6 +1372,15 @@ export function RecognitionPage({ mode = 'business' }: { mode?: 'business' | 'co
                                   {first.summary_stage
                                     ? ` / 总结：${recognitionStatus(first.summary_stage.status)}`
                                     : ''}
+                                </Typography.Text>
+                              </div>
+                            )}
+                            {first?.vision_stage && (
+                              <div>
+                                <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                                  识图：{recognitionStatus(first.vision_stage.status)}
+                                  {first.vision_stage.repaired ? ' · 已纠错' : ''}
+                                  {first.vision_stage.alarm_downgraded ? ' · 告警降级' : ''}
                                 </Typography.Text>
                               </div>
                             )}
@@ -1098,7 +1406,7 @@ export function RecognitionPage({ mode = 'business' }: { mode?: 'business' | 'co
                           <Button type="link" icon={<EyeOutlined />} onClick={() => setSelected(v)}>
                             查看
                           </Button>
-                          {can('recognition.write') && (
+                          {can('recognition.write') && v.pipeline !== 'image_batch_llm' && (
                             <Button
                               type="link"
                               icon={<ReloadOutlined />}
@@ -1176,7 +1484,74 @@ export function RecognitionPage({ mode = 'business' }: { mode?: 'business' | 'co
               result_days: Number(v.result_days ?? 0),
             };
             if (retention.result_days > 0 && retention.result_days < retention.media_days) {
-              message.error('结果留存天数非 0 时必须大于或等于原声留存天数');
+              message.error('结果留存天数非 0 时必须大于或等于原始媒体留存天数');
+              return;
+            }
+            if (pipeline === 'image_batch_llm') {
+              const maxFileBytes = Math.round(Number(v.image_max_file_mib) * MIB);
+              const maxBatchBytes = Math.round(Number(v.image_max_batch_mib) * MIB);
+              const maxBatchFiles = Number(v.image_max_batch_files);
+              const formats = Array.isArray(v.image_formats) ? (v.image_formats as string[]) : [];
+              if (!formats.length) {
+                message.error('请至少选择一种允许的图片格式');
+                return;
+              }
+              if (maxBatchBytes < maxFileBytes) {
+                message.error('批次总上限不能小于单张图片上限');
+                return;
+              }
+              let parsedSchema: FormatSpec = IMAGE_PRESETS.general.schema;
+              try {
+                parsedSchema = JSON.parse(String(v.vision_schema_json || '')) as FormatSpec;
+                if (
+                  !parsedSchema ||
+                  typeof parsedSchema.title !== 'string' ||
+                  (parsedSchema.mode !== 'rich_doc' &&
+                    (!Array.isArray(parsedSchema.fields) || parsedSchema.fields.length < 1))
+                ) {
+                  throw new Error('bad');
+                }
+              } catch {
+                message.error('输出模板（FormatSpec）不是合法 JSON 或缺少 title / fields');
+                return;
+              }
+              const scheme: Scheme = {
+                ...edit,
+                pipeline: 'image_batch_llm',
+                media_type: 'image',
+                output_schema_mode: 'standard_alert',
+                name: v.name,
+                description: v.description || '',
+                owner_only: Boolean(v.owner_only),
+                model: String(v.model || '').trim(),
+                prompt: String(v.prompt || ''),
+                output_mode: 'text',
+                voice: '',
+                limits: {
+                  max_file_bytes: maxFileBytes,
+                  max_audio_seconds: 0,
+                  max_batch_files: maxBatchFiles,
+                  max_batch_bytes: maxBatchBytes,
+                },
+                asr: undefined,
+                summary: undefined,
+                capabilities: {
+                  view_media_enabled: Boolean(v.view_media_enabled),
+                  download_media_enabled: Boolean(v.download_media_enabled),
+                },
+                retention,
+                vision: {
+                  batch_mode: 'single_request',
+                  max_output_tokens: Number(v.vision_max_output_tokens || 4096),
+                  output_schema: parsedSchema,
+                  schema_version: edit.vision?.schema_version || 1,
+                  fallback_on_invalid: Boolean(v.vision_fallback_on_invalid),
+                  critical_min_confidence: Number(v.vision_critical_min_confidence ?? 0.8),
+                  url_ttl_seconds: Number(v.vision_url_ttl_seconds || 300),
+                  formats,
+                },
+              };
+              void mutate(scheme, 'save', v.reason);
               return;
             }
             if (pipeline === 'audio_asr_llm') {
@@ -1297,13 +1672,14 @@ export function RecognitionPage({ mode = 'business' }: { mode?: 'business' | 'co
                 options={[
                   { label: '声音检测（audio_direct）', value: 'audio_direct' },
                   { label: 'AI 会议纪要（audio_asr_llm）', value: 'audio_asr_llm' },
+                  { label: 'AI 识图（image_batch_llm）', value: 'image_batch_llm' },
                 ]}
               />
             )}
           </Form.Item>
 
           <Form.Item name="name" label="名称" rules={[{ required: true, whitespace: true }]}>
-            <Input maxLength={50} placeholder="例如：婴儿哭声检测 或 AI 会议纪要" />
+            <Input maxLength={50} placeholder="例如：婴儿哭声检测、AI 会议纪要 或 通用看图" />
           </Form.Item>
           <Form.Item name="description" label="用户可见说明">
             <Input maxLength={300} />
@@ -1312,7 +1688,11 @@ export function RecognitionPage({ mode = 'business' }: { mode?: 'business' | 'co
             name="owner_only"
             label="仅主绑账号可见（owner_only）"
             valuePropName="checked"
-            extra="开启后分享访客不可见该类型的记录与媒体，管理后台也不展示原声与正文。"
+            extra={
+              watchedPipeline === 'image_batch_llm'
+                ? '图片方案默认开启：仅主绑可见，后台严格脱敏不展示图片与结果；如为公共区域设备可按方案关闭。'
+                : '开启后分享访客不可见该类型的记录与媒体，管理后台也不展示原声与正文。'
+            }
           >
             <Switch />
           </Form.Item>
@@ -1505,15 +1885,178 @@ export function RecognitionPage({ mode = 'business' }: { mode?: 'business' | 'co
             </>
           )}
 
+          {watchedPipeline === 'image_batch_llm' && (
+            <>
+              <Divider orientation="left">快速套用预置场景模板</Divider>
+              <Space wrap style={{ marginBottom: 16 }}>
+                {(['general', 'wiki', 'scene'] as const).map((key) => {
+                  const tpl = IMAGE_PRESETS[key];
+                  return (
+                    <Button
+                      key={key}
+                      icon={<CheckCircleOutlined />}
+                      onClick={() => {
+                        form.setFieldsValue({
+                          name: form.getFieldValue('name') || tpl.name,
+                          description: tpl.description,
+                          prompt: tpl.prompt,
+                          vision_schema_json: JSON.stringify(tpl.schema, null, 2),
+                        });
+                        message.success(`已填入「${tpl.name}」提示词与输出格式`);
+                      }}
+                    >
+                      套用「{tpl.name}」
+                    </Button>
+                  );
+                })}
+                <Button
+                  icon={<UndoOutlined />}
+                  onClick={() => {
+                    form.setFieldsValue({
+                      vision_schema_json: JSON.stringify(IMAGE_RICH_DOC_SCHEMA, null, 2),
+                    });
+                    message.success('已切换为可视化简报（rich_doc）输出格式');
+                  }}
+                >
+                  套用可视化简报（rich_doc）
+                </Button>
+              </Space>
+
+              <Divider orientation="left">上传图片限制与格式白名单</Divider>
+              <Alert
+                type="info"
+                showIcon
+                style={{ marginBottom: 16 }}
+                message="平台硬上限：每批最多 16 张、单张 ≤ 10 MiB、整批 ≤ 24 MiB。上传阶段强制剥离 EXIF（含 GPS），坏图直接拒绝不扣额度。"
+              />
+              <Space align="start" wrap>
+                <Form.Item
+                  name="image_max_batch_files"
+                  label="单批最大张数（1–16，默认 9）"
+                  rules={[{ required: true }]}
+                >
+                  <InputNumber min={1} max={16} />
+                </Form.Item>
+                <Form.Item
+                  name="image_max_file_mib"
+                  label="单张上限（MiB，1–10，默认 4）"
+                  rules={[{ required: true }]}
+                >
+                  <InputNumber min={1} max={10} />
+                </Form.Item>
+                <Form.Item
+                  name="image_max_batch_mib"
+                  label="批次总上限（MiB，1–24，默认 24）"
+                  rules={[{ required: true }]}
+                >
+                  <InputNumber min={1} max={24} />
+                </Form.Item>
+              </Space>
+              <Form.Item
+                name="image_formats"
+                label="允许的图片格式"
+                rules={[{ type: 'array', min: 1, required: true, message: '至少勾选一种格式' }]}
+              >
+                <Checkbox.Group
+                  options={[
+                    { label: 'JPEG', value: 'jpeg' },
+                    { label: 'PNG', value: 'png' },
+                    { label: 'WebP', value: 'webp' },
+                  ]}
+                />
+              </Form.Item>
+
+              <Divider orientation="left">多模态视觉分析与输出格式</Divider>
+              <Space align="start" wrap>
+                <Form.Item
+                  name="model"
+                  label="多模态视觉模型（VL）"
+                  rules={[{ required: true, whitespace: true }]}
+                >
+                  <Input placeholder="qwen3-vl-plus" style={{ width: 240 }} />
+                </Form.Item>
+                <Form.Item
+                  name="vision_max_output_tokens"
+                  label="输出 Token 上限（256–8192）"
+                  rules={[{ required: true }]}
+                >
+                  <InputNumber min={256} max={8192} style={{ width: 180 }} />
+                </Form.Item>
+                <Form.Item
+                  name="vision_url_ttl_seconds"
+                  label="模型拉图签名 TTL（秒，60–600）"
+                  rules={[{ required: true }]}
+                >
+                  <InputNumber min={60} max={600} style={{ width: 180 }} />
+                </Form.Item>
+              </Space>
+              <Form.Item
+                name="prompt"
+                label="识图提示词"
+                rules={[{ required: true, whitespace: true }]}
+              >
+                <Input.TextArea rows={5} maxLength={8000} />
+              </Form.Item>
+              <Form.Item
+                name="vision_schema_json"
+                label="方案专属 details 输出模板（FormatSpec / rich_doc JSON）"
+                extra="所有图片方案共用结果外壳（summary / speech_text / alarm / labels / details），此处仅定义 details 结构；修改结构时会自动递增 schema_version 并冻结到新任务。"
+                rules={[{ required: true, whitespace: true }]}
+              >
+                <Input.TextArea rows={8} style={{ fontFamily: 'monospace' }} />
+              </Form.Item>
+
+              <Divider orientation="left">告警门槛与格式容错</Divider>
+              <Space align="start" wrap size="large">
+                <Form.Item
+                  name="vision_critical_min_confidence"
+                  label="严重警告（critical）最低置信度（0–1）"
+                  extra="低于该置信度的 critical 警告将自动降级为 warning。"
+                  rules={[{ required: true }]}
+                >
+                  <InputNumber min={0} max={1} step={0.05} style={{ width: 180 }} />
+                </Form.Item>
+                <Form.Item
+                  name="vision_fallback_on_invalid"
+                  label="纠错后仍不合格时降级保留文本（partial_failed）"
+                  extra="关闭时（默认）将严格标记为 failed。"
+                  valuePropName="checked"
+                >
+                  <Switch />
+                </Form.Item>
+              </Space>
+
+              <Divider orientation="left">用户端图片访问开关</Divider>
+              <Space wrap size="large">
+                <Form.Item name="view_media_enabled" label="允许查看原图" valuePropName="checked">
+                  <Switch />
+                </Form.Item>
+                <Form.Item
+                  name="download_media_enabled"
+                  label="允许下载原图"
+                  valuePropName="checked"
+                >
+                  <Switch />
+                </Form.Item>
+              </Space>
+            </>
+          )}
+
           <Divider orientation="left">媒体与结果留存策略</Divider>
           <Space align="start" wrap>
             <Form.Item
               name="media_days"
-              label="原声留存天数（0 = 终态即删）"
+              label={
+                watchedPipeline === 'image_batch_llm'
+                  ? '原图留存天数（0 = 终态即删）'
+                  : '原声留存天数（0 = 终态即删）'
+              }
               extra={
                 watchedPipeline === 'audio_direct'
                   ? '设为大于 0 前须先在「服务配置」启用私有 OSS。'
-                  : '0 表示转写完成后即删原声，逐字稿与会议纪要不受影响。'
+                  : watchedPipeline === 'image_batch_llm'
+                    ? '0 表示分析完成后即删原图，仅保留结构化分析结果（默认 30 天）。'
+                    : '0 表示转写完成后即删原声，逐字稿与会议纪要不受影响。'
               }
               rules={[{ required: true }]}
             >
@@ -1521,8 +2064,12 @@ export function RecognitionPage({ mode = 'business' }: { mode?: 'business' | 'co
             </Form.Item>
             <Form.Item
               name="result_days"
-              label="结果/逐字稿留存天数（0 = 长期保留）"
-              extra="非 0 时须大于或等于原声留存天数。"
+              label={
+                watchedPipeline === 'image_batch_llm'
+                  ? '结果留存天数（0 = 长期保留）'
+                  : '结果/逐字稿留存天数（0 = 长期保留）'
+              }
+              extra="非 0 时须大于或等于原始媒体留存天数。"
               rules={[{ required: true }]}
             >
               <InputNumber min={0} max={3650} />
@@ -1551,7 +2098,8 @@ export function RecognitionPage({ mode = 'business' }: { mode?: 'business' | 'co
         title="任务元信息与逐阶段模型账本"
         extra={
           selected &&
-          can('recognition.write') && (
+          can('recognition.write') &&
+          selected.pipeline !== 'image_batch_llm' && (
             <Button
               type="primary"
               ghost
@@ -1574,7 +2122,7 @@ export function RecognitionPage({ mode = 'business' }: { mode?: 'business' | 'co
                 showIcon
                 style={{ marginBottom: 16 }}
                 message="主绑隐私保护已生效"
-                description="该记录属于主绑可见类型（owner_only），管理后台严格不展示原声播放/下载链接、逐字稿原文与会议纪要正文，仅保留任务元信息与模型调用账本供运维排障。"
+                description="该记录属于主绑可见类型（owner_only），管理后台严格不展示原声/原图链接、用户提问、逐字稿原文与分析结果正文，仅保留任务元信息与模型调用账本供运维排障。"
               />
             )}
             <Descriptions
@@ -1610,16 +2158,246 @@ export function RecognitionPage({ mode = 'business' }: { mode?: 'business' | 'co
                 },
                 {
                   key: 'media',
-                  label: '媒体与时长',
-                  children: `${selected.media_type} × ${selected.media_count || 1} · ${formatBytes(selected.file_bytes)} · ${formatDuration(selected.duration_ms)}`,
+                  label: selected.media_type === 'image' ? '图片批次' : '媒体与时长',
+                  children:
+                    selected.media_type === 'image'
+                      ? `${selected.media_count || 1} 张图 · ${formatBytes(selected.file_bytes)}`
+                      : `${selected.media_type} × ${selected.media_count || 1} · ${formatBytes(selected.file_bytes)} · ${formatDuration(selected.duration_ms)}`,
                 },
                 {
                   key: 'created_at',
                   label: '受理时间',
                   children: selected.task.created_at ? formatTime(selected.task.created_at) : '—',
                 },
+                ...(selected.pipeline === 'image_batch_llm'
+                  ? [
+                      {
+                        key: 'trigger',
+                        label: '触发方式',
+                        children:
+                          TRIGGER_LABELS[selected.task.trigger || 'manual'] ||
+                          selected.task.trigger ||
+                          '手动触发',
+                      },
+                      {
+                        key: 'versions',
+                        label: '冻结版本',
+                        children: (() => {
+                          const it = selected.task.results?.[0];
+                          return `scheme v${it?.scheme_version ?? '—'} / schema v${it?.schema_version ?? it?.vision_stage?.schema_version ?? '—'}`;
+                        })(),
+                      },
+                      ...(!selected.owner_only && selected.task.question
+                        ? [
+                            {
+                              key: 'question',
+                              label: '用户提问',
+                              span: 2,
+                              children: selected.task.question,
+                            },
+                          ]
+                        : []),
+                    ]
+                  : []),
               ]}
             />
+
+            {selected.pipeline === 'image_batch_llm' && (selected.media?.length ?? 0) > 0 && (
+              <>
+                <Typography.Title level={5} style={{ marginTop: 16 }}>
+                  上传图片（{selected.media!.length} 张）
+                </Typography.Title>
+                {!selected.owner_only ? (
+                  <>
+                    {mediaUrlError && (
+                      <Alert
+                        type="warning"
+                        showIcon
+                        style={{ marginBottom: 12 }}
+                        message={mediaUrlError}
+                      />
+                    )}
+                    {mediaUrlsLoading ? (
+                      <Typography.Text type="secondary">正在加载图片预览…</Typography.Text>
+                    ) : (
+                      <Image.PreviewGroup>
+                        <Space wrap size={12}>
+                          {selected.media!.map((m) => (
+                            <Card
+                              key={m.media_id}
+                              size="small"
+                              style={{ width: 156 }}
+                              styles={{ body: { padding: 8 } }}
+                            >
+                              {mediaUrls[m.media_id] ? (
+                                <Image
+                                  src={mediaUrls[m.media_id]}
+                                  alt={`第 ${m.seq} 张`}
+                                  width={138}
+                                  height={104}
+                                  style={{ objectFit: 'cover', borderRadius: 4 }}
+                                />
+                              ) : (
+                                <div
+                                  style={{
+                                    width: 138,
+                                    height: 104,
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'center',
+                                    background: '#f5f5f5',
+                                    borderRadius: 4,
+                                    color: '#8c8c8c',
+                                    fontSize: 12,
+                                  }}
+                                >
+                                  {m.available ? '预览不可用' : '已按留存清理'}
+                                </div>
+                              )}
+                              <div style={{ marginTop: 6, fontSize: 12 }}>
+                                <b>#{m.seq}</b> · {m.container.toUpperCase()}
+                                <br />
+                                <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                                  {m.width && m.height ? `${m.width}×${m.height} · ` : ''}
+                                  {formatBytes(m.file_bytes)}
+                                </Typography.Text>
+                              </div>
+                            </Card>
+                          ))}
+                        </Space>
+                      </Image.PreviewGroup>
+                    )}
+                  </>
+                ) : (
+                  <Table
+                    rowKey="media_id"
+                    pagination={false}
+                    size="small"
+                    dataSource={selected.media}
+                    columns={[
+                      { title: '序号', dataIndex: 'seq', render: (v: number) => `#${v}` },
+                      {
+                        title: '格式',
+                        dataIndex: 'container',
+                        render: (v: string) => v.toUpperCase(),
+                      },
+                      {
+                        title: '分辨率',
+                        render: (_, m: MediaView) =>
+                          m.width && m.height ? `${m.width} × ${m.height}` : '—',
+                      },
+                      {
+                        title: '大小',
+                        render: (_, m: MediaView) => formatBytes(m.file_bytes),
+                      },
+                      {
+                        title: '原图状态',
+                        render: (_, m: MediaView) => (
+                          <Tag color={m.available ? 'success' : 'default'}>
+                            {m.available ? '存储可用（已脱敏）' : '已清理'}
+                          </Tag>
+                        ),
+                      },
+                    ]}
+                  />
+                )}
+              </>
+            )}
+
+            {selected.pipeline === 'image_batch_llm' &&
+              !selected.owner_only &&
+              (() => {
+                const first = selected.task.results?.[0];
+                if (!first?.result && !first?.vision_stage?.fallback_text) return null;
+                const alarm = parseAlarmInfo(first?.result?.alarm);
+                const alarmMeta = alarm
+                  ? ALARM_LEVEL_META[alarm.level] || { label: alarm.level, color: 'default' }
+                  : null;
+                return (
+                  <>
+                    <Typography.Title level={5} style={{ marginTop: 16 }}>
+                      识图结果外壳
+                    </Typography.Title>
+                    <Descriptions
+                      bordered
+                      size="small"
+                      column={1}
+                      items={[
+                        {
+                          key: 'summary',
+                          label: '一句话摘要',
+                          children: first?.result?.summary || '—',
+                        },
+                        {
+                          key: 'speech_text',
+                          label: '设备播报口语',
+                          children: first?.result?.speech_text || '—',
+                        },
+                        {
+                          key: 'alarm',
+                          label: '警告（alarm）',
+                          children: alarm ? (
+                            <Space wrap>
+                              <Tag color={alarmMeta?.color}>{alarmMeta?.label}</Tag>
+                              {alarm.type && <Tag>{alarm.type}</Tag>}
+                              {typeof alarm.confidence === 'number' && (
+                                <Typography.Text type="secondary">
+                                  置信度 {(alarm.confidence * 100).toFixed(0)}%
+                                </Typography.Text>
+                              )}
+                              {first?.vision_stage?.alarm_downgraded && (
+                                <Tag color="orange">已由 critical 降级</Tag>
+                              )}
+                              {alarm.reason && <Typography.Text>{alarm.reason}</Typography.Text>}
+                            </Space>
+                          ) : (
+                            '—'
+                          ),
+                        },
+                        {
+                          key: 'labels',
+                          label: '标签（labels）',
+                          children: first?.result?.labels?.length ? (
+                            <Space wrap>
+                              {first.result.labels.map((label) => (
+                                <Tag key={label}>{label}</Tag>
+                              ))}
+                            </Space>
+                          ) : (
+                            '—'
+                          ),
+                        },
+                        ...(first?.vision_stage?.fallback_text
+                          ? [
+                              {
+                                key: 'fallback',
+                                label: '降级纯文本',
+                                children: (
+                                  <pre className="profile-json">
+                                    {first.vision_stage.fallback_text}
+                                  </pre>
+                                ),
+                              },
+                            ]
+                          : []),
+                        ...(first?.result?.details && Object.keys(first.result.details).length > 0
+                          ? [
+                              {
+                                key: 'details',
+                                label: '方案专属 details',
+                                children: (
+                                  <pre className="profile-json">
+                                    {JSON.stringify(first.result.details, null, 2)}
+                                  </pre>
+                                ),
+                              },
+                            ]
+                          : []),
+                      ]}
+                    />
+                  </>
+                );
+              })()}
 
             <Typography.Title level={5} style={{ marginTop: 16 }}>
               子项状态
@@ -1656,12 +2434,29 @@ export function RecognitionPage({ mode = 'business' }: { mode?: 'business' | 'co
                       if (row.summary_stage) {
                         parts.push(`总结：${recognitionStatus(row.summary_stage.status)}`);
                       }
+                      if (row.vision_stage) {
+                        const vFlags = [
+                          row.vision_stage.repaired ? '已纠错' : '',
+                          row.vision_stage.alarm_downgraded ? '告警降级' : '',
+                        ].filter(Boolean);
+                        parts.push(
+                          `识图：${recognitionStatus(row.vision_stage.status)}${vFlags.length ? `（${vFlags.join('、')}）` : ''}`,
+                        );
+                      }
                       const err =
-                        row.error?.msg || row.asr?.error?.msg || row.summary_stage?.error?.msg;
+                        row.error?.msg ||
+                        row.asr?.error?.msg ||
+                        row.summary_stage?.error?.msg ||
+                        row.vision_stage?.error?.msg;
                       if (err) parts.push(`错误：${err}`);
                       return parts.join('；') || '正文已按主绑隐私策略脱敏';
                     }
-                    return row.result?.summary || row.error?.msg || '暂无文字结果';
+                    return (
+                      row.result?.summary ||
+                      row.error?.msg ||
+                      row.vision_stage?.error?.msg ||
+                      '暂无文字结果'
+                    );
                   },
                 },
               ]}
