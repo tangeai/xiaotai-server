@@ -582,17 +582,28 @@ func (v *Snapshot) completeVision(x *Item, done Completion, failure *Failure, st
 		x.Speech.Status = "skipped"
 	case done.Failed && done.FallbackText != "":
 		// Schema violation after the correction attempt: keep the text, mark partial.
+		// Never swallow potential hazards into alarm.level=none; mark alarm as
+		// unverified (level=info) so callers and UI explicitly surface that safety
+		// judgment could not be validated.
 		x.Vision.Status, x.Vision.Reason, x.Vision.Error = "fallback", done.FailReason, failure
 		x.Vision.FallbackText = done.FallbackText
 		x.Status = "succeeded"
 		*status = "succeeded"
-		summary := clipRunes(collapseSpaces(done.FallbackText), 200)
+		summary := clipRunes(collapseSpaces(stripControl(done.FallbackText)), 200)
+		speech := clipRunes(sanitizeSpeechText(summary), 120)
+		if speech == "" {
+			speech = "识图输出格式异常，请查看保留原文"
+		}
 		x.Result = &Result{
 			Summary:    summary,
-			SpeechText: clipRunes(summary, 120),
-			AlarmInfo:  &Alarm{Level: AlarmLevelNone},
-			Labels:     []string{},
-			Details:    map[string]any{},
+			SpeechText: speech,
+			AlarmInfo: &Alarm{
+				Level:  AlarmLevelInfo,
+				Type:   "unverified",
+				Reason: "模型输出未通过格式校验，安全警告未判定，请查看保留原文",
+			},
+			Labels:  []string{},
+			Details: map[string]any{},
 		}
 		v.Internal[done.Work.ItemIndex] = x.Result
 	case done.Failed:

@@ -394,6 +394,17 @@ func TestPrepareImageUploadsEnforcesLimitsAndCleansUp(t *testing.T) {
 	}
 }
 
+func TestInspectImageRejectsTrailingDataAfterJPEGEOI(t *testing.T) {
+	good := jpegBytes(t, 32, 24)
+	if _, err := InspectImage(good); err != nil {
+		t.Fatalf("baseline jpeg invalid: %v", err)
+	}
+	withTrailing := append(append([]byte(nil), good...), []byte("trailing-payload-after-eoi")...)
+	if _, err := InspectImage(withTrailing); !errors.Is(err, ErrDamagedMedia) {
+		t.Fatalf("expected ErrDamagedMedia for trailing bytes after JPEG EOI, got %v", err)
+	}
+}
+
 func countPrefix(entries []os.DirEntry, prefix string) int {
 	n := 0
 	for _, e := range entries {
