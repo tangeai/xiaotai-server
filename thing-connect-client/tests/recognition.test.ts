@@ -8,9 +8,12 @@ import {
   formatTranscriptPlainText,
   INITIAL_RECORD_FILTERS,
   isAlarmActive,
+  isSignedURLExpiring,
+  mediaListKey,
   parseAlarmInfo,
   recognitionPayload,
   recordsPath,
+  runWithConcurrency,
   triggerLabel,
 } from '../src/domain/recognition.ts';
 
@@ -159,4 +162,46 @@ test('image recognition helpers parse alarm shell, trigger labels, and image fil
     duration: 3,
   });
   assert.equal(imagePath, '/v1/recognition/records?device_id=DEV-IMG&pipeline=image_batch_llm');
+});
+
+test('image gallery helpers keep stable keys, detect expiring signed URLs, and cap concurrency', async () => {
+  const k1 = mediaListKey([
+    { media_id: 10, available: true },
+    { media_id: 11, available: false },
+  ]);
+  const k2 = mediaListKey([
+    { media_id: 10, available: true },
+    { media_id: 11, available: false },
+  ]);
+  const k3 = mediaListKey([
+    { media_id: 10, available: true },
+    { media_id: 11, available: true },
+  ]);
+  assert.equal(k1, k2);
+  assert.notEqual(k1, k3);
+
+  const now = Date.parse('2026-12-19T12:00:00Z');
+  assert.equal(isSignedURLExpiring('2026-12-19T12:05:00Z', now, 15000), false);
+  assert.equal(isSignedURLExpiring('2026-12-19T12:00:10Z', now, 15000), true);
+  assert.equal(isSignedURLExpiring('2026-12-19T11:59:00Z', now, 15000), true);
+  assert.equal(isSignedURLExpiring(undefined, now, 15000), false);
+
+  let active = 0;
+  let peak = 0;
+  const items = Array.from({ length: 12 }, (_, i) => i + 1);
+  const results = await runWithConcurrency(items, 4, async n => {
+    active++;
+    peak = Math.max(peak, active);
+    await new Promise(r => setTimeout(r, 5));
+    active--;
+    if (n === 7) throw new Error('boom');
+    return n * 10;
+  });
+  assert.ok(peak <= 4, `expected peak concurrency <= 4, got ${peak}`);
+  assert.equal(results.length, 12);
+  assert.equal(results[0].status, 'fulfilled');
+  assert.equal(results[0].status === 'fulfilled' ? results[0].value : 0, 10);
+  assert.equal(results[6].status, 'rejected');
+  assert.equal(results[11].status, 'fulfilled');
+  assert.equal(results[11].status === 'fulfilled' ? results[11].value : 0, 120);
 });

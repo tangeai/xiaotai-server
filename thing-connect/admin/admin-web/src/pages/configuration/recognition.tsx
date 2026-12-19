@@ -662,6 +662,7 @@ export function RecognitionPage({ mode = 'business' }: { mode?: 'business' | 'co
   const can = (permission: string) =>
     !!access?.permissions.some((p) => p === '*' || p === permission);
   const canReadTypes = can('recognition.read');
+  const canReadMedia = can('recognition.media.read');
   const canEditDevice = can('device.recognition.write');
   const [data, typesLoading, reload] = useLoad<Scheme[]>(
     () =>
@@ -693,13 +694,21 @@ export function RecognitionPage({ mode = 'business' }: { mode?: 'business' | 'co
   const [mediaUrls, setMediaUrls] = useState<Record<number, string>>({});
   const [mediaUrlsLoading, setMediaUrlsLoading] = useState(false);
   const [mediaUrlError, setMediaUrlError] = useState('');
+  const [mediaRefreshTick, setMediaRefreshTick] = useState(0);
+  const mediaRetried = useRef<Record<number, boolean>>({});
   const [reprocessingId, setReprocessingId] = useState<number | null>(null);
   const recordRequest = useRef(0);
 
   useEffect(() => {
     setMediaUrls({});
     setMediaUrlError('');
-    if (!selected || selected.owner_only || selected.pipeline !== 'image_batch_llm') {
+    mediaRetried.current = {};
+    if (
+      !selected ||
+      selected.owner_only ||
+      selected.pipeline !== 'image_batch_llm' ||
+      !canReadMedia
+    ) {
       setMediaUrlsLoading(false);
       return;
     }
@@ -726,16 +735,31 @@ export function RecognitionPage({ mode = 'business' }: { mode?: 'business' | 'co
         else failed++;
       }
       setMediaUrls(next);
-      if (failed > 0) setMediaUrlError(`有 ${failed} 张图片暂无法加载预览链接`);
+      if (failed > 0) setMediaUrlError(`有 ${failed} 张图片暂无法加载预览链接，可点击刷新重试`);
       setMediaUrlsLoading(false);
     });
     return () => {
       cancelled = true;
     };
-  }, [selected]);
+  }, [selected, canReadMedia, mediaRefreshTick]);
+
+  const refreshAdminMediaURL = async (mediaID: number) => {
+    if (!selected || !canReadMedia || mediaRetried.current[mediaID]) return;
+    mediaRetried.current[mediaID] = true;
+    try {
+      const res = await api<{ url: string }>(
+        `/recognition/requests/${selected.id}/media/${mediaID}/url`,
+      );
+      setMediaUrls((prev) => ({ ...prev, [mediaID]: res.url }));
+      setMediaUrlError('');
+    } catch {
+      setMediaUrlError('图片预览链接可能已过期，请点击「刷新预览」重试');
+    }
+  };
 
   const watchedPipeline = (Form.useWatch('pipeline', form) ||
     (edit ? effectivePipeline(edit) : 'audio_direct')) as Pipeline;
+  const watchedOwnerOnly = Form.useWatch('owner_only', form);
   const watchedOutputs = (Form.useWatch('outputs', form) || ['text', 'audio']) as string[];
   const watchedSummaryEnabled = Form.useWatch('summary_enabled', form) ?? true;
 
@@ -1698,13 +1722,41 @@ export function RecognitionPage({ mode = 'business' }: { mode?: 'business' | 'co
             label="仅主绑账号可见（owner_only）"
             valuePropName="checked"
             extra={
-              watchedPipeline === 'image_batch_llm'
-                ? '图片方案默认开启：仅主绑可见，后台严格脱敏不展示图片与结果；如为公共区域设备可按方案关闭。'
-                : '开启后分享访客不可见该类型的记录与媒体，管理后台也不展示原声与正文。'
+              watchedPipeline === 'audio_asr_llm'
+                ? 'AI 会议纪要始终仅主绑账号可见，不可关闭。'
+                : watchedPipeline === 'image_batch_llm'
+                  ? '图片方案默认开启：仅主绑可见，后台严格脱敏不展示图片与结果；如为公共区域设备可按方案关闭（需二次确认）。'
+                  : '开启后分享访客不可见该类型的记录与媒体，管理后台也不展示原声与正文。'
             }
           >
-            <Switch />
+            <Switch
+              disabled={watchedPipeline === 'audio_asr_llm'}
+              onChange={(checked) => {
+                if (watchedPipeline === 'image_batch_llm' && !checked) {
+                  form.setFieldValue('owner_only', true);
+                  modal.confirm({
+                    title: '确认关闭「仅主绑账号可见」？',
+                    content:
+                      '关闭后，设备共享访客及具备识图原图查看权限（recognition.media.read）的管理后台人员均可查看该方案拍摄的原图、用户提问与识别结果。如涉及家庭隐私画面，请保持开启。',
+                    okText: '确认关闭',
+                    okButtonProps: { danger: true },
+                    cancelText: '保持开启',
+                    onOk: () => {
+                      form.setFieldValue('owner_only', false);
+                    },
+                  });
+                }
+              }}
+            />
           </Form.Item>
+          {watchedPipeline === 'image_batch_llm' && watchedOwnerOnly === false && (
+            <Alert
+              type="warning"
+              showIcon
+              style={{ marginBottom: 16 }}
+              message="已关闭主绑隐私保护：该方案的拍摄原图与识别结果将对共享访客可见，且管理后台获授权人员可审阅原图（每次查看写入审计日志）。"
+            />
+          )}
 
           {watchedPipeline === 'audio_direct' && (
             <>
@@ -2213,11 +2265,40 @@ export function RecognitionPage({ mode = 'business' }: { mode?: 'business' | 'co
 
             {selected.pipeline === 'image_batch_llm' && (selected.media?.length ?? 0) > 0 && (
               <>
-                <Typography.Title level={5} style={{ marginTop: 16 }}>
-                  上传图片（{selected.media!.length} 张）
-                </Typography.Title>
+                <Space
+                  style={{
+                    marginTop: 16,
+                    marginBottom: 8,
+                    width: '100%',
+                    justifyContent: 'space-between',
+                  }}
+                >
+                  <Typography.Title level={5} style={{ margin: 0 }}>
+                    上传图片（{selected.media!.length} 张）
+                  </Typography.Title>
+                  {!selected.owner_only &&
+                    canReadMedia &&
+                    selected.media!.some((m) => m.available) && (
+                      <Button
+                        size="small"
+                        icon={<ReloadOutlined />}
+                        loading={mediaUrlsLoading}
+                        onClick={() => setMediaRefreshTick((n) => n + 1)}
+                      >
+                        刷新预览
+                      </Button>
+                    )}
+                </Space>
                 {!selected.owner_only ? (
                   <>
+                    {!canReadMedia && (
+                      <Alert
+                        type="info"
+                        showIcon
+                        style={{ marginBottom: 12 }}
+                        message="当前账号未授予查看识图原图权限（recognition.media.read），仅展示图片元信息。"
+                      />
+                    )}
                     {mediaUrlError && (
                       <Alert
                         type="warning"
@@ -2228,7 +2309,7 @@ export function RecognitionPage({ mode = 'business' }: { mode?: 'business' | 'co
                     )}
                     {mediaUrlsLoading ? (
                       <Typography.Text type="secondary">正在加载图片预览…</Typography.Text>
-                    ) : (
+                    ) : canReadMedia ? (
                       <Image.PreviewGroup>
                         <Space wrap size={12}>
                           {selected.media!.map((m) => (
@@ -2245,6 +2326,7 @@ export function RecognitionPage({ mode = 'business' }: { mode?: 'business' | 'co
                                   width={138}
                                   height={104}
                                   style={{ objectFit: 'cover', borderRadius: 4 }}
+                                  onError={() => void refreshAdminMediaURL(m.media_id)}
                                 />
                               ) : (
                                 <div
@@ -2275,6 +2357,38 @@ export function RecognitionPage({ mode = 'business' }: { mode?: 'business' | 'co
                           ))}
                         </Space>
                       </Image.PreviewGroup>
+                    ) : (
+                      <Table
+                        rowKey="media_id"
+                        pagination={false}
+                        size="small"
+                        dataSource={selected.media}
+                        columns={[
+                          { title: '序号', dataIndex: 'seq', render: (v: number) => `#${v}` },
+                          {
+                            title: '格式',
+                            dataIndex: 'container',
+                            render: (v: string) => v.toUpperCase(),
+                          },
+                          {
+                            title: '分辨率',
+                            render: (_, m: MediaView) =>
+                              m.width && m.height ? `${m.width} × ${m.height}` : '—',
+                          },
+                          {
+                            title: '大小',
+                            render: (_, m: MediaView) => formatBytes(m.file_bytes),
+                          },
+                          {
+                            title: '原图状态',
+                            render: (_, m: MediaView) => (
+                              <Tag color={m.available ? 'blue' : 'default'}>
+                                {m.available ? '存储可用（需原图权限）' : '已清理'}
+                              </Tag>
+                            ),
+                          },
+                        ]}
+                      />
                     )}
                   </>
                 ) : (

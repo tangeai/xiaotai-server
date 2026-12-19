@@ -311,6 +311,43 @@ export function formatBytes(bytes?: number) {
   return `${bytes} B`;
 }
 
+// Stable key for image media list so parent array re-creation does not re-fetch URLs.
+export function mediaListKey(items: Pick<MediaView, 'media_id' | 'available'>[]): string {
+  return items.map(m => `${m.media_id}:${m.available ? 1 : 0}`).join(',');
+}
+
+// Returns true when a signed URL is missing or within skewMs (default 15s) of expiry.
+export function isSignedURLExpiring(expiresAt?: string, nowMs = Date.now(), skewMs = 15000): boolean {
+  if (!expiresAt) return false;
+  const expMs = Date.parse(expiresAt);
+  if (!Number.isFinite(expMs)) return false;
+  return expMs - nowMs <= skewMs;
+}
+
+// Executes async tasks with bounded concurrency while preserving input order.
+export async function runWithConcurrency<T, R>(
+  items: T[],
+  limit: number,
+  worker: (item: T) => Promise<R>,
+): Promise<PromiseSettledResult<R>[]> {
+  const results = new Array<PromiseSettledResult<R>>(items.length);
+  const concurrency = Math.max(1, Math.min(limit, items.length || 1));
+  let cursor = 0;
+  async function runner() {
+    while (cursor < items.length) {
+      const idx = cursor++;
+      try {
+        const value = await worker(items[idx]);
+        results[idx] = { status: 'fulfilled', value };
+      } catch (reason) {
+        results[idx] = { status: 'rejected', reason };
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: concurrency }, () => runner()));
+  return results;
+}
+
 function calendar(d: Date) {
   return [d.getFullYear(), pad(d.getMonth() + 1), pad(d.getDate())].join('-');
 }

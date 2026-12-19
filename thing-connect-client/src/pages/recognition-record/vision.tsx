@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Taro from '@tarojs/taro';
 import { Image, Text, View } from '@tarojs/components';
 import { Notice } from '../../components/ui';
@@ -6,7 +6,10 @@ import { Button } from '../../platform/button';
 import {
   alarmLevelLabel,
   formatBytes,
+  isSignedURLExpiring,
+  mediaListKey,
   parseAlarmInfo,
+  runWithConcurrency,
   triggerLabel,
   type MediaURLResult,
   type MediaView,
@@ -18,6 +21,14 @@ import { downloadRemoteImage } from '../../platform/recognition-export';
 import { tr } from '../../platform/translate';
 import { ApiError, errorText, request } from '../../services/api';
 import { StructuredContent } from './summary';
+
+type SignedMediaEntry = {
+  url: string;
+  expiresAt?: string;
+  gen?: number;
+};
+
+const MEDIA_FETCH_CONCURRENCY = 4;
 
 export function ImageRecordView({
   recordPath,
@@ -39,15 +50,25 @@ export function ImageRecordView({
         .sort((a, b) => a.seq - b.seq),
     [media],
   );
+  const imagesKey = useMemo(() => mediaListKey(images), [images]);
+  const imagesRef = useRef(images);
+  imagesRef.current = images;
+
   const canView = Boolean(capabilities.view_media_enabled);
   const canDownload = Boolean(capabilities.download_media_enabled);
 
-  const [urls, setUrls] = useState<Record<number, string>>({});
+  const [entries, setEntries] = useState<Record<number, SignedMediaEntry>>({});
   const [loadingUrls, setLoadingUrls] = useState(false);
   const [galleryError, setGalleryError] = useState('');
   const [downloadingId, setDownloadingId] = useState<number | null>(null);
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
+  const [reloadTick, setReloadTick] = useState(0);
+
   const alive = useRef(true);
+  const inFlightRefresh = useRef<Record<number, Promise<SignedMediaEntry | null> | undefined>>({});
+  const autoRetried = useRef<Record<number, boolean>>({});
+  const lightboxRef = useRef<HTMLElement | null>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     alive.current = true;
@@ -55,57 +76,211 @@ export function ImageRecordView({
   }, []);
 
   useEffect(() => {
-    setUrls({});
+    setEntries({});
     setGalleryError('');
     setLightboxIndex(null);
+    inFlightRefresh.current = {};
+    autoRetried.current = {};
     if (!canView) {
       setLoadingUrls(false);
       return;
     }
-    const available = images.filter(m => m.available);
+    const available = imagesRef.current.filter(m => m.available);
     if (!available.length) {
       setLoadingUrls(false);
       return;
     }
     let cancelled = false;
     setLoadingUrls(true);
-    void Promise.allSettled(
-      available.map(async m => {
-        const res = await request<MediaURLResult>(`${recordPath}/media/${m.media_id}/url?disposition=inline`);
-        return [m.media_id, res.url] as const;
-      }),
-    ).then(results => {
+    void runWithConcurrency(available, MEDIA_FETCH_CONCURRENCY, async m => {
+      const res = await request<MediaURLResult>(`${recordPath}/media/${m.media_id}/url?disposition=inline`);
+      return [m.media_id, { url: res.url, expiresAt: res.expires_at }] as const;
+    }).then(results => {
       if (cancelled || !alive.current) return;
-      const next: Record<number, string> = {};
+      const next: Record<number, SignedMediaEntry> = {};
       let failed = 0;
       for (const r of results) {
         if (r.status === 'fulfilled') next[r.value[0]] = r.value[1];
         else failed++;
       }
-      setUrls(next);
-      if (failed > 0) setGalleryError(`有 ${failed} 张图片暂无法加载，请点击刷新重试`);
+      setEntries(next);
+      if (failed > 0) setGalleryError(tr('图片链接暂无法加载，请点击重新加载'));
       setLoadingUrls(false);
     });
     return () => { cancelled = true; };
-  }, [canView, images, recordPath]);
+  }, [canView, imagesKey, recordPath, reloadTick]);
+
+  const refreshMediaURL = useCallback(async (mediaID: number): Promise<SignedMediaEntry | null> => {
+    const existing = inFlightRefresh.current[mediaID];
+    if (existing) return existing;
+    const req = request<MediaURLResult>(`${recordPath}/media/${mediaID}/url?disposition=inline`)
+      .then(res => {
+        const entry: SignedMediaEntry = { url: res.url, expiresAt: res.expires_at };
+        if (alive.current) {
+          setEntries(prev => ({
+            ...prev,
+            [mediaID]: { ...entry, gen: (prev[mediaID]?.gen ?? 0) + 1 },
+          }));
+        }
+        return entry;
+      })
+      .catch(() => null)
+      .finally(() => {
+        delete inFlightRefresh.current[mediaID];
+      });
+    inFlightRefresh.current[mediaID] = req;
+    return req;
+  }, [recordPath]);
+
+  const handleImageError = useCallback(async (mediaID: number) => {
+    if (!canView || !alive.current) return;
+    if (autoRetried.current[mediaID]) {
+      setGalleryError(tr('图片链接已过期或加载失败，请点击重新加载'));
+      return;
+    }
+    autoRetried.current[mediaID] = true;
+    const refreshed = await refreshMediaURL(mediaID);
+    if (!refreshed && alive.current) {
+      setGalleryError(tr('图片链接已过期或加载失败，请点击重新加载'));
+    } else if (alive.current) {
+      setGalleryError('');
+    }
+  }, [canView, refreshMediaURL]);
 
   const loadedEntries = useMemo(
-    () => images.filter(m => Boolean(urls[m.media_id])).map(m => ({ media: m, url: urls[m.media_id] })),
-    [images, urls],
+    () => images.filter(m => Boolean(entries[m.media_id]?.url)).map(m => ({
+      media: m,
+      url: entries[m.media_id].url,
+      expiresAt: entries[m.media_id].expiresAt,
+    })),
+    [images, entries],
   );
 
-  function openPreview(mediaID: number) {
+  const ensureFreshBeforeView = useCallback(async (targets: { media: MediaView; url: string; expiresAt?: string }[]) => {
+    const expired = targets.filter(t => isSignedURLExpiring(t.expiresAt));
+    if (!expired.length) return targets.map(t => t.url);
+    const results = await runWithConcurrency(expired, MEDIA_FETCH_CONCURRENCY, async t => {
+      const fresh = await refreshMediaURL(t.media.media_id);
+      return [t.media.media_id, fresh?.url || t.url] as const;
+    });
+    const map: Record<number, string> = {};
+    for (const r of results) {
+      if (r.status === 'fulfilled') map[r.value[0]] = r.value[1];
+    }
+    return targets.map(t => map[t.media.media_id] || t.url);
+  }, [refreshMediaURL]);
+
+  async function openPreview(mediaID: number) {
     const idx = loadedEntries.findIndex(e => e.media.media_id === mediaID);
     if (idx < 0) return;
     if (process.env.TARO_ENV === 'h5') {
+      if (typeof document !== 'undefined' && document.activeElement instanceof HTMLElement) {
+        previousFocusRef.current = document.activeElement;
+      }
+      if (isSignedURLExpiring(loadedEntries[idx].expiresAt)) {
+        void refreshMediaURL(mediaID);
+      }
       setLightboxIndex(idx);
       return;
     }
+    const freshUrls = await ensureFreshBeforeView(loadedEntries);
+    if (!alive.current) return;
     void Taro.previewImage({
-      current: loadedEntries[idx].url,
-      urls: loadedEntries.map(e => e.url),
+      current: freshUrls[idx] || loadedEntries[idx].url,
+      urls: freshUrls,
     });
   }
+
+  const closeLightbox = useCallback(() => {
+    setLightboxIndex(null);
+    if (process.env.TARO_ENV === 'h5') {
+      const prev = previousFocusRef.current;
+      previousFocusRef.current = null;
+      if (prev && typeof prev.focus === 'function') {
+        setTimeout(() => prev.focus(), 0);
+      }
+    }
+  }, []);
+
+  const stepLightbox = useCallback((delta: number) => {
+    setLightboxIndex(curr => {
+      if (curr === null) return null;
+      const next = Math.max(0, Math.min(loadedEntries.length - 1, curr + delta));
+      const target = loadedEntries[next];
+      if (target && isSignedURLExpiring(target.expiresAt)) {
+        void refreshMediaURL(target.media.media_id);
+      }
+      return next;
+    });
+  }, [loadedEntries, refreshMediaURL]);
+
+  // I7: H5 lightbox keyboard shortcuts (Esc/ArrowLeft/ArrowRight), focus trap/restore, and body scroll lock.
+  useEffect(() => {
+    if (process.env.TARO_ENV !== 'h5' || lightboxIndex === null || typeof document === 'undefined') {
+      return;
+    }
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+
+    const dialog = lightboxRef.current;
+    const activeSeq = loadedEntries[lightboxIndex]?.media.seq;
+    const syncLightboxImgAlt = () => {
+      if (!dialog || !activeSeq) return;
+      const lbImg = dialog.querySelector('img');
+      if (lbImg) {
+        lbImg.setAttribute('alt', `${tr('图片大图预览')} #${activeSeq}`);
+      }
+    };
+    if (dialog) {
+      dialog.setAttribute('role', 'dialog');
+      dialog.setAttribute('aria-modal', 'true');
+      dialog.setAttribute('aria-label', tr('图片大图预览'));
+      syncLightboxImgAlt();
+      const closeBtn = dialog.querySelector('[data-lightbox-close="true"]') as HTMLElement | null;
+      if (closeBtn && typeof closeBtn.focus === 'function') {
+        closeBtn.focus();
+      }
+    }
+    const rafId = typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function'
+      ? window.requestAnimationFrame(syncLightboxImgAlt)
+      : 0;
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        closeLightbox();
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        stepLightbox(-1);
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        stepLightbox(1);
+      } else if (e.key === 'Tab' && dialog) {
+        const focusables = Array.from(
+          dialog.querySelectorAll<HTMLElement>('button:not([disabled]), taro-button-core:not([disabled="true"]), [tabindex="0"]'),
+        ).filter(el => el.offsetParent !== null && !el.hasAttribute('disabled') && el.getAttribute('aria-disabled') !== 'true');
+        if (!focusables.length) return;
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
+    };
+
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      if (rafId && typeof window !== 'undefined' && typeof window.cancelAnimationFrame === 'function') {
+        window.cancelAnimationFrame(rafId);
+      }
+      document.removeEventListener('keydown', onKeyDown);
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [lightboxIndex, loadedEntries, closeLightbox, stepLightbox]);
 
   async function handleDownload(m: MediaView) {
     if (downloadingId !== null) return;
@@ -157,15 +332,23 @@ export function ImageRecordView({
           {loadingUrls && <Text className='muted'>{tr('正在加载图片…')}</Text>}
           <View className='rec-gallery-grid'>
             {images.map(m => {
-              const url = urls[m.media_id];
+              const url = entries[m.media_id]?.url;
               return <View key={m.media_id} className='rec-gallery-cell'>
                 {url ? (
                   <Button
                     className='rec-gallery-thumb-btn'
                     ariaLabel={`${tr('查看第')} ${m.seq} ${tr('张图片')}`}
-                    onClick={() => openPreview(m.media_id)}
+                    onClick={() => void openPreview(m.media_id)}
                   >
-                    <Image className='rec-gallery-img' src={url} mode='aspectFill' lazyLoad />
+                    <Image
+                      key={`${m.media_id}-${entries[m.media_id]?.gen ?? 0}`}
+                      className='rec-gallery-img'
+                      src={url}
+                      mode='aspectFill'
+                      lazyLoad
+                      imgProps={{ alt: `第 ${m.seq} 张图片` }}
+                      onError={() => void handleImageError(m.media_id)}
+                    />
                     <Text className='rec-gallery-badge'>#{m.seq}</Text>
                   </Button>
                 ) : (
@@ -193,7 +376,20 @@ export function ImageRecordView({
           </View>
         </>
       )}
-      <Notice error>{galleryError}</Notice>
+      {!!galleryError && (
+        <View className='row between' style={{ marginTop: '10px', gap: '8px' }}>
+          <Notice error>{galleryError}</Notice>
+          {canView && hasAnyAvailable && (
+            <Button
+              className='rec-tool-btn'
+              disabled={loadingUrls}
+              onClick={() => setReloadTick(n => n + 1)}
+            >
+              <Text>{tr('重新加载图片')}</Text>
+            </Button>
+          )}
+        </View>
+      )}
     </View>
 
     {/* Alarm banner when info / warning / critical */}
@@ -207,7 +403,7 @@ export function ImageRecordView({
             {alarm.type && <Text className='rec-tag'>{alarm.type}</Text>}
             {vision?.alarm_downgraded && <Text className='rec-tag'>{tr('已由严重警告降级')}</Text>}
           </View>
-          {typeof alarm.confidence === 'number' && (
+          {typeof alarm.confidence === 'number' && alarm.confidence > 0 && (
             <Text className='rec-alarm-conf'>{tr('置信度')} {Math.round(alarm.confidence * 100)}%</Text>
           )}
         </View>
@@ -267,9 +463,13 @@ export function ImageRecordView({
       )}
     </View>
 
-    {/* H5 Lightbox Overlay */}
+    {/* H5 Lightbox Overlay with keyboard & ARIA accessibility */}
     {process.env.TARO_ENV === 'h5' && activeLightbox && lightboxIndex !== null && (
-      <View className='rec-lightbox' onClick={() => setLightboxIndex(null)}>
+      <View
+        ref={node => { lightboxRef.current = node as unknown as HTMLElement | null; }}
+        className='rec-lightbox'
+        onClick={closeLightbox}
+      >
         <View className='rec-lightbox-inner' onClick={e => e.stopPropagation()}>
           <View className='rec-lightbox-top'>
             <Text className='rec-lightbox-counter'>
@@ -285,25 +485,37 @@ export function ImageRecordView({
                   <Text>{tr('下载原图')}</Text>
                 </Button>
               )}
-              <Button className='rec-lightbox-btn' onClick={() => setLightboxIndex(null)}>
+              <Button
+                className='rec-lightbox-btn'
+                data-lightbox-close='true'
+                ariaLabel={tr('关闭图片预览')}
+                onClick={closeLightbox}
+              >
                 <Text>{tr('关闭')}</Text>
               </Button>
             </View>
           </View>
-          <Image className='rec-lightbox-img' src={activeLightbox.url} mode='aspectFit' />
+          <Image
+            key={`${activeLightbox.media.media_id}-${entries[activeLightbox.media.media_id]?.gen ?? 0}`}
+            className='rec-lightbox-img'
+            src={activeLightbox.url}
+            mode='aspectFit'
+            imgProps={{ alt: `第 ${activeLightbox.media.seq} 张图片` }}
+            onError={() => void handleImageError(activeLightbox.media.media_id)}
+          />
           {loadedEntries.length > 1 && (
             <View className='rec-lightbox-nav'>
               <Button
                 className='rec-lightbox-btn'
                 disabled={lightboxIndex <= 0}
-                onClick={() => setLightboxIndex(Math.max(0, lightboxIndex - 1))}
+                onClick={() => stepLightbox(-1)}
               >
                 <Text>{tr('上一张')}</Text>
               </Button>
               <Button
                 className='rec-lightbox-btn'
                 disabled={lightboxIndex >= loadedEntries.length - 1}
-                onClick={() => setLightboxIndex(Math.min(loadedEntries.length - 1, lightboxIndex + 1))}
+                onClick={() => stepLightbox(1)}
               >
                 <Text>{tr('下一张')}</Text>
               </Button>
