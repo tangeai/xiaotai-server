@@ -3,6 +3,7 @@
 package recognition
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -87,6 +88,10 @@ type SchemeCapabilities struct {
 	DownloadAudioEnabled bool `json:"download_audio_enabled"`
 	ExportPDFEnabled     bool `json:"export_pdf_enabled"`
 	ExportTextEnabled    bool `json:"export_text_enabled"`
+	// ViewMediaEnabled and DownloadMediaEnabled gate original images
+	// (image_batch_llm); audio keeps the playback/download flags above.
+	ViewMediaEnabled     bool `json:"view_media_enabled,omitempty"`
+	DownloadMediaEnabled bool `json:"download_media_enabled,omitempty"`
 }
 
 type RetentionConfig struct {
@@ -114,6 +119,7 @@ type Scheme struct {
 	Summary          *SummaryConfig      `json:"summary,omitempty"`
 	Capabilities     *SchemeCapabilities `json:"capabilities,omitempty"`
 	Retention        *RetentionConfig    `json:"retention,omitempty"`
+	Vision           *VisionConfig       `json:"vision,omitempty"`
 	Enabled          bool                `json:"enabled"`
 }
 
@@ -141,7 +147,7 @@ func (s Scheme) EffectiveRetention() RetentionConfig {
 	if s.Retention != nil {
 		return *s.Retention
 	}
-	if s.EffectivePipeline() == PipelineAudioASRLLM {
+	if s.EffectivePipeline() == PipelineAudioASRLLM || s.EffectivePipeline() == PipelineImageBatchLLM {
 		return RetentionConfig{MediaDays: 30, ResultDays: 90}
 	}
 	return RetentionConfig{MediaDays: 0, ResultDays: 0}
@@ -159,6 +165,10 @@ func (s Scheme) EffectiveCapabilities() SchemeCapabilities {
 			ExportPDFEnabled:     true,
 			ExportTextEnabled:    true,
 		}
+	}
+	if s.EffectivePipeline() == PipelineImageBatchLLM {
+		keep := s.EffectiveRetention().MediaDays > 0
+		return SchemeCapabilities{ViewMediaEnabled: keep, DownloadMediaEnabled: keep}
 	}
 	return SchemeCapabilities{
 		PlaybackEnabled:      s.EffectiveRetention().MediaDays > 0,
@@ -196,7 +206,61 @@ func (s Scheme) Normalize() Scheme {
 			r := s.EffectiveRetention()
 			s.Retention = &r
 		}
+		// Meeting notes are private to the bound owner by design.
+		s.OwnerOnly = true
 	}
+	if s.Pipeline == PipelineImageBatchLLM {
+		s = s.normalizeImage()
+	}
+	return s
+}
+
+// normalizeImage fills the image_batch_llm defaults without overriding explicit settings.
+func (s Scheme) normalizeImage() Scheme {
+	if s.OutputMode == "" {
+		s.OutputMode = "text"
+	}
+	if s.Limits.MaxFileBytes == 0 {
+		s.Limits.MaxFileBytes = DefaultImageFileBytes
+	}
+	if s.Limits.MaxBatchFiles == 0 {
+		s.Limits.MaxBatchFiles = DefaultImageBatchFiles
+	}
+	if s.Limits.MaxBatchBytes == 0 {
+		s.Limits.MaxBatchBytes = DefaultImageBatchBytes
+	}
+	if s.Capabilities == nil {
+		c := s.EffectiveCapabilities()
+		s.Capabilities = &c
+	}
+	if s.Retention == nil {
+		r := s.EffectiveRetention()
+		s.Retention = &r
+	}
+	v := VisionConfig{}
+	if s.Vision != nil {
+		v = *s.Vision
+	}
+	if v.BatchMode == "" {
+		v.BatchMode = BatchModeSingle
+	}
+	if v.MaxOutputTokens == 0 {
+		v.MaxOutputTokens = DefaultVisionMaxOutputTokens
+	}
+	if v.URLTTLSeconds == 0 {
+		v.URLTTLSeconds = DefaultVisionURLTTLSeconds
+	}
+	if v.SchemaVersion == 0 {
+		v.SchemaVersion = 1
+	}
+	if len(v.Formats) == 0 {
+		v.Formats = []string{ContainerJPEG, ContainerPNG, ContainerWebP}
+	}
+	if v.CriticalMinConfidence == nil {
+		c := DefaultCriticalMinConfidence
+		v.CriticalMinConfidence = &c
+	}
+	s.Vision = &v
 	return s
 }
 
@@ -210,6 +274,7 @@ type Policy struct {
 	Allowed             bool      `json:"allowed"`
 	MonthlyLimit        int64     `json:"monthly_limit"`
 	MonthlyAudioSeconds int64     `json:"monthly_audio_seconds"`
+	MonthlyImageLimit   int64     `json:"monthly_image_limit"`
 	Revision            int64     `json:"revision"`
 	Schemes             []Binding `json:"schemes"`
 }
@@ -219,6 +284,7 @@ func DefaultPolicy() Policy {
 		Allowed:             true,
 		MonthlyLimit:        DefaultMonthlyLimit,
 		MonthlyAudioSeconds: DefaultMonthlyAudioSeconds,
+		MonthlyImageLimit:   DefaultMonthlyImageLimit,
 		Schemes:             []Binding{},
 	}
 }
@@ -233,6 +299,8 @@ type Usage struct {
 	TTSCharacters int64  `json:"tts_characters"`
 	ASRCalls      int64  `json:"asr_calls,omitempty"`
 	SummaryCalls  int64  `json:"summary_calls,omitempty"`
+	ImageCount    int64  `json:"image_count"`
+	VisionCalls   int64  `json:"vision_calls,omitempty"`
 }
 
 type AudioFormatSpec struct {
@@ -288,6 +356,7 @@ type PipelineState struct {
 	Limits           *Limits              `json:"upload_limits,omitempty"`
 	Preferred        *AudioFormatSpec     `json:"preferred,omitempty"`
 	Accepted         []AudioFormatSpec    `json:"accepted,omitempty"`
+	AcceptedImages   []ImageFormatSpec    `json:"accepted_images,omitempty"`
 }
 
 type State struct {
@@ -331,11 +400,62 @@ type LongUploadRequest struct {
 	SHA256      string
 }
 
+// Result is the delivered outcome of one item. Audio pipelines emit alarm as a
+// boolean; image pipelines emit the full alarm object ({level,type,reason,confidence})
+// plus speech_text. Alarm stays true when the image alarm level is warning or critical.
 type Result struct {
-	Summary string         `json:"summary"`
-	Alarm   bool           `json:"alarm"`
-	Labels  []string       `json:"labels"`
-	Details map[string]any `json:"details"`
+	Summary    string         `json:"summary"`
+	Alarm      bool           `json:"alarm"`
+	Labels     []string       `json:"labels"`
+	Details    map[string]any `json:"details"`
+	SpeechText string         `json:"speech_text,omitempty"`
+	AlarmInfo  *Alarm         `json:"-"`
+}
+
+type resultWire struct {
+	Summary    string         `json:"summary"`
+	Alarm      any            `json:"alarm"`
+	Labels     []string       `json:"labels"`
+	Details    map[string]any `json:"details"`
+	SpeechText string         `json:"speech_text,omitempty"`
+}
+
+func (r Result) MarshalJSON() ([]byte, error) {
+	w := resultWire{Summary: r.Summary, Alarm: r.Alarm, Labels: r.Labels, Details: r.Details, SpeechText: r.SpeechText}
+	if r.AlarmInfo != nil {
+		w.Alarm = r.AlarmInfo
+	}
+	return json.Marshal(w)
+}
+
+func (r *Result) UnmarshalJSON(b []byte) error {
+	var w struct {
+		Summary    string          `json:"summary"`
+		Alarm      json.RawMessage `json:"alarm"`
+		Labels     []string        `json:"labels"`
+		Details    map[string]any  `json:"details"`
+		SpeechText string          `json:"speech_text"`
+	}
+	if err := json.Unmarshal(b, &w); err != nil {
+		return err
+	}
+	*r = Result{Summary: w.Summary, Labels: w.Labels, Details: w.Details, SpeechText: w.SpeechText}
+	trimmed := bytes.TrimSpace(w.Alarm)
+	switch {
+	case len(trimmed) == 0 || string(trimmed) == "null":
+	case trimmed[0] == '{':
+		var a Alarm
+		if err := json.Unmarshal(trimmed, &a); err != nil {
+			return err
+		}
+		r.AlarmInfo = &a
+		r.Alarm = a.Active()
+	default:
+		if err := json.Unmarshal(trimmed, &r.Alarm); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 type Failure struct {
@@ -379,6 +499,8 @@ type Item struct {
 	Error         *Failure      `json:"error"`
 	ASR           *ASRStage     `json:"asr,omitempty"`
 	SummaryStage  *SummaryStage `json:"summary_stage,omitempty"`
+	Vision        *VisionStage  `json:"vision_stage,omitempty"`
+	SchemaVersion int64         `json:"schema_version,omitempty"`
 	Speech        Speech        `json:"speech"`
 }
 
@@ -394,6 +516,8 @@ type Task struct {
 	FileBytes       int64      `json:"file_bytes,omitempty"`
 	DurationMS      int64      `json:"duration_ms,omitempty"`
 	ResultExpiresAt *time.Time `json:"result_expires_at,omitempty"`
+	Question        string     `json:"question,omitempty"`
+	Trigger         string     `json:"trigger,omitempty"`
 	Status          string     `json:"status"`
 	Revision        int64      `json:"status_revision"`
 	Results         []Item     `json:"results"`
@@ -445,6 +569,8 @@ type MediaView struct {
 	MimeType   string     `json:"mime_type"`
 	FileBytes  int64      `json:"file_bytes"`
 	DurationMS int64      `json:"duration_ms,omitempty"`
+	Width      int        `json:"width,omitempty"`
+	Height     int        `json:"height,omitempty"`
 	ExpiresAt  *time.Time `json:"expires_at,omitempty"`
 	Available  bool       `json:"available"`
 }
@@ -505,6 +631,9 @@ type Work struct {
 	InternalResult *Result
 	Segments       []TranscriptSegment
 	Lease          string
+	Question       string
+	Trigger        string
+	Context        ImageContext
 }
 
 type Completion struct {
@@ -522,6 +651,11 @@ type Completion struct {
 	Unknown          bool
 	FailReason       string
 	FailMessage      string
+	// Vision stage artifacts.
+	RepairUsage     *CallUsage
+	Repaired        bool
+	AlarmDowngraded bool
+	FallbackText    string
 }
 
 type Event struct {
@@ -557,6 +691,43 @@ type Notifier interface {
 	Publish(context.Context, string, []byte) error
 }
 
+// NegotiateRuntime reports which server capabilities are configured right now.
+type NegotiateRuntime struct {
+	StorageEnabled bool
+	// APIReady covers the audio pipelines (main and ASR keys); VisionReady the image pipeline.
+	APIReady    bool
+	VisionReady bool
+}
+
+// ImageBatchRequest is an unsanitized multi-image submission.
+type ImageBatchRequest struct {
+	ID       string
+	Revision int64
+	SchemeID string
+	Question string
+	Trigger  string
+	Files    []RawImage
+}
+
+// ImageBatchPrepare is the validated batch handed to the store for reservation.
+type ImageBatchPrepare struct {
+	ID          string
+	Revision    int64
+	SchemeID    string
+	Question    string
+	Trigger     string
+	Fingerprint string
+	Uploads     []ImageUpload
+}
+
+// PrepareImageBatchResult holds the reserved task and one media row per image.
+type PrepareImageBatchResult struct {
+	TaskKey int64
+	Task    Task
+	Media   []MediaRecord
+	Fresh   bool
+}
+
 // PrepareLongUploadResult holds the reserved task and media row while uploading to OSS.
 type PrepareLongUploadResult struct {
 	TaskKey int64
@@ -590,7 +761,8 @@ type Store interface {
 // user record, and retention lifecycle persistence.
 type UnifiedStore interface {
 	Store
-	Negotiate(ctx context.Context, actor Actor, deviceID string, req NegotiateRequest, storageEnabled bool, apiKeyConfigured bool) (NegotiateResponse, error)
+	Negotiate(ctx context.Context, actor Actor, deviceID string, req NegotiateRequest, runtime NegotiateRuntime) (NegotiateResponse, error)
+	PrepareImageBatchUpload(ctx context.Context, actor Actor, deviceID string, req ImageBatchPrepare, storageScope string, keyPrefix string) (PrepareImageBatchResult, error)
 	SubmitDirectWithMedia(ctx context.Context, actor Actor, deviceID string, req Request, hash string, media *MediaRecord) (Task, bool, error)
 	PrepareLongUpload(ctx context.Context, actor Actor, deviceID string, req LongUploadRequest, durationMS int64, storageScope string, keyPrefix string) (PrepareLongUploadResult, error)
 	FinalizeLongUpload(ctx context.Context, taskKey int64, success bool) (Task, error)

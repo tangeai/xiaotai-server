@@ -97,8 +97,9 @@ func main() {
 				return e
 			}
 			var secret struct {
-				APIKey    string `json:"api_key"`
-				ASRAPIKey string `json:"asr_api_key"`
+				APIKey       string `json:"api_key"`
+				ASRAPIKey    string `json:"asr_api_key"`
+				VisionAPIKey string `json:"vision_api_key"`
 			}
 			if len(s.Secrets) > 0 {
 				if e = json.Unmarshal(s.Secrets, &secret); e != nil {
@@ -107,6 +108,7 @@ func main() {
 			}
 			v.APIKey = secret.APIKey
 			v.ASRAPIKey = secret.ASRAPIKey
+			v.VisionAPIKey = secret.VisionAPIKey
 			return service.Configure(v)
 		}},
 		{Namespace: "recognition-server", Key: "recognition.storage", Apply: func(s dynamicconfig.Snapshot) error {
@@ -208,10 +210,12 @@ func main() {
 	defer stop()
 	var wg sync.WaitGroup
 	// Isolated worker pools: 2 fast stage workers, 2 async ASR workers,
+	// 2 vision workers (slow multimodal calls never block sound detection),
 	// 1 maintenance/retention worker, 1 MQTT outbox worker.
 	runners := []func(context.Context){
 		service.RunFast, service.RunFast,
 		service.RunAsync, service.RunAsync,
+		service.RunVision, service.RunVision,
 		service.RunMaintenance,
 		service.RunOutbox,
 		reporter.Run,

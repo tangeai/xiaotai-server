@@ -25,6 +25,7 @@ func (s *HTTPServer) putRecognition(c *gin.Context) {
 		Allowed             *bool  `json:"allowed"`
 		Limit               *int64 `json:"monthly_limit"`
 		MonthlyAudioSeconds *int64 `json:"monthly_audio_seconds"`
+		MonthlyImageLimit   *int64 `json:"monthly_image_limit"`
 		Revision            *int64 `json:"expected_revision"`
 		Reason              string `json:"reason"`
 	}
@@ -32,7 +33,7 @@ func (s *HTTPServer) putRecognition(c *gin.Context) {
 		adminRecognitionResult(c, nil, r.ErrInvalid)
 		return
 	}
-	out, e := s.recognition.Update(c.Request.Context(), c.Param("device_id"), *v.Allowed, *v.Limit, v.MonthlyAudioSeconds, *v.Revision, boardMeta(c, v.Reason))
+	out, e := s.recognition.Update(c.Request.Context(), c.Param("device_id"), *v.Allowed, *v.Limit, v.MonthlyAudioSeconds, v.MonthlyImageLimit, *v.Revision, boardMeta(c, v.Reason))
 	adminRecognitionResult(c, out, e)
 }
 
@@ -83,6 +84,20 @@ func (s *HTTPServer) recognitionReprocess(c *gin.Context) {
 	adminRecognitionResult(c, v, e)
 }
 
+func (s *HTTPServer) recognitionRecordMediaURL(c *gin.Context) {
+	taskID, err := strconv.ParseInt(strings.TrimSpace(c.Param("id")), 10, 64)
+	mediaID, merr := strconv.ParseInt(strings.TrimSpace(c.Param("media_id")), 10, 64)
+	if err != nil || merr != nil || taskID <= 0 || mediaID <= 0 {
+		adminRecognitionResult(c, nil, r.ErrInvalid)
+		return
+	}
+	v, e := s.recognition.RecordMediaURL(c.Request.Context(), taskID, mediaID)
+	if e == nil {
+		c.Header("Cache-Control", "no-store")
+	}
+	adminRecognitionResult(c, v, e)
+}
+
 func parseAdminRecognitionFilter(rawQuery string) (RecognitionRecordFilter, error) {
 	var f RecognitionRecordFilter
 	q, err := url.ParseQuery(rawQuery)
@@ -121,6 +136,10 @@ func adminRecognitionResult(c *gin.Context, v any, e error) {
 		apiresp.OK(c, v)
 	case errors.Is(e, ErrRecognitionStorageRequired):
 		apiresp.BadParam(c, e.Error())
+	case errors.Is(e, r.ErrStorageDisabled):
+		c.JSON(503, apiresp.JSON{Code: 50300, Msg: "AI 识别私有对象存储未启用，暂无法预览图片"})
+	case errors.Is(e, r.ErrForbidden):
+		c.JSON(403, apiresp.JSON{Code: 40300, Msg: "主绑隐私记录不允许在管理后台预览图片"})
 	case errors.Is(e, r.ErrMediaUnavailable):
 		c.JSON(409, apiresp.JSON{Code: 40901, Msg: e.Error()})
 	case errors.Is(e, r.ErrInvalid):

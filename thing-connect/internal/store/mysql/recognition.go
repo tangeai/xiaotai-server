@@ -191,13 +191,15 @@ func recUsage(ctx context.Context, tx *sqlx.Tx, id string) (r.Usage, error) {
 	var agg struct {
 		Used         int64 `db:"used"`
 		AudioSeconds int64 `db:"audio_seconds"`
+		Images       int64 `db:"images"`
 	}
-	e := tx.GetContext(ctx, &agg, `SELECT COALESCE(SUM(units),0) AS used, COALESCE(SUM(CASE WHEN pipeline='audio_asr_llm' THEN CEIL(duration_ms/1000) ELSE 0 END),0) AS audio_seconds FROM recognition_task WHERE device_id=? AND month=? AND charged=TRUE`, id, u.Month)
+	e := tx.GetContext(ctx, &agg, `SELECT COALESCE(SUM(units),0) AS used, COALESCE(SUM(CASE WHEN pipeline='audio_asr_llm' THEN CEIL(duration_ms/1000) ELSE 0 END),0) AS audio_seconds, COALESCE(SUM(CASE WHEN pipeline='image_batch_llm' THEN media_count ELSE 0 END),0) AS images FROM recognition_task WHERE device_id=? AND month=? AND charged=TRUE`, id, u.Month)
 	if e != nil {
 		return u, e
 	}
 	u.Used = agg.Used
 	u.AudioSeconds = agg.AudioSeconds
+	u.ImageCount = agg.Images
 
 	var rows []struct {
 		Usage sql.NullString `db:"usage_json"`
@@ -240,6 +242,19 @@ func recUsage(ctx context.Context, tx *sqlx.Tx, id string) (r.Usage, error) {
 			}
 		case "asr":
 			u.ASRCalls++
+		case r.StageVision, r.StageVisionRepair:
+			if v.Stage == r.StageVision {
+				u.VisionCalls++
+			}
+			if usage.Input == nil || usage.Output == nil {
+				u.Unknown++
+			}
+			if usage.Input != nil {
+				u.InputTokens += *usage.Input
+			}
+			if usage.Output != nil {
+				u.OutputTokens += *usage.Output
+			}
 		}
 	}
 	return u, e
@@ -265,6 +280,7 @@ func recState(ctx context.Context, tx *sqlx.Tx, id string, bind string, isOwner 
 
 	var directSchemes []r.Scheme
 	var asrSchemes []r.Scheme
+	var imageSchemes []r.Scheme
 	visibleBindings := make([]r.Binding, 0, len(p.Schemes))
 	for _, x := range schemes {
 		if !isOwner && x.OwnerOnly {
@@ -277,6 +293,8 @@ func recState(ctx context.Context, tx *sqlx.Tx, id string, bind string, isOwner 
 			directSchemes = append(directSchemes, x)
 		case r.PipelineAudioASRLLM:
 			asrSchemes = append(asrSchemes, x)
+		case r.PipelineImageBatchLLM:
+			imageSchemes = append(imageSchemes, x)
 		}
 	}
 	if schemesValid || !isOwner {
@@ -333,6 +351,23 @@ func recState(ctx context.Context, tx *sqlx.Tx, id string, bind string, isOwner 
 			Schemes:          asrRefs,
 			Preferred:        preferred,
 			Accepted:         accepted,
+		}
+	}
+	if isOwner || len(imageSchemes) > 0 {
+		imageEnabled := schemesValid && p.Enabled && p.Allowed && len(imageSchemes) > 0 &&
+			v.Usage.Used+1 <= p.MonthlyLimit && v.Usage.ImageCount < p.MonthlyImageLimit
+		imageRefs := make([]r.NegotiateSchemeRef, 0, len(imageSchemes))
+		for _, x := range imageSchemes {
+			if !x.Enabled {
+				imageEnabled = false
+			}
+			imageRefs = append(imageRefs, r.NegotiateSchemeRef{SchemeID: x.ID, SchemeVersion: x.Version, Name: x.Name})
+		}
+		acceptedImages := negotiateImageFormats(imageSchemes, caps)
+		pipelines[r.PipelineImageBatchLLM] = r.PipelineState{
+			EffectiveEnabled: imageEnabled && len(acceptedImages) > 0,
+			Schemes:          imageRefs,
+			AcceptedImages:   acceptedImages,
 		}
 	}
 	v.Pipelines = pipelines
@@ -601,13 +636,15 @@ func (s *RecognitionStore) owned(c context.Context, a r.Actor, id, rid string) (
 	return row, v, nil
 }
 
+// snapshotOwnerOnly is driven by the frozen scheme: privacy is a scheme
+// property (always on for meeting notes, configurable for image schemes).
 func snapshotOwnerOnly(v recSnapshot) bool {
 	for _, sc := range v.Schemes {
-		if sc.OwnerOnly {
+		if sc.Normalize().OwnerOnly {
 			return true
 		}
 	}
-	return v.Task.Pipeline == r.PipelineAudioASRLLM
+	return false
 }
 
 func (s *RecognitionStore) Get(c context.Context, a r.Actor, id, rid string) (r.Task, error) {
@@ -729,8 +766,10 @@ func (s *RecognitionStore) ClaimStagePool(c context.Context, pool string) (*r.Wo
 	switch pool {
 	case r.PoolAsync:
 		query += ` AND pipeline='audio_asr_llm' AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(snapshot,'$.task.results[0].asr.status')),'') IN ('queued','polling')`
+	case r.PoolVision:
+		query += ` AND pipeline='image_batch_llm'`
 	case r.PoolFast:
-		query += ` AND (pipeline<>'audio_asr_llm' OR COALESCE(JSON_UNQUOTE(JSON_EXTRACT(snapshot,'$.task.results[0].asr.status')),'')='succeeded')`
+		query += ` AND pipeline<>'image_batch_llm' AND (pipeline<>'audio_asr_llm' OR COALESCE(JSON_UNQUOTE(JSON_EXTRACT(snapshot,'$.task.results[0].asr.status')),'')='succeeded')`
 	}
 	query += ` ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED`
 
@@ -796,6 +835,8 @@ func (s *RecognitionStore) ClaimStagePool(c context.Context, pool string) (*r.Wo
 			leaseSec = 65
 		case "summary":
 			leaseSec = 270
+		case r.StageVision:
+			leaseSec = r.VisionLeaseSeconds
 		}
 		v.Start(i, stage)
 		_, e = tx.ExecContext(c, `UPDATE recognition_task SET status='processing',snapshot=?,lease=?,lease_until=DATE_ADD(UTC_TIMESTAMP(6),INTERVAL ? SECOND) WHERE id=?`,
@@ -804,7 +845,7 @@ func (s *RecognitionStore) ClaimStagePool(c context.Context, pool string) (*r.Wo
 			return nil, e
 		}
 		switch stage {
-		case "analysis", "tts", "summary":
+		case "analysis", "tts", "summary", r.StageVision:
 			_, e = tx.ExecContext(c, `INSERT INTO recognition_call(task_id,item_id,stage,status,started_at) VALUES(?,?,?,'processing',UTC_TIMESTAMP(6)) ON DUPLICATE KEY UPDATE status='processing',started_at=UTC_TIMESTAMP(6),finished_at=NULL`, row.ID, x.ID, stage)
 			if e != nil {
 				return nil, e
@@ -817,7 +858,7 @@ func (s *RecognitionStore) ClaimStagePool(c context.Context, pool string) (*r.Wo
 		}
 
 		var mediaRows []r.MediaRecord
-		if stage == "analysis" || stage == "asr_submit" {
+		if stage == "analysis" || stage == "asr_submit" || stage == r.StageVision {
 			if err := tx.SelectContext(c, &mediaRows, `SELECT id,task_id,role,item_id,seq,media_type,container,codec,mime_type,storage_scope,object_key,file_bytes,sha256,duration_ms,width,height,expires_at,purged_at,created_at FROM recognition_media WHERE task_id=? AND purged_at IS NULL ORDER BY seq`, row.ID); err != nil {
 				return nil, err
 			}
@@ -849,6 +890,11 @@ func (s *RecognitionStore) ClaimStagePool(c context.Context, pool string) (*r.Wo
 			InternalResult: v.Internal[i],
 			Segments:       segments,
 			Lease:          lease,
+			Question:       v.Task.Question,
+			Trigger:        v.Task.Trigger,
+		}
+		if v.Context != nil {
+			w.Context = *v.Context
 		}
 		return w, tx.Commit()
 	}
@@ -939,6 +985,18 @@ func (s *RecognitionStore) Complete(c context.Context, done r.Completion) error 
 		if !done.Requeue {
 			_, e = tx.ExecContext(c, `UPDATE recognition_call SET status=?,usage_json=?,finished_at=UTC_TIMESTAMP(6) WHERE task_id=? AND item_id=? AND stage='summary'`, status, recJSON(done.Usage), row.ID, x.ID)
 		}
+	case r.StageVision:
+		if !done.Requeue {
+			repairStatus := "failed"
+			if done.Repaired {
+				repairStatus = "succeeded"
+			}
+			if _, e = tx.ExecContext(c, `UPDATE recognition_call SET status=?,usage_json=?,finished_at=UTC_TIMESTAMP(6) WHERE task_id=? AND item_id=? AND stage=?`, status, recJSON(done.Usage), row.ID, x.ID, r.StageVision); e == nil && done.RepairUsage != nil {
+				// The text-only correction is its own billable call.
+				_, e = tx.ExecContext(c, `INSERT INTO recognition_call(task_id,item_id,stage,status,usage_json,started_at,finished_at) VALUES(?,?,?,?,?,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6)) ON DUPLICATE KEY UPDATE status=VALUES(status),usage_json=VALUES(usage_json),finished_at=UTC_TIMESTAMP(6)`,
+					row.ID, x.ID, r.StageVisionRepair, repairStatus, recJSON(*done.RepairUsage))
+			}
+		}
 	}
 	if e != nil {
 		return e
@@ -964,7 +1022,7 @@ func (s *RecognitionStore) Complete(c context.Context, done r.Completion) error 
 			resetAttempts = true
 			emitNotify = r.IsTerminalStatus(v.Task.Status)
 		}
-	case "summary":
+	case "summary", r.StageVision:
 		if done.Requeue {
 			emitNotify = false
 			bumpAttempts = true

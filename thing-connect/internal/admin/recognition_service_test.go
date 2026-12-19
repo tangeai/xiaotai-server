@@ -8,9 +8,11 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
+	"thing-connect/internal/objstore"
 	r "thing-connect/internal/recognition"
 )
 
@@ -23,6 +25,9 @@ type stubRecAdminStore struct {
 	schemes         []r.Scheme
 	recordPage      RecognitionRecordPage
 	reprocessRecord RecognitionAdminRecord
+	mediaRow        r.MediaRecord
+	mediaOwnerOnly  bool
+	mediaErr        error
 	saveSchemeErr   error
 	reprocessErr    error
 }
@@ -43,6 +48,12 @@ func (s *stubRecAdminStore) SaveScheme(_ context.Context, m RecognitionSchemeMut
 func (s *stubRecAdminStore) Records(_ context.Context, f RecognitionRecordFilter) (RecognitionRecordPage, error) {
 	s.lastFilter = f
 	return s.recordPage, nil
+}
+func (s *stubRecAdminStore) RecordMedia(_ context.Context, _, _ int64) (r.MediaRecord, bool, error) {
+	if s.mediaErr != nil {
+		return r.MediaRecord{}, false, s.mediaErr
+	}
+	return s.mediaRow, s.mediaOwnerOnly, nil
 }
 func (s *stubRecAdminStore) ReprocessRecord(_ context.Context, m RecognitionReprocessMutation) (RecognitionAdminRecord, error) {
 	s.lastReprocess = m
@@ -94,11 +105,37 @@ func TestRecognitionServiceMultiPipelineAndStorageGate(t *testing.T) {
 
 	// Update device quota with monthly_audio_seconds.
 	sec := int64(72000)
-	if _, err := svc.Update(context.Background(), "dev-1", true, 200, &sec, 1, meta); err != nil {
+	images := int64(450)
+	if _, err := svc.Update(context.Background(), "dev-1", true, 200, &sec, &images, 1, meta); err != nil {
 		t.Fatalf("Update failed: %v", err)
 	}
-	if store.lastMutation.Limit != 200 || store.lastMutation.MonthlyAudioSeconds == nil || *store.lastMutation.MonthlyAudioSeconds != 72000 {
+	if store.lastMutation.Limit != 200 || store.lastMutation.MonthlyAudioSeconds == nil || *store.lastMutation.MonthlyAudioSeconds != 72000 ||
+		store.lastMutation.MonthlyImageLimit == nil || *store.lastMutation.MonthlyImageLimit != 450 {
 		t.Fatalf("unexpected mutation: %+v", store.lastMutation)
+	}
+	for _, bad := range []int64{-1, 10000001} {
+		bad := bad
+		if _, err := svc.Update(context.Background(), "dev-1", true, 200, &sec, &bad, 1, meta); !errors.Is(err, r.ErrInvalid) {
+			t.Fatalf("monthly_image_limit %d must be rejected, got %v", bad, err)
+		}
+	}
+	// Omitting the image limit leaves the stored value untouched.
+	if _, err := svc.Update(context.Background(), "dev-1", true, 200, nil, nil, 1, meta); err != nil || store.lastMutation.MonthlyImageLimit != nil {
+		t.Fatalf("optional image limit: %v %+v", err, store.lastMutation)
+	}
+
+	// AI 识图 schemes go through the same validation as every pipeline.
+	for _, tpl := range r.DefaultImageSchemes() {
+		tpl.ID = ""
+		if _, err := svc.SaveScheme(context.Background(), tpl, "save", 0, meta); err != nil {
+			t.Fatalf("preset %s rejected: %v", tpl.Name, err)
+		}
+	}
+	badImage := r.DefaultImageScheme()
+	badImage.ID = ""
+	badImage.Limits.MaxBatchFiles = 17
+	if _, err := svc.SaveScheme(context.Background(), badImage, "save", 0, meta); !errors.Is(err, r.ErrInvalid) {
+		t.Fatalf("batch files above the hard cap must be rejected, got %v", err)
 	}
 }
 
@@ -173,5 +210,80 @@ func TestAdminRecognitionReprocessRoute(t *testing.T) {
 	engine.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/v1/admin/recognition/requests/42/reprocess", strings.NewReader(`{"reason":"测试新提示词"}`)))
 	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "40901") {
 		t.Fatalf("expected 409/40901, got %d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestAdminRecognitionRecordMediaURLPrivacyAndSigning(t *testing.T) {
+	ossCfg := objstore.DefaultConfig()
+	ossCfg.Enabled = true
+	ossCfg.Endpoint = "https://oss-cn-shanghai.aliyuncs.com"
+	ossCfg.Region = "cn-shanghai"
+	ossCfg.Bucket = "private-rec"
+	ossCfg.AccessKeyID = "test-ak"
+	ossCfg.AccessKeySecret = "test-sk"
+	ossClient, err := objstore.New(ossCfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	future := time.Now().UTC().Add(time.Hour)
+	store := &stubRecAdminStore{
+		mediaRow: r.MediaRecord{
+			ID:           11,
+			TaskID:       42,
+			Role:         r.MediaRoleSource,
+			Seq:          2,
+			MediaType:    "image",
+			Container:    r.ContainerJPEG,
+			MimeType:     "image/jpeg",
+			StorageScope: ossClient.Scope(),
+			ObjectKey:    "rec/image_batch_llm/20261219/dev-1/pub/source/02.jpg",
+			ExpiresAt:    &future,
+		},
+	}
+	svc := NewRecognitionService(store)
+	svc.SetStorageClient(func(context.Context) (*objstore.Client, error) { return ossClient, nil })
+	srv := &HTTPServer{recognition: svc}
+	gin.SetMode(gin.TestMode)
+	engine := gin.New()
+	engine.GET("/v1/admin/recognition/requests/:id/media/:media_id/url", srv.recognitionRecordMediaURL)
+
+	// owner_only=true MUST be strictly denied.
+	store.mediaOwnerOnly = true
+	w := httptest.NewRecorder()
+	engine.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/v1/admin/recognition/requests/42/media/11/url", nil))
+	if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "40300") {
+		t.Fatalf("owner_only must be forbidden, got %d %s", w.Code, w.Body.String())
+	}
+
+	// owner_only=false returns a short-lived signed URL with Cache-Control: no-store.
+	store.mediaOwnerOnly = false
+	w = httptest.NewRecorder()
+	engine.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/v1/admin/recognition/requests/42/media/11/url", nil))
+	if w.Code != http.StatusOK || w.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("status=%d cc=%q body=%s", w.Code, w.Header().Get("Cache-Control"), w.Body.String())
+	}
+	var resp struct {
+		Code int              `json:"code"`
+		Data r.MediaURLResult `json:"data"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil || !strings.Contains(resp.Data.URL, "02.jpg") || resp.Data.Filename != "image-42-02.jpg" {
+		t.Fatalf("unexpected url response: %s", w.Body.String())
+	}
+
+	// Audio media is rejected even when not owner_only.
+	store.mediaRow.MediaType = "audio"
+	w = httptest.NewRecorder()
+	engine.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/v1/admin/recognition/requests/42/media/11/url", nil))
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("audio media must not be exposed via image media endpoint, got %d", w.Code)
+	}
+	store.mediaRow.MediaType = "image"
+
+	// Mismatched storage scope returns 409 / 40901.
+	store.mediaRow.StorageScope = "different-scope"
+	w = httptest.NewRecorder()
+	engine.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/v1/admin/recognition/requests/42/media/11/url", nil))
+	if w.Code != http.StatusConflict {
+		t.Fatalf("scope mismatch must return 409, got %d %s", w.Code, w.Body.String())
 	}
 }

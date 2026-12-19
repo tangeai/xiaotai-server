@@ -637,7 +637,7 @@ func validateSecretShape(namespace, key string, object map[string]any) error {
 	case "push-server/wechat.notifications":
 		allowed["app_secret"] = true
 	case "recognition-server/recognition.models":
-		allowed["api_key"], allowed["asr_api_key"] = true, true
+		allowed["api_key"], allowed["asr_api_key"], allowed["vision_api_key"] = true, true, true
 	case "recognition-server/recognition.storage":
 		allowed["access_key_id"], allowed["access_key_secret"] = true, true
 	case "device-server/mqtt.broker_api":

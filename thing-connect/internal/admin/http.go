@@ -112,6 +112,7 @@ func (s *HTTPServer) Register(r *gin.Engine) {
 	protected.GET("/recognition/schemes", s.Require("recognition.read"), s.recognitionSchemes)
 	protected.POST("/recognition/schemes", s.Require("recognition.write"), s.recognitionSave)
 	protected.GET("/recognition/requests", s.Require("recognition.read"), s.recognitionRecords)
+	protected.GET("/recognition/requests/:id/media/:media_id/url", s.Require("recognition.read"), s.recognitionRecordMediaURL)
 	protected.POST("/recognition/requests/:id/reprocess", s.Require("recognition.write"), s.recognitionReprocess)
 	protected.GET("/devices/:device_id/recognition", s.Require("device.read"), s.getRecognition)
 	protected.PUT("/devices/:device_id/recognition", s.Require("device.recognition.write"), s.putRecognition)

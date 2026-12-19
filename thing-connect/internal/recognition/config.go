@@ -15,6 +15,10 @@ type Config struct {
 	ASRAPIKey  string `json:"asr_api_key,omitempty" yaml:"asr_api_key"`
 	TTSURL     string `json:"tts_url" yaml:"tts_url"`
 	TTSModel   string `json:"tts_model" yaml:"tts_model"`
+	// VisionBaseURL and VisionAPIKey optionally point AI 识图 at a dedicated
+	// OpenAI-compatible multimodal endpoint; empty values reuse BaseURL and APIKey.
+	VisionBaseURL string `json:"vision_base_url" yaml:"vision_base_url"`
+	VisionAPIKey  string `json:"vision_api_key,omitempty" yaml:"vision_api_key"`
 }
 
 func DefaultConfig() Config {
@@ -35,14 +39,34 @@ func (c Config) EffectiveASRAPIKey() string {
 	return strings.TrimSpace(c.APIKey)
 }
 
+// EffectiveVisionBaseURL returns the dedicated multimodal endpoint or BaseURL.
+func (c Config) EffectiveVisionBaseURL() string {
+	if u := strings.TrimSpace(c.VisionBaseURL); u != "" {
+		return u
+	}
+	return c.BaseURL
+}
+
+// EffectiveVisionAPIKey returns the dedicated multimodal key or the main API key.
+func (c Config) EffectiveVisionAPIKey() string {
+	if k := strings.TrimSpace(c.VisionAPIKey); k != "" {
+		return k
+	}
+	return strings.TrimSpace(c.APIKey)
+}
+
 func (c Config) Validate() error {
-	for _, raw := range []string{c.BaseURL, c.ASRBaseURL, c.TTSURL} {
+	urls := []string{c.BaseURL, c.ASRBaseURL, c.TTSURL}
+	if strings.TrimSpace(c.VisionBaseURL) != "" {
+		urls = append(urls, c.VisionBaseURL)
+	}
+	for _, raw := range urls {
 		u, e := url.Parse(raw)
 		if e != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
 			return ErrInvalid
 		}
 	}
-	if strings.TrimSpace(c.TTSModel) == "" || strings.ContainsAny(c.APIKey, "\r\n") || strings.ContainsAny(c.ASRAPIKey, "\r\n") {
+	if strings.TrimSpace(c.TTSModel) == "" || strings.ContainsAny(c.APIKey, "\r\n") || strings.ContainsAny(c.ASRAPIKey, "\r\n") || strings.ContainsAny(c.VisionAPIKey, "\r\n") {
 		return ErrInvalid
 	}
 	return nil

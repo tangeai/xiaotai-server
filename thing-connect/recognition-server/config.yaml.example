@@ -33,6 +33,9 @@ recognition:
   asr_base_url: "https://dashscope.aliyuncs.com"
   api_key: ""
   asr_api_key: ""
+  # AI 识图（多模态）可选独立接口与密钥，留空复用 base_url / api_key
+  vision_base_url: ""
+  vision_api_key: ""
   tts_url: "https://dashscope.aliyuncs.com/api/v1/services/aigc/multimodal-generation/generation"
   tts_model: "qwen3-tts-flash"
 

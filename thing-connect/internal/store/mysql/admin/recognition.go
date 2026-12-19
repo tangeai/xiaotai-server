@@ -1,6 +1,7 @@
 package adminmysql
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"database/sql"
@@ -9,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/jmoiron/sqlx"
 
@@ -69,6 +71,9 @@ func (s *RecognitionStore) Update(c context.Context, v a.RecognitionMutation) (r
 	p.MonthlyLimit = v.Limit
 	if v.MonthlyAudioSeconds != nil {
 		p.MonthlyAudioSeconds = *v.MonthlyAudioSeconds
+	}
+	if v.MonthlyImageLimit != nil {
+		p.MonthlyImageLimit = *v.MonthlyImageLimit
 	}
 	p.Revision++
 	after, _ := json.Marshal(p)
@@ -187,6 +192,9 @@ func (s *RecognitionStore) SaveScheme(c context.Context, m a.RecognitionSchemeMu
 		v.Version = old.Version
 	}
 	v.Revision = m.Revision + 1
+	if m.Action == "save" && v.EffectivePipeline() == r.PipelineImageBatchLLM && v.Vision != nil {
+		v.Vision.SchemaVersion = nextSchemaVersion(old.Raw, v.Vision.OutputSchema)
+	}
 	if m.Action == "save" || m.Action == "publish" {
 		if e = r.ValidateScheme(v); e != nil {
 			return v, e
@@ -219,6 +227,24 @@ func (s *RecognitionStore) SaveScheme(c context.Context, m a.RecognitionSchemeMu
 		return v, e
 	}
 	return v, tx.Commit()
+}
+
+// nextSchemaVersion returns the frozen output-schema version for a saved image
+// scheme: 1 for a new scheme, unchanged while the output schema is identical,
+// and incremented whenever it differs so every historical task stays readable
+// against the exact schema it was produced with.
+func nextSchemaVersion(previousDraft string, schema r.FormatSpec) int64 {
+	var prev r.Scheme
+	if previousDraft == "" || json.Unmarshal([]byte(previousDraft), &prev) != nil || prev.Vision == nil {
+		return 1
+	}
+	prev = prev.Normalize()
+	oldSchema, _ := json.Marshal(prev.Vision.OutputSchema)
+	newSchema, _ := json.Marshal(schema)
+	if bytes.Equal(oldSchema, newSchema) {
+		return prev.Vision.SchemaVersion
+	}
+	return prev.Vision.SchemaVersion + 1
 }
 
 // Records returns cursor-paginated (50/page) recognition records for Admin
@@ -281,16 +307,17 @@ func (s *RecognitionStore) Records(c context.Context, f a.RecognitionRecordFilte
 		if row.PublicID.Valid && snap.Task.PublicID == "" {
 			snap.Task.PublicID = row.PublicID.String
 		}
-		ownerOnly := row.Pipeline == r.PipelineAudioASRLLM
-		for _, sc := range snap.Schemes {
-			if sc.OwnerOnly {
-				ownerOnly = true
-				break
-			}
-		}
+		ownerOnly := snapshotOwnerOnly(snap)
 		task := snap.PublicTask()
 		if ownerOnly {
 			task = redactOwnerOnlyTaskForAdmin(task)
+		}
+		var media []r.MediaView
+		if row.Pipeline == r.PipelineImageBatchLLM {
+			var mediaErr error
+			if media, mediaErr = s.imageMediaViews(c, row.ID); mediaErr != nil {
+				return a.RecognitionRecordPage{}, mediaErr
+			}
 		}
 
 		calls := []map[string]any{}
@@ -341,6 +368,7 @@ func (s *RecognitionStore) Records(c context.Context, f a.RecognitionRecordFilte
 			OwnerOnly:       ownerOnly,
 			Task:            task,
 			Calls:           calls,
+			Media:           media,
 		})
 	}
 	var next *int64
@@ -488,13 +516,7 @@ func (s *RecognitionStore) ReprocessRecord(c context.Context, mut a.RecognitionR
 		return a.RecognitionAdminRecord{}, e
 	}
 
-	ownerOnly := row.Pipeline == r.PipelineAudioASRLLM
-	for _, sc := range snap.Schemes {
-		if sc.OwnerOnly {
-			ownerOnly = true
-			break
-		}
-	}
+	ownerOnly := snapshotOwnerOnly(snap)
 	task := snap.PublicTask()
 	if ownerOnly {
 		task = redactOwnerOnlyTaskForAdmin(task)
@@ -517,10 +539,69 @@ func (s *RecognitionStore) ReprocessRecord(c context.Context, mut a.RecognitionR
 	}, nil
 }
 
+func snapshotOwnerOnly(snap r.Snapshot) bool {
+	for _, sc := range snap.Schemes {
+		if sc.Normalize().OwnerOnly {
+			return true
+		}
+	}
+	return false
+}
+
+// RecordMedia loads one source media row and whether its task is owner-only.
+func (s *RecognitionStore) RecordMedia(c context.Context, taskID, mediaID int64) (r.MediaRecord, bool, error) {
+	var snapRaw string
+	err := s.db.GetContext(c, &snapRaw, `SELECT snapshot FROM recognition_task WHERE id=? AND status NOT IN ('uploading','discarded')`, taskID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return r.MediaRecord{}, false, a.ErrNotFound
+	}
+	if err != nil {
+		return r.MediaRecord{}, false, err
+	}
+	var snap r.Snapshot
+	if err := json.Unmarshal([]byte(snapRaw), &snap); err != nil {
+		return r.MediaRecord{}, false, err
+	}
+	var m r.MediaRecord
+	err = s.db.GetContext(c, &m, `SELECT id,task_id,role,item_id,seq,media_type,container,codec,mime_type,storage_scope,object_key,file_bytes,sha256,duration_ms,width,height,expires_at,purged_at,created_at FROM recognition_media WHERE id=? AND task_id=?`, mediaID, taskID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return r.MediaRecord{}, false, a.ErrNotFound
+	}
+	if err != nil {
+		return r.MediaRecord{}, false, err
+	}
+	if m.ExpiresAt != nil {
+		t := time.Date(m.ExpiresAt.Year(), m.ExpiresAt.Month(), m.ExpiresAt.Day(), m.ExpiresAt.Hour(), m.ExpiresAt.Minute(), m.ExpiresAt.Second(), m.ExpiresAt.Nanosecond(), time.UTC)
+		m.ExpiresAt = &t
+	}
+	return m, snapshotOwnerOnly(snap), nil
+}
+
+// imageMediaViews returns per-image metadata (no object keys or URLs).
+func (s *RecognitionStore) imageMediaViews(c context.Context, taskID int64) ([]r.MediaView, error) {
+	var rows []r.MediaRecord
+	if e := s.db.SelectContext(c, &rows, `SELECT id,task_id,role,item_id,seq,media_type,container,codec,mime_type,storage_scope,object_key,file_bytes,sha256,duration_ms,width,height,expires_at,purged_at,created_at FROM recognition_media WHERE task_id=? AND role='source' ORDER BY seq`, taskID); e != nil {
+		return nil, e
+	}
+	now := time.Now().UTC()
+	out := make([]r.MediaView, 0, len(rows))
+	for _, m := range rows {
+		var exp *time.Time
+		if m.ExpiresAt != nil {
+			t := time.Date(m.ExpiresAt.Year(), m.ExpiresAt.Month(), m.ExpiresAt.Day(), m.ExpiresAt.Hour(), m.ExpiresAt.Minute(), m.ExpiresAt.Second(), m.ExpiresAt.Nanosecond(), time.UTC)
+			exp = &t
+		}
+		avail := m.PurgedAt == nil && m.ObjectKey != "" && (exp == nil || exp.After(now))
+		out = append(out, r.MediaView{MediaID: m.ID, Role: m.Role, Seq: m.Seq, MediaType: m.MediaType, Container: m.Container, MimeType: m.MimeType, FileBytes: m.FileBytes, Width: m.Width, Height: m.Height, ExpiresAt: exp, Available: avail})
+	}
+	return out, nil
+}
+
 // redactOwnerOnlyTaskForAdmin enforces the admin privacy boundary: administrators
 // can inspect stage statuses and model usage calls, but NEVER audio URLs,
-// transcripts, or meeting summary contents.
+// transcripts, meeting summary contents, image results or the user's question.
 func redactOwnerOnlyTaskForAdmin(task r.Task) r.Task {
+	task.Question = ""
 	results := make([]r.Item, len(task.Results))
 	copy(results, task.Results)
 	for i := range results {
@@ -530,6 +611,11 @@ func redactOwnerOnlyTaskForAdmin(task r.Task) r.Task {
 			ss := *results[i].SummaryStage
 			ss.StructuredResult = nil
 			results[i].SummaryStage = &ss
+		}
+		if results[i].Vision != nil {
+			vs := *results[i].Vision
+			vs.FallbackText = ""
+			results[i].Vision = &vs
 		}
 	}
 	task.Results = results
