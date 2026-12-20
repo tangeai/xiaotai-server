@@ -1048,6 +1048,7 @@ AI 识别媒体存储（`recognition.storage`）独立于公开的 `system/ota.s
 2. **升级 `admin-server` 与管理后台静态资源**：先上线新版 Admin，在「服务配置 → AI 识别 → 服务配置」中配置 `recognition.models`（`asr_base_url` 及可选 `vision_base_url`/`vision_api_key`）与 `recognition.storage`，点击「测试连接」验证通过并发布。
 3. **升级反向代理配置**：同步 Nginx 对 `/v1/recognition/requests` 的 `25m` / `proxy_request_buffering off` / `310s` 超时设置并平滑 reload。
 4. **升级 `recognition-server` 与 `user-server`（含新版用户端 H5 静态资源）**：确认 `/health/ready` 正常后，在管理后台「服务配置 → AI 识别 → 识别类型」按需启用预置识图方案或创建自定义方案。
+5. **发布验收（兼容老固件）**：设备 `GET /v1/recognition/config` 顶层 `policy.schemes` 与 `schemes` 仅返回 `audio_direct` 声音方案，AI 会议纪要与 AI 识图通过 `POST /v1/recognition/device/negotiate` 协商获取格式与上限。启用识图或会议纪要方案后，**用真机或模拟器实测设备 `/v1/recognition/config` 响应体积**，确认响应体 ≤ 2048 字节且老固件声音识别正常工作。
 
 详细的迁移前备份与数据副本演练、回滚与新旧混跑注意点、灰度上线建议、方案提示词与防误报配置清单见 [AI 识图运维与方案配置指南](image-recognition.md)。AI 识图与安全警告结果仅供参考，**该功能不能替代烟雾报警器等专业安防设备**。
 

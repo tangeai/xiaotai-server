@@ -29,7 +29,7 @@ AI 识别由独立的 `recognition-server` 提供，与 AI 通话、VoIP、设�
 
 | 方法与路径 | 内容 |
 |---|---|
-| `GET /v1/recognition/config` | 读取 `policy`、公开 `schemes`、`upload_limits`、`usage`、`effective_enabled` 与按流水线汇总的 `pipelines` |
+| `GET /v1/recognition/config` | 读取设备声音检测配置（顶层 `policy.schemes`、`schemes`、`upload_limits`、`effective_enabled` 仅含 `audio_direct`）以及已选会议纪要/识图流水线的精简 `pipelines` 摘要 |
 | `POST /v1/recognition/device/negotiate` | 上报设备支持的流水线与音频/图片格式能力，返回匹配类型及首选/可接受格式与字节/张数上限 |
 | `POST /v1/recognition/requests` | multipart 上传并受理异步任务（`media_type=image` 走 `image_batch_llm`；音频省略 `scheme_id` 走 `audio_direct`，显式传 `scheme_id` 走 `audio_asr_llm`） |
 | `GET /v1/recognition/requests/:request_id` | 查询任务当前快照（含 `public_id`、`duration_ms`、`results[]` 及阶段状态） |
@@ -38,7 +38,7 @@ AI 识别由独立的 `recognition-server` 提供，与 AI 通话、VoIP、设�
 | `GET /v1/recognition/requests/:request_id/audio/:item_id` | 鉴权下载完整 WAV 合成语音，响应不缓存 |
 
 > [!IMPORTANT]
-> `GET /v1/recognition/config` 顶层的 `effective_enabled` 与 `upload_limits` 仅聚合设备已选中的 `audio_direct` 类型，确保声音检测固件继续按原有 5 MiB / 60 秒契约工作；AI 会议纪要与 AI 识图的生效状态与格式上限分别在 `pipelines.audio_asr_llm`、`pipelines.image_batch_llm` 及 `POST /v1/recognition/device/negotiate` 响应中返回。
+> 为兼容老固件的 2048 字节配置响应上限与按 `policy.schemes` 条数计额度的逻辑，设备调用 `GET /v1/recognition/config` 时，顶层 `policy.schemes`、`schemes`、`effective_enabled` 与 `upload_limits` 仅返回并聚合已选中的 `audio_direct`（声音检测）方案，且不回传 `capabilities`；已选中的 `audio_asr_llm`（AI 会议纪要）与 `image_batch_llm`（AI 识图）仅在 `pipelines.<pipeline>` 中返回精简的 `effective_enabled` 与 `schemes` 摘要，完整格式与上传上限统一通过 `POST /v1/recognition/device/negotiate` 协商获取。用户端 `GET /v1/recognition/devices/:device_id/config` 仍返回全部可见方案、完整 `pipelines` 与 `capabilities`。
 
 ### 场景一：环境声音检测（`audio_direct`）
 
