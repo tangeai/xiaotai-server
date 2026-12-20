@@ -1539,7 +1539,7 @@ export function RecognitionPage({ mode = 'business' }: { mode?: 'business' | 'co
                 message.error('批次总上限不能小于单张图片上限');
                 return;
               }
-              let parsedSchema: FormatSpec = IMAGE_PRESETS.general.schema;
+              let parsedSchema: FormatSpec;
               try {
                 parsedSchema = JSON.parse(String(v.vision_schema_json || '')) as FormatSpec;
                 if (
