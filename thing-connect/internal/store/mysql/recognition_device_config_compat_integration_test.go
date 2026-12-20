@@ -152,12 +152,33 @@ func TestDeviceConfigBackwardCompatMySQL(t *testing.T) {
 			}
 		}
 	}
+	origPresetEnabled := make(map[string]bool, len(presetIDs))
 	for _, wantID := range presetIDs {
 		sc, ok := presetSchemes[wantID]
 		if !ok {
 			t.Fatalf("missing preset image scheme %s", wantID)
 		}
-		origEnabled := sc.Enabled
+		origPresetEnabled[wantID] = sc.Enabled
+	}
+	t.Cleanup(func() {
+		latest, listErr := adminSvc.Schemes(ctx)
+		if listErr != nil {
+			t.Errorf("cleanup list admin schemes: %v", listErr)
+			return
+		}
+		for _, cur := range latest {
+			orig, tracked := origPresetEnabled[cur.ID]
+			if !tracked || cur.Enabled == orig {
+				continue
+			}
+			cur.Enabled = orig
+			if _, restoreErr := adminSvc.SaveScheme(ctx, cur, "status", cur.Revision, meta); restoreErr != nil {
+				t.Errorf("cleanup restore preset %s enabled=%v: %v", cur.ID, orig, restoreErr)
+			}
+		}
+	})
+	for _, wantID := range presetIDs {
+		sc := presetSchemes[wantID]
 		if !sc.Enabled {
 			sc.Enabled = true
 			sc, err = adminSvc.SaveScheme(ctx, sc, "status", sc.Revision, meta)
@@ -166,20 +187,6 @@ func TestDeviceConfigBackwardCompatMySQL(t *testing.T) {
 			}
 		}
 		presetSchemes[wantID] = sc
-		t.Cleanup(func() {
-			if !origEnabled {
-				latest, listErr := adminSvc.Schemes(ctx)
-				if listErr != nil {
-					return
-				}
-				for _, cur := range latest {
-					if cur.ID == wantID && cur.Enabled {
-						cur.Enabled = false
-						_, _ = adminSvc.SaveScheme(ctx, cur, "status", cur.Revision, meta)
-					}
-				}
-			}
-		})
 	}
 
 	// Wire real recognition.Service + HTTP handler.
