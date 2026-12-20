@@ -1743,7 +1743,7 @@ export function RecognitionPage({ mode = 'business' }: { mode?: 'business' | 'co
                   modal.confirm({
                     title: '确认关闭「仅主绑账号可见」？',
                     content:
-                      '关闭后，设备共享访客及具备识图原图查看权限（recognition.media.read）的管理后台人员均可查看该方案拍摄的原图、用户提问与识别结果。如涉及家庭隐私画面，请保持开启。',
+                      '关闭后，设备共享访客可查看该方案拍摄的原图、用户提问与识别结果；管理后台中持有 recognition.read 权限的人员可查看用户提问与识别结果，同时持有 recognition.media.read 权限的人员可查看原图（每次查看写入审计日志）。如涉及家庭隐私画面，请保持开启。',
                     okText: '确认关闭',
                     okButtonProps: { danger: true },
                     cancelText: '保持开启',
@@ -1760,7 +1760,7 @@ export function RecognitionPage({ mode = 'business' }: { mode?: 'business' | 'co
               type="warning"
               showIcon
               style={{ marginBottom: 16 }}
-              message="已关闭主绑隐私保护：该方案的拍摄原图与识别结果将对共享访客可见，且管理后台获授权人员可审阅原图（每次查看写入审计日志）。"
+              message="已关闭主绑隐私保护：该方案对设备共享访客可见；管理后台持有 recognition.read 的人员可查看用户提问与识别结果，持有 recognition.media.read 的人员可查看原图（每次查看写入审计日志）。"
             />
           )}
 

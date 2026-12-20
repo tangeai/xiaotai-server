@@ -18,7 +18,7 @@ AI 识图（`pipeline=image_batch_llm`）由 `recognition-server` 承载，复�
 - `037` 完成统一多流水线表结构（`recognition_scheme`、`recognition_task`、`recognition_media`、`recognition_call`、`device_recognition_policy` 等），保留既有声音检测数据。
 - `038` 为纯 DML 迁移，执行两类幂等操作：
   1. 以 `INSERT IGNORE` 预置 3 套默认停用（`enabled=0`）的 AI 识图模板方案（`image-general`、`image-wiki`、`image-scene`）。
-  2. 以带条件分批 `UPDATE ... WHERE pipeline='audio_asr_llm' AND ... ORDER BY id LIMIT 500` 循环补齐历史会议纪要方案与任务的 `owner_only=true`，避免大表长事务锁表，可重复执行。
+  2. 以纯 DML 补齐历史会议纪要方案草稿、发布版本与历史任务快照的 `owner_only=true`（其中 `recognition_task` 由迁移程序按主键区间游标 `id > ? AND id <= ?` 每批 500 行推进，避免宽扫描长锁表且可重复执行）。
 
 **推荐发布顺序（零混跑）：**
 
@@ -31,22 +31,20 @@ AI 识图（`pipeline=image_batch_llm`）由 `recognition-server` 承载，复�
 
 **回滚策略：**
 
-- 若本次发布包含 schema 变更（例如同时跨越 `037`）：遵循[部署指南回滚规则](deployment.md#47-失败后从哪里继续)，**schema 变化后禁止直接启动旧版本二进制**；须保持服务停止，先将数据库恢复至迁移前备份，再恢复旧版本二进制与配置。
-- 若环境此前已处于 `037`、本次仅执行了纯 DML 迁移 `038` 且尚未启用任何 `image_batch_llm` 方案：
-  1. 停止新版 `recognition-server` 与 `admin-server`；
-  2. 如需业务上彻底关闭识图入口，先在管理后台将所有 `image_batch_llm` 方案设为「停用」，待在途任务结束；
-  3. 仅当需要完全回退至迁移前数据状态时，使用迁移前备份恢复数据库（不建议手工删改 `schema_migrations` 账本）。
+- 遵循[部署指南回滚规则](deployment.md#47-失败后从哪里继续)：`RequireSchemaCurrent` / `RequireAdminSchemaCurrent` 在数据库版本高于二进制已知版本时会直接拒绝启动。`038` 虽为纯 DML 迁移，但一旦写入 `schema_migrations` 账本，仅识别至 `core 37` 的旧版本 `recognition-server` / `admin-server` 等服务一律无法启动，**不能仅回退旧版本二进制**。
+- **完整版本回滚步骤**：保持全部服务停止 → 将数据库恢复至迁移前备份 → 恢复旧版本二进制、Nginx 配置与前端静态资源 → 先启动旧版 `admin-server` 校验 `/health/ready`，再启动其他业务服务。
+- **线上快速止血（不回退版本）**：若仅需关闭识图入口，直接在管理后台将所有 `image_batch_llm` 方案设为「停用」，不影响声音检测与会议纪要。
 
-### 2. 升级与回滚窗口的新旧程序混跑注意点
+### 2. 升级窗口的新旧程序混跑注意点
 
-生产升级应优先按 `deploy-prod.sh update` 先停服再迁移发布，避免新旧二进制混跑。若多实例灰度或回滚窗口短时出现新旧程序并存，须注意以下边界：
+生产升级应按 `deploy-prod.sh update` 先停服再迁移发布，避免新旧二进制混跑。由于 `038` 写入账本后旧二进制无法新启或重启，新旧进程并存只可能短时发生在「迁移前已启动的旧进程尚未停完」的窗口中，须注意以下边界：
 
 | 风险点 | 行为与防护要求 |
 |---|---|
 | `audio_asr_llm` 隐私兜底 | 新旧版本的 `snapshotOwnerOnly` 与 `UserRecords` SQL 均保留对 `audio_asr_llm` 的硬编码主绑隔离兜底；即使旧二进制生成的任务快照未写入 `owner_only`，升级后也不会对共享访客或管理后台泄露。 |
-| `image_batch_llm` 方案隔离 | 旧版 `recognition-server` 不识别 `image_batch_llm` 流水线与 `PoolVision`。发布期间在全部 `recognition-server` 实例完成升级前，**保持所有识图方案处于停用状态**，避免旧实例收到相关任务或配置。 |
+| `image_batch_llm` 方案隔离 | 旧版 `recognition-server` 不识别 `image_batch_llm` 流水线与 `PoolVision`。发布期间在全部 `recognition-server` 实例完成停旧换新前，**保持所有识图方案处于停用状态**，避免在途旧实例收到相关任务或配置。 |
 | 历史结果版本兼容 | 每条任务受理时冻结 `scheme_id`、`scheme_version`、`schema_version` 与 `output_schema` 快照；后续修改方案模板仅影响新任务，不影响历史记录读取。 |
-| 管理后台权限点 | 原图签发接口校验独立权限 `recognition.media.read`。升级 `admin-server` 时需同步执行内置角色权限初始化，避免旧缓存缺少该权限导致授权管理员无法查看非主绑图片。 |
+| 管理后台权限点 | 原图签发接口校验独立权限 `recognition.media.read`。`super_admin` 角色在 `admin-server` 启动时自动补齐该权限；既有 `operations_admin` 等角色与自定义角色如需查看非主绑原图，须由管理员在角色管理中显式授予 `recognition.media.read`。 |
 | 停止优雅等待 | 单次视觉调用与纠错受阶段超时约束，进程托管停止等待时间保持 ≥ 100 秒（Supervisor 模板与 `service-local.sh` 默认 100 秒），防止强制强杀导致在途任务在租约到期后进入 `unknown`。 |
 
 ### 3. 迁移前备份与数据副本演练
@@ -140,8 +138,8 @@ AI 识图复用 `recognition.storage` 私有读 Bucket，对象路径为 `<key_p
 1. **快速止血（优先）**：若线上出现视觉模型异常、误报激增或费用突增，直接在管理后台「服务配置 → AI 识别 → 识别类型」**停用对应 `image_batch_llm` 方案**（或下调异常设备的 `monthly_image_limit` 为 `0`），立即阻止新任务受理与未领取阶段，不影响声音检测与会议纪要。
 2. **仅配置回退**：若因提示词、门槛或独立视觉 Key 变更引发异常，在管理后台修改方案保存新版本或清空 `vision_base_url`/`vision_api_key` 回退至主配置。
 3. **版本回滚**：若须回退服务二进制：
-   - 停止全部 `recognition-server` 与 `admin-server` 实例；
-   - 若本次发布改变了数据库 schema（含 `037`），**先将数据库恢复至发布前备份**，严禁直接用旧二进制连接新 schema；
+   - 停止全部 `recognition-server` 与 `admin-server` 及其他受影响业务服务；
+   - 一旦 `037` 或 `038` 已写入 `schema_migrations` 账本，**必须先将数据库恢复至迁移前备份**（旧版本二进制的 `RequireSchemaCurrent` 会拒绝高于自身版本的账本，不能仅回退二进制）；
    - 恢复旧版本二进制、Nginx 配置与前端静态资源；
    - 先启动 `admin-server` 检查 `/health/ready`，再启动各业务服务并验证声音检测与会议纪要核心链路恢复正常。
 
@@ -212,7 +210,7 @@ AI 识图复用 `recognition.storage` 私有读 Bucket，对象路径为 `<key_p
 | 开关状态 | 用户端可见范围 | 管理后台可见范围 | 适用场景 |
 |---|---|---|---|
 | **开启（默认 `true`）** | 仅设备主绑账号可查看该方案开关、记录列表、详情与原图；设备共享访客自动隐藏且直接调用接口返回拒绝 | 严格脱敏：仅展示任务状态、张数、耗时与模型调用账本；**不展示**原图、用户提问与识别结果，也不签发图片 URL | 家庭室内、卧室、客厅等涉及个人隐私的默认推荐配置 |
-| **关闭（`false`）** | 设备主绑账号与已接受共享的访客均可查看该方案记录与原图 | 具备独立权限 `recognition.media.read` 的管理员可查看结果与原图预览；每次签发签名 URL 强制写入 `recognition.media.view` 审计日志（含操作者、`task_id`、`media_id`，不含 URL）并受单管理员限流（60 次/分钟） | 公共区域、展厅、无隐私顾虑的演示或公用设备；后台关闭时须通过二次确认弹窗 |
+| **关闭（`false`）** | 设备主绑账号与已接受共享的访客均可查看该方案记录与原图 | 持有 `recognition.read` 权限的管理员可查看用户提问与识别结果；同时持有独立权限 `recognition.media.read` 的管理员可查看原图预览（每次签发签名 URL 强制写入 `recognition.media.view` 审计日志，含操作者、`task_id`、`media_id`、不含 URL，并受单管理员 60 次/分钟限流） | 公共区域、展厅、无隐私顾虑的演示或公用设备；后台关闭时须通过二次确认弹窗 |
 
 > [!NOTE]
 > `audio_asr_llm`（AI 会议纪要）始终锁定 `owner_only=true`，不可关闭；只有 `image_batch_llm` 方案允许管理员按方案单独关闭。

@@ -1044,7 +1044,7 @@ AI 识别媒体存储（`recognition.storage`）独立于公开的 `system/ota.s
 
 涉及统一 AI 识别架构（核心迁移 `037_unified_ai_recognition.sql`、`038_image_recognition.sql` 与 `recognition.storage` 配置项）的发布须严格按以下顺序执行：
 
-1. **执行数据库迁移**：运行新版 `admin-server -migrate-only` 完成增量迁移（`037` 保留全部既有声音检测数据；`038` 为纯 DML 迁移，幂等预置 3 个默认停用的 AI 识图方案并回填历史会议纪要的 `owner_only=true`，可重复执行）。
+1. **执行数据库迁移**：运行新版 `admin-server -migrate-only` 完成增量迁移（`037` 保留全部既有声音检测数据；`038` 为纯 DML 迁移，幂等预置 3 个默认停用的 AI 识图方案并按主键区间游标分批回填历史会议纪要的 `owner_only=true`，可重复执行）。`038` 写入 `schema_migrations` 后旧版本二进制会因启动版本校验拒绝启动，回滚旧版本须先停服并恢复迁移前备份。
 2. **升级 `admin-server` 与管理后台静态资源**：先上线新版 Admin，在「服务配置 → AI 识别 → 服务配置」中配置 `recognition.models`（`asr_base_url` 及可选 `vision_base_url`/`vision_api_key`）与 `recognition.storage`，点击「测试连接」验证通过并发布。
 3. **升级反向代理配置**：同步 Nginx 对 `/v1/recognition/requests` 的 `25m` / `proxy_request_buffering off` / `310s` 超时设置并平滑 reload。
 4. **升级 `recognition-server` 与 `user-server`（含新版用户端 H5 静态资源）**：确认 `/health/ready` 正常后，在管理后台「服务配置 → AI 识别 → 识别类型」按需启用预置识图方案或创建自定义方案。
