@@ -644,10 +644,10 @@ func mdCell(s string) string {
 	return strings.TrimSpace(s)
 }
 
-func optionalEvalStorage() (*objstore.Client, error) {
+func optionalEvalStorage() (*objstore.Client, bool, error) {
 	ep := strings.TrimSpace(os.Getenv("VISION_EVAL_OSS_ENDPOINT"))
 	if ep == "" {
-		return nil, nil
+		return nil, false, nil
 	}
 	cfg := objstore.DefaultConfig()
 	cfg.Enabled = true
@@ -661,7 +661,11 @@ func optionalEvalStorage() (*objstore.Client, error) {
 	cfg.AccessKeyID = strings.TrimSpace(os.Getenv("VISION_EVAL_OSS_AK"))
 	cfg.AccessKeySecret = strings.TrimSpace(os.Getenv("VISION_EVAL_OSS_SK"))
 	cfg.ForcePathStyle = strings.EqualFold(strings.TrimSpace(os.Getenv("VISION_EVAL_OSS_PATH_STYLE")), "true")
-	return objstore.New(cfg)
+	client, err := objstore.New(cfg)
+	if err != nil {
+		return nil, false, err
+	}
+	return client, true, nil
 }
 
 // TestEvalRealVisionModel is opt-in and skipped by default.
@@ -707,7 +711,7 @@ func TestEvalRealVisionModel(t *testing.T) {
 			concurrency = n
 		}
 	}
-	storage, err := optionalEvalStorage()
+	storage, _, err := optionalEvalStorage()
 	if err != nil {
 		t.Fatalf("configure eval OSS storage: %v", err)
 	}

@@ -732,7 +732,7 @@ func PrepareImageUploads(raws []RawImage) ([]ImageUpload, error) {
 	out := make([]ImageUpload, 0, len(raws))
 	release := func() {
 		for i := range out {
-			out[i].SanitizedImage.Release()
+			out[i].Release()
 		}
 	}
 	for i, raw := range raws {
@@ -776,6 +776,6 @@ func PrepareImageUploads(raws []RawImage) ([]ImageUpload, error) {
 // ReleaseImageUploads removes the temp files of every upload.
 func ReleaseImageUploads(items []ImageUpload) {
 	for i := range items {
-		items[i].SanitizedImage.Release()
+		items[i].Release()
 	}
 }

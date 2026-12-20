@@ -72,7 +72,7 @@ func (f *fakeImageUnifiedStore) List(context.Context, Actor, string, int64) ([]T
 func (f *fakeImageUnifiedStore) Audio(context.Context, Actor, string, string, string) ([]byte, error) {
 	return nil, nil
 }
-func (f *fakeImageUnifiedStore) Claim(context.Context) (*Work, error)       { return nil, nil }
+func (f *fakeImageUnifiedStore) Claim(context.Context) (*Work, error)       { return nil, ErrNotFound }
 func (f *fakeImageUnifiedStore) Complete(context.Context, Completion) error { return nil }
 func (f *fakeImageUnifiedStore) Recover(context.Context) error              { return nil }
 func (f *fakeImageUnifiedStore) ClaimEvents(context.Context, int, time.Duration) ([]Event, error) {
@@ -145,7 +145,7 @@ func (f *fakeImageUnifiedStore) FinalizeLongUpload(_ context.Context, _ int64, s
 	return f.finalizeTask, nil
 }
 func (f *fakeImageUnifiedStore) ClaimStagePool(context.Context, string) (*Work, error) {
-	return nil, nil
+	return nil, ErrNotFound
 }
 func (f *fakeImageUnifiedStore) UserRecords(context.Context, int64, RecordFilter) ([]Task, error) {
 	return nil, nil

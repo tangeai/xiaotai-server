@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -49,12 +50,12 @@ func (c *Client) AnalyzeImages(ctx context.Context, cfg r.Config, req r.VisionRe
 		},
 	}
 	raw, u, err := c.postChat(ctx, cfg, body)
-	if err == errResponseFormatRejected {
+	if errors.Is(err, errResponseFormatRejected) {
 		// Some multimodal models do not accept response_format; the prompt already
 		// demands pure JSON, and a rejected request was never billed, so retry once.
 		delete(body, "response_format")
 		raw, u, err = c.postChat(ctx, cfg, body)
-		if err == errResponseFormatRejected {
+		if errors.Is(err, errResponseFormatRejected) {
 			err = r.ErrProviderRejected
 		}
 	}

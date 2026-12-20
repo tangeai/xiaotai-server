@@ -400,7 +400,7 @@ func (s *Service) putImages(ctx context.Context, storage *objstore.Client, uploa
 			defer func() { <-sem }()
 			f, err := os.Open(u.Path)
 			if err == nil {
-				defer f.Close()
+				defer func() { _ = f.Close() }()
 				err = storage.Put(uploadCtx, m.ObjectKey, f, u.Bytes, m.MimeType)
 			}
 			if err != nil {
