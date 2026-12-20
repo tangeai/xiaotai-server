@@ -933,6 +933,12 @@ export function RecognitionPage({ mode = 'business' }: { mode?: 'business' | 'co
                   统一管理声音检测、AI 会议纪要与 AI
                   识图识别类型，保存后立即生成新版本并生效；列表显示最近 200 个类型。
                 </Typography.Paragraph>
+                <Alert
+                  type="warning"
+                  showIcon
+                  style={{ marginBottom: 16 }}
+                  message="安全提示：AI 识图及警告结果由多模态模型生成、仅供参考，该功能不能替代烟雾报警器等专业安防设备。"
+                />
                 <Table
                   pagination={localPagination}
                   rowKey="scheme_id"
@@ -2068,6 +2074,12 @@ export function RecognitionPage({ mode = 'business' }: { mode?: 'business' | 'co
               </Form.Item>
 
               <Divider orientation="left">告警门槛与格式容错</Divider>
+              <Alert
+                type="warning"
+                showIcon
+                style={{ marginBottom: 16 }}
+                message="AI 识图警告仅供参考，该功能不能替代烟雾报警器等专业安防设备。建议在提示词中明确排除蜡烛、正常灶火、电视屏幕火焰等常见干扰源，并结合样本评估调整置信度门槛。"
+              />
               <Space align="start" wrap size="large">
                 <Form.Item
                   name="vision_critical_min_confidence"

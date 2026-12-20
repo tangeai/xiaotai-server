@@ -41,6 +41,7 @@
 .rec-alarm-level-info { background:#dbeafe;color:#1e40af }
 .rec-alarm-conf { font-size:22px;color:#526159;font-variant-numeric:tabular-nums }
 .rec-alarm-reason { margin-top:10px;font-size:26px;color:#263238;line-height:1.6;overflow-wrap:anywhere }
+.rec-alarm-disclaimer { display:block;margin-top:10px;padding-top:8px;border-top:1px dashed rgba(0,0,0,0.1);font-size:22px;color:#64748b;line-height:1.5 }
 .rec-vision-summary { font-size:30px;font-weight:600;color:#141e26;line-height:1.6;overflow-wrap:anywhere }
 .rec-vision-speech { display:flex;align-items:flex-start;gap:10px;margin-top:12px;padding:12px 14px;border-radius:12px;background:#f5f8ff;border:1px solid #dfe8fa }
 .rec-vision-speech-label { font-size:22px;font-weight:600;color:#2b54c4;flex-shrink:0;padding-top:2px }

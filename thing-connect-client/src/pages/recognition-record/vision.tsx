@@ -412,6 +412,9 @@ export function ImageRecordView({
             <Text userSelect>{alarm.reason}</Text>
           </View>
         )}
+        <Text className='rec-alarm-disclaimer'>
+          {tr('AI 识图警告仅供参考，该功能不能替代烟雾报警器等专业安防设备')}
+        </Text>
       </View>
     )}
 
