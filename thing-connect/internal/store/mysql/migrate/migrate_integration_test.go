@@ -297,3 +297,52 @@ func TestOTAFamilyUpgradeFromCore23(t *testing.T) {
 		t.Fatalf("expected same-family unique conflict: %v", err)
 	}
 }
+
+func TestCore38BackfillAudioASRTaskOwnerOnlyReplay(t *testing.T) {
+	cfg := testenv.LoadConfigOrSkip(t, "../../../../tests/testdata/config.yaml")
+	db := testenv.OpenDBOrSkip(t, cfg)
+	defer db.Close()
+	resetTestSchema(t, db)
+	if err := migrate.Migrate(db); err != nil {
+		t.Fatal(err)
+	}
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := db.Exec(q, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Seed mixed tasks: legacy audio_asr_llm without owner_only, audio_asr_llm with owner_only=false,
+	// audio_asr_llm with non-object schemes[0], and image_batch_llm with owner_only=false (must stay false).
+	insertTask := func(pubID, reqID, pipeline, snap string) {
+		exec(`INSERT INTO recognition_task(public_id,device_id,user_id,request_id,bind_id,pipeline,primary_scheme_id,media_type,media_count,file_bytes,fingerprint,config_revision,month,units,status,snapshot,created_at)
+			VALUES(?,'dev-b38',1,?,'bind-1',?,'sc1','audio',1,10,REPEAT('a',64),1,'2026-12',1,'succeeded',?,UTC_TIMESTAMP(6))`, pubID, reqID, pipeline, snap)
+	}
+	insertTask("pub-asr-missing", "req-asr-missing", "audio_asr_llm", `{"schemes":[{"scheme_id":"s1"}]}`)
+	insertTask("pub-asr-false", "req-asr-false", "audio_asr_llm", `{"schemes":[{"scheme_id":"s1","owner_only":false}]}`)
+	insertTask("pub-asr-scalar", "req-asr-scalar", "audio_asr_llm", `{"schemes":["bad-scalar"]}`)
+	insertTask("pub-img-false", "req-img-false", "image_batch_llm", `{"schemes":[{"scheme_id":"image-scene","owner_only":false}]}`)
+
+	// Replay core 38 twice to verify PK-cursor backfill + idempotency on real MySQL 8.
+	for i := 0; i < 2; i++ {
+		exec(`DELETE FROM schema_migrations WHERE component='core' AND version=38`)
+		if err := migrate.Migrate(db); err != nil {
+			t.Fatalf("replay %d: %v", i+1, err)
+		}
+	}
+
+	checkOwnerOnly := func(pubID, want string) {
+		t.Helper()
+		var got string
+		if err := db.Get(&got, `SELECT COALESCE(JSON_UNQUOTE(JSON_EXTRACT(snapshot, '$.schemes[0].owner_only')), '<nil>') FROM recognition_task WHERE public_id=?`, pubID); err != nil {
+			t.Fatalf("%s: %v", pubID, err)
+		}
+		if got != want {
+			t.Fatalf("%s owner_only=%q want=%q", pubID, got, want)
+		}
+	}
+	checkOwnerOnly("pub-asr-missing", "true")
+	checkOwnerOnly("pub-asr-false", "true")
+	checkOwnerOnly("pub-asr-scalar", "<nil>")
+	checkOwnerOnly("pub-img-false", "false")
+}

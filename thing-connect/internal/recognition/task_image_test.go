@@ -145,14 +145,17 @@ func TestSnapshotCompleteVisionOutcomes(t *testing.T) {
 	}
 
 	v, st = completeVisionWith(t, func(c *Completion) {
-		c.Failed, c.FailReason, c.FailMessage, c.FallbackText = true, "schema_fallback", "已保留文本", "模型原文：这是一只猫 https://evil.test 13800138000"
+		c.Failed, c.FailReason, c.FailMessage, c.FallbackText = true, "schema_fallback", "已保留文本", `{"summary":"画面正常，未发现异常","url":"https://evil.test","phone":"13800138000"`
 	})
 	x := v.Task.Results[0]
-	if st != "succeeded" || v.Task.Status != "partial_failed" || x.OverallStatus != "partial_failed" || x.Result == nil || !strings.HasPrefix(x.Result.Summary, "模型原文：这是一只猫") || x.Result.AlarmInfo == nil || x.Result.AlarmInfo.Level != AlarmLevelInfo || x.Result.AlarmInfo.Type != "unverified" || x.Result.AlarmInfo.Reason == "" || x.Vision.FallbackText == "" || x.Vision.Status != "fallback" {
+	if st != "succeeded" || v.Task.Status != "partial_failed" || x.OverallStatus != "partial_failed" || x.Result == nil || !strings.Contains(x.Result.Summary, "画面正常") || x.Result.AlarmInfo == nil || x.Result.AlarmInfo.Level != AlarmLevelInfo || x.Result.AlarmInfo.Type != "unverified" || x.Result.AlarmInfo.Reason == "" || x.Vision.FallbackText == "" || x.Vision.Status != "fallback" {
 		t.Fatalf("fallback must be partial_failed with unverified info alarm and kept text: %+v %s", v.Task, st)
 	}
-	if strings.Contains(x.Result.SpeechText, "evil.test") || strings.Contains(x.Result.SpeechText, "13800138000") {
-		t.Fatalf("fallback speech_text must strip injected URL/phone: %q", x.Result.SpeechText)
+	if x.Result.SpeechText != fallbackUnverifiedSpeechText {
+		t.Fatalf("fallback speech_text must use fixed safe wording, got %q", x.Result.SpeechText)
+	}
+	if strings.Contains(x.Result.SpeechText, "未发现异常") || strings.Contains(x.Result.SpeechText, "evil.test") || strings.Contains(x.Result.SpeechText, "13800138000") || strings.Contains(x.Result.SpeechText, "{") {
+		t.Fatalf("fallback speech_text must never speak unvalidated model JSON/text: %q", x.Result.SpeechText)
 	}
 
 	v, _ = completeVisionWith(t, func(c *Completion) { c.Failed, c.Unknown, c.FailReason = true, true, "submission_uncertain" })

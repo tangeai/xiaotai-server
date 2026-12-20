@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -14,6 +16,7 @@ import (
 
 	"thing-connect/internal/objstore"
 	r "thing-connect/internal/recognition"
+	"thing-connect/internal/testenv"
 )
 
 type stubRecAdminStore struct {
@@ -341,5 +344,71 @@ func TestAdminRecognitionRecordMediaURLPrivacyAndSigning(t *testing.T) {
 		if w.Code != wantCode {
 			t.Fatalf("rate-limit request %d: got %d want %d body=%s", i, w.Code, wantCode, w.Body.String())
 		}
+	}
+}
+
+func TestAdminRecognitionMediaURLRedisRateLimitAtomic(t *testing.T) {
+	cfg := testenv.LoadConfigOrSkip(t, "../../tests/testdata/config.yaml")
+	rdb := testenv.OpenRedisOrSkip(t, cfg)
+	t.Cleanup(func() { _ = rdb.Close() })
+
+	ctx := context.Background()
+	actorID := int64(987654321)
+	key := "thingconnect:admin:rec-media-limit:987654321"
+	_ = rdb.Del(ctx, key).Err()
+	t.Cleanup(func() { _ = rdb.Del(context.Background(), key).Err() })
+
+	srv := &HTTPServer{
+		redis:            rdb,
+		mediaLimitMax:    5,
+		mediaLimitWindow: 200 * time.Millisecond,
+	}
+	gin.SetMode(gin.TestMode)
+
+	// 1. Concurrent burst: exactly 5 allowed, 15 rejected, and key MUST have a finite TTL.
+	var allowed atomic.Int64
+	var wg sync.WaitGroup
+	for i := 0; i < 20; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest(http.MethodGet, "/v1/admin/recognition/requests/1/media/1/url", nil)
+			if srv.allowAdminMediaURL(c, actorID) {
+				allowed.Add(1)
+			}
+		}()
+	}
+	wg.Wait()
+	if got := allowed.Load(); got != 5 {
+		t.Fatalf("concurrent atomic limit: got %d allowed, want 5", got)
+	}
+	pttl, err := rdb.PTTL(ctx, key).Result()
+	if err != nil || pttl <= 0 || pttl > 250*time.Millisecond {
+		t.Fatalf("expected finite PTTL within window, got pttl=%v err=%v", pttl, err)
+	}
+
+	// 2. Expiry reset: after window elapses, next request succeeds with a fresh TTL.
+	time.Sleep(240 * time.Millisecond)
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodGet, "/v1/admin/recognition/requests/1/media/1/url", nil)
+	if !srv.allowAdminMediaURL(c, actorID) {
+		t.Fatal("expected request after window expiry to be allowed")
+	}
+
+	// 3. Self-healing: if a pre-existing key has no TTL (PTTL == -1), Lua script restores expiry.
+	if err := rdb.Set(ctx, key, "1", 0).Err(); err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := rdb.PTTL(ctx, key).Result(); p >= 0 {
+		t.Fatalf("setup expected no-TTL key, got pttl=%v", p)
+	}
+	c2, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c2.Request = httptest.NewRequest(http.MethodGet, "/v1/admin/recognition/requests/1/media/1/url", nil)
+	if !srv.allowAdminMediaURL(c2, actorID) {
+		t.Fatal("expected self-healed key count=2 <= 5 to be allowed")
+	}
+	if pttl, err = rdb.PTTL(ctx, key).Result(); err != nil || pttl <= 0 {
+		t.Fatalf("expected Lua script to restore finite TTL on persistent key, got pttl=%v err=%v", pttl, err)
 	}
 }

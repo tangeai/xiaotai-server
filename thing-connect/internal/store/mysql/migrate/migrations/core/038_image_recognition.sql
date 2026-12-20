@@ -3,15 +3,14 @@
 -- 1. 预置三个识图方案（通用看图、识物百科、场景描述）。固定 id + INSERT IGNORE：
 --    已存在同 id 的方案（包括管理员改过的）不会被覆盖。预置方案默认停用，
 --    管理员在「服务配置 → AI 识别 → 识别类型」中启用后才对用户可见。
--- 2. 会议纪要（audio_asr_llm）的 owner_only 显式回填至方案草稿、发布版本与任务快照
---    （任务快照按 id 分批 LIMIT 500 执行，避免长锁表），同时代码保留 audio_asr_llm 硬编码兜底，
---    防止滚动升级或空 schemes 快照越权；图片方案由各自的 owner_only 字段驱动。
+-- 2. 会议纪要（audio_asr_llm）的 owner_only 显式回填至方案草稿、发布版本（本文件 DML）
+--    与历史任务快照（由 migrate.go 中 core 38 显式按主键区间游标分批 500 行纯 DML 执行，
+--    避免宽扫描长锁表）；同时代码保留 audio_asr_llm 硬编码兜底，图片方案由各自的 owner_only 字段驱动。
 --
--- 回滚：本迁移无 DDL。回退二进制前先在后台停用识图方案并等待识图任务结束，
--- 旧版本会把遗留的识图任务标记为失败。预置方案可用
---   DELETE FROM recognition_scheme_version WHERE scheme_id IN ('image-general','image-wiki','image-scene');
---   DELETE FROM recognition_scheme WHERE id IN ('image-general','image-wiki','image-scene');
--- 移除（仅当没有任务引用它们）。owner_only 回填与旧版本行为一致，无需回滚。
+-- 回滚：本迁移虽无 DDL，但版本 38 写入 schema_migrations 账本后，仅识别至 core 37 的旧版本二进制
+-- 会在启动预检（RequireSchemaCurrent）直接拒绝启动，不能只回退二进制。
+-- 如需完整回滚版本：停服 -> 恢复迁移前数据库备份 -> 恢复旧版本二进制与静态资源 -> 先启 admin-server 再启业务服务。
+-- 若仅需线上紧急止血：在管理后台停用所有 image_batch_llm 方案即可，无需回退数据库或二进制。
 -- 本文件的预置方案语句由 internal/store/mysql/migrate/image_seed_test.go 生成并校验，
 -- 修改预置内容时运行 UPDATE_IMAGE_SEED=1 go test ./internal/store/mysql/migrate -run ImageSeed。
 
@@ -23,4 +22,3 @@ INSERT IGNORE INTO recognition_scheme(id,revision,version,enabled,pipeline,media
 INSERT IGNORE INTO recognition_scheme_version(scheme_id,version,snapshot) VALUES('image-scene',1,'{"scheme_id":"image-scene","scheme_version":1,"revision":1,"name":"场景描述","description":"描述画面里有什么、正在发生什么、是什么样的地方，并提示发现和警告","pipeline":"image_batch_llm","media_type":"image","owner_only":true,"model":"qwen3-vl-plus","prompt":"你是场景描述助手。请结合全部图片，说明画面里有什么、正在发生什么、这是什么样的地方（只能写推测并标明“推测”）、有什么值得注意的发现，以及需要提醒的警告。拍摄时间和设备信息以系统上下文为准，不要自行猜测。发现火焰、烟雾、有人摔倒或其他危险迹象时，在 alarm 中给出 warning 或 critical 并写明依据，同时在 warnings 中用一句话说明；没有警告时 warnings 为空数组、alarm.level 填 none。","output_mode":"text","voice":"","limits":{"max_file_bytes":4194304,"max_audio_seconds":0,"max_batch_files":9,"max_batch_bytes":25165824},"capabilities":{"playback_enabled":false,"download_audio_enabled":false,"export_pdf_enabled":false,"export_text_enabled":false,"view_media_enabled":true,"download_media_enabled":true},"retention":{"media_days":30,"result_days":90},"vision":{"batch_mode":"single_request","max_output_tokens":4096,"output_schema":{"title":"场景描述","fields":[{"key":"items","label":"有什么","type":"list","display":"tags"},{"key":"happening","label":"正在发生什么","type":"text","display":"lead"},{"key":"place","label":"什么样的地方（推测）","type":"text"},{"key":"findings","label":"发现了什么","type":"list"},{"key":"warnings","label":"警告","type":"list"}]},"schema_version":1,"critical_min_confidence":0.8,"url_ttl_seconds":300,"formats":["jpeg","png","webp"]},"enabled":false}');
 UPDATE recognition_scheme SET draft = JSON_SET(draft, '$.owner_only', TRUE) WHERE pipeline = 'audio_asr_llm' AND (JSON_EXTRACT(draft, '$.owner_only') IS NULL OR JSON_UNQUOTE(JSON_EXTRACT(draft, '$.owner_only')) <> 'true');
 UPDATE recognition_scheme_version v JOIN recognition_scheme s ON s.id = v.scheme_id SET v.snapshot = JSON_SET(v.snapshot, '$.owner_only', TRUE) WHERE s.pipeline = 'audio_asr_llm' AND (JSON_EXTRACT(v.snapshot, '$.owner_only') IS NULL OR JSON_UNQUOTE(JSON_EXTRACT(v.snapshot, '$.owner_only')) <> 'true');
-UPDATE recognition_task SET snapshot = JSON_SET(snapshot, '$.schemes[0].owner_only', TRUE) WHERE pipeline = 'audio_asr_llm' AND JSON_EXTRACT(snapshot, '$.schemes[0]') IS NOT NULL AND (JSON_EXTRACT(snapshot, '$.schemes[0].owner_only') IS NULL OR JSON_UNQUOTE(JSON_EXTRACT(snapshot, '$.schemes[0].owner_only')) <> 'true') ORDER BY id LIMIT 500;

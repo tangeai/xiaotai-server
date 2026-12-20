@@ -316,7 +316,7 @@ func runSingleVisionEvalCase(
 		row.AlarmLevel = r.AlarmLevelInfo
 		row.AlarmType = "unverified"
 		row.Summary = done.FallbackText
-		row.SpeechText = done.FallbackText
+		row.SpeechText = "识图结果格式异常，安全情况未判定，请在应用内查看详情"
 		row.Error = done.FailMessage
 		row.Verdict = classifyVerdict(cas, row.AlarmLevel, row.AlarmType, false)
 		return row

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/redis/go-redis/v9"
 
 	"thing-connect/internal/apiresp"
 	r "thing-connect/internal/recognition"
@@ -91,6 +92,17 @@ const (
 	defaultAdminMediaURLMax    = int64(60)
 )
 
+// adminMediaRateLimitScript atomically increments the per-admin counter and
+// ensures a finite millisecond TTL is always attached (even if a pre-existing
+// key somehow lacked expiry), preventing permanent lockouts on partial failures.
+var adminMediaRateLimitScript = redis.NewScript(`
+local count = redis.call('INCR', KEYS[1])
+if count == 1 or redis.call('PTTL', KEYS[1]) < 0 then
+	redis.call('PEXPIRE', KEYS[1], tonumber(ARGV[1]))
+end
+return count
+`)
+
 func (s *HTTPServer) allowAdminMediaURL(c *gin.Context, actorID int64) bool {
 	s.mediaLimitMu.Lock()
 	window := s.mediaLimitWindow
@@ -108,11 +120,12 @@ func (s *HTTPServer) allowAdminMediaURL(c *gin.Context, actorID int64) bool {
 	}
 	if s.redis != nil {
 		key := "thingconnect:admin:rec-media-limit:" + subject
-		count, err := s.redis.Incr(c.Request.Context(), key).Result()
+		windowMS := window.Milliseconds()
+		if windowMS <= 0 {
+			windowMS = 1
+		}
+		count, err := adminMediaRateLimitScript.Run(c.Request.Context(), s.redis, []string{key}, windowMS).Int64()
 		if err == nil {
-			if count == 1 {
-				_ = s.redis.Expire(c.Request.Context(), key, window).Err()
-			}
 			return count <= maxReq
 		}
 	}

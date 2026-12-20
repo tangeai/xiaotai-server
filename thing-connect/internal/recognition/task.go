@@ -566,6 +566,8 @@ func (v *Snapshot) Complete(done Completion) string {
 	return status
 }
 
+const fallbackUnverifiedSpeechText = "识图结果格式异常，安全情况未判定，请在应用内查看详情"
+
 // completeVision records the outcome of the single multimodal call.
 func (v *Snapshot) completeVision(x *Item, done Completion, failure *Failure, status *string) {
 	if x.Vision == nil {
@@ -582,18 +584,15 @@ func (v *Snapshot) completeVision(x *Item, done Completion, failure *Failure, st
 		x.Speech.Status = "skipped"
 	case done.Failed && done.FallbackText != "":
 		// Schema violation after the correction attempt: keep the text, mark partial.
-		// Never swallow potential hazards into alarm.level=none; mark alarm as
-		// unverified (level=info) so callers and UI explicitly surface that safety
-		// judgment could not be validated.
+		// Never swallow potential hazards into alarm.level=none, and never let the
+		// device speak unvalidated raw model output (which could be partial JSON
+		// claiming "no anomaly" while safety status is actually unverified).
 		x.Vision.Status, x.Vision.Reason, x.Vision.Error = "fallback", done.FailReason, failure
 		x.Vision.FallbackText = done.FallbackText
 		x.Status = "succeeded"
 		*status = "succeeded"
 		summary := clipRunes(collapseSpaces(stripControl(done.FallbackText)), 200)
-		speech := clipRunes(sanitizeSpeechText(summary), 120)
-		if speech == "" {
-			speech = "识图输出格式异常，请查看保留原文"
-		}
+		speech := sanitizeSpeechText(fallbackUnverifiedSpeechText)
 		x.Result = &Result{
 			Summary:    summary,
 			SpeechText: speech,

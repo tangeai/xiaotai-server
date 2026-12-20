@@ -20,15 +20,14 @@ const imageMigrationHeader = `-- AI 识图（image_batch_llm）一期数据迁�
 -- 1. 预置三个识图方案（通用看图、识物百科、场景描述）。固定 id + INSERT IGNORE：
 --    已存在同 id 的方案（包括管理员改过的）不会被覆盖。预置方案默认停用，
 --    管理员在「服务配置 → AI 识别 → 识别类型」中启用后才对用户可见。
--- 2. 会议纪要（audio_asr_llm）的 owner_only 显式回填至方案草稿、发布版本与任务快照
---    （任务快照按 id 分批 LIMIT 500 执行，避免长锁表），同时代码保留 audio_asr_llm 硬编码兜底，
---    防止滚动升级或空 schemes 快照越权；图片方案由各自的 owner_only 字段驱动。
+-- 2. 会议纪要（audio_asr_llm）的 owner_only 显式回填至方案草稿、发布版本（本文件 DML）
+--    与历史任务快照（由 migrate.go 中 core 38 显式按主键区间游标分批 500 行纯 DML 执行，
+--    避免宽扫描长锁表）；同时代码保留 audio_asr_llm 硬编码兜底，图片方案由各自的 owner_only 字段驱动。
 --
--- 回滚：本迁移无 DDL。回退二进制前先在后台停用识图方案并等待识图任务结束，
--- 旧版本会把遗留的识图任务标记为失败。预置方案可用
---   DELETE FROM recognition_scheme_version WHERE scheme_id IN ('image-general','image-wiki','image-scene');
---   DELETE FROM recognition_scheme WHERE id IN ('image-general','image-wiki','image-scene');
--- 移除（仅当没有任务引用它们）。owner_only 回填与旧版本行为一致，无需回滚。
+-- 回滚：本迁移虽无 DDL，但版本 38 写入 schema_migrations 账本后，仅识别至 core 37 的旧版本二进制
+-- 会在启动预检（RequireSchemaCurrent）直接拒绝启动，不能只回退二进制。
+-- 如需完整回滚版本：停服 -> 恢复迁移前数据库备份 -> 恢复旧版本二进制与静态资源 -> 先启 admin-server 再启业务服务。
+-- 若仅需线上紧急止血：在管理后台停用所有 image_batch_llm 方案即可，无需回退数据库或二进制。
 -- 本文件的预置方案语句由 internal/store/mysql/migrate/image_seed_test.go 生成并校验，
 -- 修改预置内容时运行 UPDATE_IMAGE_SEED=1 go test ./internal/store/mysql/migrate -run ImageSeed。
 
@@ -36,7 +35,6 @@ const imageMigrationHeader = `-- AI 识图（image_batch_llm）一期数据迁�
 
 const imageOwnerOnlyBackfill = `UPDATE recognition_scheme SET draft = JSON_SET(draft, '$.owner_only', TRUE) WHERE pipeline = 'audio_asr_llm' AND (JSON_EXTRACT(draft, '$.owner_only') IS NULL OR JSON_UNQUOTE(JSON_EXTRACT(draft, '$.owner_only')) <> 'true');
 UPDATE recognition_scheme_version v JOIN recognition_scheme s ON s.id = v.scheme_id SET v.snapshot = JSON_SET(v.snapshot, '$.owner_only', TRUE) WHERE s.pipeline = 'audio_asr_llm' AND (JSON_EXTRACT(v.snapshot, '$.owner_only') IS NULL OR JSON_UNQUOTE(JSON_EXTRACT(v.snapshot, '$.owner_only')) <> 'true');
-UPDATE recognition_task SET snapshot = JSON_SET(snapshot, '$.schemes[0].owner_only', TRUE) WHERE pipeline = 'audio_asr_llm' AND JSON_EXTRACT(snapshot, '$.schemes[0]') IS NOT NULL AND (JSON_EXTRACT(snapshot, '$.schemes[0].owner_only') IS NULL OR JSON_UNQUOTE(JSON_EXTRACT(snapshot, '$.schemes[0].owner_only')) <> 'true') ORDER BY id LIMIT 500;
 `
 
 func marshalSeed(t *testing.T, v recognition.Scheme) string {
@@ -85,17 +83,15 @@ func TestImageSeedMigrationMatchesTemplates(t *testing.T) {
 		t.Fatal("038_image_recognition.sql is out of date; run UPDATE_IMAGE_SEED=1 go test ./internal/store/mysql/migrate -run ImageSeed")
 	}
 	statements, err := statementsFromFiles(imageMigrationPath)
-	if err != nil || len(statements) != 9 {
+	if err != nil || len(statements) != 8 {
 		t.Fatalf("statements=%d err=%v", len(statements), err)
-	}
-	if !isBatchedDML(statements[len(statements)-1]) {
-		t.Fatalf("expected final recognition_task backfill statement to use batched ORDER BY id LIMIT, got: %s", statements[len(statements)-1])
 	}
 }
 
-type fakeBatchConn struct {
-	remaining []int64
-	calls     int
+type fakePKCursorConn struct {
+	ids      []int64
+	updated  [][2]int64
+	zeroRows bool
 }
 
 type fakeRowsAffected int64
@@ -103,26 +99,73 @@ type fakeRowsAffected int64
 func (r fakeRowsAffected) LastInsertId() (int64, error) { return 0, nil }
 func (r fakeRowsAffected) RowsAffected() (int64, error) { return int64(r), nil }
 
-func (f *fakeBatchConn) ExecContext(context.Context, string, ...any) (sql.Result, error) {
-	f.calls++
-	if len(f.remaining) == 0 {
-		return fakeRowsAffected(0), nil
+func (f *fakePKCursorConn) GetContext(_ context.Context, dest any, query string, args ...any) error {
+	out := dest.(*int64)
+	if strings.Contains(query, "COALESCE(MAX(id), 0) FROM recognition_task") {
+		if len(f.ids) == 0 {
+			*out = 0
+			return nil
+		}
+		*out = f.ids[len(f.ids)-1]
+		return nil
 	}
-	n := f.remaining[0]
-	f.remaining = f.remaining[1:]
-	return fakeRowsAffected(n), nil
+	cursor := args[0].(int64)
+	maxID := args[1].(int64)
+	limit := args[2].(int)
+	var batchMax int64
+	count := 0
+	for _, id := range f.ids {
+		if id > cursor && id <= maxID {
+			batchMax = id
+			count++
+			if count >= limit {
+				break
+			}
+		}
+	}
+	*out = batchMax
+	return nil
 }
 
-func (f *fakeBatchConn) GetContext(context.Context, any, string, ...any) error    { return nil }
-func (f *fakeBatchConn) SelectContext(context.Context, any, string, ...any) error { return nil }
-
-func TestExecIgnoreDupBatchedDMLLoopsUntilDrained(t *testing.T) {
-	conn := &fakeBatchConn{remaining: []int64{500, 500, 42, 0}}
-	stmt := "UPDATE recognition_task SET snapshot = JSON_SET(snapshot, '$.schemes[0].owner_only', TRUE) WHERE pipeline = 'audio_asr_llm' ORDER BY id LIMIT 500"
-	if err := execIgnoreDup(context.Background(), conn, stmt); err != nil {
-		t.Fatalf("batched DML failed: %v", err)
+func (f *fakePKCursorConn) ExecContext(_ context.Context, query string, args ...any) (sql.Result, error) {
+	if !strings.Contains(query, "WHERE id > ? AND id <= ?") || !strings.Contains(query, "JSON_TYPE(JSON_EXTRACT(snapshot, '$.schemes[0]')) = 'OBJECT'") {
+		return nil, fmt.Errorf("unexpected update SQL: %s", query)
 	}
-	if conn.calls != 4 {
-		t.Fatalf("expected 4 batch executions (500, 500, 42, 0), got %d", conn.calls)
+	f.updated = append(f.updated, [2]int64{args[0].(int64), args[1].(int64)})
+	if f.zeroRows {
+		return fakeRowsAffected(0), nil
+	}
+	return fakeRowsAffected(1), nil
+}
+
+func (f *fakePKCursorConn) SelectContext(context.Context, any, string, ...any) error { return nil }
+
+func TestBackfillAudioASRTaskOwnerOnlyPKCursor(t *testing.T) {
+	// Empty table: no UPDATE issued.
+	empty := &fakePKCursorConn{}
+	if err := backfillAudioASRTaskOwnerOnly(context.Background(), empty, 2); err != nil {
+		t.Fatal(err)
+	}
+	if len(empty.updated) != 0 {
+		t.Fatalf("empty table must not run UPDATE, got %+v", empty.updated)
+	}
+
+	// Sparse primary keys with RowsAffected == 0 (e.g. already backfilled or non-object rows):
+	// cursor must still advance cleanly through every PK range without stalling or looping forever.
+	sparse := &fakePKCursorConn{
+		ids:      []int64{5, 10, 1000, 1005, 99999},
+		zeroRows: true,
+	}
+	if err := backfillAudioASRTaskOwnerOnly(context.Background(), sparse, 2); err != nil {
+		t.Fatal(err)
+	}
+	wantRanges := [][2]int64{{0, 10}, {10, 1005}, {1005, 99999}}
+	if len(sparse.updated) != len(wantRanges) {
+		t.Fatalf("ranges=%+v want=%+v", sparse.updated, wantRanges)
+	}
+	for i := range wantRanges {
+		if sparse.updated[i] != wantRanges[i] {
+			t.Fatalf("range[%d]=%v want=%v", i, sparse.updated[i], wantRanges[i])
+		}
 	}
 }
