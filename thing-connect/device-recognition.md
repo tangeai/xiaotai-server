@@ -101,6 +101,9 @@ curl "$RECOGNITION_SERVER/v1/recognition/requests" \
 
 ### 场景三：AI 识图（`image_batch_llm`）
 
+> [!WARNING]
+> AI 识图与安全警告结果仅供参考，**该功能不能替代烟雾报警器等专业安防设备**。运维发布、私有 OSS/CORS、方案防误报提示词与灰度配置见 [AI 识图运维与方案配置指南](image-recognition.md)。
+
 1. **能力协商**：设备上线或收到配置变更通知后调用 `POST /v1/recognition/device/negotiate`，声明 `pipelines: ["image_batch_llm"]` 与 `image_formats`（`jpeg`/`png`/`webp`），获取 `config_revision`、已启用识图方案清单及 `accepted_images`（各格式的单图上限、批次最大张数与批次总字节上限）。未启用私有 OSS 或未配置可用视觉模型 Key 时，协商返回 `effective_enabled=false`（或在未启用存储时直接返回 `503/50300`）。
 2. **多图上传**：调用同一 `POST /v1/recognition/requests`（仅接受设备 JWT），传入 `media_type=image` 与多个同名 `files` 分段（按 multipart 出现顺序编号 `seq=1..N`）：
 

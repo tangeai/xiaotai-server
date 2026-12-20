@@ -885,6 +885,7 @@ flowchart TD
 | core 20 | 小程序 alarm 提醒 | [小程序设备提醒服务](#小程序设备提醒服务) |
 | core 21、core 22 | 设备消息订阅 | [小程序设备提醒服务](#小程序设备提醒服务) |
 | core 25 | OTA 构建号 | [固件升级服务](#固件升级服务) |
+| core 37、core 38 | 统一 AI 识别、AI 识图预置方案与 `owner_only` 回填 | [AI 识别服务](#ai-识别服务) · [AI 识图运维与方案配置指南](image-recognition.md#发布与运维手册) |
 
 #### 升级遇到新增必填配置
 
@@ -1047,6 +1048,8 @@ AI 识别媒体存储（`recognition.storage`）独立于公开的 `system/ota.s
 2. **升级 `admin-server` 与管理后台静态资源**：先上线新版 Admin，在「服务配置 → AI 识别 → 服务配置」中配置 `recognition.models`（`asr_base_url` 及可选 `vision_base_url`/`vision_api_key`）与 `recognition.storage`，点击「测试连接」验证通过并发布。
 3. **升级反向代理配置**：同步 Nginx 对 `/v1/recognition/requests` 的 `25m` / `proxy_request_buffering off` / `310s` 超时设置并平滑 reload。
 4. **升级 `recognition-server` 与 `user-server`（含新版用户端 H5 静态资源）**：确认 `/health/ready` 正常后，在管理后台「服务配置 → AI 识别 → 识别类型」按需启用预置识图方案或创建自定义方案。
+
+详细的迁移前备份与数据副本演练、回滚与新旧混跑注意点、灰度上线建议、方案提示词与防误报配置清单见 [AI 识图运维与方案配置指南](image-recognition.md)。AI 识图与安全警告结果仅供参考，**该功能不能替代烟雾报警器等专业安防设备**。
 
 > [!IMPORTANT]
 > 设备使用的服务发现若由静态文件或其他网关提供（例如按环境区分的 `/pre/services`、`/prod/services`），每个环境的响应都要包含 `recognition-srv`，值为设备可访问的识别服务根地址。缺少该字段时设备没有识别入口，也不会向识别服务发请求。

@@ -19,7 +19,7 @@
 | `call-server` | 设备联系人、设备互呼信令与多人对讲房间 |
 | `voip-server` | 微信 IoT VoIP 授权管理、微信回调处理与来电下发 |
 | `ai-server` | 为设备签发 TiRTC AI 语音对话连接凭证 |
-| `recognition-server` | 空闲音频识别类型管理、异步分析、结果通知与语音合成 |
+| `recognition-server` | 设备声音检测、AI 会议纪要与多图识别（AI 识图）管理、异步分析与结果通知 |
 | `push-server` | 通过微信订阅消息推送异常识别通知 |
 | `admin-server` / `admin-web` | 首次安装向导、用户与设备管理、权限、动态配置、OTA 固件发布与服务状态观测 |
 | `thing-connect-client` | 用户端 H5 控制台与微信小程序 |
@@ -129,6 +129,7 @@ npm --prefix admin/admin-web run check
 | 将协议移植到真实硬件产品 | [设备移植指南](thing-connect/device-porting.md) · [会话模型](thing-connect/device-session-model.md) |
 | 二次开发用户 H5 或微信小程序 | [客户端说明](thing-connect-client/README.md) · [Web 架构](thing-connect/client-web-architecture.md) |
 | 扩展 Admin 后台接口与动态配置 | [Admin API](thing-connect/admin/admin-server/API.md) · [Admin 说明](thing-connect/admin/admin-server/README.md) |
+| 配置与运维 AI 识别与多图识别（AI 识图） | [AI 识图运维与方案配置](thing-connect/image-recognition.md) · [设备 AI 识别接入](thing-connect/device-recognition.md) |
 
 ## 相关项目
 

@@ -1,6 +1,6 @@
 # AI识别服务
 
-独立音频分析服务，默认 HTTP 端口9006。配置示例见 [config.yaml.example](config.yaml.example)，设备协议与管理流程见 [音频分析接入](../device-recognition.md)。
+独立 AI 识别服务，默认 HTTP 端口 9006，统一承载环境声音检测（`audio_direct`）、AI 会议纪要（`audio_asr_llm`）与多图识别（`image_batch_llm`）。配置示例见 [config.yaml.example](config.yaml.example)，设备协议与管理流程见 [设备 AI 识别接入](../device-recognition.md)，AI 识图运维、方案调参与真实模型评估见 [AI 识图运维与方案配置指南](../image-recognition.md)。
 
 ```bash
 # 在 thing-connect 目录执行
@@ -14,7 +14,7 @@
 
 接收 SIGTERM 后停止领取新任务和动态配置轮询；已发出的模型调用继续完成并写入结果，再关闭依赖。单次模型调用使用90秒超时，数据库领取租约为120秒。进程管理的停止等待时间须不少于100秒（Supervisor 模板与 `service-local.sh` 均为100秒），否则滚动重启时被强制结束的任务会在租约到期后标记 unknown。任务、原始媒体、完整语音、逐次用量与通知保存在 MySQL；运维应将识别表纳入备份、访问控制和容量监控。原始音频在父任务终止后清除，历史文字及合成文件保留，需按业务保留要求规划存储。
 
-一期支持 PCM S16LE 原始音频、PCM WAV 和千问；媒体类型与提供商 adapter 分离，为后续图片、视频保留扩展边界，但当前接口拒绝这些输入。服务不依赖 TiRTC AI 通话会话。
+服务支持 PCM S16LE/WAV 音频、Ogg Opus/WAV 长录音与 JPEG/PNG/WebP 多图批次，底层通过千问多模态接口与私有 OSS 协作；AI 识图在独立 `PoolVision` 工作池运行，不阻塞音频处理。服务不依赖 TiRTC AI 通话会话。AI 识图与安全警告结果仅供参考，**该功能不能替代烟雾报警器等专业安防设备**。
 
 ## 并发与容量
 
@@ -57,6 +57,8 @@ unset DASHSCOPE_API_KEY RECOGNITION_LIVE_TEST
 真实测试会产生模型费用，输出分析文字、报警判断、声音标签和上游返回的 Token 用量；只有 RECOGNITION_TEST_TTS=1 时才执行合成并输出 WAV 路径。使用可公开的测试素材，Key 不写入代码或命令参数。`RECOGNITION_MODEL` 可选择账号支持的音频理解模型，默认 `qwen3-omni-flash`。未显式启用时显示 `SKIP`；启用但缺少 Key 或有效音频时失败。
 
 此测试直接验证千问适配器，不依赖运行服务。设备上传、数据库额度、MQTT 通知需单独集成验证；识别效果应使用哭声、争吵、日常交谈、安静和混合噪声样本分别验收。
+
+多图识别（AI 识图）的真实视觉模型批量评估脚本、样例清单模板与误报/漏报统计用法见 [AI 识图运维与方案配置指南 · 真实视觉模型效果评估](../image-recognition.md#真实视觉模型效果评估可选)。
 
 ## MQTT 通知授权验收
 
