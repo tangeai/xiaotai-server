@@ -132,6 +132,7 @@ AI 识图复用 `recognition.storage` 私有读 Bucket，对象路径为 `<key_p
 | 6 | Nginx 对 `/v1/recognition/requests` 已放开 `25m`、关闭请求缓冲与 `310s` 超时 | `nginx -t` 通过并已 reload |
 | 7 | 服务发现响应包含 `recognition-srv` | `curl` 验证返回正确根地址 |
 | 8 | 预置识图方案初始保持停用，待全量实例就绪后再按灰度启用 | 上线窗口无旧实例误消费 |
+| 9 | 启用识图与会议纪要方案后，用真机或模拟器实测设备 `GET /v1/recognition/config` 响应体积 | 响应体 ≤ 2048 字节，顶层 `policy.schemes` 与 `schemes` 仅含 `audio_direct`，老固件声音识别正常 |
 
 **应急止血与回滚步骤：**
 
@@ -267,7 +268,7 @@ AI 识图复用 `recognition.storage` 私有读 Bucket，对象路径为 `<key_p
        ]
      }'
    ```
-   也可调用 `GET /v1/recognition/config` 读取 `policy.revision`、`pipelines.image_batch_llm.effective_enabled` 与可用方案清单。
+   设备调用 `GET /v1/recognition/config` 时，顶层 `policy.schemes` 与 `schemes` 仅返回 `audio_direct` 声音方案（兼容老固件 2048 字节响应上限）；AI 识图与 AI 会议纪要须通过 `POST /v1/recognition/device/negotiate` 协商获取完整可用方案清单与格式/张数上限（`/v1/recognition/config` 仅在已选对应方案时附带精简的 `pipelines.image_batch_llm` / `pipelines.audio_asr_llm` 状态与方案引用，并可读取 `policy.revision`）。
 2. **上传多图批次（传入 `scheme_id`、`question`、`trigger`）**：
    ```bash
    curl -X POST "$RECOGNITION_SERVER/v1/recognition/requests" \

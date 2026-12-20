@@ -260,17 +260,19 @@ func recUsage(ctx context.Context, tx *sqlx.Tx, id string) (r.Usage, error) {
 	return u, e
 }
 
-func recState(ctx context.Context, tx *sqlx.Tx, id string, bind string, isOwner bool) (r.State, error) {
+func recState(ctx context.Context, tx *sqlx.Tx, id string, bind string, isOwner bool, isDevice bool) (r.State, error) {
 	p, caps, e := recPolicyAndCaps(ctx, tx, id, bind)
 	if e != nil {
 		return r.State{}, e
 	}
 	v := r.State{
-		Policy:       p,
-		Limits:       r.Limits{MaxFileBytes: r.DefaultDirectMaxBytes, MaxAudioSeconds: r.DefaultDirectMaxSeconds},
-		Schemes:      []r.Scheme{},
-		Capabilities: caps,
-		IsOwner:      isOwner,
+		Policy:  p,
+		Limits:  r.Limits{MaxFileBytes: r.DefaultDirectMaxBytes, MaxAudioSeconds: r.DefaultDirectMaxSeconds},
+		Schemes: []r.Scheme{},
+		IsOwner: isOwner,
+	}
+	if !isDevice {
+		v.Capabilities = caps
 	}
 	schemes, e := recLatestSchemes(ctx, tx, p.Schemes, false)
 	if e != nil && !errors.Is(e, r.ErrConflict) {
@@ -282,28 +284,42 @@ func recState(ctx context.Context, tx *sqlx.Tx, id string, bind string, isOwner 
 	var asrSchemes []r.Scheme
 	var imageSchemes []r.Scheme
 	visibleBindings := make([]r.Binding, 0, len(p.Schemes))
+	directBindings := make([]r.Binding, 0, len(p.Schemes))
 	for _, x := range schemes {
 		if !isOwner && x.OwnerOnly {
 			continue
 		}
-		v.Schemes = append(v.Schemes, r.PublicScheme(x))
-		visibleBindings = append(visibleBindings, r.Binding{ID: x.ID, Version: x.Version})
+		if !isDevice {
+			v.Schemes = append(v.Schemes, r.PublicScheme(x))
+			visibleBindings = append(visibleBindings, r.Binding{ID: x.ID, Version: x.Version})
+		}
 		switch x.EffectivePipeline() {
 		case r.PipelineAudioDirect:
 			directSchemes = append(directSchemes, x)
+			if isDevice {
+				v.Schemes = append(v.Schemes, r.PublicScheme(x))
+				directBindings = append(directBindings, r.Binding{ID: x.ID, Version: x.Version})
+			}
 		case r.PipelineAudioASRLLM:
 			asrSchemes = append(asrSchemes, x)
 		case r.PipelineImageBatchLLM:
 			imageSchemes = append(imageSchemes, x)
 		}
 	}
-	if schemesValid || !isOwner {
+	// Legacy firmware (e.g. xiaotai-esp32) enforces a 2048-byte HTTP body cap on
+	// GET /v1/recognition/config and counts policy.schemes as audio_direct units
+	// per upload. Keep device top-level policy.schemes and schemes strictly
+	// scoped to audio_direct; new pipelines are exposed via compact pipelines.*
+	// summaries and negotiated in full via POST /v1/recognition/device/negotiate.
+	if isDevice {
+		v.Policy.Schemes = directBindings
+	} else if schemesValid || !isOwner {
 		v.Policy.Schemes = visibleBindings
 	}
 
 	// Backward-compatibility invariant: top-level upload_limits and effective_enabled
 	// strictly aggregate ONLY audio_direct schemes so enabling 24 MiB / unlimited-duration
-	// meeting notes never breaks legacy sound-detection firmware.
+	// meeting notes or image schemes never breaks legacy sound-detection firmware.
 	directEnabled := schemesValid && p.Enabled && p.Allowed && len(directSchemes) > 0
 	for _, x := range directSchemes {
 		if !x.Enabled {
@@ -323,20 +339,25 @@ func recState(ctx context.Context, tx *sqlx.Tx, id string, bind string, isOwner 
 	}
 	v.EffectiveEnabled = directEnabled && v.Usage.Used+int64(len(directSchemes)) <= p.MonthlyLimit
 
-	// Build unified per-pipeline summary.
+	// Build unified per-pipeline summary. For device /config requests, omit
+	// redundant audio_direct metadata, unselected pipelines, and verbose format
+	// negotiation arrays (returned by POST /v1/recognition/device/negotiate) so
+	// the full HTTP response stays comfortably within legacy firmware's 2048-byte cap.
 	pipelines := map[string]r.PipelineState{}
-	directRefs := make([]r.NegotiateSchemeRef, 0, len(directSchemes))
-	for _, x := range directSchemes {
-		directRefs = append(directRefs, r.NegotiateSchemeRef{SchemeID: x.ID, SchemeVersion: x.Version, Name: x.Name})
-	}
-	directLimitsCopy := v.Limits
-	pipelines[r.PipelineAudioDirect] = r.PipelineState{
-		EffectiveEnabled: v.EffectiveEnabled,
-		Schemes:          directRefs,
-		Limits:           &directLimitsCopy,
+	if !isDevice {
+		directRefs := make([]r.NegotiateSchemeRef, 0, len(directSchemes))
+		for _, x := range directSchemes {
+			directRefs = append(directRefs, r.NegotiateSchemeRef{SchemeID: x.ID, SchemeVersion: x.Version, Name: x.Name})
+		}
+		directLimitsCopy := v.Limits
+		pipelines[r.PipelineAudioDirect] = r.PipelineState{
+			EffectiveEnabled: v.EffectiveEnabled,
+			Schemes:          directRefs,
+			Limits:           &directLimitsCopy,
+		}
 	}
 
-	if isOwner {
+	if isOwner && (!isDevice || len(asrSchemes) > 0) {
 		asrEnabled := schemesValid && p.Enabled && p.Allowed && len(asrSchemes) > 0 && v.Usage.Used+1 <= p.MonthlyLimit && v.Usage.AudioSeconds < p.MonthlyAudioSeconds
 		asrRefs := make([]r.NegotiateSchemeRef, 0, len(asrSchemes))
 		for _, x := range asrSchemes {
@@ -345,15 +366,16 @@ func recState(ctx context.Context, tx *sqlx.Tx, id string, bind string, isOwner 
 			}
 			asrRefs = append(asrRefs, r.NegotiateSchemeRef{SchemeID: x.ID, SchemeVersion: x.Version, Name: x.Name})
 		}
-		preferred, accepted := negotiateAudioFormats(asrSchemes, caps)
-		pipelines[r.PipelineAudioASRLLM] = r.PipelineState{
+		ps := r.PipelineState{
 			EffectiveEnabled: asrEnabled,
 			Schemes:          asrRefs,
-			Preferred:        preferred,
-			Accepted:         accepted,
 		}
+		if !isDevice {
+			ps.Preferred, ps.Accepted = negotiateAudioFormats(asrSchemes, caps)
+		}
+		pipelines[r.PipelineAudioASRLLM] = ps
 	}
-	if isOwner || len(imageSchemes) > 0 {
+	if (!isDevice && (isOwner || len(imageSchemes) > 0)) || (isDevice && len(imageSchemes) > 0) {
 		imageEnabled := schemesValid && p.Enabled && p.Allowed && len(imageSchemes) > 0 &&
 			v.Usage.Used+1 <= p.MonthlyLimit && v.Usage.ImageCount < p.MonthlyImageLimit
 		imageRefs := make([]r.NegotiateSchemeRef, 0, len(imageSchemes))
@@ -364,13 +386,18 @@ func recState(ctx context.Context, tx *sqlx.Tx, id string, bind string, isOwner 
 			imageRefs = append(imageRefs, r.NegotiateSchemeRef{SchemeID: x.ID, SchemeVersion: x.Version, Name: x.Name})
 		}
 		acceptedImages := negotiateImageFormats(imageSchemes, caps)
-		pipelines[r.PipelineImageBatchLLM] = r.PipelineState{
+		ps := r.PipelineState{
 			EffectiveEnabled: imageEnabled && len(acceptedImages) > 0,
 			Schemes:          imageRefs,
-			AcceptedImages:   acceptedImages,
 		}
+		if !isDevice {
+			ps.AcceptedImages = acceptedImages
+		}
+		pipelines[r.PipelineImageBatchLLM] = ps
 	}
-	v.Pipelines = pipelines
+	if len(pipelines) > 0 {
+		v.Pipelines = pipelines
+	}
 	return v, nil
 }
 
@@ -384,7 +411,7 @@ func (s *RecognitionStore) State(c context.Context, a r.Actor, id string) (r.Sta
 	if e != nil {
 		return r.State{}, e
 	}
-	v, e := recState(c, tx, id, b, isOwner)
+	v, e := recState(c, tx, id, b, isOwner, a.DeviceID != "")
 	if e != nil {
 		return v, e
 	}
@@ -447,7 +474,7 @@ func (s *RecognitionStore) SetSelection(c context.Context, a r.Actor, id string,
 	if e = recEvent(c, tx, id, bind, "recognition_config_changed", map[string]any{"device_id": id, "revision": p.Revision}); e != nil {
 		return r.State{}, e
 	}
-	v, e := recState(c, tx, id, bind, isOwner)
+	v, e := recState(c, tx, id, bind, isOwner, false)
 	if e != nil {
 		return v, e
 	}
@@ -534,14 +561,19 @@ func (s *RecognitionStore) SubmitDirectWithMedia(c context.Context, a r.Actor, i
 	if e = r.ValidatePolicy(p, req.Revision); e != nil {
 		return r.Task{}, false, e
 	}
-	allSchemes, e := recLatestSchemes(c, tx, p.Schemes, true)
+	allSchemes, e := recLatestSchemes(c, tx, p.Schemes, false)
 	if e != nil {
 		return r.Task{}, false, e
 	}
-	// Legacy POST /v1/recognition/requests (no scheme_id) executes ONLY selected audio_direct schemes.
+	// Legacy POST /v1/recognition/requests (no scheme_id) executes ONLY selected
+	// audio_direct schemes; disabling an audio_asr_llm or image_batch_llm scheme
+	// must not reject legacy sound-detection uploads.
 	var directSchemes []r.Scheme
 	for _, sc := range allSchemes {
 		if sc.EffectivePipeline() == r.PipelineAudioDirect {
+			if !sc.Enabled {
+				return r.Task{}, false, r.ErrConflict
+			}
 			directSchemes = append(directSchemes, sc)
 		}
 	}

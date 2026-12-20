@@ -7758,12 +7758,12 @@ DELETE /v1/call/device/contacts?peer_id=TIRZ00000002
 | policy.allowed | 后台是否允许该设备使用 |
 | policy.monthly_limit | UTC 自然月次数上限，默认100，0禁止新任务 |
 | policy.revision | 设备配置版本；上传使用此值作为 config_revision |
-| policy.schemes | 选中的类型标识和发布版本，数组顺序为执行顺序 |
-| schemes | 选中类型的公开详情，名称由后台定义；不含提示词。model、voice 等字段当前也会返回，设备无需据此选模型 |
-| effective_enabled | 综合开关、类型可用性、模型配置与剩余额度后的 `audio_direct` 有效状态；仅聚合声音检测类型，防止会议纪要影响既有声音检测固件 |
+| policy.schemes | 设备接口仅返回选中的 `audio_direct` 类型标识和发布版本，数组顺序为执行顺序；`audio_asr_llm` 与 `image_batch_llm` 不进入此字段 |
+| schemes | 设备接口仅返回选中的 `audio_direct` 类型公开详情（不含提示词，也不包含会议纪要与识图方案），确保响应体兼容老固件 2048 字节上限；model、voice 等字段当前也会返回，设备无需据此选模型 |
+| effective_enabled | 综合开关、类型可用性、模型配置与剩余额度后的 `audio_direct` 有效状态；仅聚合声音检测类型，防止会议纪要与识图方案影响既有声音检测固件 |
 | upload_limits | 所选 `audio_direct` 类型共同允许的最小大小和时长上限，仍受平台 5 MiB / 60 秒上限约束 |
-| pipelines | 按流水线（`audio_direct`、`audio_asr_llm`、`image_batch_llm`）汇总的有效开关、启用类型及格式上限（`image_batch_llm` 返回 `accepted_images`） |
-| capabilities | 设备最近一次通过 `/device/negotiate` 上报的识别流水线与音频/图片格式能力 |
+| pipelines | 设备接口仅在选中 `audio_asr_llm` 或 `image_batch_llm` 时返回对应流水线的精简摘要（`effective_enabled` 与 `schemes`），不返回 `preferred`/`accepted`/`accepted_images`；完整格式与上限通过 `POST /v1/recognition/device/negotiate` 协商获取 |
+| capabilities | 设备接口省略；用户端与管理后台接口返回设备最近一次通过 `/device/negotiate` 上报的识别流水线与音频/图片格式能力 |
 | policy.monthly_audio_seconds | UTC 自然月会议录音时长上限（秒），默认 36000 |
 | policy.monthly_image_limit | UTC 自然月识图张数上限，默认 300 |
 | usage.used / usage.audio_seconds / usage.image_count | 已占用次数、会议录音累计秒数与识图累计张数，受理后的失败和结果未知任务仍计入 |
@@ -8165,7 +8165,7 @@ speech.url 为识别服务相对路径，相对 recognition-srv 解析，并携�
 |---|---|
 | device_id | 本人绑定或已获共享访问的正式设备 ID |
 
-响应结构与「读取识别配置」一致。本人绑定设备及已获共享访问的设备可读取。
+响应结构与「读取识别配置」相同，但用户端接口的 `policy.schemes` 与 `schemes` 返回全部可见类型（`audio_direct`、`audio_asr_llm`、`image_batch_llm`，共享访客自动隐藏 `owner_only` 类型），并完整返回各流水线的 `pipelines`（含 `upload_limits`、`preferred`、`accepted`、`accepted_images`）及设备已上报的 `capabilities`。本人绑定设备及已获共享访问的设备可读取。
 
 <a id="recognition-device-save"></a>
 
