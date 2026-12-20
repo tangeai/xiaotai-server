@@ -13,6 +13,8 @@ type Snapshot struct {
 	Task      Task      `json:"task"`
 	Schemes   []Scheme  `json:"schemes"`
 	Internal  []*Result `json:"internal"`
+	// Context is the trusted server-side information injected into image prompts.
+	Context *ImageContext `json:"context,omitempty"`
 }
 
 // PublicTask projects legacy and unified snapshots without changing persisted
@@ -54,6 +56,9 @@ func (x Item) effectivePipeline() string {
 }
 
 func (x Item) deliverable() bool {
+	if x.effectivePipeline() == PipelineImageBatchLLM {
+		return x.Result != nil
+	}
 	if x.effectivePipeline() == PipelineAudioASRLLM {
 		return x.ASR != nil && x.ASR.Status == "succeeded"
 	}
@@ -61,6 +66,9 @@ func (x Item) deliverable() bool {
 }
 
 func (x Item) overallStatus() string {
+	if x.effectivePipeline() == PipelineImageBatchLLM {
+		return x.visionOverallStatus()
+	}
 	if x.effectivePipeline() == PipelineAudioASRLLM {
 		return x.asrOverallStatus()
 	}
@@ -88,6 +96,21 @@ func (x Item) overallStatus() string {
 		}
 		return "failed"
 	}
+}
+
+func (x Item) visionOverallStatus() string {
+	switch {
+	case x.Status == "unknown" || (x.Vision != nil && x.Vision.Status == "unknown"):
+		return "unknown"
+	case x.Status == "cancelled":
+		if x.deliverable() {
+			return "partial_failed"
+		}
+		return "cancelled"
+	case x.Vision != nil && x.Vision.Status == "fallback":
+		return "partial_failed"
+	}
+	return x.Status
 }
 
 func (x Item) asrOverallStatus() string {
@@ -326,6 +349,112 @@ func NewASRSnapshot(device, publicID string, req LongUploadRequest, p Policy, sc
 	return v, nil
 }
 
+// ImageSnapshotRequest carries the validated upload facts needed to freeze a task.
+type ImageSnapshotRequest struct {
+	ID       string
+	Revision int64
+	Question string
+	Trigger  string
+	Uploads  []ImageUpload
+	Context  ImageContext
+}
+
+// CheckImageLimits enforces scheme limits against the raw uploads: count,
+// per-file and per-batch bytes, and accepted containers.
+func CheckImageLimits(scheme Scheme, uploads []ImageUpload) error {
+	if scheme.Vision == nil {
+		return ErrInvalid
+	}
+	if len(uploads) < 1 || len(uploads) > scheme.Limits.MaxBatchFiles {
+		return ErrInvalid
+	}
+	var total int64
+	for _, u := range uploads {
+		if u.RawBytes > scheme.Limits.MaxFileBytes {
+			return ErrTooLarge
+		}
+		total += u.RawBytes
+		if !scheme.Vision.AllowsContainer(u.RawContainer) {
+			return ErrUnsupportedMedia
+		}
+	}
+	if total > scheme.Limits.MaxBatchBytes {
+		return ErrTooLarge
+	}
+	return nil
+}
+
+// NewImageSnapshot validates the locked policy, scheme limits and both monthly
+// quotas (request count and image count), then freezes scheme, scheme version
+// and schema version into a queued image_batch_llm task.
+func NewImageSnapshot(device, publicID string, req ImageSnapshotRequest, p Policy, scheme Scheme, usage Usage, now time.Time) (Snapshot, error) {
+	if err := ValidatePolicy(p, req.Revision); err != nil {
+		return Snapshot{}, err
+	}
+	scheme = scheme.Normalize()
+	if !scheme.Enabled || scheme.EffectivePipeline() != PipelineImageBatchLLM || scheme.Vision == nil {
+		return Snapshot{}, ErrConflict
+	}
+	if err := CheckImageLimits(scheme, req.Uploads); err != nil {
+		return Snapshot{}, err
+	}
+	if usage.Used+1 > p.MonthlyLimit || usage.ImageCount+int64(len(req.Uploads)) > p.MonthlyImageLimit {
+		return Snapshot{}, ErrQuota
+	}
+	var fileBytes int64
+	for _, u := range req.Uploads {
+		fileBytes += u.Bytes
+	}
+	schema := scheme.Vision.OutputSchema
+	ret := scheme.EffectiveRetention()
+	var resultExpires *time.Time
+	if ret.ResultDays > 0 {
+		t := now.Add(time.Duration(ret.ResultDays) * 24 * time.Hour)
+		resultExpires = &t
+	}
+	ctxCopy := req.Context
+	return Snapshot{
+		Task: Task{
+			PublicID:        publicID,
+			ID:              req.ID,
+			DeviceID:        device,
+			Pipeline:        PipelineImageBatchLLM,
+			PrimarySchemeID: scheme.ID,
+			MediaType:       "image",
+			MediaCount:      len(req.Uploads),
+			FileBytes:       fileBytes,
+			ResultExpiresAt: resultExpires,
+			Question:        req.Question,
+			Trigger:         req.Trigger,
+			Status:          "queued",
+			Revision:        1,
+			Results: []Item{{
+				Name:          scheme.Name,
+				OverallStatus: "queued",
+				ID:            "item_1",
+				Order:         1,
+				SchemeID:      scheme.ID,
+				SchemeVersion: scheme.Version,
+				SchemaVersion: scheme.Vision.SchemaVersion,
+				Pipeline:      PipelineImageBatchLLM,
+				OutputMode:    "text",
+				Status:        "queued",
+				Vision: &VisionStage{
+					Status:        "queued",
+					BatchMode:     scheme.Vision.BatchMode,
+					SchemaVersion: scheme.Vision.SchemaVersion,
+					OutputSchema:  &schema,
+				},
+				Speech: Speech{Status: "skipped"},
+			}},
+			CreatedAt: now,
+		},
+		Schemes:  []Scheme{scheme},
+		Internal: make([]*Result, 1),
+		Context:  &ctxCopy,
+	}, nil
+}
+
 // Complete advances one leased stage; SQL lease checks fence late completions before calling it.
 func (v *Snapshot) Complete(done Completion) string {
 	x := &v.Task.Results[done.Work.ItemIndex]
@@ -430,9 +559,64 @@ func (v *Snapshot) Complete(done Completion) string {
 			x.Result = done.Result
 			v.Internal[done.Work.ItemIndex] = done.Result
 		}
+	case StageVision:
+		v.completeVision(x, done, failure, &status)
 	}
 	v.Aggregate()
 	return status
+}
+
+const fallbackUnverifiedSpeechText = "识图结果格式异常，安全情况未判定，请在应用内查看详情"
+
+// completeVision records the outcome of the single multimodal call.
+func (v *Snapshot) completeVision(x *Item, done Completion, failure *Failure, status *string) {
+	if x.Vision == nil {
+		x.Vision = &VisionStage{}
+	}
+	switch {
+	case done.Requeue:
+		x.Vision.Status = "queued"
+		x.Status = "processing"
+		*status = "processing"
+	case done.Failed && done.Unknown:
+		x.Vision.Status, x.Vision.Reason, x.Vision.Error = "unknown", done.FailReason, failure
+		x.Status, x.Error = "unknown", failure
+		x.Speech.Status = "skipped"
+	case done.Failed && done.FallbackText != "":
+		// Schema violation after the correction attempt: keep the text, mark partial.
+		// Never swallow potential hazards into alarm.level=none, and never let the
+		// device speak unvalidated raw model output (which could be partial JSON
+		// claiming "no anomaly" while safety status is actually unverified).
+		x.Vision.Status, x.Vision.Reason, x.Vision.Error = "fallback", done.FailReason, failure
+		x.Vision.FallbackText = done.FallbackText
+		x.Status = "succeeded"
+		*status = "succeeded"
+		summary := clipRunes(collapseSpaces(stripControl(done.FallbackText)), 200)
+		speech := sanitizeSpeechText(fallbackUnverifiedSpeechText)
+		x.Result = &Result{
+			Summary:    summary,
+			SpeechText: speech,
+			AlarmInfo: &Alarm{
+				Level:  AlarmLevelInfo,
+				Type:   "unverified",
+				Reason: "模型输出未通过格式校验，安全警告未判定，请查看保留原文",
+			},
+			Labels:  []string{},
+			Details: map[string]any{},
+		}
+		v.Internal[done.Work.ItemIndex] = x.Result
+	case done.Failed:
+		x.Vision.Status, x.Vision.Reason, x.Vision.Error = "failed", done.FailReason, failure
+		x.Status, x.Error = "failed", failure
+		x.Speech.Status = "skipped"
+	default:
+		x.Vision.Status = "succeeded"
+		x.Vision.Repaired = done.Repaired
+		x.Vision.AlarmDowngraded = done.AlarmDowngraded
+		x.Status = "succeeded"
+		x.Result = done.Result
+		v.Internal[done.Work.ItemIndex] = done.Result
+	}
 }
 
 // AlarmNotification returns the display text from the first successful abnormal analysis.
@@ -482,6 +666,10 @@ func (v *Snapshot) cancelItem(i int) {
 		x.SummaryStage.Status = "cancelled"
 		x.SummaryStage.Error = failure
 	}
+	if x.Vision != nil && (x.Vision.Status == "queued" || x.Vision.Status == "processing") {
+		x.Vision.Status = "cancelled"
+		x.Vision.Error = failure
+	}
 }
 
 func (v *Snapshot) DisableItem(i int) {
@@ -511,6 +699,11 @@ func (v *Snapshot) Start(i int, stage string) {
 			x.SummaryStage.Status = "processing"
 		}
 		x.Status = "processing"
+	case StageVision:
+		if x.Vision != nil {
+			x.Vision.Status = "processing"
+		}
+		x.Status = "processing"
 	}
 	v.Task.Status = "processing"
 	v.Task.Revision++
@@ -529,6 +722,17 @@ func (v *Snapshot) Expire() {
 			if x.SummaryStage != nil && x.SummaryStage.Status == "processing" {
 				x.SummaryStage.Status = "unknown"
 				x.SummaryStage.Error = &Failure{Code: 50200, Message: "会议纪要生成结果待确认，不会自动重复调用"}
+			}
+			x.OverallStatus = x.overallStatus()
+			continue
+		}
+		if x.effectivePipeline() == PipelineImageBatchLLM {
+			if x.Status == "processing" {
+				failure := &Failure{Code: 50200, Message: "识图结果待确认，不会自动重复调用"}
+				x.Status, x.Error = "unknown", failure
+				if x.Vision != nil {
+					x.Vision.Status, x.Vision.Error = "unknown", failure
+				}
 			}
 			x.OverallStatus = x.overallStatus()
 			continue

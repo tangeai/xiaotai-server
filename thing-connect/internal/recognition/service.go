@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"os"
 	"regexp"
 	"strings"
 	"sync"
@@ -28,6 +29,7 @@ type Service struct {
 	unified  UnifiedStore
 	provider Provider
 	long     LongAudioProvider
+	vision   VisionProvider
 	notifier Notifier
 	mu       sync.RWMutex
 	config   Config
@@ -43,6 +45,9 @@ func New(store Store, p Provider, c Config) *Service {
 	if lp, ok := p.(LongAudioProvider); ok {
 		s.long = lp
 	}
+	if vp, ok := p.(VisionProvider); ok {
+		s.vision = vp
+	}
 	disabled, _ := objstore.New(objstore.DefaultConfig())
 	s.storage.Store(disabled)
 	return s
@@ -51,6 +56,9 @@ func New(store Store, p Provider, c Config) *Service {
 func (s *Service) SetNotifier(n Notifier) { s.notifier = n }
 
 func (s *Service) SetLongAudioProvider(lp LongAudioProvider) { s.long = lp }
+
+// SetVisionProvider installs the multimodal model client used by image_batch_llm.
+func (s *Service) SetVisionProvider(vp VisionProvider) { s.vision = vp }
 
 func (s *Service) Configure(c Config) error {
 	if e := c.Validate(); e != nil {
@@ -89,6 +97,7 @@ func (s *Service) applyRuntimeAvailability(v *State) {
 	cfg := s.configCopy()
 	hasKey := strings.TrimSpace(cfg.APIKey) != ""
 	hasASRKey := cfg.EffectiveASRAPIKey() != ""
+	hasVisionKey := cfg.EffectiveVisionAPIKey() != ""
 	hasStorage := s.StorageClient().Enabled()
 	if !hasKey {
 		v.EffectiveEnabled = false
@@ -104,7 +113,9 @@ func (s *Service) applyRuntimeAvailability(v *State) {
 				ps.EffectiveEnabled = false
 			}
 		case PipelineImageBatchLLM:
-			ps.EffectiveEnabled = false
+			if !hasStorage || !hasVisionKey || s.vision == nil {
+				ps.EffectiveEnabled = false
+			}
 		}
 		v.Pipelines[name] = ps
 	}
@@ -167,8 +178,11 @@ func (s *Service) Negotiate(ctx context.Context, a Actor, id string, req Negotia
 		return NegotiateResponse{}, ErrUnavailable
 	}
 	cfg := s.configCopy()
-	apiReady := strings.TrimSpace(cfg.APIKey) != "" && cfg.EffectiveASRAPIKey() != ""
-	return s.unified.Negotiate(ctx, a, id, req, storageEnabled, apiReady)
+	return s.unified.Negotiate(ctx, a, id, req, NegotiateRuntime{
+		StorageEnabled: storageEnabled,
+		APIReady:       strings.TrimSpace(cfg.APIKey) != "" && cfg.EffectiveASRAPIKey() != "",
+		VisionReady:    cfg.EffectiveVisionAPIKey() != "" && s.vision != nil,
+	})
 }
 
 // Submit handles legacy audio_direct submissions (no explicit scheme_id).
@@ -300,6 +314,125 @@ func (s *Service) finalizeUpload(ctx context.Context, taskKey int64, success boo
 	return s.unified.FinalizeLongUpload(fctx, taskKey, success)
 }
 
+// SubmitImageBatch validates, sanitizes and stores one multi-image batch.
+// Bad images are rejected before anything is reserved, so they never cost quota.
+// The reservation, upload and finalize order mirrors SubmitLongAudio: any storage
+// failure discards the reservation (releasing both quotas and the request id) and
+// puts every possibly written object into the purge queue.
+func (s *Service) SubmitImageBatch(ctx context.Context, a Actor, id string, req ImageBatchRequest) (Task, bool, error) {
+	if a.DeviceID != id || id == "" {
+		return Task{}, false, ErrForbidden
+	}
+	if !requestID.MatchString(req.ID) || req.Revision < 0 || len(req.Files) < 1 {
+		return Task{}, false, ErrInvalid
+	}
+	question, err := NormalizeQuestion(req.Question)
+	if err != nil {
+		return Task{}, false, err
+	}
+	trigger, err := NormalizeTrigger(req.Trigger)
+	if err != nil {
+		return Task{}, false, err
+	}
+	storage := s.StorageClient()
+	if !storage.Enabled() {
+		return Task{}, false, ErrStorageDisabled
+	}
+	if s.unified == nil || s.vision == nil || s.configCopy().EffectiveVisionAPIKey() == "" {
+		return Task{}, false, ErrUnavailable
+	}
+	uploads, err := PrepareImageUploads(req.Files)
+	if err != nil {
+		return Task{}, false, err
+	}
+	defer ReleaseImageUploads(uploads)
+
+	prep, err := s.unified.PrepareImageBatchUpload(ctx, a, id, ImageBatchPrepare{
+		ID: req.ID, Revision: req.Revision, SchemeID: strings.TrimSpace(req.SchemeID),
+		Question: question, Trigger: trigger, Fingerprint: ImageBatchFingerprint(uploads), Uploads: uploads,
+	}, storage.Scope(), storage.Config().KeyPrefix)
+	if err != nil {
+		return Task{}, false, err
+	}
+	if !prep.Fresh {
+		return prep.Task, false, nil
+	}
+	if len(prep.Media) != len(uploads) {
+		_, _ = s.finalizeUpload(ctx, prep.TaskKey, false)
+		return Task{}, false, ErrUnavailable
+	}
+
+	if err := s.putImages(ctx, storage, uploads, prep.Media); err != nil {
+		_, _ = s.finalizeUpload(ctx, prep.TaskKey, false)
+		return Task{}, false, ErrUnavailable
+	}
+	task, err := s.finalizeUpload(ctx, prep.TaskKey, true)
+	if err != nil {
+		s.deleteObjects(ctx, storage, prep.Media)
+		_, _ = s.finalizeUpload(ctx, prep.TaskKey, false)
+		return Task{}, false, err
+	}
+	return task, true, nil
+}
+
+const imageUploadConcurrency = 3
+
+// putImages uploads every image with bounded concurrency. On the first error it
+// stops the rest, waits for in-flight writes and deletes whatever was written.
+func (s *Service) putImages(ctx context.Context, storage *objstore.Client, uploads []ImageUpload, media []MediaRecord) error {
+	uploadCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
+	defer cancel()
+	sem := make(chan struct{}, imageUploadConcurrency)
+	var (
+		wg       sync.WaitGroup
+		mu       sync.Mutex
+		firstErr error
+	)
+	for i := range uploads {
+		sem <- struct{}{}
+		if uploadCtx.Err() != nil {
+			<-sem
+			break
+		}
+		wg.Add(1)
+		go func(u ImageUpload, m MediaRecord) {
+			defer wg.Done()
+			defer func() { <-sem }()
+			f, err := os.Open(u.Path)
+			if err == nil {
+				defer func() { _ = f.Close() }()
+				err = storage.Put(uploadCtx, m.ObjectKey, f, u.Bytes, m.MimeType)
+			}
+			if err != nil {
+				mu.Lock()
+				if firstErr == nil {
+					firstErr = err
+					cancel()
+				}
+				mu.Unlock()
+			}
+		}(uploads[i], media[i])
+	}
+	wg.Wait()
+	if firstErr == nil && uploadCtx.Err() != nil {
+		firstErr = uploadCtx.Err()
+	}
+	if firstErr != nil {
+		s.deleteObjects(ctx, storage, media)
+	}
+	return firstErr
+}
+
+// deleteObjects best-effort removes objects; leftovers are caught by media purge
+// because discarded reservations expire their media rows immediately.
+func (s *Service) deleteObjects(ctx context.Context, storage *objstore.Client, media []MediaRecord) {
+	delCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	for _, m := range media {
+		_ = storage.Delete(delCtx, m.ObjectKey)
+	}
+}
+
 func normalizeLongAudioFormat(codec, container string, sampleRate, channels int) (AudioFormatSpec, bool) {
 	c := strings.ToLower(strings.TrimSpace(codec))
 	ct := strings.ToLower(strings.TrimSpace(container))
@@ -420,6 +553,8 @@ func (s *Service) UserRecordDetail(ctx context.Context, a Actor, publicID string
 		}
 		detail.Capabilities.PlaybackEnabled = false
 		detail.Capabilities.DownloadAudioEnabled = false
+		detail.Capabilities.ViewMediaEnabled = false
+		detail.Capabilities.DownloadMediaEnabled = false
 	}
 	return detail, nil
 }
@@ -457,10 +592,11 @@ func (s *Service) UserRecordMediaURL(ctx context.Context, a Actor, publicID stri
 	if err != nil {
 		return MediaURLResult{}, err
 	}
-	if disposition == "inline" && !caps.PlaybackEnabled {
+	isImage := media.MediaType == "image"
+	if disposition == "inline" && ((!isImage && !caps.PlaybackEnabled) || (isImage && !caps.ViewMediaEnabled)) {
 		return MediaURLResult{}, ErrForbidden
 	}
-	if disposition == "attachment" && !caps.DownloadAudioEnabled {
+	if disposition == "attachment" && ((!isImage && !caps.DownloadAudioEnabled) || (isImage && !caps.DownloadMediaEnabled)) {
 		return MediaURLResult{}, ErrForbidden
 	}
 	now := s.now().UTC()
@@ -541,6 +677,9 @@ func mediaFilename(task Task, media MediaRecord) string {
 	if shortID == "" {
 		shortID = task.ID
 	}
+	if media.MediaType == "image" {
+		return fmt.Sprintf("image-%s-%s-%02d.%s", stamp, shortID, media.Seq, ImageExt(media.Container))
+	}
 	return fmt.Sprintf("%s-%s-%s.%s", prefix, stamp, shortID, ext)
 }
 
@@ -572,6 +711,12 @@ func (s *Service) RunFast(ctx context.Context) {
 // RunAsync executes long-running async stages (audio_asr_llm asr_submit and asr_poll).
 func (s *Service) RunAsync(ctx context.Context) {
 	s.runPool(ctx, PoolAsync)
+}
+
+// RunVision executes image_batch_llm multimodal stages in their own pool so slow
+// image analysis can never delay realtime sound detection.
+func (s *Service) RunVision(ctx context.Context) {
+	s.runPool(ctx, PoolVision)
 }
 
 func (s *Service) runPool(ctx context.Context, pool string) {
@@ -749,8 +894,15 @@ func (s *Service) step(ctx context.Context) error {
 
 func (s *Service) stepPool(ctx context.Context, pool string) (bool, error) {
 	cfg := s.configCopy()
-	if strings.TrimSpace(cfg.APIKey) == "" && (pool != PoolAsync || cfg.EffectiveASRAPIKey() == "") {
-		return false, nil
+	switch pool {
+	case PoolVision:
+		if cfg.EffectiveVisionAPIKey() == "" || s.vision == nil {
+			return false, nil
+		}
+	default:
+		if strings.TrimSpace(cfg.APIKey) == "" && (pool != PoolAsync || cfg.EffectiveASRAPIKey() == "") {
+			return false, nil
+		}
 	}
 	var (
 		w   *Work
@@ -773,6 +925,8 @@ func (s *Service) stepPool(ctx context.Context, pool string) (bool, error) {
 		timeout = summaryCallTimeout
 	case "asr_submit", "asr_poll":
 		timeout = asrCallTimeout
+	case StageVision:
+		timeout = visionStageTimeout
 	}
 	// A claimed call is already billable and is never retried blindly, so shutdown
 	// lets it finish; the process stop timeout must cover stage execution.
@@ -787,6 +941,7 @@ func (s *Service) stepPool(ctx context.Context, pool string) (bool, error) {
 		Config:   cfg,
 		Provider: s.provider,
 		Long:     s.long,
+		Vision:   s.vision,
 		Storage:  s.StorageClient(),
 		Now:      s.now,
 	})
@@ -819,7 +974,7 @@ func ValidateResult(raw []byte) (Result, error) {
 	if err := json.Unmarshal(wire.Labels, &labels); err != nil || labels == nil {
 		labels = []string{}
 	}
-	return Result{wire.Summary, *wire.Alarm, labels[:min(len(labels), 32)], wire.Details}, nil
+	return Result{Summary: wire.Summary, Alarm: *wire.Alarm, Labels: labels[:min(len(labels), 32)], Details: wire.Details}, nil
 }
 
 func randomPublicID() string {

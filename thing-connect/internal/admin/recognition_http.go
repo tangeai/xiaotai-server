@@ -3,11 +3,14 @@ package admin
 import (
 	"errors"
 	"io"
+	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/redis/go-redis/v9"
 
 	"thing-connect/internal/apiresp"
 	r "thing-connect/internal/recognition"
@@ -25,6 +28,7 @@ func (s *HTTPServer) putRecognition(c *gin.Context) {
 		Allowed             *bool  `json:"allowed"`
 		Limit               *int64 `json:"monthly_limit"`
 		MonthlyAudioSeconds *int64 `json:"monthly_audio_seconds"`
+		MonthlyImageLimit   *int64 `json:"monthly_image_limit"`
 		Revision            *int64 `json:"expected_revision"`
 		Reason              string `json:"reason"`
 	}
@@ -32,7 +36,7 @@ func (s *HTTPServer) putRecognition(c *gin.Context) {
 		adminRecognitionResult(c, nil, r.ErrInvalid)
 		return
 	}
-	out, e := s.recognition.Update(c.Request.Context(), c.Param("device_id"), *v.Allowed, *v.Limit, v.MonthlyAudioSeconds, *v.Revision, boardMeta(c, v.Reason))
+	out, e := s.recognition.Update(c.Request.Context(), c.Param("device_id"), *v.Allowed, *v.Limit, v.MonthlyAudioSeconds, v.MonthlyImageLimit, *v.Revision, boardMeta(c, v.Reason))
 	adminRecognitionResult(c, out, e)
 }
 
@@ -83,6 +87,82 @@ func (s *HTTPServer) recognitionReprocess(c *gin.Context) {
 	adminRecognitionResult(c, v, e)
 }
 
+const (
+	defaultAdminMediaURLWindow = time.Minute
+	defaultAdminMediaURLMax    = int64(60)
+)
+
+// adminMediaRateLimitScript atomically increments the per-admin counter and
+// ensures a finite millisecond TTL is always attached (even if a pre-existing
+// key somehow lacked expiry), preventing permanent lockouts on partial failures.
+var adminMediaRateLimitScript = redis.NewScript(`
+local count = redis.call('INCR', KEYS[1])
+if count == 1 or redis.call('PTTL', KEYS[1]) < 0 then
+	redis.call('PEXPIRE', KEYS[1], tonumber(ARGV[1]))
+end
+return count
+`)
+
+func (s *HTTPServer) allowAdminMediaURL(c *gin.Context, actorID int64) bool {
+	s.mediaLimitMu.Lock()
+	window := s.mediaLimitWindow
+	maxReq := s.mediaLimitMax
+	s.mediaLimitMu.Unlock()
+	if window <= 0 {
+		window = defaultAdminMediaURLWindow
+	}
+	if maxReq <= 0 {
+		maxReq = defaultAdminMediaURLMax
+	}
+	subject := strconv.FormatInt(actorID, 10)
+	if actorID <= 0 {
+		subject = "ip:" + strings.TrimSpace(c.ClientIP())
+	}
+	if s.redis != nil {
+		key := "thingconnect:admin:rec-media-limit:" + subject
+		windowMS := window.Milliseconds()
+		if windowMS <= 0 {
+			windowMS = 1
+		}
+		count, err := adminMediaRateLimitScript.Run(c.Request.Context(), s.redis, []string{key}, windowMS).Int64()
+		if err == nil {
+			return count <= maxReq
+		}
+	}
+	now := time.Now()
+	s.mediaLimitMu.Lock()
+	defer s.mediaLimitMu.Unlock()
+	if s.mediaLimitBuckets == nil {
+		s.mediaLimitBuckets = map[string]mediaRateBucket{}
+	}
+	b := s.mediaLimitBuckets[subject]
+	if b.windowStart.IsZero() || now.Sub(b.windowStart) >= window {
+		b = mediaRateBucket{windowStart: now, count: 0}
+	}
+	b.count++
+	s.mediaLimitBuckets[subject] = b
+	return b.count <= maxReq
+}
+
+func (s *HTTPServer) recognitionRecordMediaURL(c *gin.Context) {
+	taskID, err := strconv.ParseInt(strings.TrimSpace(c.Param("id")), 10, 64)
+	mediaID, merr := strconv.ParseInt(strings.TrimSpace(c.Param("media_id")), 10, 64)
+	if err != nil || merr != nil || taskID <= 0 || mediaID <= 0 {
+		adminRecognitionResult(c, nil, r.ErrInvalid)
+		return
+	}
+	meta := boardMeta(c, "管理后台查看非主绑隐私识图原图")
+	if !s.allowAdminMediaURL(c, meta.Actor.UserID) {
+		c.JSON(http.StatusTooManyRequests, apiresp.JSON{Code: 429, Msg: "查看识图原图过于频繁，请稍后重试"})
+		return
+	}
+	v, e := s.recognition.RecordMediaURL(c.Request.Context(), taskID, mediaID, meta)
+	if e == nil {
+		c.Header("Cache-Control", "no-store")
+	}
+	adminRecognitionResult(c, v, e)
+}
+
 func parseAdminRecognitionFilter(rawQuery string) (RecognitionRecordFilter, error) {
 	var f RecognitionRecordFilter
 	q, err := url.ParseQuery(rawQuery)
@@ -121,6 +201,10 @@ func adminRecognitionResult(c *gin.Context, v any, e error) {
 		apiresp.OK(c, v)
 	case errors.Is(e, ErrRecognitionStorageRequired):
 		apiresp.BadParam(c, e.Error())
+	case errors.Is(e, r.ErrStorageDisabled):
+		c.JSON(503, apiresp.JSON{Code: 50300, Msg: "AI 识别私有对象存储未启用，暂无法预览图片"})
+	case errors.Is(e, r.ErrForbidden):
+		c.JSON(403, apiresp.JSON{Code: 40300, Msg: "主绑隐私记录不允许在管理后台预览图片"})
 	case errors.Is(e, r.ErrMediaUnavailable):
 		c.JSON(409, apiresp.JSON{Code: 40901, Msg: e.Error()})
 	case errors.Is(e, r.ErrInvalid):

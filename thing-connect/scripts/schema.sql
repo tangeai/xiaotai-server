@@ -1927,4 +1927,4 @@ CREATE TABLE IF NOT EXISTS device_watch_connections (
     KEY idx_watch_connection_retention (last_seen_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='观看连接准入与设备终止之间的串行记录';
 
-INSERT IGNORE INTO schema_migrations (component, version) VALUES ('core', 30), ('core', 31), ('core', 32), ('core', 33), ('core', 34), ('core', 35), ('core', 36), ('core', 37);
+INSERT IGNORE INTO schema_migrations (component, version) VALUES ('core', 30), ('core', 31), ('core', 32), ('core', 33), ('core', 34), ('core', 35), ('core', 36), ('core', 37), ('core', 38);

@@ -50,6 +50,15 @@ type HTTPServer struct {
 	loginMaxAttempts  int64
 	mfaWindow         time.Duration
 	mfaMaxAttempts    int64
+	mediaLimitMu      sync.Mutex
+	mediaLimitWindow  time.Duration
+	mediaLimitMax     int64
+	mediaLimitBuckets map[string]mediaRateBucket
+}
+
+type mediaRateBucket struct {
+	windowStart time.Time
+	count       int64
 }
 
 func (s *HTTPServer) SetServiceCommandRoot(root string) {
@@ -112,6 +121,7 @@ func (s *HTTPServer) Register(r *gin.Engine) {
 	protected.GET("/recognition/schemes", s.Require("recognition.read"), s.recognitionSchemes)
 	protected.POST("/recognition/schemes", s.Require("recognition.write"), s.recognitionSave)
 	protected.GET("/recognition/requests", s.Require("recognition.read"), s.recognitionRecords)
+	protected.GET("/recognition/requests/:id/media/:media_id/url", s.Require("recognition.media.read"), s.recognitionRecordMediaURL)
 	protected.POST("/recognition/requests/:id/reprocess", s.Require("recognition.write"), s.recognitionReprocess)
 	protected.GET("/devices/:device_id/recognition", s.Require("device.read"), s.getRecognition)
 	protected.PUT("/devices/:device_id/recognition", s.Require("device.recognition.write"), s.putRecognition)

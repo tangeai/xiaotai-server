@@ -657,7 +657,7 @@ npm --prefix thing-connect-client run check
 | voip-server | 小程序、微信服务器、设备 | 微信 VoIP 回调、授权、来电 MQTT 通知 |
 | ai-server | 设备、H5 管理页 | AI 会话 token、AI 角色管理 |
 | call-server | 设备、H5 | 设备联系人、房间、设备互呼 token 与通知 |
-| recognition-server | 设备、H5 | 音频上传、异步识别、结果查询、通知与语音下载 |
+| recognition-server | 设备、H5、小程序 | 声音检测、AI 会议纪要与 AI 识图上传、异步分析、结果查询与通知 |
 | push-server（可选） | 小程序、识别服务 | 设备提醒订阅、同类事件间隔及微信长期订阅消息投递 |
 | admin-server | 管理员、业务服务 | Admin Web、RBAC、用户设备管理、动态配置、服务状态与审计 |
 
@@ -688,6 +688,8 @@ HTTP 接口的请求和返回字段、成功码、业务错误码及微信回调
 | [微信 VoIP 对讲设备接入](device-voip.md) | 扩展：VoIP / 小程序 |
 | [设备呼设备接入](device-call.md) | 扩展：设备互呼 |
 | [设备多人对讲](device-room.md) | 创建和加入房间、PTT、成员同步与异常恢复 |
+| [设备 AI 识别接入](device-recognition.md) | 接入环境声音检测、AI 会议纪要与 AI 识图协议 |
+| [AI 识图运维与方案配置](image-recognition.md) | AI 识图迁移发布、OSS/域名配置、方案与防误报调参、效果评估 |
 | [设备统一状态机](device-session-model.md) | 一台设备承载多类业务时 |
 | [设备会话竞态仲裁](device-session-arbiter.md) | 待处理来电、会话代次、迟到回调与事件队列 |
 | [从 Linux C 参考实现进行二次开发](device-porting.md) | Linux 交叉编译 / 十项产品 TODO 与验收 |
@@ -714,6 +716,6 @@ thing-connect/
 
 MIT © 探鸽智能
 
-### 音频分析服务
+### AI 识别服务
 
-`recognition-server` 提供独立的设备音频分析：后台发布提示词和模型配置，用户为设备多选类型并排序，设备上传单个音频后异步取得文字、完整语音或两者。设备默认关闭识别。接入和额度说明见 [设备音频分析](device-recognition.md)，部署配置见 [服务说明](recognition-server/README.md)。
+`recognition-server` 承载环境声音检测（`audio_direct`）、AI 会议纪要（`audio_asr_llm`）与多图识别（`image_batch_llm`）：后台发布方案、模型与私有对象存储配置，用户按设备开启开关，设备上传音频或图片批次后异步获取结果与通知。设备默认关闭识别。设备协议与额度说明见 [设备 AI 识别接入](device-recognition.md)，AI 识图运维与方案配置见 [AI 识图运维与方案配置指南](image-recognition.md)，服务部署参数见 [服务说明](recognition-server/README.md)。

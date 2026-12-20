@@ -5,9 +5,12 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"path"
 	"strings"
 	"time"
+
+	"github.com/jmoiron/sqlx"
 
 	r "thing-connect/internal/recognition"
 )
@@ -61,9 +64,57 @@ func negotiateAudioFormats(schemes []r.Scheme, caps *r.DeviceCapabilities) (*r.A
 	return &pref, accepted
 }
 
+// negotiateImageFormats returns, per container, the strictest limits across
+// the bound image schemes, so a device that respects them satisfies whichever
+// scheme it picks. Containers the device did not declare are dropped when the
+// device reported image formats at all.
+func negotiateImageFormats(schemes []r.Scheme, caps *r.DeviceCapabilities) []r.ImageFormatSpec {
+	if len(schemes) == 0 {
+		return nil
+	}
+	out := []r.ImageFormatSpec{}
+	for _, container := range []string{r.ContainerJPEG, r.ContainerPNG, r.ContainerWebP} {
+		spec := r.ImageFormatSpec{Container: container}
+		ok := true
+		for i, sc := range schemes {
+			sc = sc.Normalize()
+			if sc.Vision == nil || !sc.Vision.AllowsContainer(container) {
+				ok = false
+				break
+			}
+			if i == 0 || sc.Limits.MaxFileBytes < spec.MaxFileBytes {
+				spec.MaxFileBytes = sc.Limits.MaxFileBytes
+			}
+			if i == 0 || sc.Limits.MaxBatchFiles < spec.MaxBatchFiles {
+				spec.MaxBatchFiles = sc.Limits.MaxBatchFiles
+			}
+			if i == 0 || sc.Limits.MaxBatchBytes < spec.MaxBatchBytes {
+				spec.MaxBatchBytes = sc.Limits.MaxBatchBytes
+			}
+		}
+		if !ok {
+			continue
+		}
+		if caps != nil && len(caps.ImageFormats) > 0 {
+			declared := false
+			for _, d := range caps.ImageFormats {
+				if strings.EqualFold(d.Container, container) {
+					declared = true
+					break
+				}
+			}
+			if !declared {
+				continue
+			}
+		}
+		out = append(out, spec)
+	}
+	return out
+}
+
 // Negotiate persists device capabilities on recognition_device and returns
 // negotiated pipeline formats and limits.
-func (s *RecognitionStore) Negotiate(ctx context.Context, a r.Actor, id string, req r.NegotiateRequest, storageEnabled bool, apiKeyConfigured bool) (r.NegotiateResponse, error) {
+func (s *RecognitionStore) Negotiate(ctx context.Context, a r.Actor, id string, req r.NegotiateRequest, rt r.NegotiateRuntime) (r.NegotiateResponse, error) {
 	tx, err := s.db.BeginTxx(ctx, nil)
 	if err != nil {
 		return r.NegotiateResponse{}, err
@@ -116,7 +167,7 @@ func (s *RecognitionStore) Negotiate(ctx context.Context, a r.Actor, id string, 
 		case r.PipelineAudioASRLLM:
 			pref, accepted := negotiateAudioFormats(matched, &caps)
 			enabled := p.Enabled && p.Allowed && len(matched) > 0 && allEnabled &&
-				storageEnabled && apiKeyConfigured &&
+				rt.StorageEnabled && rt.APIReady &&
 				usage.Used+1 <= p.MonthlyLimit && usage.AudioSeconds < p.MonthlyAudioSeconds &&
 				len(accepted) > 0
 			resp.Pipelines[pipe] = r.NegotiatePipelineResult{
@@ -126,12 +177,18 @@ func (s *RecognitionStore) Negotiate(ctx context.Context, a r.Actor, id string, 
 				Accepted:         accepted,
 			}
 		case r.PipelineImageBatchLLM:
+			accepted := negotiateImageFormats(matched, &caps)
+			enabled := p.Enabled && p.Allowed && len(matched) > 0 && allEnabled &&
+				rt.StorageEnabled && rt.VisionReady &&
+				usage.Used+1 <= p.MonthlyLimit && usage.ImageCount < p.MonthlyImageLimit &&
+				len(accepted) > 0
 			resp.Pipelines[pipe] = r.NegotiatePipelineResult{
-				EffectiveEnabled: false,
+				EffectiveEnabled: enabled,
 				Schemes:          refs,
+				AcceptedImages:   accepted,
 			}
 		case r.PipelineAudioDirect:
-			enabled := p.Enabled && p.Allowed && len(matched) > 0 && allEnabled && apiKeyConfigured && usage.Used+int64(len(matched)) <= p.MonthlyLimit
+			enabled := p.Enabled && p.Allowed && len(matched) > 0 && allEnabled && rt.APIReady && usage.Used+int64(len(matched)) <= p.MonthlyLimit
 			resp.Pipelines[pipe] = r.NegotiatePipelineResult{
 				EffectiveEnabled: enabled,
 				Schemes:          refs,
@@ -295,6 +352,166 @@ func (s *RecognitionStore) PrepareLongUpload(ctx context.Context, a r.Actor, id 
 	return r.PrepareLongUploadResult{TaskKey: taskKey, Task: snap.PublicTask(), Media: media, Fresh: true}, nil
 }
 
+// imageDeviceContext reads the trusted device facts injected into image prompts.
+// The platform stores no device location; only the user-set name and the
+// device-reported board model are available.
+func imageDeviceContext(ctx context.Context, tx *sqlx.Tx, id string, now time.Time) r.ImageContext {
+	c := r.ImageContext{ReceivedAt: now}
+	var name string
+	if err := tx.GetContext(ctx, &name, `SELECT device_name FROM device_bind WHERE device_id=?`, id); err == nil {
+		c.DeviceName = strings.TrimSpace(name)
+	}
+	var board sql.NullString
+	if err := tx.GetContext(ctx, &board, `SELECT JSON_UNQUOTE(JSON_EXTRACT(profile,'$.hardware.board_model')) FROM device_profile WHERE device_id=?`, id); err == nil && board.Valid && board.String != "null" {
+		c.DeviceType = strings.TrimSpace(board.String)
+	}
+	return c
+}
+
+// resolveImageScheme picks the target image scheme from the device's bindings.
+// An empty schemeID selects the first bound, enabled image scheme.
+func resolveImageScheme(ctx context.Context, tx *sqlx.Tx, p r.Policy, schemeID string) (r.Scheme, error) {
+	if schemeID != "" {
+		var target *r.Binding
+		for i := range p.Schemes {
+			if p.Schemes[i].ID == schemeID {
+				target = &p.Schemes[i]
+				break
+			}
+		}
+		if target == nil {
+			return r.Scheme{}, r.ErrConflict
+		}
+		matched, err := recLatestSchemes(ctx, tx, []r.Binding{*target}, true)
+		if err != nil {
+			return r.Scheme{}, err
+		}
+		sc := matched[0].Normalize()
+		if sc.EffectivePipeline() != r.PipelineImageBatchLLM {
+			return r.Scheme{}, r.ErrInvalid
+		}
+		return sc, nil
+	}
+	all, err := recLatestSchemes(ctx, tx, p.Schemes, false)
+	if err != nil {
+		return r.Scheme{}, err
+	}
+	for _, sc := range all {
+		if sc.EffectivePipeline() == r.PipelineImageBatchLLM && sc.Enabled {
+			return sc.Normalize(), nil
+		}
+	}
+	return r.Scheme{}, r.ErrConflict
+}
+
+// PrepareImageBatchUpload transactionally validates idempotency, the policy
+// revision, scheme limits and both monthly quotas, then reserves an 'uploading'
+// task with one recognition_media row per image. Nothing is written when any
+// check fails, so rejected batches never cost quota.
+func (s *RecognitionStore) PrepareImageBatchUpload(ctx context.Context, a r.Actor, id string, req r.ImageBatchPrepare, storageScope string, keyPrefix string) (r.PrepareImageBatchResult, error) {
+	tx, err := s.db.BeginTxx(ctx, nil)
+	if err != nil {
+		return r.PrepareImageBatchResult{}, err
+	}
+	defer tx.Rollback()
+
+	bind, ownerUserID, _, err := recDeviceAccess(ctx, tx, a, id)
+	if err != nil {
+		return r.PrepareImageBatchResult{}, err
+	}
+	p, err := recPolicy(ctx, tx, id, bind)
+	if err != nil {
+		return r.PrepareImageBatchResult{}, err
+	}
+	var existing recRow
+	err = tx.GetContext(ctx, &existing, `SELECT id,public_id,bind_id,pipeline,fingerprint,config_revision,status,snapshot FROM recognition_task WHERE device_id=? AND request_id=?`, id, req.ID)
+	if err == nil {
+		if existing.Status == "uploading" {
+			return r.PrepareImageBatchResult{}, r.ErrConflict
+		}
+		if existing.Bind != bind || existing.Fingerprint != req.Fingerprint || existing.ConfigRevision != req.Revision || existing.Pipeline != r.PipelineImageBatchLLM {
+			return r.PrepareImageBatchResult{}, r.ErrConflict
+		}
+		v, decErr := recDecode(existing)
+		if decErr != nil {
+			return r.PrepareImageBatchResult{}, decErr
+		}
+		if (req.SchemeID != "" && v.Task.PrimarySchemeID != req.SchemeID) || v.Task.Question != req.Question || v.Task.Trigger != req.Trigger {
+			return r.PrepareImageBatchResult{}, r.ErrConflict
+		}
+		return r.PrepareImageBatchResult{TaskKey: existing.ID, Task: v.PublicTask(), Fresh: false}, tx.Commit()
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return r.PrepareImageBatchResult{}, err
+	}
+
+	if err := r.ValidatePolicy(p, req.Revision); err != nil {
+		return r.PrepareImageBatchResult{}, err
+	}
+	scheme, err := resolveImageScheme(ctx, tx, p, req.SchemeID)
+	if err != nil {
+		return r.PrepareImageBatchResult{}, err
+	}
+	usage, err := recUsage(ctx, tx, id)
+	if err != nil {
+		return r.PrepareImageBatchResult{}, err
+	}
+	now := time.Now().UTC()
+	publicID := recID()
+	snap, err := r.NewImageSnapshot(id, publicID, r.ImageSnapshotRequest{
+		ID: req.ID, Revision: req.Revision, Question: req.Question, Trigger: req.Trigger,
+		Uploads: req.Uploads, Context: imageDeviceContext(ctx, tx, id, now),
+	}, p, scheme, usage, now)
+	if err != nil {
+		return r.PrepareImageBatchResult{}, err
+	}
+
+	var resultExpires any
+	if snap.Task.ResultExpiresAt != nil {
+		resultExpires = utcStamp(*snap.Task.ResultExpiresAt)
+	}
+	res, err := tx.ExecContext(ctx, `INSERT INTO recognition_task(public_id,device_id,user_id,request_id,bind_id,pipeline,primary_scheme_id,media_type,media_count,file_bytes,duration_ms,fingerprint,config_revision,month,units,charged,status,snapshot,media,next_at,result_expires_at,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,0,?,?,?,1,TRUE,'uploading',?,NULL,NULL,?,?)`,
+		publicID, id, ownerUserID, req.ID, bind, r.PipelineImageBatchLLM, scheme.ID, "image", len(req.Uploads), snap.Task.FileBytes, req.Fingerprint, req.Revision, usage.Month, recJSON(snap), resultExpires, utcStamp(now))
+	if err != nil {
+		return r.PrepareImageBatchResult{}, err
+	}
+	taskKey, err := res.LastInsertId()
+	if err != nil {
+		return r.PrepareImageBatchResult{}, err
+	}
+
+	expiresAt := now
+	if ret := scheme.EffectiveRetention(); ret.MediaDays > 0 {
+		expiresAt = now.Add(time.Duration(ret.MediaDays) * 24 * time.Hour)
+	}
+	prefix := strings.Trim(strings.TrimSpace(keyPrefix), "/")
+	media := make([]r.MediaRecord, 0, len(req.Uploads))
+	for _, u := range req.Uploads {
+		parts := []string{}
+		if prefix != "" {
+			parts = append(parts, prefix)
+		}
+		parts = append(parts, r.PipelineImageBatchLLM, now.Format("20060102"), id, publicID, "source", fmt.Sprintf("%02d.%s", u.Seq, r.ImageExt(u.Container)))
+		objectKey := path.Join(parts...)
+		mres, err := tx.ExecContext(ctx, `INSERT INTO recognition_media(task_id,role,item_id,seq,media_type,container,codec,mime_type,storage_scope,object_key,file_bytes,sha256,duration_ms,width,height,expires_at,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,0,?,?,?,?)`,
+			taskKey, r.MediaRoleSource, "", u.Seq, "image", u.Container, "", u.MimeType, storageScope, objectKey, u.Bytes, u.SHA256, u.Width, u.Height, utcStamp(expiresAt), utcStamp(now))
+		if err != nil {
+			return r.PrepareImageBatchResult{}, err
+		}
+		mediaID, _ := mres.LastInsertId()
+		exp := expiresAt
+		media = append(media, r.MediaRecord{
+			ID: mediaID, TaskID: taskKey, Role: r.MediaRoleSource, Seq: u.Seq, MediaType: "image",
+			Container: u.Container, MimeType: u.MimeType, StorageScope: storageScope, ObjectKey: objectKey,
+			FileBytes: u.Bytes, SHA256: u.SHA256, Width: u.Width, Height: u.Height, ExpiresAt: &exp, CreatedAt: now,
+		})
+	}
+	if err := tx.Commit(); err != nil {
+		return r.PrepareImageBatchResult{}, err
+	}
+	return r.PrepareImageBatchResult{TaskKey: taskKey, Task: snap.PublicTask(), Media: media, Fresh: true}, nil
+}
+
 // FinalizeLongUpload transitions an 'uploading' placeholder to 'queued' on OSS
 // success, or marks it 'discarded' and releases quota/request_id on failure.
 func (s *RecognitionStore) FinalizeLongUpload(ctx context.Context, taskKey int64, success bool) (r.Task, error) {
@@ -305,9 +522,15 @@ func (s *RecognitionStore) FinalizeLongUpload(ctx context.Context, taskKey int64
 	defer tx.Rollback()
 
 	if !success {
-		_, err = tx.ExecContext(ctx, `UPDATE recognition_task SET status='discarded',charged=FALSE,request_id=CONCAT('!',public_id) WHERE id=? AND status='uploading'`, taskKey)
+		res, err := tx.ExecContext(ctx, `UPDATE recognition_task SET status='discarded',charged=FALSE,request_id=CONCAT('!',public_id) WHERE id=? AND status='uploading'`, taskKey)
 		if err != nil {
 			return r.Task{}, err
+		}
+		// Objects of a discarded reservation must not wait for the retention period.
+		if n, _ := res.RowsAffected(); n == 1 {
+			if err := expireTaskMedia(ctx, tx, taskKey); err != nil {
+				return r.Task{}, err
+			}
 		}
 		return r.Task{}, tx.Commit()
 	}
@@ -493,6 +716,8 @@ func (s *RecognitionStore) UserRecordDetail(ctx context.Context, userID int64, p
 			MimeType:   m.MimeType,
 			FileBytes:  m.FileBytes,
 			DurationMS: m.DurationMS,
+			Width:      m.Width,
+			Height:     m.Height,
 			ExpiresAt:  m.ExpiresAt,
 			Available:  avail,
 		})
@@ -555,7 +780,29 @@ func (s *RecognitionStore) UserRecordExport(ctx context.Context, userID int64, p
 // CleanStaleUploads discards 'uploading' placeholders older than 90 seconds,
 // releasing their monthly quota and request_id idempotency slot.
 func (s *RecognitionStore) CleanStaleUploads(ctx context.Context) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE recognition_task SET status='discarded',charged=FALSE,request_id=CONCAT('!',public_id) WHERE status='uploading' AND created_at<UTC_TIMESTAMP(6)-INTERVAL 90 SECOND LIMIT 50`)
+	tx, err := s.db.BeginTxx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var ids []int64
+	if err := tx.SelectContext(ctx, &ids, `SELECT id FROM recognition_task WHERE status='uploading' AND created_at<UTC_TIMESTAMP(6)-INTERVAL 90 SECOND ORDER BY id LIMIT 50 FOR UPDATE SKIP LOCKED`); err != nil {
+		return err
+	}
+	for _, id := range ids {
+		if _, err := tx.ExecContext(ctx, `UPDATE recognition_task SET status='discarded',charged=FALSE,request_id=CONCAT('!',public_id) WHERE id=? AND status='uploading'`, id); err != nil {
+			return err
+		}
+		if err := expireTaskMedia(ctx, tx, id); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// expireTaskMedia makes every unpurged media row of a task due for purge now.
+func expireTaskMedia(ctx context.Context, tx *sqlx.Tx, taskKey int64) error {
+	_, err := tx.ExecContext(ctx, `UPDATE recognition_media SET expires_at=UTC_TIMESTAMP(6) WHERE task_id=? AND purged_at IS NULL`, taskKey)
 	return err
 }
 

@@ -49,6 +49,55 @@ func execIgnoreDup(ctx context.Context, db migrationConn, stmt string) error {
 	return err
 }
 
+const (
+	ownerOnlyBackfillBatchSize = 500
+	maxOwnerOnlyBackfillLoops  = 1_000_000
+)
+
+// backfillAudioASRTaskOwnerOnly updates legacy audio_asr_llm recognition_task
+// snapshots in bounded primary-key ranges (pure DML, zero DDL). Advancing an
+// explicit primary-key cursor guarantees O(n) total work, short per-batch locks,
+// repeatability, and termination independent of RowsAffected.
+func backfillAudioASRTaskOwnerOnly(ctx context.Context, db migrationConn, batchSize int) error {
+	if batchSize <= 0 {
+		batchSize = ownerOnlyBackfillBatchSize
+	}
+	var maxID int64
+	if err := db.GetContext(ctx, &maxID, `SELECT COALESCE(MAX(id), 0) FROM recognition_task`); err != nil {
+		return err
+	}
+	if maxID <= 0 {
+		return nil
+	}
+	var cursor int64
+	for iter := 0; iter < maxOwnerOnlyBackfillLoops && cursor < maxID; iter++ {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		var nextID int64
+		if err := db.GetContext(ctx, &nextID, `SELECT COALESCE(MAX(id), 0) FROM (SELECT id FROM recognition_task WHERE id > ? AND id <= ? ORDER BY id LIMIT ?) AS batch`, cursor, maxID, batchSize); err != nil {
+			return err
+		}
+		if nextID <= cursor {
+			return nil
+		}
+		if _, err := db.ExecContext(ctx, `UPDATE recognition_task
+			SET snapshot = JSON_SET(snapshot, '$.schemes[0].owner_only', TRUE)
+			WHERE id > ? AND id <= ?
+			  AND pipeline = 'audio_asr_llm'
+			  AND JSON_TYPE(JSON_EXTRACT(snapshot, '$.schemes[0]')) = 'OBJECT'
+			  AND (JSON_EXTRACT(snapshot, '$.schemes[0].owner_only') IS NULL
+			       OR JSON_UNQUOTE(JSON_EXTRACT(snapshot, '$.schemes[0].owner_only')) <> 'true')`, cursor, nextID); err != nil {
+			return err
+		}
+		cursor = nextID
+	}
+	if cursor < maxID {
+		return fmt.Errorf("backfillAudioASRTaskOwnerOnly exceeded %d iterations (cursor=%d max=%d)", maxOwnerOnlyBackfillLoops, cursor, maxID)
+	}
+	return nil
+}
+
 func runMigrationFiles(ctx context.Context, conn migrationConn, component string, version int, paths ...string) error {
 	statements, err := statementsFromFiles(paths...)
 	if err != nil {
@@ -226,6 +275,11 @@ func runMigration(ctx context.Context, db migrationConn, component string, versi
 	for index, stmt := range stmts {
 		if err := execIgnoreDup(ctx, db, stmt); err != nil {
 			return fmt.Errorf("migrate %s version %d statement %d: %w", component, version, index+1, err)
+		}
+	}
+	if component == "core" && version == 38 {
+		if err := backfillAudioASRTaskOwnerOnly(ctx, db, ownerOnlyBackfillBatchSize); err != nil {
+			return fmt.Errorf("migrate %s version %d task owner_only backfill: %w", component, version, err)
 		}
 	}
 	if _, err := db.ExecContext(ctx, `INSERT INTO schema_migrations (component,version) VALUES (?,?)`, component, version); err != nil {

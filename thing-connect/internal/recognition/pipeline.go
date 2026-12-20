@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sort"
 	"strings"
 	"time"
 
@@ -27,6 +28,7 @@ type StageDeps struct {
 	Config   Config
 	Provider Provider
 	Long     LongAudioProvider
+	Vision   VisionProvider
 	Storage  *objstore.Client
 	Now      func() time.Time
 }
@@ -59,6 +61,8 @@ func StagePool(stage string) string {
 	switch stage {
 	case "asr_submit", "asr_poll":
 		return PoolAsync
+	case StageVision:
+		return PoolVision
 	default:
 		return PoolFast
 	}
@@ -487,28 +491,144 @@ func pollBackoff(attempts int) time.Duration {
 	return d
 }
 
-// imageBatchLLMPipeline is a zero-intrusion reserved placeholder for future
-// multi-image single-request recognition (AI 识图).
+// imageBatchLLMPipeline analyses a whole batch of images with one multimodal
+// call (AI 识图). The host only understands the generic result shell; the
+// scenario lives entirely in the scheme's prompt and output schema.
 type imageBatchLLMPipeline struct{}
 
 func (imageBatchLLMPipeline) Name() string { return PipelineImageBatchLLM }
 
 func (imageBatchLLMPipeline) ValidateScheme(s Scheme) error {
 	if strings.TrimSpace(s.Name) == "" || len([]rune(s.Name)) > 50 || len([]rune(s.Description)) > 300 ||
-		s.EffectiveMediaType() != "image" || strings.TrimSpace(s.Model) == "" || len(s.Model) > 128 ||
-		strings.TrimSpace(s.Prompt) == "" || len(s.Prompt) > 8000 {
+		s.EffectiveMediaType() != "image" || strings.TrimSpace(s.Prompt) == "" || len(s.Prompt) > 8000 {
 		return ErrInvalid
 	}
-	if s.Limits.MaxFileBytes < 1 || s.Limits.MaxFileBytes > MaxBatchMediaBytes ||
-		s.Limits.MaxBatchFiles < 1 || s.Limits.MaxBatchFiles > 16 ||
-		s.Limits.MaxBatchBytes < s.Limits.MaxFileBytes || s.Limits.MaxBatchBytes > MaxBatchMediaBytes {
+	if s.OutputMode != "" && s.OutputMode != "text" {
 		return ErrInvalid
+	}
+	if s.Limits.MaxFileBytes < 1 || s.Limits.MaxFileBytes > MaxImageFileBytes ||
+		s.Limits.MaxBatchFiles < 1 || s.Limits.MaxBatchFiles > MaxImageBatchFiles ||
+		s.Limits.MaxBatchBytes < s.Limits.MaxFileBytes || s.Limits.MaxBatchBytes > MaxBatchMediaBytes ||
+		s.Limits.MaxAudioSeconds != 0 || s.Limits.FormatLimits != nil {
+		return ErrInvalid
+	}
+	if err := validateVisionScheme(s); err != nil {
+		return err
 	}
 	return validateRetention(s.Retention)
 }
 
-func (imageBatchLLMPipeline) NextStage(Snapshot, int) string { return "" }
+func (imageBatchLLMPipeline) NextStage(v Snapshot, i int) string {
+	if v.Cancelled || v.Task.Status == "cancelled" || v.Task.Status == "unknown" {
+		return ""
+	}
+	x := v.Task.Results[i]
+	if x.Vision != nil && x.Vision.Status == "queued" {
+		return StageVision
+	}
+	return ""
+}
 
-func (imageBatchLLMPipeline) Execute(_ context.Context, w Work, _ StageDeps) Completion {
-	return Completion{Work: w, Failed: true, FailMessage: "AI 识图流水线尚未开放"}
+func (imageBatchLLMPipeline) Execute(ctx context.Context, w Work, deps StageDeps) Completion {
+	done := Completion{Work: w}
+	done.Usage.Model = w.Scheme.Model
+	fail := func(reason, msg string, unknown bool) Completion {
+		done.Failed, done.Unknown, done.FailReason, done.FailMessage = true, unknown, reason, msg
+		return done
+	}
+	if w.Stage != StageVision || w.Scheme.Vision == nil {
+		return fail("", "识图阶段无效", false)
+	}
+	if deps.Vision == nil {
+		return fail("", "识图模型客户端未初始化", false)
+	}
+	if deps.Storage == nil || !deps.Storage.Enabled() {
+		return fail("", ErrStorageDisabled.Error(), false)
+	}
+	var sources []MediaRecord
+	for _, m := range w.Media {
+		if m.Role == MediaRoleSource && m.ObjectKey != "" && m.PurgedAt == nil {
+			sources = append(sources, m)
+		}
+	}
+	sort.SliceStable(sources, func(i, j int) bool { return sources[i].Seq < sources[j].Seq })
+	if len(sources) == 0 {
+		return fail("media_missing", "原始图片已被清理或缺失", false)
+	}
+	spec := *w.Scheme.Vision
+	req := VisionRequest{
+		Model:           w.Scheme.Model,
+		Prompt:          w.Scheme.Prompt,
+		Question:        w.Question,
+		Trigger:         w.Trigger,
+		Context:         w.Context,
+		Output:          spec.OutputSchema,
+		MaxOutputTokens: spec.maxTokens(),
+	}
+	for _, m := range sources {
+		signed, _, err := deps.Storage.PresignGet(ctx, m.ObjectKey, spec.urlTTL(), "")
+		if err != nil {
+			return fail("", "生成图片访问链接失败", false)
+		}
+		req.Images = append(req.Images, VisionImageInput{Seq: m.Seq, MimeType: m.MimeType, Width: m.Width, Height: m.Height, URL: signed})
+	}
+
+	callCtx, cancel := context.WithTimeout(ctx, visionChatTimeout)
+	raw, usage, err := deps.Vision.AnalyzeImages(callCtx, deps.Config, req)
+	cancel()
+	done.Usage = usage
+	done.Usage.Model = w.Scheme.Model
+	switch {
+	case errors.Is(err, ErrRateLimited) && w.Attempts < 3:
+		next := deps.Now().UTC().Add(time.Duration(1<<max(0, w.Attempts)) * time.Second)
+		done.Requeue = true
+		done.NextAt = &next
+		return done
+	case errors.Is(err, ErrProviderRejected) || errors.Is(err, ErrRateLimited):
+		return fail("provider_rejected", "识图模型拒绝或限流，请稍后重试", false)
+	case errors.Is(err, ErrInvalid):
+		slog.WarnContext(ctx, "recognition vision response unusable", "task_key", w.TaskKey, "model", w.Scheme.Model, "reason", err.Error())
+		return fail("invalid_format", "识图模型输出不完整或无法解析", false)
+	case err != nil:
+		return fail("submission_uncertain", "识图调用状态待确认，不会自动重复调用", true)
+	}
+
+	out, perr := ParseVisionOutput(spec.OutputSchema, raw, spec.criticalMin())
+	if perr == nil {
+		done.Result, done.AlarmDowngraded = &out.Result, out.Downgraded
+		return done
+	}
+	slog.WarnContext(ctx, "recognition vision output invalid", "task_key", w.TaskKey, "model", w.Scheme.Model, "raw_bytes", len(raw), "reason", perr.Error())
+
+	// Exactly one text-only correction attempt; images are never re-sent.
+	repairReq := req
+	repairReq.Images = nil
+	repairCtx, repairCancel := context.WithTimeout(ctx, visionRepairTimeout)
+	fixed, repairUsage, rerr := deps.Vision.RepairVisionOutput(repairCtx, deps.Config, repairReq, raw, perr.Error())
+	repairCancel()
+	repairUsage.Model = w.Scheme.Model
+	done.RepairUsage = &repairUsage
+	if rerr == nil {
+		if out, perr = ParseVisionOutput(spec.OutputSchema, fixed, spec.criticalMin()); perr == nil {
+			done.Result, done.AlarmDowngraded, done.Repaired = &out.Result, out.Downgraded, true
+			return done
+		}
+		slog.WarnContext(ctx, "recognition vision output still invalid after repair", "task_key", w.TaskKey, "reason", perr.Error())
+		raw = fixed
+	}
+	if spec.FallbackOnInvalid {
+		if text := fallbackText(raw); text != "" {
+			done.Failed, done.FailReason, done.FailMessage = true, "schema_fallback", "识图输出格式不符合方案要求，已保留文本结果"
+			done.FallbackText = text
+			return done
+		}
+	}
+	return fail("invalid_format", "识图输出格式不符合方案要求", false)
+}
+
+// fallbackText keeps readable model text when structured parsing failed.
+func fallbackText(raw []byte) string {
+	text := strings.TrimSpace(string(stripJSONCodeFence(raw)))
+	text = stripControl(text)
+	return clipRunes(text, 4000)
 }

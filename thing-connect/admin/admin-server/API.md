@@ -368,30 +368,32 @@ X-Internal-Key: <shared-internal-key>
 
 ## AI识别
 
-菜单「业务管理 → AI 识别」与「服务配置 → AI 识别」采用 2 + 2 页签结构，统一管理 `recognition-server` 的识别类型（声音检测 `audio_direct` / AI 会议纪要 `audio_asr_llm` / 预留 AI 识图 `image_batch_llm`）、服务连接、设备额度与统一识别记录。以下接口均使用 Admin 鉴权、`X-Admin-Request` 和对应权限。
+菜单「业务管理 → AI 识别」与「服务配置 → AI 识别」采用 2 + 2 页签结构，统一管理 `recognition-server` 的识别类型（声音检测 `audio_direct` / AI 会议纪要 `audio_asr_llm` / AI 识图 `image_batch_llm`）、服务连接、设备额度与统一识别记录。以下接口均使用 Admin 鉴权、`X-Admin-Request` 和对应权限。
 
 | 方法 | 路径 | 权限 | 用途 |
 |---|---|---|---|
 | GET | `/v1/admin/recognition/schemes` | `recognition.read` | 查询最近 200 个识别类型草稿、流水线、留存策略与发布状态 |
 | POST | `/v1/admin/recognition/schemes` | `recognition.write` | 按 `pipeline` 保存草稿、发布不可变版本或启停 |
 | GET | `/v1/admin/recognition/requests` | `recognition.read` | 服务端筛选与游标分页查询统一识别记录（每页 50 条）及 `recognition_call` 账本 |
-| GET | `/v1/admin/devices/:device_id/recognition` | `device.read` | 查询设备选择、协商能力、月次数与月录音秒数用量 |
-| PUT | `/v1/admin/devices/:device_id/recognition` | `device.recognition.write` | 调整设备许可、`monthly_limit` 与 `monthly_audio_seconds` |
+| GET | `/v1/admin/recognition/requests/:id/media/:media_id/url` | `recognition.media.read` | 获取非 `owner_only` 识图记录的原图短期签名链接（`owner_only=true` 返回 `403/40300`；每次签发写入 `recognition.media.view` 审计日志，按管理员限流超限返回 `429`） |
+| GET | `/v1/admin/devices/:device_id/recognition` | `device.read` | 查询设备选择、协商能力、月次数、月录音秒数与月识图张数用量 |
+| PUT | `/v1/admin/devices/:device_id/recognition` | `device.recognition.write` | 调整设备许可、`monthly_limit`、`monthly_audio_seconds` 与 `monthly_image_limit` |
 
 ### 识别类型管理（`POST /v1/admin/recognition/schemes`）
 
-请求体为 `{ "scheme": {...}, "action": "save|publish|status", "expected_revision": 0, "reason": "..." }`。`publish` 使用服务器已保存草稿生成不可变版本快照；`status` 仅切换 `enabled`，不编辑发布内容。错误 `40000` 表示字段不合法或未启用私有 OSS 时为 `audio_direct` 设置了 `media_days > 0`，`40901` 表示编辑版本冲突，`40400` 表示资源不存在。
+请求体为 `{ "scheme": {...}, "action": "save|publish|status", "expected_revision": 0, "reason": "..." }`。`save` 立即校验并生成新不可变版本快照生效；`publish` 使用服务器已保存草稿生成不可变版本快照；`status` 仅切换 `enabled`，不编辑发布内容。错误 `40000` 表示字段不合法或未启用私有 OSS 时为 `audio_direct` 设置了 `media_days > 0`，`40901` 表示编辑版本冲突，`40400` 表示资源不存在。
 
-- 公共字段：`scheme_id`（新建为空）、`pipeline`（`audio_direct` | `audio_asr_llm`，创建后不可变更）、`media_type`（`audio`）、`name`（1–50 字）、`description`（≤300 字）、`owner_only`（是否仅主绑可见）、`retention`（`media_days`: `0–3650`，`0` 为终态即删；`result_days`: `0–3650`，`0` 为长期保留，非 `0` 时须 ≥ `media_days`）、`enabled`。
+- 公共字段：`scheme_id`（新建为空）、`pipeline`（`audio_direct` | `audio_asr_llm` | `image_batch_llm`，创建后不可变更）、`media_type`（`audio` | `image`）、`name`（1–50 字）、`description`（≤300 字）、`owner_only`（是否仅主绑可见；`audio_asr_llm` 固定 `true`，`image_batch_llm` 默认 `true` 且允许关闭）、`retention`（`media_days`: `0–3650`，`0` 为终态即删；`result_days`: `0–3650`，`0` 为长期保留，非 `0` 时须 ≥ `media_days`）、`enabled`。
 - `audio_direct` 专属字段：`model`、`prompt`、`output_mode`（`text`/`audio`/`text_audio`）、`voice`、`limits.max_file_bytes`（≤5 MiB）、`limits.max_audio_seconds`（1–60 秒）。成功的分析子项以 `alarm=true` 触发异常提醒；旧类型的 `scheme.event_labels` 仅供兼容读取。
-- `audio_asr_llm`（AI 会议纪要）专属字段：`limits.max_file_bytes`（≤24 MiB）、`limits.max_audio_seconds`（固定 `0`，不限时长）、`limits.format_limits`（`ogg`/`wav` 字节上限）、`asr`（`model`、`diarization_enabled`）、`summary`（`enabled`、`model`、`prompt`、`output_schema` 声明式 `FormatSpec`、`max_input_bytes` 1024–131072）、`capabilities`（`playback_enabled`、`download_audio_enabled`、`export_pdf_enabled`、`export_text_enabled`）。
+- `audio_asr_llm`（AI 会议纪要）专属字段：`limits.max_file_bytes`（≤24 MiB）、`limits.max_audio_seconds`（固定 `0`，不限时长）、`limits.format_limits`（`ogg`/`wav` 字节上限）、`asr`（`model`、`diarization_enabled`）、`summary`（`enabled`、`model`、`prompt`、`output_schema` 声明式 `FormatSpec` / `rich_doc`、`max_input_bytes` 1024–524288）、`capabilities`（`playback_enabled`、`download_audio_enabled`、`export_pdf_enabled`、`export_text_enabled`）。
+- `image_batch_llm`（AI 识图）专属字段：`model`（视觉多模态模型，如 `qwen3-vl-plus`）、`prompt`、`limits`（`max_batch_files` 1–16 默认 9、`max_file_bytes` ≤10 MiB 默认 4 MiB、`max_batch_bytes` ≤24 MiB 默认 24 MiB）、`capabilities`（`view_media_enabled`、`download_media_enabled`）、`vision`（`batch_mode` 固定 `single_request`、`max_output_tokens` 256–8192 默认 4096、`output_schema` 声明式 `FormatSpec` / `rich_doc`、`schema_version` 随输出模板变更自动递增、`fallback_on_invalid` 默认 `false`、`critical_min_confidence` 0–1 默认 `0.8`、`url_ttl_seconds` 60–600 默认 300、`formats` 支持 `jpeg`/`png`/`webp`）。
 
 ### 统一识别记录查询（`GET /v1/admin/recognition/requests`）
 
 支持查询参数：`device_id`、`user_id`（正整数）、`pipeline`（`audio_direct`|`audio_asr_llm`|`image_batch_llm`）、`scheme_id`、`status`、`cursor`（非负整数游标，按任务主键倒序分页）。返回 `{ "items": [...], "next_cursor": 123 | null }`，每页最多 50 条。
 
-- 每条记录包含 `id`、`public_id`、`device_id`、`user_id`、`pipeline`、`primary_scheme_id`、`media_type`、`media_count`、`file_bytes`、`duration_ms`、`status`、`owner_only`、`task` 及 `calls`（`recognition_call` 逐阶段账本，含 `analysis`/`tts`/`asr`/`summary`）。
-- **隐私边界**：对 `owner_only=true` 的记录（如 AI 会议纪要），服务端自动脱敏 `task.results[].result`、`speech.url` 与 `summary_stage.structured_result`，管理后台不展示原声播放/下载链接、逐字稿原文与会议正文，仅保留状态元信息与模型调用账本供运维排障。
+- 每条记录包含 `id`、`public_id`、`device_id`、`user_id`、`pipeline`、`primary_scheme_id`、`media_type`、`media_count`、`file_bytes`、`duration_ms`、`status`、`owner_only`、`task`、`calls`（`recognition_call` 逐阶段账本，含 `analysis`/`tts`/`asr`/`summary`/`vision`/`vision_repair`）及 `media`（`image_batch_llm` 记录的源图元数据列表，含 `media_id`/`seq`/`container`/`width`/`height`/`file_bytes`/`available`，不含对象路径或链接）。
+- **隐私边界与审计**：对 `owner_only=true` 的记录（包含全部 `audio_asr_llm` 会议纪要与默认开启 `owner_only` 的识图记录），服务端自动脱敏 `task.question`、`task.results[].result`、`speech.url`、`summary_stage.structured_result` 与 `vision_stage.fallback_text`，管理后台不展示原声/原图链接、提问、逐字稿与正文，仅保留状态元信息与模型调用账本供运维排障。对 `owner_only=false` 的 `image_batch_llm` 记录，具备 `recognition.media.read` 权限的管理员可通过 `GET /v1/admin/recognition/requests/:id/media/:media_id/url` 获取短期签名链接预览原图（响应 `Cache-Control: no-store`）；每次成功签发强制写入 `recognition.media.view` 审计事件（记录操作者、`task_id`、`media_id` 与序号，不记录签名链接或对象路径），并按管理员维度限流（默认每分钟 60 次，超限返回 `429`）。
 
 ### 重新识别（`POST /v1/admin/recognition/requests/:id/reprocess`）
 
@@ -399,17 +401,18 @@ X-Internal-Key: <shared-internal-key>
 
 - `audio_asr_llm`（AI 会议纪要）：已有逐字稿时直接复用逐字稿并仅重跑 `summary` 阶段；无逐字稿但仍保留有效原声时从 `asr_submit` 重跑全链路。
 - `audio_direct`（声音检测）：复用仍保留的源音频，按最新方案重新执行分析与语音合成。
+- `image_batch_llm` 不支持管理后台重跑。
 - 若记录仍在处理中、设备已解绑、方案已禁用或原声与逐字稿均已清理，返回 `409 / 40901`。
 
 ### 设备额度管理（`PUT /v1/admin/devices/:device_id/recognition`）
 
-请求体为 `{ "allowed": true, "monthly_limit": 100, "monthly_audio_seconds": 36000, "expected_revision": 1, "reason": "..." }`（`monthly_audio_seconds` 可选，范围 `0–10000000`，默认 36000 秒）。管理员不覆盖用户开关与类型选择。
+请求体为 `{ "allowed": true, "monthly_limit": 100, "monthly_audio_seconds": 36000, "monthly_image_limit": 300, "expected_revision": 1, "reason": "..." }`（`monthly_audio_seconds` 与 `monthly_image_limit` 可选，范围均为 `0–10000000`，默认分别为 36000 秒与 300 张）。管理员不覆盖用户开关与类型选择。
 
 ### 动态服务配置（`namespace=recognition-server`）
 
 通过标准 `/v1/admin/configs/recognition-server/:config_key` 管理（含密钥读写权限与审计）：
 
-- `recognition.models`：`base_url`（分析/总结 OpenAI 兼容接口）、`asr_base_url`（百炼异步文件转写根地址）、`tts_url`、`tts_model` 及加密密钥 `api_key`、可选独立 `asr_api_key`（运行时热生效）。
+- `recognition.models`：`base_url`（分析/总结 OpenAI 兼容接口）、`asr_base_url`（百炼异步文件转写根地址）、`tts_url`、`tts_model`、可选 `vision_base_url`（AI 识图独立多模态接口，留空复用 `base_url`）及加密密钥 `api_key`、可选独立 `asr_api_key`、可选独立 `vision_api_key`（留空复用 `api_key`，均运行时热生效）。
 - `recognition.storage`：私有读对象存储（`enabled`、`endpoint`、`region`、`bucket`、`key_prefix`、`force_path_style`、`signed_url_ttl_seconds`、`asr_url_ttl_seconds` 及加密密钥 `access_key_id`、`access_key_secret`），支持 `POST /v1/admin/configs/recognition-server/recognition.storage/test` 一键连通探测（Put/PresignGet/Delete，运行时热生效）。
 - `mqtt.connection`：MQTT 连接配置，支持连接测试，发布后需重启 `recognition-server`。
 

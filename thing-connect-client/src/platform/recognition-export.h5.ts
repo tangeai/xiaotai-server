@@ -18,3 +18,7 @@ export async function downloadRemoteAudio(url: string, filename: string) {
   link.click();
   document.body.removeChild(link);
 }
+
+export async function downloadRemoteImage(url: string, filename: string) {
+  await downloadRemoteAudio(url, filename);
+}

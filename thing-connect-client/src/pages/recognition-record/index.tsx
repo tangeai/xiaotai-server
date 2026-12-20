@@ -24,6 +24,7 @@ import { tr, usePageLanguage } from '../../platform/translate';
 import { ApiError, errorText, request, requestBinary } from '../../services/api';
 import { SummaryPanel } from './summary';
 import { TranscriptPanel } from './transcript';
+import { ImageRecordView } from './vision';
 
 function TTSSpeechPlayer({ recordPath, media }: { recordPath: string; media: MediaView }) {
   const audio = useRecognitionAudio(`${recordPath}/media/${media.media_id}/url?disposition=inline`, media.expires_at);
@@ -141,7 +142,9 @@ function RecordContent({ detail, recordPath }: { detail: RecordDetail; recordPat
       <Text className='rec-detail-meta'>
         {[
           task.device_id,
-          totalDurationMs > 0 ? formatClock(totalDurationMs) : '',
+          pipeline === 'image_batch_llm'
+            ? (task.media_count ? `${task.media_count} 张图片` : '')
+            : (totalDurationMs > 0 ? formatClock(totalDurationMs) : ''),
           task.file_bytes ? formatBytes(task.file_bytes) : '',
         ].filter(Boolean).join(' · ')}
       </Text>
@@ -232,12 +235,13 @@ function RecordContent({ detail, recordPath }: { detail: RecordDetail; recordPat
         </View>
       </View>
     ) : pipeline === 'image_batch_llm' ? (
-      <View className='card'>
-        <Text className='rec-heading'>{tr('AI 识图汇总')}（{task.media_count || 0} {tr('张图片')}）</Text>
-        <View className='rec-copy'>
-          <Text userSelect>{firstItem?.result?.summary || firstItem?.error?.msg || tr('暂无识别摘要')}</Text>
-        </View>
-      </View>
+      <ImageRecordView
+        recordPath={recordPath}
+        task={task}
+        item={firstItem}
+        media={media}
+        capabilities={capabilities}
+      />
     ) : (
       <DirectResultsView recordPath={recordPath} items={task.results || []} media={media} />
     )}
@@ -281,7 +285,7 @@ export default function RecognitionRecord() {
 
   return <View className='page content-page rec-page'>
     <View className='row between rec-detail-topbar'>
-      {process.env.TARO_ENV === 'h5' && <Text className='title'>{tr(detail?.task.pipeline === 'audio_asr_llm' ? 'AI 会议纪要' : 'AI 识别详情')}</Text>}
+      {process.env.TARO_ENV === 'h5' && <Text className='title'>{tr(detail?.task.pipeline === 'audio_asr_llm' ? 'AI 会议纪要' : detail?.task.pipeline === 'image_batch_llm' ? 'AI 识图详情' : 'AI 识别详情')}</Text>}
       <View className='row rec-detail-topbar-actions'>
         {!!recordPath.current && <Action disabled={busy} onClick={() => void load()}>{tr(error ? '重试' : '刷新')}</Action>}
         <BackAction fallback={'/pages/recognition-records/index' + (detail?.task.device_id ? '?device_id=' + encodeURIComponent(detail.task.device_id) : '')} />

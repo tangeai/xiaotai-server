@@ -107,6 +107,8 @@ func defaultConfigFields(namespace, key string) []ConfigFieldDefinition {
 			textConfigField("tts_model", "语音合成模型（TTS）", "默认 qwen3-tts-flash，仅用于声音检测语音播报"),
 			secretConfigField("api_key", "百炼主 API Key", "上述接口默认共用此密钥，仅保存在服务端"),
 			optionalConfigField(secretConfigField("asr_api_key", "文件转写独立 API Key（可选）", "仅当文件转写使用独立百炼工作空间密钥时填写，留空自动复用主 API Key")),
+			optionalConfigField(textConfigField("vision_base_url", "AI 识图多模态接口（可选）", "OpenAI 兼容接口地址，留空自动复用上方对话/总结接口；识图模型在「识别类型」中配置")),
+			optionalConfigField(secretConfigField("vision_api_key", "AI 识图独立 API Key（可选）", "仅当识图使用独立密钥或独立服务商时填写，留空自动复用主 API Key")),
 		},
 		definitionID("recognition-server", "recognition.storage"): {
 			booleanConfigField("enabled", "启用私有对象存储", "启用后支持 AI 会议纪要与声音检测原声留存，请务必使用私有读 Bucket"),

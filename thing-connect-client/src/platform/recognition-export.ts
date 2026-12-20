@@ -70,3 +70,17 @@ export async function downloadRemoteAudio(url: string, filename: string) {
   }
   await Taro.showToast({ title: '录音已下载到临时目录', icon: 'none' });
 }
+
+export async function downloadRemoteImage(url: string, _filename: string) {
+  const res = await Taro.downloadFile({ url });
+  if (res.statusCode !== 200 || !res.tempFilePath) {
+    throw new Error('下载原图失败，请检查小程序 downloadFile 合法域名配置');
+  }
+  try {
+    await Taro.saveImageToPhotosAlbum({ filePath: res.tempFilePath });
+    await Taro.showToast({ title: '已保存到相册', icon: 'none' });
+  } catch (error) {
+    if (isUserCancel(error)) return;
+    throw new Error('保存图片失败，请在小程序设置中允许访问相册');
+  }
+}

@@ -33,6 +33,8 @@ export interface SchemeCapabilities {
   download_audio_enabled: boolean;
   export_pdf_enabled: boolean;
   export_text_enabled: boolean;
+  view_media_enabled?: boolean;
+  download_media_enabled?: boolean;
 }
 
 export interface RetentionConfig {
@@ -57,13 +59,21 @@ export interface Scheme {
 export interface DeviceCapabilities {
   pipelines?: string[];
   audio_formats?: { codec: string; container: string; sample_rate_hz: number; channels: number }[];
+  image_formats?: { container: string; max_file_bytes?: number; max_batch_files?: number; max_batch_bytes?: number }[];
   updated_at?: string;
 }
 
 export interface RecognitionConfig {
-  policy: { enabled: boolean; allowed?: boolean; revision: number; monthly_limit: number; monthly_audio_seconds?: number };
+  policy: {
+    enabled: boolean;
+    allowed?: boolean;
+    revision: number;
+    monthly_limit: number;
+    monthly_audio_seconds?: number;
+    monthly_image_limit?: number;
+  };
   schemes: Scheme[];
-  usage: { used: number; audio_seconds?: number; month?: string };
+  usage: { used: number; audio_seconds?: number; image_count?: number; month?: string };
   effective_enabled?: boolean;
   capabilities?: DeviceCapabilities;
   is_owner?: boolean;
@@ -73,7 +83,19 @@ export const RECORD_STATUSES = ['queued', 'processing', 'succeeded', 'partial_fa
 export type RecordStatus = typeof RECORD_STATUSES[number];
 
 export interface RecognitionFailure { code: number; msg: string }
-export interface RecognitionResultData { summary: string; alarm: boolean; labels?: string[]; details?: Record<string, unknown> }
+export interface AlarmInfo {
+  level: 'none' | 'info' | 'warning' | 'critical' | string;
+  type?: string;
+  reason?: string;
+  confidence?: number;
+}
+export interface RecognitionResultData {
+  summary: string;
+  speech_text?: string;
+  alarm: boolean | AlarmInfo;
+  labels?: string[];
+  details?: Record<string, unknown>;
+}
 export interface ASRStage { status: string; segment_count: number; diarization: boolean; error?: RecognitionFailure | null }
 export interface SummaryStage {
   status: string;
@@ -82,12 +104,24 @@ export interface SummaryStage {
   reason?: string;
   error?: RecognitionFailure | null;
 }
+export interface VisionStage {
+  status: string;
+  batch_mode?: string;
+  schema_version?: number;
+  output_schema?: FormatSpec | null;
+  reason?: string;
+  repaired?: boolean;
+  alarm_downgraded?: boolean;
+  fallback_text?: string;
+  error?: RecognitionFailure | null;
+}
 
 export interface RecognitionItem {
   item_id: string;
   order: number;
   scheme_id: string;
   scheme_version: number;
+  schema_version?: number;
   name: string;
   pipeline?: Pipeline | string;
   output_mode: string;
@@ -97,6 +131,7 @@ export interface RecognitionItem {
   error?: RecognitionFailure | null;
   asr?: ASRStage | null;
   summary_stage?: SummaryStage | null;
+  vision_stage?: VisionStage | null;
   speech?: { status: string; url?: string; format?: string; error?: RecognitionFailure | null };
 }
 
@@ -112,6 +147,8 @@ export interface RecognitionTask {
   file_bytes?: number;
   duration_ms?: number;
   result_expires_at?: string | null;
+  question?: string;
+  trigger?: string;
   status: RecordStatus | string;
   status_revision?: number;
   results: RecognitionItem[];
@@ -130,6 +167,8 @@ export interface MediaView {
   mime_type: string;
   file_bytes: number;
   duration_ms?: number;
+  width?: number;
+  height?: number;
   expires_at?: string | null;
   available: boolean;
 }
@@ -194,6 +233,43 @@ export function effectivePipeline(value?: { pipeline?: string } | string): Pipel
   return 'audio_direct';
 }
 
+export function parseAlarmInfo(alarm?: boolean | AlarmInfo | null): AlarmInfo | null {
+  if (!alarm || typeof alarm !== 'object') return null;
+  return alarm;
+}
+
+export function isAlarmActive(alarm?: boolean | AlarmInfo | null): boolean {
+  if (typeof alarm === 'boolean') return alarm;
+  const info = parseAlarmInfo(alarm);
+  return Boolean(info && (info.level === 'warning' || info.level === 'critical'));
+}
+
+export function alarmLevelLabel(level?: string): string {
+  switch (level) {
+    case 'critical':
+      return '严重警告';
+    case 'warning':
+      return '警告';
+    case 'info':
+      return '提示';
+    default:
+      return '无警告';
+  }
+}
+
+export function triggerLabel(trigger?: string): string {
+  switch (trigger) {
+    case 'voice':
+      return '语音唤起';
+    case 'scheduled':
+      return '定时触发';
+    case 'motion':
+      return '移动侦测';
+    default:
+      return '手动触发';
+  }
+}
+
 export function recognitionPayload(enabled: boolean, selected: Scheme[], revision: number) {
   if (selected.length > 8) throw new Error('最多选择 8 个识别类型');
   if (enabled && !selected.length) throw new Error('请至少选择一个识别类型');
@@ -233,6 +309,43 @@ export function formatBytes(bytes?: number) {
   if (bytes >= 1048576) return `${(bytes / 1048576).toFixed(1)} MB`;
   if (bytes >= 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${bytes} B`;
+}
+
+// Stable key for image media list so parent array re-creation does not re-fetch URLs.
+export function mediaListKey(items: Pick<MediaView, 'media_id' | 'available'>[]): string {
+  return items.map(m => `${m.media_id}:${m.available ? 1 : 0}`).join(',');
+}
+
+// Returns true when a signed URL is missing or within skewMs (default 15s) of expiry.
+export function isSignedURLExpiring(expiresAt?: string, nowMs = Date.now(), skewMs = 15000): boolean {
+  if (!expiresAt) return false;
+  const expMs = Date.parse(expiresAt);
+  if (!Number.isFinite(expMs)) return false;
+  return expMs - nowMs <= skewMs;
+}
+
+// Executes async tasks with bounded concurrency while preserving input order.
+export async function runWithConcurrency<T, R>(
+  items: T[],
+  limit: number,
+  worker: (item: T) => Promise<R>,
+): Promise<PromiseSettledResult<R>[]> {
+  const results = new Array<PromiseSettledResult<R>>(items.length);
+  const concurrency = Math.max(1, Math.min(limit, items.length || 1));
+  let cursor = 0;
+  async function runner() {
+    while (cursor < items.length) {
+      const idx = cursor++;
+      try {
+        const value = await worker(items[idx]);
+        results[idx] = { status: 'fulfilled', value };
+      } catch (reason) {
+        results[idx] = { status: 'rejected', reason };
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: concurrency }, () => runner()));
+  return results;
 }
 
 function calendar(d: Date) {

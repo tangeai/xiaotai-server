@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"os"
 	"strconv"
@@ -28,6 +29,7 @@ type Service interface {
 	Negotiate(context.Context, r.Actor, string, r.NegotiateRequest) (r.NegotiateResponse, error)
 	Submit(context.Context, r.Actor, string, r.Request) (r.Task, bool, error)
 	SubmitLongAudio(context.Context, r.Actor, string, r.LongUploadRequest) (r.Task, bool, error)
+	SubmitImageBatch(context.Context, r.Actor, string, r.ImageBatchRequest) (r.Task, bool, error)
 	Get(context.Context, r.Actor, string, string) (r.Task, error)
 	List(context.Context, r.Actor, string, int64) ([]r.Task, error)
 	Audio(context.Context, r.Actor, string, string, string) ([]byte, error)
@@ -127,7 +129,8 @@ func Register(engine *gin.Engine, secret string, s Service) {
 		write(c, out, e)
 	})
 
-	// Unified device upload: audio_direct (no scheme_id) and audio_asr_llm (explicit scheme_id)
+	// Unified device upload: audio_direct (no scheme_id), audio_asr_llm (explicit
+	// scheme_id) and image_batch_llm (media_type=image with one or more files).
 	g.POST("/requests", func(c *gin.Context) {
 		a := actor(c)
 		if a.DeviceID == "" {
@@ -138,7 +141,7 @@ func Register(engine *gin.Engine, secret string, s Service) {
 		if e := c.Request.ParseMultipartForm(4 << 20); e != nil {
 			var limit *http.MaxBytesError
 			if errors.As(e, &limit) {
-				c.JSON(http.StatusRequestEntityTooLarge, apiresp.JSON{Code: 40000, Msg: "音频文件超过上传上限"})
+				c.JSON(http.StatusRequestEntityTooLarge, apiresp.JSON{Code: 40000, Msg: "上传文件超过大小上限"})
 			} else {
 				write(c, nil, r.ErrInvalid)
 			}
@@ -147,7 +150,15 @@ func Register(engine *gin.Engine, secret string, s Service) {
 		defer func() { _ = c.Request.MultipartForm.RemoveAll() }()
 		f := c.Request.MultipartForm.File["files"]
 		rev, e := strconv.ParseInt(c.PostForm("config_revision"), 10, 64)
-		if e != nil || len(f) != 1 || len(c.Request.MultipartForm.File) != 1 {
+		if e != nil || len(c.Request.MultipartForm.File) != 1 {
+			write(c, nil, r.ErrInvalid)
+			return
+		}
+		if c.PostForm("media_type") == "image" {
+			submitImages(c, s, a, f, rev)
+			return
+		}
+		if len(f) != 1 {
 			write(c, nil, r.ErrInvalid)
 			return
 		}
@@ -168,11 +179,7 @@ func Register(engine *gin.Engine, secret string, s Service) {
 		}
 		schemeID := strings.TrimSpace(c.PostForm("scheme_id"))
 		if schemeID != "" {
-			// Explicit scheme_id upload (audio_asr_llm; image_batch_llm reserved).
-			if c.PostForm("media_type") == "image" {
-				write(c, nil, r.ErrUnsupportedMedia)
-				return
-			}
+			// Explicit scheme_id upload (audio_asr_llm).
 			file, err := f[0].Open()
 			if err != nil {
 				write(c, nil, r.ErrInvalid)
@@ -382,6 +389,93 @@ func Register(engine *gin.Engine, secret string, s Service) {
 	})
 }
 
+// singleFormValue returns the only value of a multipart text field, or false
+// when the field is repeated.
+func singleFormValue(c *gin.Context, name string) (string, bool) {
+	values := c.Request.MultipartForm.Value[name]
+	switch len(values) {
+	case 0:
+		return "", true
+	case 1:
+		return values[0], true
+	}
+	return "", false
+}
+
+// submitImages streams every "files" part into its own temp file (hashing the
+// raw bytes while copying), then hands the batch to the service. All temp files
+// are removed before returning.
+func submitImages(c *gin.Context, s Service, a r.Actor, parts []*multipart.FileHeader, rev int64) {
+	if len(parts) < 1 || len(parts) > r.MaxImageBatchFiles {
+		write(c, nil, r.ErrInvalid)
+		return
+	}
+	fields := map[string]string{}
+	for _, name := range []string{"request_id", "scheme_id", "question", "trigger"} {
+		v, ok := singleFormValue(c, name)
+		if !ok {
+			write(c, nil, r.ErrInvalid)
+			return
+		}
+		fields[name] = v
+	}
+	raws := make([]r.RawImage, 0, len(parts))
+	defer func() {
+		for _, raw := range raws {
+			_ = raw.File.Close()
+			_ = os.Remove(raw.File.Name())
+		}
+	}()
+	var total int64
+	for _, part := range parts {
+		in, err := part.Open()
+		if err != nil {
+			write(c, nil, r.ErrInvalid)
+			return
+		}
+		tmp, err := os.CreateTemp("", "recognition-upload-*")
+		if err != nil {
+			_ = in.Close()
+			write(c, nil, r.ErrUnavailable)
+			return
+		}
+		hasher := sha256.New()
+		written, err := io.Copy(io.MultiWriter(tmp, hasher), io.LimitReader(in, r.MaxImageFileBytes+1))
+		_ = in.Close()
+		raws = append(raws, r.RawImage{File: tmp, Bytes: written, SHA256: hex.EncodeToString(hasher.Sum(nil))})
+		if err != nil {
+			write(c, nil, r.ErrInvalid)
+			return
+		}
+		total += written
+		if written > r.MaxImageFileBytes || total > r.MaxBatchMediaBytes {
+			write(c, nil, r.ErrTooLarge)
+			return
+		}
+		if written == 0 {
+			write(c, nil, r.ErrInvalid)
+			return
+		}
+	}
+	v, fresh, err := s.SubmitImageBatch(c.Request.Context(), a, a.DeviceID, r.ImageBatchRequest{
+		ID:       fields["request_id"],
+		Revision: rev,
+		SchemeID: strings.TrimSpace(fields["scheme_id"]),
+		Question: fields["question"],
+		Trigger:  fields["trigger"],
+		Files:    raws,
+	})
+	if err != nil {
+		write(c, nil, err)
+		return
+	}
+	status := http.StatusOK
+	if fresh {
+		status = http.StatusAccepted
+	}
+	c.JSON(status, apiresp.JSON{Code: 200, Msg: "ok", Data: v})
+}
+
 func write(c *gin.Context, v any, e error) {
 	if e == nil {
 		apiresp.OK(c, v)
@@ -390,13 +484,13 @@ func write(c *gin.Context, v any, e error) {
 	status, code, msg := http.StatusInternalServerError, 50000, "识别服务处理失败，请稍后重试"
 	switch {
 	case errors.Is(e, r.ErrInvalid):
-		status, code, msg = http.StatusBadRequest, 40000, "请检查音频格式、大小、时长和识别配置"
+		status, code, msg = http.StatusBadRequest, 40000, "请检查上传内容的格式、大小、数量和识别配置"
 	case errors.Is(e, r.ErrTooLarge):
-		status, code, msg = http.StatusRequestEntityTooLarge, 40000, "音频文件超过上传上限"
+		status, code, msg = http.StatusRequestEntityTooLarge, 40000, "上传文件超过大小上限"
 	case errors.Is(e, r.ErrUnsupportedMedia):
-		status, code, msg = http.StatusUnsupportedMediaType, 41500, "不支持的音频或媒体格式"
+		status, code, msg = http.StatusUnsupportedMediaType, 41500, "不支持的媒体格式，图片仅支持 JPEG、PNG、WebP"
 	case errors.Is(e, r.ErrDamagedMedia):
-		status, code, msg = http.StatusUnprocessableEntity, 42200, "媒体文件损坏或无法解码，请检查封装格式后重试"
+		status, code, msg = http.StatusUnprocessableEntity, 42200, "媒体文件损坏、被截断或尺寸异常，请检查文件后重试"
 	case errors.Is(e, r.ErrUnbound):
 		status, code, msg = http.StatusGone, apiresp.CodeDevReset, "设备已解绑或重置，请重新绑定后使用"
 	case errors.Is(e, r.ErrForbidden):

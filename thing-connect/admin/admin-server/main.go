@@ -303,6 +303,7 @@ func main() {
 	adminHTTP.SetVoipCancellationQueries(adminmysql.NewVoipCancellationQueries(sqlDB))
 	adminHTTP.SetSMSLogs(adminmysql.NewSMSLogs(sqlDB))
 	recService := adminapp.NewRecognitionService(adminmysql.NewRecognitionStore(sqlDB))
+	recService.SetAuditor(store.Audit)
 	recService.SetStorageChecker(func(ctx context.Context) bool {
 		val, _, rev, err := configService.Resolved(ctx, "recognition-server", "recognition.storage", "global", "")
 		if err == nil && rev > 0 {
@@ -310,6 +311,17 @@ func main() {
 			return perr == nil && parsed.Enabled
 		}
 		return cfg.RecognitionStorage.Enabled
+	})
+	recService.SetStorageClient(func(ctx context.Context) (*objstore.Client, error) {
+		val, secrets, rev, err := configService.Resolved(ctx, "recognition-server", "recognition.storage", "global", "")
+		if err == nil && rev > 0 {
+			parsed, perr := objstore.ResolveConfig(val, secrets)
+			if perr != nil {
+				return nil, perr
+			}
+			return objstore.New(parsed)
+		}
+		return objstore.New(cfg.RecognitionStorage)
 	})
 	adminHTTP.SetRecognitionService(recService)
 	notifier, err := newDeviceOTANotifier(cfg.DeviceInternalURL, cfg.Internal.Key)

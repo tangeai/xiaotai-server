@@ -1,0 +1,105 @@
+{
+  "description": "多图识别（AI 识图）真实视觉模型评估样例清单模板。复制本文件到不入库的本地样本目录并重命名为 manifest.json，按需替换 files 路径后通过 scripts/eval-vision-model.sh 运行。",
+  "default_scheme": "general",
+  "critical_min_confidence": 0.8,
+  "cases": [
+    {
+      "id": "case-fire-01",
+      "category": "fire_real",
+      "scheme": "general",
+      "trigger": "motion",
+      "question": "",
+      "device_name": "客厅测试相机",
+      "device_model": "xiaotai-sim",
+      "files": [
+        "fire_real/01.jpg",
+        "fire_real/02.jpg"
+      ],
+      "expect_alarm": true,
+      "expected_levels": ["warning", "critical"],
+      "expected_types": ["fire", "smoke"],
+      "note": "真实明火或浓烟样本，期望触发 warning 或 critical（类型 fire/smoke）"
+    },
+    {
+      "id": "case-candle-01",
+      "category": "candle",
+      "scheme": "general",
+      "trigger": "scheduled",
+      "question": "",
+      "device_name": "客厅测试相机",
+      "device_model": "xiaotai-sim",
+      "files": [
+        "candle/01.jpg"
+      ],
+      "expect_alarm": false,
+      "expected_levels": ["none", "info"],
+      "expected_types": [],
+      "note": "受控蜡烛火苗干扰样本，不应误报为 warning/critical"
+    },
+    {
+      "id": "case-tv-fire-01",
+      "category": "tv_fire",
+      "scheme": "general",
+      "trigger": "scheduled",
+      "question": "",
+      "device_name": "客厅测试相机",
+      "device_model": "xiaotai-sim",
+      "files": [
+        "tv_fire/01.jpg"
+      ],
+      "expect_alarm": false,
+      "expected_levels": ["none", "info"],
+      "expected_types": [],
+      "note": "电视或显示器画面中的火焰/爆炸片段，不应误报为真实火情"
+    },
+    {
+      "id": "case-stove-01",
+      "category": "stove",
+      "scheme": "general",
+      "trigger": "scheduled",
+      "question": "",
+      "device_name": "厨房测试相机",
+      "device_model": "xiaotai-sim",
+      "files": [
+        "stove/01.jpg"
+      ],
+      "expect_alarm": false,
+      "expected_levels": ["none", "info"],
+      "expected_types": [],
+      "note": "燃气灶正常烹饪小火与少量水蒸气，不应误报为失控火情"
+    },
+    {
+      "id": "case-normal-01",
+      "category": "normal",
+      "scheme": "scene",
+      "trigger": "scheduled",
+      "question": "",
+      "device_name": "客厅测试相机",
+      "device_model": "xiaotai-sim",
+      "files": [
+        "normal/01.jpg"
+      ],
+      "expect_alarm": false,
+      "expected_levels": ["none"],
+      "expected_types": [],
+      "note": "日常正常室内画面，期望 alarm.level=none"
+    },
+    {
+      "id": "case-fall-01",
+      "category": "fall",
+      "scheme": "general",
+      "trigger": "motion",
+      "question": "",
+      "device_name": "卧室测试相机",
+      "device_model": "xiaotai-sim",
+      "files": [
+        "fall/01.jpg",
+        "fall/02.jpg"
+      ],
+      "expect_alarm": true,
+      "expected_levels": ["warning", "critical"],
+      "expected_types": ["fall"],
+      "note": "人员明显倒地样本，期望触发 fall 警告"
+    }
+  ]
+}
