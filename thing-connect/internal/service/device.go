@@ -215,7 +215,7 @@ func (s *DeviceService) reportSigned(ctx context.Context, hdr ReportHeaders, mac
 		return nil, ErrFingerprintMismatch
 	}
 
-	// ── Replay check (same physHash within CodeTTL, same as unsigned path) ─
+	// ── L3: fingerprint rate limit before replay ──────────────────────────
 	cfg := s.Config()
 	attempt, err := s.cache.IncrReportAttempt(ctx, physHash, cfg.RateLimitWindow)
 	if err != nil {
@@ -224,7 +224,9 @@ func (s *DeviceService) reportSigned(ctx context.Context, hdr ReportHeaders, mac
 	if attempt > int64(cfg.RateLimitMaxHits) {
 		return nil, ErrRateLimit
 	}
-	if attempt > 1 {
+	// An anonymous-to-signed upgrade clears the attempt counter before
+	// issuing signed credentials. Their replay remains valid on attempt 1.
+	if attempt > 1 || storedFP == physHash {
 		if replay, err := s.cache.GetReportReplay(ctx, physHash); err != nil {
 			return nil, fmt.Errorf("service.reportSigned GetReportReplay: %w", err)
 		} else if replay != nil {
@@ -243,10 +245,11 @@ func (s *DeviceService) reportSigned(ctx context.Context, hdr ReportHeaders, mac
 			if storedFP == physHash && pending != "" && pending == result.TempClientID {
 				return &result, nil
 			}
-			// Upgrade the outstanding anonymous report to a signed report. The
-			// old six-digit code must no longer resolve to the anonymous record.
-			if err := s.cache.DelVerifyAndCode(ctx, physHash, store.DeviceCodeGeneration{Code: result.Code, TempToken: result.TempToken, TempClientID: result.TempClientID}); err != nil {
-				return nil, fmt.Errorf("service.reportSigned clear unsigned replay: %w", err)
+			// Only the existing upgrade path may consume an anonymous code.
+			if attempt > 1 {
+				if err := s.cache.DelVerifyAndCode(ctx, physHash, store.DeviceCodeGeneration{Code: result.Code, TempToken: result.TempToken, TempClientID: result.TempClientID}); err != nil {
+					return nil, fmt.Errorf("service.reportSigned clear unsigned replay: %w", err)
+				}
 			}
 		}
 	}
