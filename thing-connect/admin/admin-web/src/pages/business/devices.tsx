@@ -399,7 +399,7 @@ function UserDevicesPanel() {
                       : '当前在线'
                     : row.presence_known
                       ? '当前无在线心跳'
-                      : '无法读取在线状态'}
+                      : '在线状态暂不可确认（Redis 不可用或设备服务暂未覆盖）'}
                 </Typography.Text>
               </>
             ),

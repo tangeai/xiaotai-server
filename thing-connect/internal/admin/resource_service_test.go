@@ -15,9 +15,10 @@ import (
 
 type readStore struct {
 	ResourceReadStore
-	query  ResourceQuery
-	device ManagedDevice
-	err    error
+	query   ResourceQuery
+	device  ManagedDevice
+	devices []ManagedDevice
+	err     error
 }
 
 func (s *readStore) Users(_ context.Context, q ResourceQuery) ([]ManagedUser, int, error) {
@@ -25,6 +26,13 @@ func (s *readStore) Users(_ context.Context, q ResourceQuery) ([]ManagedUser, in
 	return []ManagedUser{{ID: 7, RegistrationIP: "192.0.2.1"}}, 1, s.err
 }
 func (s *readStore) Device(context.Context, string) (ManagedDevice, error) { return s.device, s.err }
+
+func (s *readStore) Devices(context.Context, ResourceQuery) ([]ManagedDevice, int, error) {
+	return append([]ManagedDevice(nil), s.devices...), len(s.devices), s.err
+}
+func (s *readStore) User(context.Context, int64) (UserDetail, error) {
+	return UserDetail{Devices: append([]ManagedDevice(nil), s.devices...)}, s.err
+}
 
 type resourcePresence struct {
 	fail bool
@@ -37,7 +45,7 @@ func (p *resourcePresence) Read(_ context.Context, ids []string) (map[string]Dev
 		return nil, errors.New("redis unavailable")
 	}
 	at := time.Now()
-	return map[string]DevicePresence{"d1": {Online: true, LastSeenAt: &at}}, nil
+	return map[string]DevicePresence{"d1": {Online: true, LastSeenAt: &at}, "offline": {}}, nil
 }
 func TestResourceServiceValidatesAndBoundsQueries(t *testing.T) {
 	store := &readStore{}
@@ -81,6 +89,28 @@ func TestResourceServicePreservesUnknownPresenceAndFiltersProfiles(t *testing.T)
 		t.Fatal(err)
 	}
 }
+func TestResourceServiceAppliesPresencePerRowInStoreOrder(t *testing.T) {
+	ctx := context.Background()
+	store := &readStore{devices: []ManagedDevice{{DeviceID: "missing"}, {DeviceID: "d1"}, {DeviceID: "offline"}}}
+	reader := &resourcePresence{}
+	svc := NewResourceService(store, reader, nil)
+	page, err := svc.Devices(ctx, ResourceFilter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	detail, err := svc.User(ctx, 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, rows := range [][]ManagedDevice{page.Items, detail.Devices} {
+		if len(rows) != 3 || rows[0].DeviceID != "missing" || rows[0].PresenceKnown || rows[0].Online ||
+			rows[1].DeviceID != "d1" || !rows[1].PresenceKnown || !rows[1].Online ||
+			rows[2].DeviceID != "offline" || !rows[2].PresenceKnown || rows[2].Online {
+			t.Fatalf("presence or store order changed: %+v", rows)
+		}
+	}
+}
+
 func TestDeviceHTTPUsesResourceModule(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
