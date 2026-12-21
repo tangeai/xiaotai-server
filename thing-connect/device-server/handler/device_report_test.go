@@ -9,12 +9,14 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/redis/go-redis/v9"
 
 	"thing-connect/internal/apiresp"
 	"thing-connect/internal/model"
@@ -39,16 +41,56 @@ func (reportDeviceStore) GetBindByDeviceID(context.Context, string) (*model.Devi
 	return nil, nil //nolint:nilnil // absence is the DeviceStore lookup contract
 }
 
+const reportVerificationIndex = "device:verification:expiry"
+
+// Give the verification quota its own keys so existing reports in the same
+// Redis database cannot affect admission or be removed by test cleanup.
+type reportQuotaKeys string
+
+func (reportQuotaKeys) DialHook(next redis.DialHook) redis.DialHook { return next }
+
+func (keys reportQuotaKeys) ProcessHook(next redis.ProcessHook) redis.ProcessHook {
+	return func(ctx context.Context, cmd redis.Cmder) error {
+		keys.isolate(cmd)
+		return next(ctx, cmd)
+	}
+}
+
+func (keys reportQuotaKeys) ProcessPipelineHook(next redis.ProcessPipelineHook) redis.ProcessPipelineHook {
+	return func(ctx context.Context, cmds []redis.Cmder) error {
+		for _, cmd := range cmds {
+			keys.isolate(cmd)
+		}
+		return next(ctx, cmds)
+	}
+}
+
+func (keys reportQuotaKeys) isolate(cmd redis.Cmder) {
+	args := cmd.Args()
+	for i, value := range args[1:] {
+		arg, _ := value.(string)
+		switch arg {
+		case reportVerificationIndex, "global:pending_codes", "device:verification:review_gate":
+			args[i+1] = string(keys) + arg
+		}
+	}
+}
+
 func TestDeviceReportSignedUpgradeRetry(t *testing.T) {
 	cfg := testenv.LoadConfigOrSkip(t, "../../tests/testdata/config.yaml")
 	rdb := testenv.OpenRedisOrSkip(t, cfg)
 	t.Cleanup(func() { _ = rdb.Close() })
 	ctx := context.Background()
+	rdb.AddHook(reportQuotaKeys(fmt.Sprintf("test:report-upgrade:%d:", time.Now().UnixNano())))
+	t.Cleanup(func() {
+		if err := rdb.Del(ctx, reportVerificationIndex, "global:pending_codes", "device:verification:review_gate").Err(); err != nil {
+			t.Error(err)
+		}
+	})
 	cache := mysqlstore.NewCacheStore(rdb)
 	service.RegisterErrors()
 	gin.SetMode(gin.TestMode)
 
-	const index = "device:verification:expiry"
 	for _, tc := range []struct {
 		name     string
 		occupied int
@@ -70,7 +112,7 @@ func TestDeviceReportSignedUpgradeRetry(t *testing.T) {
 			hash := physid.Hash(mac)
 			rateKey := "rate:" + hash
 			replayKey := "rate_reply:" + hash
-			ip := fmt.Sprintf("2001:db8::%s:%s", fixtureID[8:12], fixtureID[12:16])
+			ip := netip.MustParseAddr(fmt.Sprintf("2001:db8::%s:%s", fixtureID[8:12], fixtureID[12:16])).String()
 			remote := "[" + ip + "]:12345"
 			t.Cleanup(func() {
 				if err := rdb.Del(ctx, "rate_ip_fps:"+ip, "nonce:"+fixtureID+"-upgrade", "nonce:"+fixtureID+"-retry").Err(); err != nil {
@@ -124,7 +166,7 @@ func TestDeviceReportSignedUpgradeRetry(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				n, err := rdb.ZCount(ctx, index, "("+strconv.FormatInt(now.UnixMilli(), 10), "+inf").Result()
+				n, err := rdb.ZCount(ctx, reportVerificationIndex, "("+strconv.FormatInt(now.UnixMilli(), 10), "+inf").Result()
 				if err != nil || n != int64(tc.occupied) {
 					t.Fatalf("live verification count = %d, err = %v, want %d", n, err, tc.occupied)
 				}
