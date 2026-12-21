@@ -22,10 +22,12 @@ func newVerificationTest(t *testing.T) (*cacheStore, *redis.Client, context.Cont
 	rdb := testenv.OpenRedisOrSkip(t, cfg)
 	t.Cleanup(func() { _ = rdb.Close() })
 	ctx := context.Background()
-	if err := rdb.Del(ctx, deviceVerificationExpiry, legacyVerificationCount).Err(); err != nil {
+	if err := rdb.Del(ctx, deviceVerificationExpiry, legacyVerificationCount, deviceVerificationReviewGate).Err(); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = rdb.Del(ctx, deviceVerificationExpiry, legacyVerificationCount).Err() })
+	t.Cleanup(func() {
+		_ = rdb.Del(ctx, deviceVerificationExpiry, legacyVerificationCount, deviceVerificationReviewGate).Err()
+	})
 	return NewCacheStore(rdb), rdb, ctx
 }
 
@@ -216,23 +218,187 @@ func (h verificationRedisHook) ProcessPipelineHook(next redis.ProcessPipelineHoo
 }
 
 func TestDeviceVerificationReviewDeadline(t *testing.T) {
+	for _, budget := range []time.Duration{300 * time.Millisecond, 20 * time.Second} {
+		budget := budget
+		t.Run(budget.String(), func(t *testing.T) {
+			s, rdb, ctx := newVerificationTest(t)
+			v := verificationTestRecord(t, 810400, 1)
+			cleanVerificationTest(t, s, v)
+			if err := s.CreateDeviceVerification(ctx, v); err != nil {
+				t.Fatal(err)
+			}
+			parent, cancel := context.WithTimeout(ctx, budget)
+			defer cancel()
+			start := time.Now()
+			var visited bool
+			rdb.AddHook(verificationRedisHook{pipeline: func(review context.Context, _ []redis.Cmder) error {
+				visited = true
+				deadline, ok := review.Deadline()
+				parentDeadline, _ := parent.Deadline()
+				if !ok || deadline.After(parentDeadline) || deadline.After(start.Add(verificationReviewTimeout+100*time.Millisecond)) {
+					t.Errorf("invalid review deadline: %v", deadline)
+				}
+				<-review.Done()
+				return review.Err()
+			}})
+			candidate := verificationTestRecord(t, 810401, 1)
+			if err := s.RetryDeviceVerificationAfterReview(parent, candidate); !errors.Is(err, context.DeadlineExceeded) || !visited {
+				t.Fatalf("want review deadline error, visited=%v err=%v", visited, err)
+			}
+			metrics := s.DeviceVerificationReviewMetrics()
+			if metrics["device_verification_reviews_total"] != 1 || metrics["device_verification_review_timeouts_total"] != 1 {
+				t.Fatalf("review metrics: %v", metrics)
+			}
+		})
+	}
+}
+
+func TestDeviceVerificationReviewBudget(t *testing.T) {
 	s, rdb, ctx := newVerificationTest(t)
-	v := verificationTestRecord(t, 810400, 1)
-	cleanVerificationTest(t, s, v)
-	if err := s.CreateDeviceVerification(ctx, v); err != nil {
+	const limit = 300
+	members := make([]redis.Z, 700)
+	expiry := float64(time.Now().Add(time.Minute).UnixMilli())
+	for i := range members {
+		members[i] = redis.Z{Member: fmt.Sprintf("review-budget-%03d", i), Score: expiry}
+	}
+	if err := rdb.ZAdd(ctx, deviceVerificationExpiry, members...).Err(); err != nil {
 		t.Fatal(err)
 	}
-	var visited bool
-	rdb.AddHook(verificationRedisHook{pipeline: func(ctx context.Context, _ []redis.Cmder) error {
-		visited = true
-		<-ctx.Done()
-		return ctx.Err()
-	}})
-	candidate := verificationTestRecord(t, 810401, 1)
-	deadline, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
-	defer cancel()
-	if err := s.RetryDeviceVerificationAfterReview(deadline, candidate); !errors.Is(err, context.DeadlineExceeded) || !visited {
-		t.Fatalf("want review deadline error, visited=%v err=%v", visited, err)
+	var checked, maxChecks, maxRemovals int
+	rdb.AddHook(verificationRedisHook{
+		pipeline: func(_ context.Context, cmds []redis.Cmder) error {
+			checked += len(cmds)
+			maxChecks = max(maxChecks, len(cmds))
+			return nil
+		},
+		process: func(_ context.Context, cmd redis.Cmder) error {
+			if cmd.Name() == "evalsha" && cmd.Args()[1] == removeMissingVerifications.Hash() {
+				maxRemovals = max(maxRemovals, cmd.Args()[2].(int)-1)
+			}
+			return nil
+		},
+	})
+	v := verificationTestRecord(t, 810600, limit)
+	cleanVerificationTest(t, s, v)
+	if err := s.RetryDeviceVerificationAfterReview(ctx, v); err != nil {
+		t.Fatal(err)
+	}
+	if n := rdb.ZCard(ctx, deviceVerificationExpiry).Val(); n != 101 || checked != 2*limit || maxChecks != 128 || maxRemovals != 128 {
+		t.Fatalf("remaining=%d checked=%d max check batch=%d max removal batch=%d", n, checked, maxChecks, maxRemovals)
+	}
+}
+
+func TestDeviceVerificationReviewGateAcrossInstances(t *testing.T) {
+	s, rdb, ctx := newVerificationTest(t)
+	otherRedis := redis.NewClient(rdb.Options())
+	t.Cleanup(func() { _ = otherRedis.Close() })
+	other := NewCacheStore(otherRedis)
+	const limit = 4
+	for i := 0; i < limit; i++ {
+		if err := rdb.ZAdd(ctx, deviceVerificationExpiry, redis.Z{
+			Member: fmt.Sprintf("review-gate-%03d", i), Score: float64(time.Now().Add(time.Minute).UnixMilli()),
+		}).Err(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	started, release := make(chan struct{}), make(chan struct{})
+	finalCheck, resume := make(chan struct{}), make(chan struct{})
+	var allowReview, allowFinalCheck sync.Once
+	unblockReview := func() { allowReview.Do(func() { close(release) }) }
+	unblockFinal := func() { allowFinalCheck.Do(func() { close(resume) }) }
+	defer unblockReview()
+	defer unblockFinal()
+	rdb.AddHook(verificationRedisHook{
+		pipeline: func(ctx context.Context, _ []redis.Cmder) error {
+			close(started)
+			select {
+			case <-release:
+				return nil
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		},
+		process: func(ctx context.Context, cmd redis.Cmder) error {
+			if cmd.Name() != "evalsha" || cmd.Args()[1] != createVerification.Hash() {
+				return nil
+			}
+			close(finalCheck)
+			select {
+			case <-resume:
+				return nil
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		},
+	})
+	candidate := verificationTestRecord(t, 810700, limit)
+	cleanVerificationTest(t, other, candidate)
+	complete := make(chan error, 1)
+	go func() { complete <- s.RetryDeviceVerificationAfterReview(ctx, candidate) }()
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("winning instance did not start a review")
+	}
+	var wg sync.WaitGroup
+	for i := 0; i < 49; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := other.RetryDeviceVerificationAfterReview(ctx, candidate); !errors.Is(err, store.ErrDeviceVerificationFull) {
+				t.Errorf("contending instance got %v, want full", err)
+			}
+		}()
+	}
+	wg.Wait()
+	unblockReview()
+	select {
+	case <-finalCheck:
+	case <-time.After(2 * time.Second):
+		t.Fatal("winning instance did not reach final admission after cleanup")
+	}
+
+	// Fill the reclaimed capacity before the reviewing request's final check.
+	var admitted atomic.Int64
+	for i := 0; i < 12; i++ {
+		v := verificationTestRecord(t, 810701+i, limit)
+		cleanVerificationTest(t, other, v)
+		wg.Add(1)
+		go func(v store.DeviceVerification) {
+			defer wg.Done()
+			if err := other.CreateDeviceVerification(ctx, v); err == nil {
+				admitted.Add(1)
+			} else if !errors.Is(err, store.ErrDeviceVerificationFull) {
+				t.Errorf("unexpected admission error: %v", err)
+			}
+		}(v)
+	}
+	wg.Wait()
+	unblockFinal()
+	if err := <-complete; !errors.Is(err, store.ErrDeviceVerificationFull) {
+		t.Fatalf("final admission = %v, want full after concurrent issuance", err)
+	}
+	if s.DeviceVerificationReviewMetrics()["device_verification_reviews_total"] != 1 ||
+		other.DeviceVerificationReviewMetrics()["device_verification_reviews_total"] != 0 {
+		t.Fatal("expected only the winning instance to perform a review")
+	}
+	if n := rdb.ZCard(ctx, deviceVerificationExpiry).Val(); n != limit || admitted.Load() != limit {
+		t.Fatalf("concurrent admission exceeded or underfilled cap: live=%d admitted=%d", n, admitted.Load())
+	}
+	if err := other.RetryDeviceVerificationAfterReview(ctx, candidate); !errors.Is(err, store.ErrDeviceVerificationFull) ||
+		other.DeviceVerificationReviewMetrics()["device_verification_reviews_total"] != 0 {
+		t.Fatalf("retry during cooldown returned %v", err)
+	}
+	limitTime := time.Now().Add(6 * time.Second)
+	for rdb.Exists(ctx, deviceVerificationReviewGate).Val() != 0 {
+		if time.Now().After(limitTime) {
+			t.Fatal("review gate did not expire automatically")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if err := other.RetryDeviceVerificationAfterReview(ctx, candidate); !errors.Is(err, store.ErrDeviceVerificationFull) ||
+		other.DeviceVerificationReviewMetrics()["device_verification_reviews_total"] != 1 {
+		t.Fatalf("retry after cooldown returned %v", err)
 	}
 }
 
@@ -267,5 +433,23 @@ func TestDeviceVerificationReviewAndLateConsumePreserveReissue(t *testing.T) {
 	}
 	if n := rdb.Exists(ctx, "verify:"+issued.Fingerprint, "device_code_lookup:"+issued.Code).Val(); n != 2 || rdb.ZCard(ctx, deviceVerificationExpiry).Val() != 1 {
 		t.Fatal("late consume or review removed the replacement")
+	}
+}
+
+func TestDeviceVerificationReviewGatePreservesRedisError(t *testing.T) {
+	s, rdb, ctx := newVerificationTest(t)
+	failure := errors.New("Redis gate unavailable")
+	rdb.AddHook(verificationRedisHook{process: func(_ context.Context, cmd redis.Cmder) error {
+		if cmd.Name() == "set" && cmd.Args()[1] == deviceVerificationReviewGate {
+			return failure
+		}
+		return nil
+	}})
+	v := verificationTestRecord(t, 810800, 1)
+	if err := s.RetryDeviceVerificationAfterReview(ctx, v); !errors.Is(err, failure) {
+		t.Fatalf("gate error = %v, want dependency failure", err)
+	}
+	if n := s.DeviceVerificationReviewMetrics()["device_verification_reviews_total"]; n != 0 {
+		t.Fatalf("failed acquisition counted as a review: %d", n)
 	}
 }

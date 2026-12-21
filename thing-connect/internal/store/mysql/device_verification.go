@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"sync/atomic"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -13,10 +14,12 @@ import (
 )
 
 const (
-	deviceVerificationExpiry  = "device:verification:expiry"
-	legacyVerificationCount   = "global:pending_codes"
-	verificationBatchSize     = 128
-	verificationReviewTimeout = 3 * time.Second
+	deviceVerificationExpiry     = "device:verification:expiry"
+	deviceVerificationReviewGate = "device:verification:review_gate"
+	legacyVerificationCount      = "global:pending_codes"
+	verificationBatchSize        = 128
+	verificationReviewTimeout    = 3 * time.Second
+	verificationReviewCooldown   = time.Second
 )
 
 const verificationTime = `
@@ -73,15 +76,46 @@ func (s *cacheStore) CreateDeviceVerification(ctx context.Context, v store.Devic
 	}
 }
 
+type deviceVerificationReviewMetrics struct {
+	started  atomic.Int64
+	timeouts atomic.Int64
+}
+
+func (s *cacheStore) DeviceVerificationReviewMetrics() map[string]int64 {
+	return map[string]int64{
+		"device_verification_reviews_total":         s.reviewMetrics.started.Load(),
+		"device_verification_review_timeouts_total": s.reviewMetrics.timeouts.Load(),
+	}
+}
+
 // RetryDeviceVerificationAfterReview is called at most once per Report, only
 // after the atomic admission check has returned full.
 func (s *cacheStore) RetryDeviceVerificationAfterReview(ctx context.Context, v store.DeviceVerification) error {
 	reviewCtx, cancel := context.WithTimeout(ctx, verificationReviewTimeout)
 	defer cancel()
-	if err := s.reviewDeviceVerifications(reviewCtx, v.Limit); err != nil {
+
+	// Keep the gate through the longest review plus cooldown, including when a
+	// caller exits early or the process crashes. All Device instances share it.
+	allowed, err := s.rdb.SetNX(reviewCtx, deviceVerificationReviewGate, "1", verificationReviewTimeout+verificationReviewCooldown).Result()
+	if err != nil {
+		return fmt.Errorf("acquire device verification review gate: %w", err)
+	}
+	if !allowed {
+		return store.ErrDeviceVerificationFull
+	}
+	s.reviewMetrics.started.Add(1)
+
+	err = s.reviewDeviceVerifications(reviewCtx, v.Limit)
+	if err == nil {
+		err = s.CreateDeviceVerification(reviewCtx, v)
+	}
+	if err != nil && (errors.Is(err, context.DeadlineExceeded) || errors.Is(reviewCtx.Err(), context.DeadlineExceeded)) {
+		s.reviewMetrics.timeouts.Add(1)
+	}
+	if err != nil {
 		return fmt.Errorf("review device verification capacity: %w", err)
 	}
-	return s.CreateDeviceVerification(reviewCtx, v)
+	return nil
 }
 
 var removeMissingVerifications = redis.NewScript(`

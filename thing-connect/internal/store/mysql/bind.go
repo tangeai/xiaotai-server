@@ -446,9 +446,12 @@ func (s *bindStore) GetUserDevices(ctx context.Context, userID int64) ([]model.D
 
 // ── CacheStore ───────────────────────────────────────────────────────────────
 
-type cacheStore struct{ rdb *redis.Client }
+type cacheStore struct {
+	rdb           *redis.Client
+	reviewMetrics deviceVerificationReviewMetrics
+}
 
-func NewCacheStore(rdb *redis.Client) *cacheStore { return &cacheStore{rdb} }
+func NewCacheStore(rdb *redis.Client) *cacheStore { return &cacheStore{rdb: rdb} }
 
 func (s *cacheStore) IncrReportAttempt(ctx context.Context, physHash string, window time.Duration) (int64, error) {
 	key := "rate:" + physHash

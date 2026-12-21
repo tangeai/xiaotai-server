@@ -4,12 +4,16 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"strconv"
 	"testing"
 	"time"
 
+	"github.com/gin-gonic/gin"
 	"github.com/golang-jwt/jwt/v5"
 
+	"thing-connect/internal/apiresp"
 	"thing-connect/internal/model"
 	"thing-connect/internal/physid"
 	"thing-connect/internal/store"
@@ -768,8 +772,9 @@ func TestDeviceService_Report_Signed_SameMAC_OK(t *testing.T) {
 
 type verificationReviewCache struct {
 	fakeCacheForDevice
-	creates int
-	reviews int
+	creates   int
+	reviews   int
+	reviewErr error
 }
 
 func (f *verificationReviewCache) CreateDeviceVerification(context.Context, store.DeviceVerification) error {
@@ -779,14 +784,47 @@ func (f *verificationReviewCache) CreateDeviceVerification(context.Context, stor
 
 func (f *verificationReviewCache) RetryDeviceVerificationAfterReview(context.Context, store.DeviceVerification) error {
 	f.reviews++
-	return store.ErrDeviceVerificationCollision
+	return f.reviewErr
 }
 
 func TestDeviceService_ReportReviewsCapacityAtMostOnce(t *testing.T) {
-	cache := &verificationReviewCache{}
+	cache := &verificationReviewCache{reviewErr: store.ErrDeviceVerificationCollision}
 	svc := NewDeviceService(&fakeDeviceStore{}, cache, "secret", DefaultServiceConfig())
 	_, err := svc.Report(context.Background(), testIP, noHdr, "AA:BB:CC:DD:EE:FE", "")
 	if !errors.Is(err, ErrGlobalBusy) || cache.creates != 2 || cache.reviews != 1 {
 		t.Fatalf("creates=%d reviews=%d err=%v", cache.creates, cache.reviews, err)
+	}
+}
+
+func TestDeviceService_ReportReviewErrorMapping(t *testing.T) {
+	RegisterErrors()
+	for _, test := range []struct {
+		name   string
+		review error
+		want   int
+	}{
+		{"contended", store.ErrDeviceVerificationFull, http.StatusTooManyRequests},
+		{"timeout", context.DeadlineExceeded, http.StatusInternalServerError},
+		{"redis error", errors.New("review dependency failed"), http.StatusInternalServerError},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			cache := &verificationReviewCache{reviewErr: test.review}
+			svc := NewDeviceService(&fakeDeviceStore{}, cache, "secret", DefaultServiceConfig())
+			_, err := svc.Report(context.Background(), testIP, noHdr, "AA:BB:CC:DD:EE:FE", "")
+			target := test.review
+			if test.want == http.StatusTooManyRequests {
+				target = ErrGlobalBusy
+			}
+			if !errors.Is(err, target) {
+				t.Fatalf("Report error = %v, want %v", err, target)
+			}
+			response := httptest.NewRecorder()
+			ctx, _ := gin.CreateTestContext(response)
+			ctx.Request = httptest.NewRequest(http.MethodPost, "/v1/device/report", nil)
+			apiresp.FromError(ctx, err)
+			if response.Code != test.want {
+				t.Fatalf("status = %d, want %d", response.Code, test.want)
+			}
+		})
 	}
 }

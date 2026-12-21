@@ -175,7 +175,7 @@ func main() {
 		log.Fatalf("service status: %v", err)
 	}
 	reporter.SetCapabilities(servicestatus.OTAFirmwareFamily)
-	reporter.SetMetrics(deviceStatusMetrics(presenceBroker, projector.Metrics, presenceStore.Metrics, guard.Metrics, servicestatus.PoolMetrics(sqlDB, rdb)))
+	reporter.SetMetrics(deviceStatusMetrics(presenceBroker, projector.Metrics, presenceStore.Metrics, cacheStore.DeviceVerificationReviewMetrics, guard.Metrics, servicestatus.PoolMetrics(sqlDB, rdb)))
 	go reporter.Run(statusCtx)
 
 	addr := fmt.Sprintf(":%d", cfg.Server.HTTPPort)
