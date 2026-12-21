@@ -15,8 +15,8 @@ import (
 
 type DeviceList struct{ Client *redis.Client }
 
-// Snapshot contains the existing online records and the coverage needed to
-// interpret a missing record as offline.
+// Snapshot contains nonempty online records and the coverage needed to
+// interpret an absent or empty record as offline.
 type Snapshot struct {
 	Projections   map[string]string
 	CoversMissing bool
@@ -42,7 +42,7 @@ func (r DeviceList) ReadSnapshot(ctx context.Context, ids []string) (Snapshot, e
 	}
 	snapshot := Snapshot{Projections: make(map[string]string, len(ids))}
 	for i, id := range ids {
-		if value, ok := values[i].(string); ok {
+		if value, ok := values[i].(string); ok && value != "" {
 			snapshot.Projections[id] = value
 		}
 	}
@@ -58,10 +58,11 @@ func (r DeviceList) DeviceOnline(ctx context.Context, ids []string) (map[string]
 	}
 	online := make(map[string]bool, len(ids))
 	for _, id := range ids {
-		online[id] = snapshot.Projections[id] != ""
-		if !online[id] && !snapshot.CoversMissing {
+		_, hasProjection := snapshot.Projections[id]
+		if !hasProjection && !snapshot.CoversMissing {
 			return nil, errors.New("device presence coverage unavailable")
 		}
+		online[id] = hasProjection
 	}
 	return online, nil
 }

@@ -74,22 +74,22 @@ func TestAdminPresenceCoverage(t *testing.T) {
 			if row := rows[online]; !row.Online || row.LastSeenAt == nil || !row.LastSeenAt.Equal(seen) {
 				t.Fatalf("online row = %+v", row)
 			}
-			if row := rows[empty]; !row.Online || row.LastSeenAt != nil {
-				t.Fatalf("empty online record = %+v", row)
-			}
-			if row, known := rows[missing]; known != tc.covered || row.Online || row.LastSeenAt != nil {
-				t.Fatalf("missing row = %+v, known=%t, want known=%t", row, known, tc.covered)
+			for _, id := range []string{empty, missing} {
+				if row, known := rows[id]; known != tc.covered || row.Online || row.LastSeenAt != nil {
+					t.Fatalf("Admin row %q = %+v, known=%t, want known=%t", id, row, known, tc.covered)
+				}
 			}
 			if got, err := user.DeviceOnline(ctx, []string{online}); err != nil || !got[online] {
 				t.Fatalf("User online-only query = %v, %v", got, err)
 			}
-			got, err := user.DeviceOnline(ctx, []string{online, missing, empty})
+			// Query the empty value by itself so an absent key cannot mask a User regression.
+			got, err := user.DeviceOnline(ctx, []string{empty})
 			if tc.covered {
-				if err != nil || !got[online] || got[missing] || got[empty] || len(got) != 3 {
-					t.Fatalf("User covered query = %v, %v", got, err)
+				if err != nil || got[empty] || len(got) != 1 {
+					t.Fatalf("User covered empty record = %v, %v", got, err)
 				}
 			} else if got != nil || err == nil {
-				t.Fatalf("User uncovered query = %v, %v", got, err)
+				t.Fatalf("User uncovered empty record = %v, %v", got, err)
 			}
 		})
 	}
