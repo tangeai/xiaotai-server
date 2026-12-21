@@ -56,6 +56,10 @@ type bindCodeRecord struct {
 	TempClientID string `json:"temp_client_id"`
 }
 
+func (r bindCodeRecord) generation() store.DeviceCodeGeneration {
+	return store.DeviceCodeGeneration{Code: r.Code, TempToken: r.TempToken, TempClientID: r.TempClientID, DeviceID: r.DeviceID}
+}
+
 // resolveCode returns ErrCodeExpired for every unknown, expired or mismatched
 // code; only that outcome counts as a failed guess.
 func (s *BindService) resolveCode(ctx context.Context, code string) (string, bindCodeRecord, error) {
@@ -133,9 +137,7 @@ func (s *BindService) Bind(ctx context.Context, userID int64, code string) (stri
 			slog.WarnContext(ctx, "bind pre-burned bound in DB but ack failed", "device_id", vdata.DeviceID, "err", ackErr)
 			return "", ackErr
 		}
-		s.cache.DelVerifyAndCode(ctx, physHash, code)     //nolint:errcheck
-		s.cache.DelPendingBind(ctx, vdata.DeviceID)       //nolint:errcheck
-		s.cache.DelReportFingerprint(ctx, vdata.DeviceID) //nolint:errcheck
+		s.cache.DelVerifyAndCode(ctx, physHash, vdata.generation()) //nolint:errcheck
 		slog.InfoContext(ctx, "bind pre-burned ok", "device_id", vdata.DeviceID, "auth_grant_to", vdata.TempClientID)
 		slog.InfoContext(ctx, "Bind returning", "case", "pre-burned", "device_id", vdata.DeviceID)
 		return vdata.DeviceID, nil
@@ -151,7 +153,7 @@ func (s *BindService) Bind(ctx context.Context, userID int64, code string) (stri
 	if row != nil && row.UserID == userID {
 		deviceID, err := s.redeliverCredentials(ctx, row.DeviceID, vdata.TempClientID)
 		if err == nil {
-			s.cache.DelVerifyAndCode(ctx, physHash, code) //nolint:errcheck
+			s.cache.DelVerifyAndCode(ctx, physHash, vdata.generation()) //nolint:errcheck
 		}
 		slog.InfoContext(ctx, "Bind returning", "case", "B", "device_id", deviceID)
 		return deviceID, err
@@ -170,7 +172,7 @@ func (s *BindService) Bind(ctx context.Context, userID int64, code string) (stri
 		}
 		deviceID, err := s.redeliverCredentials(ctx, row.DeviceID, vdata.TempClientID)
 		if err == nil {
-			s.cache.DelVerifyAndCode(ctx, physHash, code) //nolint:errcheck
+			s.cache.DelVerifyAndCode(ctx, physHash, vdata.generation()) //nolint:errcheck
 		}
 		return deviceID, err
 	}
@@ -216,7 +218,7 @@ func (s *BindService) Bind(ctx context.Context, userID int64, code string) (stri
 	if err := s.publishAuthGrant(ctx, vdata.TempClientID, gpool.DeviceID, gpool.DeviceKey); err != nil {
 		return "", err
 	}
-	s.cache.DelVerifyAndCode(ctx, physHash, code) //nolint:errcheck
+	s.cache.DelVerifyAndCode(ctx, physHash, vdata.generation()) //nolint:errcheck
 
 	slog.InfoContext(ctx, "Bind returning", "case", "A", "device_id", gpool.DeviceID)
 	return gpool.DeviceID, nil

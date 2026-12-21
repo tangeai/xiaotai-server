@@ -4,12 +4,16 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"strconv"
 	"testing"
 	"time"
 
+	"github.com/gin-gonic/gin"
 	"github.com/golang-jwt/jwt/v5"
 
+	"thing-connect/internal/apiresp"
 	"thing-connect/internal/model"
 	"thing-connect/internal/physid"
 	"thing-connect/internal/store"
@@ -46,7 +50,6 @@ type fakeCacheForDevice struct {
 	fpCount       int64
 	fpBlock       bool
 	globalPending int64
-	globalCap     int64
 	reportFP      string // GetReportFingerprint return value
 	pendingBind   string
 	delVerify     bool
@@ -58,25 +61,28 @@ func (f *fakeCacheForDevice) IncrReportAttempt(_ context.Context, _ string, _ ti
 	}
 	return f.attempt, nil
 }
-func (f *fakeCacheForDevice) SetReportReplay(_ context.Context, _ string, _ []byte, _ time.Duration) error {
-	return nil
-}
 func (f *fakeCacheForDevice) GetReportReplay(_ context.Context, _ string) ([]byte, error) {
 	return f.replay, nil
 }
-func (f *fakeCacheForDevice) SetVerifyRecord(_ context.Context, _ string, _ []byte, _ time.Duration) (bool, error) {
-	return f.verifyOK, nil
+func (f *fakeCacheForDevice) CreateDeviceVerification(_ context.Context, v store.DeviceVerification) error {
+	if v.DeviceID == "" && f.globalPending >= int64(v.Limit) {
+		return store.ErrDeviceVerificationFull
+	}
+	if !f.verifyOK {
+		return store.ErrDeviceVerificationPending
+	}
+	f.globalPending++
+	return nil
+}
+func (f *fakeCacheForDevice) RetryDeviceVerificationAfterReview(ctx context.Context, v store.DeviceVerification) error {
+	return f.CreateDeviceVerification(ctx, v)
 }
 func (f *fakeCacheForDevice) GetVerifyRecord(_ context.Context, _ string) ([]byte, error) {
 	return nil, errors.New("not used")
 }
-func (f *fakeCacheForDevice) ReserveDeviceCode(_ context.Context, _, _ string, _ time.Duration) (bool, error) {
-	return true, nil
-}
 func (f *fakeCacheForDevice) GetDeviceCodeLookup(_ context.Context, _ string) (string, error) {
 	return "", errors.New("not used")
 }
-func (f *fakeCacheForDevice) DelDeviceCodeLookup(_ context.Context, _ string) error { return nil }
 func (f *fakeCacheForDevice) SetEmailCode(_ context.Context, _, _ string, _ time.Duration) error {
 	return nil
 }
@@ -92,7 +98,7 @@ func (f *fakeCacheForDevice) IsDeviceOnline(_ context.Context, _ string) (bool, 
 func (f *fakeCacheForDevice) IsInCall(_ context.Context, _ string) (bool, error) {
 	return false, nil
 }
-func (f *fakeCacheForDevice) DelVerifyAndCode(_ context.Context, _, _ string) error {
+func (f *fakeCacheForDevice) DelVerifyAndCode(_ context.Context, _ string, _ store.DeviceCodeGeneration) error {
 	f.delVerify = true
 	return nil
 }
@@ -102,9 +108,6 @@ func (f *fakeCacheForDevice) IncrRateLimitAttempt(_ context.Context, _ string, _
 }
 func (f *fakeCacheForDevice) SetNonce(_ context.Context, _ string, _ time.Duration) (bool, error) {
 	return f.nonceOK, nil
-}
-func (f *fakeCacheForDevice) SetPendingBind(_ context.Context, _, _ string, _ time.Duration) error {
-	return nil
 }
 func (f *fakeCacheForDevice) GetPendingBind(_ context.Context, _ string) (string, error) {
 	return f.pendingBind, nil
@@ -116,18 +119,6 @@ func (f *fakeCacheForDevice) AddIPFingerprint(_ context.Context, _, _ string, _ 
 		return false, 0, errors.New("redis down")
 	}
 	return f.fpAdded, f.fpCount, nil
-}
-func (f *fakeCacheForDevice) IncrGlobalPending(_ context.Context) (int64, error) {
-	f.globalPending++
-	return f.globalPending, nil
-}
-func (f *fakeCacheForDevice) DecrGlobalPending(_ context.Context) error {
-	f.globalPending--
-	return nil
-}
-func (f *fakeCacheForDevice) ReconcileGlobalPending(_ context.Context) error { return nil }
-func (f *fakeCacheForDevice) SetReportFingerprint(_ context.Context, _, _ string, _ time.Duration) error {
-	return nil
 }
 func (f *fakeCacheForDevice) GetReportFingerprint(_ context.Context, _ string) (string, error) {
 	return f.reportFP, nil
@@ -776,5 +767,64 @@ func TestDeviceService_Report_Signed_SameMAC_OK(t *testing.T) {
 	}
 	if res.Code == "" {
 		t.Error("want non-empty Code")
+	}
+}
+
+type verificationReviewCache struct {
+	fakeCacheForDevice
+	creates   int
+	reviews   int
+	reviewErr error
+}
+
+func (f *verificationReviewCache) CreateDeviceVerification(context.Context, store.DeviceVerification) error {
+	f.creates++
+	return store.ErrDeviceVerificationFull
+}
+
+func (f *verificationReviewCache) RetryDeviceVerificationAfterReview(context.Context, store.DeviceVerification) error {
+	f.reviews++
+	return f.reviewErr
+}
+
+func TestDeviceService_ReportReviewsCapacityAtMostOnce(t *testing.T) {
+	cache := &verificationReviewCache{reviewErr: store.ErrDeviceVerificationCollision}
+	svc := NewDeviceService(&fakeDeviceStore{}, cache, "secret", DefaultServiceConfig())
+	_, err := svc.Report(context.Background(), testIP, noHdr, "AA:BB:CC:DD:EE:FE", "")
+	if !errors.Is(err, ErrGlobalBusy) || cache.creates != 2 || cache.reviews != 1 {
+		t.Fatalf("creates=%d reviews=%d err=%v", cache.creates, cache.reviews, err)
+	}
+}
+
+func TestDeviceService_ReportReviewErrorMapping(t *testing.T) {
+	RegisterErrors()
+	for _, test := range []struct {
+		name   string
+		review error
+		want   int
+	}{
+		{"contended", store.ErrDeviceVerificationFull, http.StatusTooManyRequests},
+		{"timeout", context.DeadlineExceeded, http.StatusInternalServerError},
+		{"redis error", errors.New("review dependency failed"), http.StatusInternalServerError},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			cache := &verificationReviewCache{reviewErr: test.review}
+			svc := NewDeviceService(&fakeDeviceStore{}, cache, "secret", DefaultServiceConfig())
+			_, err := svc.Report(context.Background(), testIP, noHdr, "AA:BB:CC:DD:EE:FE", "")
+			target := test.review
+			if test.want == http.StatusTooManyRequests {
+				target = ErrGlobalBusy
+			}
+			if !errors.Is(err, target) {
+				t.Fatalf("Report error = %v, want %v", err, target)
+			}
+			response := httptest.NewRecorder()
+			ctx, _ := gin.CreateTestContext(response)
+			ctx.Request = httptest.NewRequest(http.MethodPost, "/v1/device/report", nil)
+			apiresp.FromError(ctx, err)
+			if response.Code != test.want {
+				t.Fatalf("status = %d, want %d", response.Code, test.want)
+			}
+		})
 	}
 }

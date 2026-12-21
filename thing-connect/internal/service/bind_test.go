@@ -94,12 +94,12 @@ func (f *fakeCache3) verifyBytes() []byte {
 func (f *fakeCache3) IncrReportAttempt(_ context.Context, _ string, _ time.Duration) (int64, error) {
 	return 1, nil
 }
-func (f *fakeCache3) SetReportReplay(_ context.Context, _ string, _ []byte, _ time.Duration) error {
+func (f *fakeCache3) GetReportReplay(_ context.Context, _ string) ([]byte, error) { return nil, nil }
+func (f *fakeCache3) CreateDeviceVerification(_ context.Context, v store.DeviceVerification) error {
 	return nil
 }
-func (f *fakeCache3) GetReportReplay(_ context.Context, _ string) ([]byte, error) { return nil, nil }
-func (f *fakeCache3) SetVerifyRecord(_ context.Context, _ string, _ []byte, _ time.Duration) (bool, error) {
-	return true, nil
+func (f *fakeCache3) RetryDeviceVerificationAfterReview(ctx context.Context, v store.DeviceVerification) error {
+	return f.CreateDeviceVerification(ctx, v)
 }
 func (f *fakeCache3) GetVerifyRecord(_ context.Context, ph string) ([]byte, error) {
 	if ph == f.codeHash() {
@@ -107,16 +107,12 @@ func (f *fakeCache3) GetVerifyRecord(_ context.Context, ph string) ([]byte, erro
 	}
 	return nil, nil
 }
-func (f *fakeCache3) ReserveDeviceCode(_ context.Context, _, _ string, _ time.Duration) (bool, error) {
-	return true, nil
-}
 func (f *fakeCache3) GetDeviceCodeLookup(_ context.Context, code string) (string, error) {
 	if code == f.code {
 		return f.codeHash(), nil
 	}
 	return "", nil
 }
-func (f *fakeCache3) DelDeviceCodeLookup(_ context.Context, _ string) error { return nil }
 func (f *fakeCache3) SetEmailCode(_ context.Context, _, _ string, _ time.Duration) error {
 	return nil
 }
@@ -130,7 +126,7 @@ func (f *fakeCache3) IsDeviceOnline(_ context.Context, _ string) (bool, error) {
 func (f *fakeCache3) IsInCall(_ context.Context, _ string) (bool, error) {
 	return false, nil
 }
-func (f *fakeCache3) DelVerifyAndCode(_ context.Context, _, _ string) error {
+func (f *fakeCache3) DelVerifyAndCode(_ context.Context, _ string, _ store.DeviceCodeGeneration) error {
 	f.delVerifyAndCodeCalled = true
 	return nil
 }
@@ -549,9 +545,6 @@ func TestResetWithCleanup_PersistsTargetsWithUnbind(t *testing.T) {
 	}
 }
 
-func (f *fakeCache3) SetPendingBind(_ context.Context, _, _ string, _ time.Duration) error {
-	return nil
-}
 func (f *fakeCache3) GetPendingBind(_ context.Context, _ string) (string, error) {
 	return f.pendingBind, nil
 }
@@ -560,13 +553,7 @@ func (f *fakeCache3) DelPendingBind(_ context.Context, _ string) error { return 
 func (f *fakeCache3) AddIPFingerprint(_ context.Context, _, _ string, _ time.Duration) (bool, int64, error) {
 	return true, 1, nil
 }
-func (f *fakeCache3) IncrGlobalPending(_ context.Context) (int64, error) { return 1, nil }
-func (f *fakeCache3) DecrGlobalPending(_ context.Context) error          { return nil }
-func (f *fakeCache3) ReconcileGlobalPending(_ context.Context) error     { return nil }
 
-func (f *fakeCache3) SetReportFingerprint(_ context.Context, _, _ string, _ time.Duration) error {
-	return nil
-}
 func (f *fakeCache3) GetReportFingerprint(_ context.Context, _ string) (string, error) {
 	return f.reportFP, nil
 }

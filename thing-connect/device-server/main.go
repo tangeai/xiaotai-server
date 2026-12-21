@@ -29,17 +29,12 @@ import (
 	"thing-connect/internal/requestguard"
 	"thing-connect/internal/service"
 	"thing-connect/internal/servicestatus"
-	"thing-connect/internal/store"
 	mysqlstore "thing-connect/internal/store/mysql"
 	mysqlmigrate "thing-connect/internal/store/mysql/migrate"
 )
 
-// globalPendingGC periodically reconciles the global:pending_codes counter
-// with the actual number of verify:* keys in Redis. This corrects drift
-// caused by expired verification codes whose DelVerifyAndCode was never
-// called (user didn't complete bind before TTL).
-func globalPendingGC(ctx context.Context, cache store.CacheStore) {
-	const interval = 60 * time.Second
+// globalPendingGC bounds each pass and exits when the service stops.
+func globalPendingGC(ctx context.Context, interval time.Duration, prune func(context.Context) error) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
@@ -47,7 +42,13 @@ func globalPendingGC(ctx context.Context, cache store.CacheStore) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			if err := cache.ReconcileGlobalPending(context.Background()); err != nil {
+			if ctx.Err() != nil {
+				return
+			}
+			round, cancel := context.WithTimeout(ctx, 5*time.Second)
+			err := prune(round)
+			cancel()
+			if err != nil && ctx.Err() == nil {
 				log.Printf("globalPendingGC: %v", err)
 			}
 		}
@@ -145,11 +146,12 @@ func main() {
 		return values
 	}
 
-	// Periodically reconcile global:pending_codes counter to correct drift
-	// caused by expired verification codes whose DelVerifyAndCode was never
-	// called (user didn't complete bind before TTL).
 	gcCtx, gcCancel := context.WithCancel(context.Background())
-	go globalPendingGC(gcCtx, cacheStore)
+	gcDone := make(chan struct{})
+	go func() {
+		defer close(gcDone)
+		globalPendingGC(gcCtx, time.Minute, cacheStore.PruneDeviceVerificationExpiry)
+	}()
 	go dynamicClient.Run(gcCtx, dynamicRefs)
 
 	r := gin.New()
@@ -173,7 +175,7 @@ func main() {
 		log.Fatalf("service status: %v", err)
 	}
 	reporter.SetCapabilities(servicestatus.OTAFirmwareFamily)
-	reporter.SetMetrics(deviceStatusMetrics(presenceBroker, projector.Metrics, presenceStore.Metrics, guard.Metrics, servicestatus.PoolMetrics(sqlDB, rdb)))
+	reporter.SetMetrics(deviceStatusMetrics(presenceBroker, projector.Metrics, presenceStore.Metrics, cacheStore.DeviceVerificationReviewMetrics, guard.Metrics, servicestatus.PoolMetrics(sqlDB, rdb)))
 	go reporter.Run(statusCtx)
 
 	addr := fmt.Sprintf(":%d", cfg.Server.HTTPPort)
@@ -203,6 +205,7 @@ func main() {
 		log.Printf("device-server shutdown: %v", err)
 	}
 	gcCancel()
+	<-gcDone
 	statusCancel()
 	reconcileCancel()
 	<-reconcileDone

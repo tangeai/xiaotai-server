@@ -14,6 +14,7 @@ import (
 
 	"thing-connect/internal/captcha"
 	"thing-connect/internal/model"
+	"thing-connect/internal/store"
 )
 
 // ---- fakes ----
@@ -81,31 +82,21 @@ func newFakeCache() *fakeCacheStore {
 func (f *fakeCacheStore) IncrReportAttempt(_ context.Context, _ string, _ time.Duration) (int64, error) {
 	return 1, nil
 }
-func (f *fakeCacheStore) SetReportReplay(_ context.Context, _ string, _ []byte, _ time.Duration) error {
-	return nil
-}
 func (f *fakeCacheStore) GetReportReplay(_ context.Context, _ string) ([]byte, error) {
 	return nil, nil
 }
-func (f *fakeCacheStore) SetVerifyRecord(_ context.Context, _ string, _ []byte, _ time.Duration) (bool, error) {
-	return true, nil
+func (f *fakeCacheStore) CreateDeviceVerification(_ context.Context, v store.DeviceVerification) error {
+	f.deviceCodes[v.Code] = v.Fingerprint
+	return nil
+}
+func (f *fakeCacheStore) RetryDeviceVerificationAfterReview(ctx context.Context, v store.DeviceVerification) error {
+	return f.CreateDeviceVerification(ctx, v)
 }
 func (f *fakeCacheStore) GetVerifyRecord(_ context.Context, _ string) ([]byte, error) {
 	return nil, nil
 }
-func (f *fakeCacheStore) ReserveDeviceCode(_ context.Context, code, physHash string, _ time.Duration) (bool, error) {
-	if _, exists := f.deviceCodes[code]; exists {
-		return false, nil
-	}
-	f.deviceCodes[code] = physHash
-	return true, nil
-}
 func (f *fakeCacheStore) GetDeviceCodeLookup(_ context.Context, code string) (string, error) {
 	return f.deviceCodes[code], nil
-}
-func (f *fakeCacheStore) DelDeviceCodeLookup(_ context.Context, code string) error {
-	delete(f.deviceCodes, code)
-	return nil
 }
 func (f *fakeCacheStore) SetEmailCode(_ context.Context, email, code string, _ time.Duration) error {
 	f.emailCodes[email] = code
@@ -139,8 +130,8 @@ func (f *fakeCacheStore) IsDeviceOnline(_ context.Context, _ string) (bool, erro
 func (f *fakeCacheStore) IsInCall(_ context.Context, _ string) (bool, error) {
 	return false, nil
 }
-func (f *fakeCacheStore) DelVerifyAndCode(_ context.Context, physHash, code string) error {
-	delete(f.deviceCodes, code)
+func (f *fakeCacheStore) DelVerifyAndCode(_ context.Context, physHash string, generation store.DeviceCodeGeneration) error {
+	delete(f.deviceCodes, generation.Code)
 	delete(f.deviceCodes, physHash)
 	return nil
 }
@@ -277,10 +268,7 @@ func TestUserService_Register_Success(t *testing.T) {
 
 func TestUserService_EmailCodeIsolatedFromDeviceCode(t *testing.T) {
 	cache := newFakeCache()
-	reserved, err := cache.ReserveDeviceCode(context.Background(), "123456", "physical-hash", time.Minute)
-	if err != nil || !reserved {
-		t.Fatalf("reserve device code: reserved=%v err=%v", reserved, err)
-	}
+	cache.deviceCodes["123456"] = "physical-hash"
 	if err := cache.SetEmailCode(context.Background(), "new@b.com", "123456", time.Minute); err != nil {
 		t.Fatal(err)
 	}
@@ -757,22 +745,13 @@ func TestUserService_UpdateDeviceName(t *testing.T) {
 	}
 }
 
-func (f *fakeCacheStore) SetPendingBind(_ context.Context, _, _ string, _ time.Duration) error {
-	return nil
-}
 func (f *fakeCacheStore) GetPendingBind(_ context.Context, _ string) (string, error) { return "", nil }
 func (f *fakeCacheStore) DelPendingBind(_ context.Context, _ string) error           { return nil }
 
 func (f *fakeCacheStore) AddIPFingerprint(_ context.Context, _, _ string, _ time.Duration) (bool, int64, error) {
 	return true, 1, nil
 }
-func (f *fakeCacheStore) IncrGlobalPending(_ context.Context) (int64, error) { return 1, nil }
-func (f *fakeCacheStore) DecrGlobalPending(_ context.Context) error          { return nil }
-func (f *fakeCacheStore) ReconcileGlobalPending(_ context.Context) error     { return nil }
 
-func (f *fakeCacheStore) SetReportFingerprint(_ context.Context, _, _ string, _ time.Duration) error {
-	return nil
-}
 func (f *fakeCacheStore) GetReportFingerprint(_ context.Context, _ string) (string, error) {
 	return "", nil
 }
