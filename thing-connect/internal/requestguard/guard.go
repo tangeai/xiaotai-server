@@ -109,7 +109,8 @@ func Classify(r *http.Request) string {
 	if r.Method == http.MethodPost && (p == "/v1/ai/knowledge/files" || p == "/v1/recognition/requests") {
 		return "upload"
 	}
-	if p == "/v1/device/token" || p == "/v1/ai/token" || p == "/v1/user/device/rtc-token" || p == "/v1/call/group/device/connect-token" {
+	if p == "/v1/device/token" || p == "/v1/ai/token" || p == "/v1/user/device/rtc-token" || p == "/v1/call/group/device/connect-token" ||
+		(r.Method == http.MethodPost && p == "/v1/user/device/watch") {
 		return "token"
 	}
 	if strings.HasPrefix(p, "/v1/ai/") || strings.HasPrefix(p, "/v1/voip/notification/") {

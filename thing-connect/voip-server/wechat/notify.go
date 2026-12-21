@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"thing-connect/internal/deviceprofile"
+	internaltirtcapi "thing-connect/internal/tirtcapi"
 	"thing-connect/internal/voip"
 	"thing-connect/voip-server/tirtcapi"
 
@@ -37,7 +38,7 @@ const (
 
 // MQTTPublisher publishes a message to a device's down topic.
 type MQTTPublisher interface {
-	Publish(topic string, qos byte, payload any) error
+	PublishContext(ctx context.Context, topic string, qos byte, payload any) error
 }
 
 // DeviceProfileGetter fetches the device context needed by an incoming call.
@@ -572,7 +573,7 @@ func pushJoinToDevice(c *gin.Context, appCfg WxAppCfg, tirtcCfg TirtcServerCfg, 
 
 	topic := "device/sn_" + deviceID + "/cmd"
 	envelope := map[string]any{"type": "call_incoming", "channel": "wx", "payload": push}
-	return publisher.Publish(topic, 1, envelope)
+	return publisher.PublishContext(ctx, topic, 1, envelope)
 }
 
 const localVoipPrefix = "/v1/voip"
@@ -594,13 +595,17 @@ func proxyNotification(c *gin.Context, msg *voipMessage, endpoint string, body [
 			req.Header.Add(k, v)
 		}
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := internaltirtcapi.DefaultHTTPClient().Do(req)
 	if err != nil {
 		rejectNotification(c, msg, ErrCodeWxaPushToDeviceFailed, "转发 VoIP 回调代理请求失败", "proxy_notification", "request_failed")
 		return
 	}
 	defer resp.Body.Close()
-	rb, _ := io.ReadAll(resp.Body)
+	rb, err := io.ReadAll(resp.Body)
+	if err != nil {
+		rejectNotification(c, msg, ErrCodeWxaPushToDeviceFailed, "读取 VoIP 回调代理响应失败", "proxy_notification", "read_response_failed")
+		return
+	}
 	slog.InfoContext(c.Request.Context(), "voip notify proxy done", "status", resp.StatusCode)
 	c.Data(resp.StatusCode, resp.Header.Get("Content-Type"), rb)
 }

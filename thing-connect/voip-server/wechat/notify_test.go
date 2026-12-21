@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"thing-connect/internal/deviceprofile"
 	"thing-connect/voip-server/tirtcapi"
@@ -152,7 +153,7 @@ type stubPublisher struct {
 	payload any
 }
 
-func (s *stubPublisher) Publish(_ string, _ byte, payload any) error {
+func (s *stubPublisher) PublishContext(_ context.Context, _ string, _ byte, payload any) error {
 	s.called = true
 	s.count++
 	s.payload = payload
@@ -549,5 +550,38 @@ func TestPushJoinToDevice_LegacyVideoMt(t *testing.T) {
 	}
 	if _, ok := gotBody["down_video_mt"]; ok {
 		t.Errorf("down_video_mt should not be sent in legacy path, got %v", gotBody["down_video_mt"])
+	}
+}
+
+type joinPublishFunc func(context.Context, string, byte, any) error
+
+func (f joinPublishFunc) PublishContext(ctx context.Context, topic string, qos byte, msg any) error {
+	return f(ctx, topic, qos, msg)
+}
+
+func TestPushJoinToDevicePublishesWithRequestDeadlineAndCancellation(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"code":0,"data":{"peer_id":"whips://x","token":"tok"}}`)
+	}))
+	defer srv.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	requestDeadline, _ := ctx.Deadline()
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodPost, "/", nil).WithContext(ctx)
+	cfg := TirtcServerCfg{BaseURL: srv.URL, AccessID: "id", AppID: "app", SecretKey: "secret"}
+	msg := &voipMessage{SessionKey: "sk", RoomID: "room", ServerToken: "st", OpenID: "openid"}
+	prof := stubProfiler{profile: `{"audio_rate":16000,"audio_channels":1}`}
+	pub := joinPublishFunc(func(got context.Context, topic string, qos byte, _ any) error {
+		deadline, ok := got.Deadline()
+		if !ok || !deadline.Equal(requestDeadline) || topic != "device/sn_dev/cmd" || qos != 1 {
+			t.Fatalf("unexpected publish deadline or topic: deadline=%v topic=%q qos=%d", deadline, topic, qos)
+		}
+		cancel()
+		return got.Err()
+	})
+	if err := pushJoinToDevice(c, WxAppCfg{ModelID: "model"}, cfg, "wxapp", "dev", msg, pub, prof); !errors.Is(err, context.Canceled) {
+		t.Fatalf("pushJoinToDevice = %v, want context.Canceled", err)
 	}
 }

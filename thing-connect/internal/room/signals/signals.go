@@ -5,13 +5,15 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
-	"github.com/redis/go-redis/v9"
-	"thing-connect/internal/room"
 	"time"
+
+	"github.com/redis/go-redis/v9"
+
+	"thing-connect/internal/room"
 )
 
 type Broker interface {
-	Publish(string, byte, any) error
+	PublishContext(context.Context, string, byte, any) error
 	IsOnline(context.Context, string) bool
 }
 type Adapter struct {
@@ -53,5 +55,5 @@ func (a *Adapter) Notify(ctx context.Context, e room.Event, ttl time.Duration) e
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	return a.Broker.Publish("device/sn_"+e.DeviceID+"/cmd", 1, map[string]any{"type": "room_assignment_changed", "request_id": e.ID, "assignment_version": e.Version, "expires_at": time.Now().Add(ttl).Unix()})
+	return a.Broker.PublishContext(ctx, "device/sn_"+e.DeviceID+"/cmd", 1, map[string]any{"type": "room_assignment_changed", "request_id": e.ID, "assignment_version": e.Version, "expires_at": time.Now().Add(ttl).Unix()})
 }

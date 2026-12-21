@@ -173,7 +173,7 @@ func main() {
 		log.Fatalf("service status: %v", err)
 	}
 	reporter.SetCapabilities(servicestatus.OTAFirmwareFamily)
-	reporter.SetMetrics(servicestatus.MergeMetrics(projector.Metrics, presenceStore.Metrics, guard.Metrics, servicestatus.PoolMetrics(sqlDB, rdb)))
+	reporter.SetMetrics(deviceStatusMetrics(presenceBroker, projector.Metrics, presenceStore.Metrics, guard.Metrics, servicestatus.PoolMetrics(sqlDB, rdb)))
 	go reporter.Run(statusCtx)
 
 	addr := fmt.Sprintf(":%d", cfg.Server.HTTPPort)
@@ -219,4 +219,9 @@ func main() {
 		log.Printf("device-server close database: %v", err)
 	}
 	log.Printf("device-server stopped")
+}
+
+// deviceStatusMetrics includes the same broker that handles device command ACKs.
+func deviceStatusMetrics(broker *mqttc.Broker, sources ...func() map[string]int64) func() map[string]int64 {
+	return servicestatus.MergeMetrics(append(sources, broker.Metrics)...)
 }

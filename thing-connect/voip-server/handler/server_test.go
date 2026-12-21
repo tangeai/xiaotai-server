@@ -27,7 +27,7 @@ type onlineCheckingBroker struct {
 	online   bool
 }
 
-func (b *onlineCheckingBroker) Publish(_ string, _ byte, _ any) error {
+func (b *onlineCheckingBroker) PublishContext(_ context.Context, _ string, _ byte, _ any) error {
 	return nil
 }
 

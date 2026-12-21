@@ -33,10 +33,10 @@ type AgentAPIClient struct {
 	client *http.Client
 }
 
-// NewAgentAPIClient creates a client. If client is nil, http.DefaultClient is used.
+// NewAgentAPIClient creates a client. If client is nil, the shared client with a 10-second timeout is used.
 func NewAgentAPIClient(cfg AgentAPIConfig, client *http.Client) *AgentAPIClient {
 	if client == nil {
-		client = http.DefaultClient
+		client = DefaultHTTPClient()
 	}
 	return &AgentAPIClient{cfg: cfg, client: client}
 }

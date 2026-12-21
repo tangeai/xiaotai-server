@@ -21,7 +21,7 @@ import (
 // fake without dialing a real MQTT broker.
 type mqttBroker interface {
 	IsOnline(ctx context.Context, clientID string) bool
-	Publish(topic string, qos byte, payload any) error
+	PublishContext(ctx context.Context, topic string, qos byte, payload any) error
 }
 
 type ContactNames interface {

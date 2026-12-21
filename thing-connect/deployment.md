@@ -1241,13 +1241,14 @@ Device 的服务状态实例包含以下 `metrics`，通过 Admin 服务状态�
 
 | 组 | 范围 | 默认并发 | 默认总预算 |
 |---|---|---:|---:|
-| `token` | 设备 MQTT token、AI token、用户 RTC token、多人对讲 connect-token | 128 | 10 秒 |
+| `token` | 设备 MQTT token、AI token、用户 RTC token、创建实时查看会话（`POST /v1/user/device/watch`）、多人对讲 connect-token | 128 | 10 秒 |
 | `query` | 其余非 AI、非微信回调的 GET/HEAD JSON 请求 | 64 | 10 秒 |
 | `upload` | AI 知识库上传、识别音频提交 | 8 | 25 秒 |
 | `upstream` | 其余 AI 请求、微信回调及其他写请求 | 32 | 25 秒 |
 
 - **取值**：格式见各服务的 `config.yaml.example`。并发范围 1–10000，总预算 1 毫秒至 3 分钟，0 表示默认值。
 - **计时范围**：从进入应用开始，覆盖读取请求体、鉴权、数据库/Redis 连接池等待和下游调用；下游已有更短超时时取较短值。健康接口、页面及静态资源不占用名额。外部代理的超时须覆盖所选预算。
+- **下游等待**：MQTT 的 Broker 确认等待受调用方请求预算约束，Paho 客户端的入队等待由库管理，已发出的消息仍可能送达。Call 联系人变更、内部解绑和 VoIP 授权变更提交后的通知使用独立的 5 秒确认预算，同一次变更的多个目标共用这段时间。房间通知 outbox 随后台任务生命周期停止等待。微信 VoIP 回调代理及 AI、VoIP 云端客户端在未提供专用 HTTP 客户端时，单次请求最多等待 10 秒。调用方的较短预算仍优先。
 - **补偿操作**：已知资源的必要补偿可能使用独立的短超时，例如 MCP 创建后的失败删除最多 5 秒；不会重新发起创建或付费识别。
 - **上传**：生产 Nginx 模板使用默认的请求体缓冲，Nginx 先接收完整请求体再转给 AI，客户端上传时间主要消耗在代理侧。直连 AI 或关闭 `proxy_request_buffering` 时，读文件也计入 25 秒。按预期文件大小和最慢上传速率设置 AI 的 `server.request_limits.upload.timeout`，并给云端处理留出时间。用户 H5 的表单请求总时限为 60 秒。
 
@@ -1270,7 +1271,7 @@ Device 的服务状态实例包含以下 `metrics`，通过 Admin 服务状态�
 | `sql_pool_wait_total`、`sql_pool_wait_ms_total` | 所有业务服务 | SQL 连接池等待次数和时间 |
 | `sql_pool_open/in_use/idle` | 所有业务服务 | SQL 连接数 |
 | `redis_pool_connections/idle/timeouts_total/misses_total` | 所有业务服务 | Redis 连接池 |
-| `mqtt_ack_active`、`mqtt_ack_completed_total`、`mqtt_ack_failed_total`、`mqtt_ack_timeout_total`、`mqtt_ack_canceled_total`、`mqtt_ack_duration_ms_total` | User、VoIP、Call、Recognition | 从订阅、发布到收到设备 ACK 的完整调用统计；失败包括订阅和发布失败。不证明媒体会话成功 |
+| `mqtt_ack_active`、`mqtt_ack_completed_total`、`mqtt_ack_failed_total`、`mqtt_ack_timeout_total`、`mqtt_ack_canceled_total`、`mqtt_ack_duration_ms_total` | Device、User、VoIP、Call、Recognition | 从订阅、发布到收到设备 ACK 的完整调用统计；失败包括订阅和发布失败。不证明媒体会话成功 |
 
 累计值只在同一实例生命周期内计算增量，不要直接比较多个实例的累计值。
 

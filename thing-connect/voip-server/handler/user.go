@@ -249,7 +249,7 @@ func (s *Server) postUserCancel(c *gin.Context) {
 		"channel": "wx",
 		"payload": map[string]any{"wx_room_id": req.WxRoomID},
 	}
-	if err := s.broker.Publish(topic, 1, envelope); err != nil {
+	if err := s.broker.PublishContext(c.Request.Context(), topic, 1, envelope); err != nil {
 		slog.ErrorContext(c.Request.Context(), "user-cancel publish failed",
 			"user_id", userID, "device_id", req.DeviceID, "err", err)
 		apiresp.Fail(c, apiresp.ErrInternal, "publish: "+err.Error())
@@ -439,19 +439,21 @@ func (s *Server) postDeleteAuth(c *gin.Context) {
 	apiresp.OK(c, nil)
 }
 
-// publishAuthUpdate sends callers_update notification to device.
-// Best-effort: errors are only logged.
+// publishAuthUpdate gives the committed authorization change a short,
+// best-effort notification budget independent of the request lifetime.
 func (s *Server) publishAuthUpdate(ctx context.Context, deviceID string) {
 	if s.broker == nil {
 		return
 	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
 	topic := "device/sn_" + deviceID + "/notify"
 	envelope := map[string]any{
 		"type":    "callers_update",
 		"channel": "wx",
 		"payload": map[string]any{},
 	}
-	if err := s.broker.Publish(topic, 1, envelope); err != nil {
+	if err := s.broker.PublishContext(ctx, topic, 1, envelope); err != nil {
 		slog.ErrorContext(ctx, "publishAuthUpdate failed", "device_id", deviceID, "err", err)
 	}
 }
