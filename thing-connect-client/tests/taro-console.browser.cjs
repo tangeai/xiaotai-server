@@ -945,7 +945,8 @@ async function verify(browser, width) {
         await configPanel.getByText('set_brightness',{exact:true}).waitFor();
         await configPanel.getByText('默认值 · 50',{exact:true}).waitFor();
         const closePlugin = configPanel.getByRole('button', { name: '关闭', exact: true });
-        await closePlugin.press('Enter');
+        await closePlugin.and(page.locator(':focus')).waitFor();
+        await page.keyboard.press('Enter');
         await configPanel.waitFor({ state: 'hidden' });
         await page.getByRole('button',{name:'角色',exact:true}).click();
       };
