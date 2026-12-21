@@ -17,16 +17,58 @@ async function waitForCloseFocus(page, dialog) {
   return close;
 }
 
-async function verifyCornerClose(page, title, open, afterClose) {
+async function verifyCornerClose(page, title, open, { afterOpen, afterClose } = {}) {
   const dialog = page.getByRole('dialog', { name: title, exact: true });
   for (const method of ['Enter', 'click']) {
     await open();
     const close = await waitForCloseFocus(page, dialog);
+    await afterOpen?.(dialog);
     if (method === 'Enter') await page.keyboard.press(method);
     else await close.click();
     await dialog.waitFor({ state: 'hidden' });
     await afterClose?.();
+    await page.locator('body > .page').waitFor({ state: 'detached' });
   }
+}
+
+async function verifyResourceFieldFontSize(dialog) {
+  const textInputs = dialog.locator('.field .input input');
+  const textareas = dialog.locator('.field .textarea textarea');
+  await textInputs.first().waitFor();
+  await textareas.first().waitFor();
+  for (const control of await textInputs.or(textareas).or(dialog.locator('.field .role-select')).all()) {
+    const fontSize = await control.evaluate(el => parseFloat(getComputedStyle(el).fontSize));
+    assert.ok(fontSize >= 16, 'Resource editor controls need at least 16px text, got ' + fontSize);
+  }
+}
+
+async function verifyResourceFieldStyles(dialog) {
+  await verifyResourceFieldFontSize(dialog);
+  const styles = await dialog.locator('.field').first().evaluate(el => {
+    const label = getComputedStyle(el.querySelector('.label'));
+    const input = getComputedStyle(el.querySelector('.input'));
+    const textarea = getComputedStyle(el.parentElement.querySelector('.textarea'));
+    return [label.fontSize, label.color, label.fontWeight, input.height, input.padding, textarea.padding, getComputedStyle(el).margin, getComputedStyle(el.parentElement).paddingBlock];
+  });
+  assert.deepEqual(styles, ['14.56px', 'rgb(60, 69, 64)', '500', '44px', '0px 8.32px', '8.32px', '0px', '3.12px']);
+}
+
+async function verifyRoleTypeSearchStyles(dialog) {
+  const search = dialog.locator('.search-bar');
+  const styles = await search.evaluate(el => {
+    const css = getComputedStyle(el);
+    return [css.backgroundColor, css.borderWidth, css.minHeight];
+  });
+  assert.deepEqual(styles, ['rgb(230, 231, 236)', '0px', '37.44px']);
+  assert.equal(await search.locator('input').evaluate(el => getComputedStyle(el).fontSize), '16px');
+}
+
+async function verifyRoleDialogHintStyles(dialog) {
+  const hint = await dialog.locator('.muted').first().evaluate(el => {
+    const { fontSize, color } = getComputedStyle(el);
+    return { fontSize, color };
+  });
+  assert.deepEqual(hint, { fontSize: '13.52px', color: 'rgb(88, 103, 95)' });
 }
 
 async function verify(browser, width) {
@@ -666,7 +708,7 @@ async function verify(browser, width) {
     if (width === 390) {
       for (const [mode, title] of [['invite', '分享设备'], ['manage', '管理分享']]) {
         await verifyCornerClose(page, title, () => page.goto(site + '/device-sharing?device_id=fixture&mode=' + mode),
-          () => page.waitForURL('**/devices'));
+          { afterClose: () => page.waitForURL('**/devices') });
       }
       await verifyCornerClose(page, '更多操作', openMore);
       for (const title of ['设备信息', '修改设备名称', '分享设备', '管理分享']) {
@@ -1013,7 +1055,8 @@ async function verify(browser, width) {
         await configPanel.waitFor({ state: 'hidden' });
         await page.getByRole('button',{name:'角色',exact:true}).click();
       };
-      await verifyCornerClose(page, '导入角色配置', () => startImport.click());
+      await verifyCornerClose(page, '导入角色配置', () => startImport.click(),
+        width === 390 ? { afterOpen: verifyRoleDialogHintStyles } : undefined);
       await startImport.click();
       await panel.getByText(create ? "导入会填充新角色的草稿，点击「保存」后创建角色。" : "导入会覆盖当前编辑的角色配置，点击「保存」后生效。", {exact:true}).waitFor();
       assert.ok(await preview.isDisabled());
@@ -1130,7 +1173,8 @@ async function verify(browser, width) {
     await rows.filter({ hasText: '新闻' }).getByRole('checkbox').waitFor();
     assert.deepEqual(await rows.locator('input').evaluateAll(items => items.map(item => item.checked)), [false, true, false]);
     const openMap = () => page.locator('.role-tool-link').filter({ hasText: '地图' }).click();
-    await verifyCornerClose(page, '地图', openMap);
+    await verifyCornerClose(page, '地图', openMap,
+      width === 390 ? { afterOpen: verifyRoleDialogHintStyles } : undefined);
     await openMap();
     await page.getByText('地图工具详情', { exact: true }).waitFor();
     await page.locator('.sheet').getByRole('button', {name:'关闭', exact:true}).click();
@@ -1154,7 +1198,8 @@ async function verify(browser, width) {
     }
     assert.deepEqual(pluginReads, [boundPluginIDs.at(-1), ...boundPluginIDs.slice(0, 2)]);
     const openPluginEditor = () => page.getByRole('button', { name: '新建设备插件' }).click();
-    await verifyCornerClose(page, '新建设备插件', openPluginEditor);
+    await verifyCornerClose(page, '新建设备插件', openPluginEditor,
+      width === 320 ? { afterOpen: verifyResourceFieldFontSize } : undefined);
     await openPluginEditor();
     for (const add of await page.locator('.sheet').getByText('添加参数', {exact:true}).all()) await add.click();
     const params = page.locator('.sheet .role-param-card');
@@ -1187,14 +1232,16 @@ async function verify(browser, width) {
       focusFixtures = true;
       await page.reload();
       await page.locator('.settings-link').filter({ hasText: '测试角色' }).click();
-      await verifyCornerClose(page, '选择角色类型', () => page.locator('button.role-select, taro-button-core.role-select').click());
+      await verifyCornerClose(page, '选择角色类型', () => page.locator('button.role-select, taro-button-core.role-select').click(),
+        { afterOpen: verifyRoleTypeSearchStyles });
       await page.getByRole('button', { name: '扩展能力', exact: true }).click();
       for (const [title, resource] of [
         ['知识库', '测试知识库'], ['MCP 工具', '测试自建工具'], ['设备插件', '测试自建插件'],
       ]) {
         await page.locator('.resource-disclosure').filter({ hasText: title }).click();
         const row = page.locator('.role-resource-item').filter({ hasText: resource });
-        await verifyCornerClose(page, '新建' + title, () => page.getByRole('button', { name: '新建' + title, exact: true }).click());
+        await verifyCornerClose(page, '新建' + title, () => page.getByRole('button', { name: '新建' + title, exact: true }).click(),
+          { afterOpen: verifyResourceFieldStyles });
         await verifyCornerClose(page, '编辑' + title, async () => {
           if (title === 'MCP 工具') {
             await row.getByRole('button', { name: '管理工具 ' + resource }).click();
@@ -1202,7 +1249,7 @@ async function verify(browser, width) {
           } else {
             await row.getByRole('button', { name: '编辑', exact: true }).click();
           }
-        });
+        }, { afterOpen: verifyResourceFieldStyles });
       }
     }
     const brand = await page.locator('.console-brand').boundingBox();
