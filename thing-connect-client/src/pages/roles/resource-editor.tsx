@@ -49,7 +49,7 @@ function Parameters({ title, rows, set }: { title: string; rows: Parameter[]; se
 
 export function ResourceEditor({ kind, id, close, saved }: {kind: Kind; id?: string; close(): void; saved(id?: string): void}) {
   const initial: Definition = kind === 'mcp' ? {enabled:true,config:{name:'',url:'',authentication:null}} : {};
-  const [form, setForm] = useState<Definition>(initial), [ready, setReady] = useState(!id), [busy,setBusy] = useState(false), [error,setError] = useState('');
+  const [form, setForm] = useState<Definition>(initial), [ready, setReady] = useState(!id), [busy,setBusy] = useState(process.env.TARO_ENV === 'h5' && !!id), [error,setError] = useState('');
   const baseline = useRef(JSON.stringify(initial)), alive = useRef(true), locked = useRef(false);
   const path = resourcePaths[kind] + (id ? '/' + encodeURIComponent(id) : '');
   function patch(value: Partial<Definition>) { if (!locked.current) setForm(f => ({...f,...value})); }

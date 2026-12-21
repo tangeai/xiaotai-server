@@ -180,6 +180,8 @@ body,.taro_page { background:#f4f6f5 }
 }
 
 .page .role-editor-toolbar{top:0;background:#f4f6f5}
+.role-editor-page .sheet .role-resource-group{padding-block:6px}
+.role-editor-page .sheet .role-resource-group :is(.input,.textarea){font-size:max(16PX,32px)}
 .page.role-editor-page .role-form .weui-input,.page.role-editor-page .role-form .taro-textarea{font:inherit}
 .page.role-editor-page .role-form .weui-input::placeholder,.page.role-editor-page .role-form .taro-textarea::placeholder{color:#58675f;opacity:1}
 .page .textarea > .taro-textarea {resize:none;overflow-y:auto}

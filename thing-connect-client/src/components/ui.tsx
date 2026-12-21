@@ -1,6 +1,8 @@
 import { tr } from '../platform/translate';
 import { useSheetDismiss } from './use-sheet-dismiss';
 import { CornerClose } from './corner-close';
+import { DialogView } from './dialog-view';
+import { DialogBackdrop } from './dialog-backdrop';
 import { Button } from '../platform/button';
 import { Input, Text, View } from '@tarojs/components';
 import type { PropsWithChildren } from 'react';
@@ -28,16 +30,16 @@ export function AIGeneratedNotice({ text = '本页内容由人工智能（AI）�
 }
 export function Sheet({ title, onClose, children, busy, dirty = false }: PropsWithChildren<{ title: string; onClose(): void; busy?: boolean; dirty?: boolean }>) {
   const { dismiss, confirmation } = useSheetDismiss(onClose, dirty, busy);
-  return <View className='mask' onClick={dismiss}>
-    <View className='sheet' role='dialog' ariaLabel={title} onClick={e => e.stopPropagation()}>
-      <View className='sheet-heading'>
+  return <DialogBackdrop className='mask' onClick={dismiss}>
+    <DialogView className='sheet' role='dialog' ariaLabel={title} onClick={e => e.stopPropagation()}>
+      <DialogView className='sheet-heading'>
         <Text className='title'>{title}</Text>
         <CornerClose disabled={busy} onClose={dismiss} />
-      </View>
+      </DialogView>
       {children}
       {confirmation}
-    </View>
-  </View>;
+    </DialogView>
+  </DialogBackdrop>;
 }
 
 export { SearchField } from '../platform/search-field';

@@ -10,6 +10,8 @@ import { useEffect, useRef, useState } from 'react';
 import { Action, DevicePageHeading, Field, Sheet, Notice } from '../../components/ui';
 import { useSheetDismiss } from '../../components/use-sheet-dismiss';
 import { CornerClose } from '../../components/corner-close';
+import { DialogView } from '../../components/dialog-view';
+import { DialogBackdrop } from '../../components/dialog-backdrop';
 import { useDeviceWorkspace } from '../../hooks/device-workspace';
 import { ApiError, errorText, request } from '../../services/api';
 import { devicesChanged } from '../../services/device-events';
@@ -426,13 +428,13 @@ export default function Roles() {
         <View className='card'><Button className='role-delete-button' disabled={w.busy} onClick={() => void remove(selected)}>{tr('删除角色')}</Button></View>
         <Text className='settings-footnote'>{tr('删除后不能恢复。')}</Text>
       </View>)}
-    {importing && <View className='mask' onClick={dismissImport}>
-      <View className='sheet role-file-sheet' role='dialog' ariaLabel={tr('导入角色配置')} onClick={event => event.stopPropagation()}>
+    {importing && <DialogBackdrop className='mask' onClick={dismissImport}>
+      <DialogView className='sheet role-file-sheet' role='dialog' ariaLabel={tr('导入角色配置')} onClick={event => event.stopPropagation()}>
         {confirmImport}
-        <View className='role-file-header'>
+        <DialogView className='role-file-header'>
           <Text className='title'>{tr('导入角色配置')}</Text>
           <CornerClose disabled={w.busy} onClose={dismissImport} />
-        </View>
+        </DialogView>
         <View className='role-file-body'>
           <Text className='muted'>{tr(selected.id ? '导入会覆盖当前编辑的角色配置，点击「保存」后生效。' : '导入会填充新角色的草稿，点击「保存」后创建角色。')}</Text>
           {roleFile ? <View className='role-file-picked'>
@@ -464,8 +466,8 @@ export default function Roles() {
         <View className='role-file-footer'>
           <Action primary disabled={w.busy || !roleFile || credentialsMissing} onClick={() => void importRole()}>{tr(submitting ? '校验中…' : '导入到草稿')}</Action>
         </View>
-      </View>
-    </View>}
+      </DialogView>
+    </DialogBackdrop>}
   </View>;
   return <View className='page content-page settings-page library-page'>
     <View className='library-hero'><DevicePageHeading title='AI 角色' device={w.device}/>

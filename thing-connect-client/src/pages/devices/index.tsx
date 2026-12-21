@@ -6,6 +6,8 @@ import { Text, View } from '@tarojs/components';
 import { useEffect, useRef, useState } from 'react';
 import { WechatCallGuide } from '../../components/wechat-call-guide';
 import { CornerClose } from '../../components/corner-close';
+import { DialogView } from '../../components/dialog-view';
+import { DialogBackdrop } from '../../components/dialog-backdrop';
 import { DeviceInfo } from '../../components/device-info';
 import { DeviceSharingPanel, type SharePanelView } from '../../components/device-sharing';
 import { Action, Field, Notice, RobotIcon, Sheet } from '../../components/ui';
@@ -266,7 +268,7 @@ export default function Devices() {
           </Action>)}</View>
       </View>; })}</View>
     {showCallGuide && <WechatCallGuide onClose={() => setShowCallGuide(false)} />}
-    {menu && <View className='mask device-more-mask' onClick={() => setMenu(undefined)}><View className='device-more-sheet' role='dialog' ariaLabel={tr("更多操作")} onClick={e => e.stopPropagation()}><View className='device-more-header'><View className='sheet-heading'><Text className='device-more-title'>{tr("更多操作")}</Text><CornerClose onClose={() => setMenu(undefined)} /></View><Text className='device-more-subtitle'>{menu.device_name || tr("未命名设备")}</Text></View><View className='device-more-scroll'>
+    {menu && <DialogBackdrop className='mask device-more-mask' onClick={() => setMenu(undefined)}><DialogView className='device-more-sheet' role='dialog' ariaLabel={tr("更多操作")} onClick={e => e.stopPropagation()}><DialogView className='device-more-header'><DialogView className='sheet-heading'><Text className='device-more-title'>{tr("更多操作")}</Text><CornerClose onClose={() => setMenu(undefined)} /></DialogView><Text className='device-more-subtitle'>{menu.device_name || tr("未命名设备")}</Text></DialogView><View className='device-more-scroll'>
       <View className='device-menu-list'>
         {capabilities.platform === 'weapp' && <DeviceMenuItem icon='auth' title={tr("微信通话授权")} badge={authLabel(menu)} description={tr("管理微信与设备的音视频通话授权")} onClick={() => { const device = menu; setMenu(undefined); void media('authorize', device); }} />}
         <DeviceMenuItem icon='group' title={tr("多人对讲")} description={tr("创建或加入房间，与多台设备语音对讲")} onClick={() => { const device = menu; setMenu(undefined); void Taro.navigateTo({ url: '/pages/room/index?device_id=' + encodeURIComponent(device.device_id) }); }} />
@@ -285,7 +287,7 @@ export default function Devices() {
       <View className='device-menu-danger'>{menu.share_id ?
         <DeviceMenuItem icon='exit' danger title={tr('退出分享')} description={tr('退出后，此设备将从你的列表移除')} onClick={() => { const id = menu.share_id!; setMenu(undefined); void leaveShare(id); }} /> :
         <DeviceMenuItem icon='remove' danger title={tr("解绑设备")} description={tr("移除设备，同时清除微信通话和异常提醒授权")} onClick={() => { const device = menu; setMenu(undefined); void unbind(device); }} />}</View>
-    </View></View></View>}
+    </View></DialogView></DialogBackdrop>}
     {editing && <Sheet title={tr(editing.device_name?.trim() ? "修改设备名称" : "设置设备名称")} busy={busy} dirty={name !== (editing.device_name || '')} onClose={() => setEditing(undefined)}><Field label={tr("设备名称")} value={name} onChange={setName} disabled={busy} /><Text className='muted'>{tr("最多 13 个字符，用于设备列表与微信通话授权。")}</Text><Notice error>{editError}</Notice><View className='wide'><Action primary disabled={busy} onClick={() => void rename()}>{tr("保存名称")}</Action></View></Sheet>}
     {sharePanel && <DeviceSharingPanel {...sharePanel} onClose={() => setSharePanel(undefined)} />}
     {info && <DeviceInfo key={info.device_id} device={info} onClose={() => setInfo(undefined)} />}

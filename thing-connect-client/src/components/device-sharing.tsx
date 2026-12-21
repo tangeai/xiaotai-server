@@ -4,6 +4,8 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import qrcode from 'qrcode-generator';
 import { Action, Notice } from './ui';
 import { CornerClose } from './corner-close';
+import { DialogView } from './dialog-view';
+import { DialogBackdrop } from './dialog-backdrop';
 import { isClaimedShare, shareApi, shareLink, type ManagedShare } from '../domain/device-sharing';
 import type { Device } from '../domain/devices';
 import { pageLanguage } from '../platform/auth-language';
@@ -64,18 +66,18 @@ function expiryLabel(seconds: number, exact = false) {
 }
 
 function ShareSheet({ title, device, onClose, children }: { title: string; device: Device; onClose(): void; children: ReactNode }) {
-  return <View className='mask device-share-mask' onClick={onClose}>
-    <View className='sheet device-share-sheet' role='dialog' aria-modal='true' aria-label={title} onClick={event => event.stopPropagation()}>
-      <View className='share-sheet-heading'>
-        <View className='share-sheet-title'>
+  return <DialogBackdrop className='mask device-share-mask' onClick={onClose}>
+    <DialogView className='sheet device-share-sheet' role='dialog' aria-modal='true' aria-label={title} onClick={event => event.stopPropagation()}>
+      <DialogView className='share-sheet-heading'>
+        <DialogView className='share-sheet-title'>
           <Text className='title'>{title}</Text>
           <CornerClose onClose={onClose} />
-        </View>
+        </DialogView>
         <Text className='share-sheet-device'>{device.device_name?.trim() || tr('未命名设备')}</Text>
-      </View>
+      </DialogView>
       {children}
-    </View>
-  </View>;
+    </DialogView>
+  </DialogBackdrop>;
 }
 
 function ShareInvitation({ device, onClose }: { device: Device; onClose(): void }) {
