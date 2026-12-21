@@ -11,15 +11,35 @@ const authFixture = process.env.PHONE_AUTH_FIXTURE_ORIGIN;
 const fixtureRun = Date.now().toString(36);
 const widths = [320, 390, 768, 1440, 1920];
 const device = { device_id: 'fixture', device_name: '客厅', status: 1, online: true };
+async function waitForCloseFocus(page, dialog) {
+  const close = dialog.getByRole('button', { name: '关闭', exact: true });
+  await close.and(page.locator(':focus')).waitFor({ timeout: 5000 });
+  return close;
+}
+
+async function verifyCornerClose(page, title, open, afterClose) {
+  const dialog = page.getByRole('dialog', { name: title, exact: true });
+  for (const method of ['Enter', 'click']) {
+    await open();
+    const close = await waitForCloseFocus(page, dialog);
+    if (method === 'Enter') await page.keyboard.press(method);
+    else await close.click();
+    await dialog.waitFor({ state: 'hidden' });
+    await afterClose?.();
+  }
+}
+
 async function verify(browser, width) {
   const page = await browser.newPage({ viewport: { width, height: 860 }, locale: 'zh-CN' });
   let unavailable = true;
+  let deviceName = device.device_name;
   let deviceReads = 0, sharedReads = 0, contactReads = 0;
   let deletedRoles = 0, savedRoles = 0;
   let importedRole, overwrittenRole;
   const quickCopies = [];
   let importAttempts = 0, overwriteAttempts = 0, bindingWrites = 0;
   let defaultRoleAvailable = true;
+  let focusFixtures = false;
   let blockedRoleDraft = false;
   const voiceError = '查询音色列表失败：AI 云服务暂不可用，请稍后重试';
   const longDefaultText = Array.from({ length: 30 }, (_, i) => `第 ${i + 1} 行默认角色内容，可以完整滚动查看。`).join('\n');
@@ -376,14 +396,21 @@ async function verify(browser, width) {
           const authorization = route.request().headers().authorization;
           assert.ok(authorization === 'Bearer fixture' || (authFixture && authorization?.startsWith('Bearer ey')));
           if (unavailable) return route.fulfill({ status: 503, json: { code: 503, msg: '设备在线状态暂不可用，请稍后刷新' } });
-          return route.fulfill({ json: { code: 200, data: [width === 320 ? device : {...device, firmware_family:"Team/Repo",firmware_version:"2.0.0",build_number:0}] } });
+          return route.fulfill({ json: { code: 200, data: [width === 320 ? device : {...device, device_name:deviceName, firmware_family:"Team/Repo",firmware_version:"2.0.0",build_number:0}] } });
         }
         if (pathname === '/v1/user/device/shares') {
           sharedReads++;
           return route.fulfill({ json: { code: 200, data: [] } });
         }
         let data = { items: [] };
-        if (pathname === '/v1/call/user/contacts') { contactReads++; data = { contacts: [] }; }
+        if (pathname === '/v1/user/device/shares/invites') {
+          data = { id: 'fixture-invite', expires_at: Math.floor(Date.now() / 1000) + 900, token: 'fixture-invite-token' };
+        }
+        if (pathname === '/v1/user/device/shares/manage') data = [];
+        if (pathname === '/v1/call/user/contacts') {
+          contactReads++;
+          data = { contacts: [{ id: 1, type: 'device', source: 'manual', device_id: 'contact-fixture', device_name: '书房设备' }] };
+        }
         const roomPath = '/v1/call/group/web/device/fixture';
         if (pathname === roomPath) data = assignment;
         if (pathname.startsWith(roomPath + '/')) {
@@ -544,6 +571,12 @@ async function verify(browser, width) {
           }
           data = { policy: { enabled: recognitionEnabled, revision: 1, monthly_limit: 100 }, usage: { used: 8 }, schemes: recognitionEnabled ? enabledSchemes : [] };
         }
+        if (focusFixtures && pathname === '/v1/ai/knowledge/indexes') data = { items: [{ id: 'kb-fixture', name: '测试知识库' }] };
+        if (pathname === '/v1/ai/knowledge/indexes/kb-fixture') data = { name: '测试知识库' };
+        if (focusFixtures && pathname === '/v1/ai/mcp/app-tools') data = { items: [{ id: 'tool-fixture', name: '测试自建工具' }] };
+        if (pathname === '/v1/ai/mcp/app-tools/tool-fixture') data = { config: { name: '测试自建工具' } };
+        if (focusFixtures && pathname === '/v1/ai/plugins') data = { items: [{ id: 'plugin-fixture', name: '测试自建插件' }] };
+        if (pathname === '/v1/ai/plugins/plugin-fixture') data = { name: '测试自建插件', action: 'fixture_action' };
         if (pathname.endsWith('/mcp/tools')) data = { items: [{ id: 'map', name: '地图' }, { id: 'music', name: '音乐' }, { id: 'news', name: '新闻' }] };
         if (pathname.endsWith('/mcp/tools/map')) data = { id: 'map', name: '地图', description: '地图工具详情' };
         if (pathname === '/v1/config/navigation') data = { links: [{ enabled: true, name: '帮助', url: 'https://example.test/help' }] };
@@ -583,12 +616,14 @@ async function verify(browser, width) {
     recognitionEnabled = true;
     await page.locator('.devices-page .action').filter({ hasText: /^刷新$/ }).click();
     await states.locator('.action').filter({hasText:'AI 识别'}).locator('.device-status-dot.on').waitFor();
-    await states.locator('.device-primary-actions .action').filter({hasText:'微信通话'}).click();
+    const openCallGuide = () => states.locator('.device-primary-actions .action').filter({ hasText: '微信通话' }).click();
+    await openCallGuide();
     const guide = page.getByRole('dialog', {name:'在微信中通话'});
     await guide.waitFor();
     await guide.locator('img').evaluate(image => image.decode());
     await page.keyboard.press('Escape');
     await guide.waitFor({state:'hidden'});
+    if (width === 390) await verifyCornerClose(page, '在微信中通话', openCallGuide);
     const readsBeforeLeaving = deviceReads;
     for (const [route, label, menu] of [
       ['/bind', '添加设备'], ['/agent', 'AI 角色'], ['/recognition', 'AI 识别'],
@@ -623,8 +658,28 @@ async function verify(browser, width) {
     assert.equal(deviceReads, readsBeforeLeaving, 'Back should restore the device list');
     assert.equal(sharedReads, sharedReadsBeforeBack, 'Back should also restore the shared-device list');
     assert.equal(await page.locator('.devices-page .notice').count(), 0, 'Restoring the list should be silent');
-    await states.locator('.device-head .action').click();
-    await page.locator('.device-menu-item').filter({hasText:'设备信息'}).click();
+    const openMore = () => states.locator('.device-head .action').click();
+    const openDeviceSheet = title => async () => {
+      await openMore();
+      await page.locator('.device-menu-item').filter({ hasText: title }).click();
+    };
+    if (width === 390) {
+      for (const [mode, title] of [['invite', '分享设备'], ['manage', '管理分享']]) {
+        await verifyCornerClose(page, title, () => page.goto(site + '/device-sharing?device_id=fixture&mode=' + mode),
+          () => page.waitForURL('**/devices'));
+      }
+      await verifyCornerClose(page, '更多操作', openMore);
+      for (const title of ['设备信息', '修改设备名称', '分享设备', '管理分享']) {
+        await verifyCornerClose(page, title, openDeviceSheet(title));
+      }
+      deviceName = '';
+      await page.reload();
+      const setName = page.getByRole('button', { name: '设置设备名称：fixture' });
+      await verifyCornerClose(page, '设置设备名称', () => setName.click());
+      deviceName = device.device_name;
+      await page.reload();
+    }
+    await openDeviceSheet('设备信息')();
     for (const [label, value] of [['固件来源','Team/Repo'], ['固件版本','2.0.0'], ['固件构建号','0']]) {
       const row = page.locator('.device-info-row').filter({has:page.getByText(label,{exact:true})});
       assert.equal(await row.locator(':scope > *').last().innerText(), width === 320 ? '' : value);
@@ -637,7 +692,8 @@ async function verify(browser, width) {
       const sheet = page.getByRole('dialog', {name:'修改设备名称'});
       const input = sheet.locator('input');
       await input.fill('未保存的设备名');
-      await input.press('Escape');
+      await input.and(page.locator(':focus')).waitFor();
+      await page.keyboard.press('Escape');
       const confirmation = page.getByRole('dialog', {name:'放弃修改？'});
       await confirmation.getByRole('button', {name:'继续编辑'}).click();
       assert.equal(await input.inputValue(), '未保存的设备名');
@@ -796,7 +852,9 @@ async function verify(browser, width) {
       assert.deepEqual([...legacyPluginReads].sort(), [...boundPluginIDs].sort());
       await page.getByRole('button', { name: '返回角色列表' }).click();
 
-      await page.getByRole('button', { name: '创建副本 · 备用角色', exact: true }).click();
+      const openCopyCredentials = () => page.getByRole('button', { name: '创建副本 · 备用角色', exact: true }).click();
+      await verifyCornerClose(page, '创建副本', openCopyCredentials);
+      await openCopyCredentials();
       const credentialsSheet = page.locator('.sheet').filter({ hasText: '请填写副本使用的服务凭据。' });
       const submitCopy = credentialsSheet.getByRole('button', { name: '创建副本', exact: true });
       const keyInput = credentialsSheet.locator('input[type="password"]');
@@ -940,7 +998,8 @@ async function verify(browser, width) {
         assert.equal(await nameField.inputValue(), "原样导入副本");
         await page.getByRole('button',{name:'扩展能力'}).click();
         await page.locator('.resource-disclosure').filter({hasText:'设备插件'}).click();
-        await page.getByRole('button',{name:'查看插件配置 · 设置屏幕亮度'}).click();
+        const openPlugin = () => page.getByRole('button', { name: '查看插件配置 · 设置屏幕亮度' }).click();
+        await openPlugin();
         const configPanel = page.locator('.sheet').filter({has:page.getByText('set_brightness',{exact:true})});
         await configPanel.getByText('set_brightness',{exact:true}).waitFor();
         await configPanel.getByText('默认值 · 50',{exact:true}).waitFor();
@@ -948,8 +1007,13 @@ async function verify(browser, width) {
         await closePlugin.and(page.locator(':focus')).waitFor();
         await page.keyboard.press('Enter');
         await configPanel.waitFor({ state: 'hidden' });
+        await openPlugin();
+        const reopenedClose = await waitForCloseFocus(page, configPanel);
+        await reopenedClose.click();
+        await configPanel.waitFor({ state: 'hidden' });
         await page.getByRole('button',{name:'角色',exact:true}).click();
       };
+      await verifyCornerClose(page, '导入角色配置', () => startImport.click());
       await startImport.click();
       await panel.getByText(create ? "导入会填充新角色的草稿，点击「保存」后创建角色。" : "导入会覆盖当前编辑的角色配置，点击「保存」后生效。", {exact:true}).waitFor();
       assert.ok(await preview.isDisabled());
@@ -960,7 +1024,8 @@ async function verify(browser, width) {
         const { backgroundColor, borderTopWidth, boxShadow } = getComputedStyle(el);
         return { width, height, backgroundColor, borderTopWidth, boxShadow };
       }), { width: 44, height: 44, backgroundColor: 'rgba(0, 0, 0, 0)', borderTopWidth: '0px', boxShadow: 'none' });
-      await closeImport.press('Space');
+      await waitForCloseFocus(page, panel);
+      await page.keyboard.press('Space');
       await panel.waitFor({ state: 'hidden' });
       await startImport.click();
       await input.setInputFiles({name:"bad.json",mimeType:"application/json",buffer:Buffer.from("{")});
@@ -1064,7 +1129,9 @@ async function verify(browser, width) {
     await tools.click();
     await rows.filter({ hasText: '新闻' }).getByRole('checkbox').waitFor();
     assert.deepEqual(await rows.locator('input').evaluateAll(items => items.map(item => item.checked)), [false, true, false]);
-    await page.locator('.role-tool-link').filter({ hasText: '地图' }).click();
+    const openMap = () => page.locator('.role-tool-link').filter({ hasText: '地图' }).click();
+    await verifyCornerClose(page, '地图', openMap);
+    await openMap();
     await page.getByText('地图工具详情', { exact: true }).waitFor();
     await page.locator('.sheet').getByRole('button', {name:'关闭', exact:true}).click();
     await page.getByText('地图工具详情', { exact: true }).waitFor({ state: 'hidden' });
@@ -1086,7 +1153,9 @@ async function verify(browser, width) {
       await page.getByRole('dialog', { name: '同名插件' }).getByRole('button', { name: '关闭' }).click();
     }
     assert.deepEqual(pluginReads, [boundPluginIDs.at(-1), ...boundPluginIDs.slice(0, 2)]);
-    await page.getByRole('button', {name:'新建设备插件'}).click();
+    const openPluginEditor = () => page.getByRole('button', { name: '新建设备插件' }).click();
+    await verifyCornerClose(page, '新建设备插件', openPluginEditor);
+    await openPluginEditor();
     for (const add of await page.locator('.sheet').getByText('添加参数', {exact:true}).all()) await add.click();
     const params = page.locator('.sheet .role-param-card');
     assert.equal(await params.count(), 2);
@@ -1114,6 +1183,28 @@ async function verify(browser, width) {
     assert.deepEqual((await savedWithoutSecondPlugin).postDataJSON().agent_config.device_plugins,
       boundPluginIDs.filter(id => id !== boundPluginIDs[1]));
     await page.getByText('角色已保存', { exact: true }).waitFor();
+    if (width === 390) {
+      focusFixtures = true;
+      await page.reload();
+      await page.locator('.settings-link').filter({ hasText: '测试角色' }).click();
+      await verifyCornerClose(page, '选择角色类型', () => page.locator('button.role-select, taro-button-core.role-select').click());
+      await page.getByRole('button', { name: '扩展能力', exact: true }).click();
+      for (const [title, resource] of [
+        ['知识库', '测试知识库'], ['MCP 工具', '测试自建工具'], ['设备插件', '测试自建插件'],
+      ]) {
+        await page.locator('.resource-disclosure').filter({ hasText: title }).click();
+        const row = page.locator('.role-resource-item').filter({ hasText: resource });
+        await verifyCornerClose(page, '新建' + title, () => page.getByRole('button', { name: '新建' + title, exact: true }).click());
+        await verifyCornerClose(page, '编辑' + title, async () => {
+          if (title === 'MCP 工具') {
+            await row.getByRole('button', { name: '管理工具 ' + resource }).click();
+            await page.locator('.taro__actionSheet').getByText('编辑工具', { exact: true }).click();
+          } else {
+            await row.getByRole('button', { name: '编辑', exact: true }).click();
+          }
+        });
+      }
+    }
     const brand = await page.locator('.console-brand').boundingBox();
     const menu = await page.locator('.console-nav summary').boundingBox();
     assert.ok(brand && menu && brand.x + brand.width <= menu.x && menu.x + menu.width <= width);
@@ -1128,6 +1219,10 @@ async function verify(browser, width) {
       }
       if (route === '/contacts') {
         assert.equal((await page.locator('.web-search-input').evaluate(typography)).fontSize, '16px');
+        if (width === 390) {
+          await verifyCornerClose(page, '添加联系人', () => page.getByRole('button', { name: '＋ 添加联系人', exact: true }).click());
+          await verifyCornerClose(page, '书房设备', () => page.locator('.settings-row').filter({ hasText: '书房设备' }).click());
+        }
       }
       if (route === '/room' && width === 390) {
         const formAction = label => page.locator('.room-page .wide .action').filter({ hasText: label });
@@ -1148,6 +1243,7 @@ async function verify(browser, width) {
         const cells = page.locator('.code-cells');
         const group = await cells.boundingBox(), card = await page.locator('.bind-page .card').boundingBox();
         assert.ok(group && card && Math.abs(group.x + group.width / 2 - card.x - card.width / 2) <= 1);
+        await page.locator('.code-input input').and(page.locator(':focus')).waitFor();
         await page.locator('.code-input').click();
         await cells.locator('.code-cell').first().locator('.code-cell-caret').waitFor();
         const bind = page.getByRole('button', { name:'绑定设备', exact:true });

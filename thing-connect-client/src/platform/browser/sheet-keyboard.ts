@@ -3,8 +3,21 @@ export function bindSheetKeyboard(button: HTMLButtonElement) {
   const panel = button.closest<HTMLElement>('[role="dialog"], .sheet, .device-more-sheet');
   if (!panel || button.closest('dialog')) return;
   panel.setAttribute('aria-modal', 'true');
-  const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-  button.focus({ preventScroll: true });
+  const active = document.activeElement;
+  const opener = active instanceof HTMLElement && !panel.contains(active) ? active : null;
+  let initialFocus: MutationObserver | undefined;
+  if (!panel.contains(active)) {
+    if (button.disabled) {
+      initialFocus = new MutationObserver(() => {
+        if (button.disabled) return;
+        initialFocus?.disconnect();
+        if (document.activeElement === active) button.focus({ preventScroll: true });
+      });
+      initialFocus.observe(button, { attributes: true, attributeFilter: ['disabled'] });
+    } else {
+      button.focus({ preventScroll: true });
+    }
+  }
   const focusable = 'button, input, textarea, select, a[href], [tabindex]';
   const onKey = (event: KeyboardEvent) => {
     if ((event.key !== 'Escape' && event.key !== 'Tab') || event.isComposing || event.defaultPrevented) return;
@@ -28,6 +41,7 @@ export function bindSheetKeyboard(button: HTMLButtonElement) {
   // Taro inputs intercept bubbling key events. Handle native keys during capture.
   document.addEventListener('keydown', onKey, true);
   return () => {
+    initialFocus?.disconnect();
     document.removeEventListener('keydown', onKey, true);
     if (opener?.isConnected) opener.focus({ preventScroll: true });
   };
