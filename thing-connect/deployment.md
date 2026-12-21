@@ -1230,6 +1230,8 @@ Device 的服务状态实例包含以下 `metrics`，通过 Admin 服务状态�
 | `connection_pending` | 待补写 MySQL 的设备数 |
 | `connection_oldest_pending_age_ms` | 最老待写记录的等待时长 |
 | `connection_backlog_measured_at_ms` | 待写积压的采样时间 |
+| `device_verification_reviews_total` | Device 进程累计计数，无指标标签。未签名上报遇到绑定验证码满额并取得复核许可时加 1 |
+| `device_verification_review_timeouts_total` | Device 进程累计计数，无指标标签。取得许可后，复核或复核后的再次准入返回错误，且错误包含 `context.DeadlineExceeded` 或复核上下文已超时时加 1。复核预算取 3 秒与请求剩余预算中的较短者 |
 
 容量相关的投影指标见[容量验收与 Broker 调优](#容量验收与-broker-调优)。
 
