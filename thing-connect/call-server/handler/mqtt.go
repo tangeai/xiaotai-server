@@ -39,18 +39,30 @@ func newEnvelope(from, msgType string, msg any) envelope {
 	}
 }
 
-func (s *Server) publish(ctx context.Context, deviceID string, qos byte, topic string, msgType, from string, msg any) {
-	if err := s.broker.PublishContext(ctx, topic, qos, newEnvelope(from, msgType, msg)); err != nil {
-		log.Printf("call-server: publish %s to %s failed: %v", msgType, deviceID, err)
-	}
+type callersUpdate struct {
+	target string
+	peerID string
 }
 
-func (s *Server) publishCallersUpdate(ctx context.Context, target, action, contactType, peerID string) {
-	s.publish(ctx, target, 1, mqttc.DeviceNotifyTopic(snClientID(target)), "callers_update", "", map[string]any{
-		"action":       action,
-		"contact_type": contactType,
-		"peer_id":      peerID,
-	})
+// publishCallersUpdates shares one short budget across all notifications for a
+// committed change, including when the HTTP request was canceled after commit.
+func (s *Server) publishCallersUpdates(ctx context.Context, action string, updates ...callersUpdate) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	for _, update := range updates {
+		if ctx.Err() != nil {
+			return
+		}
+		topic := mqttc.DeviceNotifyTopic(snClientID(update.target))
+		msg := newEnvelope("", "callers_update", map[string]any{
+			"action":       action,
+			"contact_type": "device",
+			"peer_id":      update.peerID,
+		})
+		if err := s.broker.PublishContext(ctx, topic, 1, msg); err != nil {
+			log.Printf("call-server: publish callers_update to %s failed: %v", update.target, err)
+		}
+	}
 }
 
 // uuidv4 hand-rolls a random UUID (RFC 4122 v4) using crypto/rand, matching the

@@ -439,12 +439,14 @@ func (s *Server) postDeleteAuth(c *gin.Context) {
 	apiresp.OK(c, nil)
 }
 
-// publishAuthUpdate sends callers_update notification to device.
-// Best-effort: errors are only logged.
+// publishAuthUpdate gives the committed authorization change a short,
+// best-effort notification budget independent of the request lifetime.
 func (s *Server) publishAuthUpdate(ctx context.Context, deviceID string) {
 	if s.broker == nil {
 		return
 	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
 	topic := "device/sn_" + deviceID + "/notify"
 	envelope := map[string]any{
 		"type":    "callers_update",

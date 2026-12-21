@@ -297,7 +297,7 @@ func waitToken(ctx context.Context, tok mqtt.Token, errTimeout error) error {
 	}
 }
 
-// Publish sends a message to a topic.
+// Publish sends a message to a topic when no caller context is available.
 func (b *Broker) Publish(topic string, qos byte, payload any) error {
 	return b.PublishContext(context.Background(), topic, qos, payload)
 }
