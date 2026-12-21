@@ -1156,7 +1156,7 @@ Device readiness 不通过的条件：
 | 最老待写连接记录超过 150 秒 | 积压排空后；不以单次 SQL 写入成功掩盖积压 |
 
 > [!IMPORTANT]
-> 在线查询接口沿用现有 Redis 读取语义。其他服务的 Redis 可达不等于状态消费者健康，运维必须同时监控 Device readiness。
+> Admin 和 User 查询设备时共同检查 Device 心跳。在线记录缺失时，当前 Device 实例的 MQTT、presence 和 Redis 依赖须健康，且至少一个实例已完成启动后的 Broker 核对或已运行满 150 秒，才能确认离线。Admin 按设备显示[在线、离线或未知](admin/admin-server/API.md#管理资源)，User 在无法确认列表中的设备状态时返回 503。排查状态未知时，同时检查 Redis 连接和 Device readiness。
 
 #### 设备上线 IP 记录
 

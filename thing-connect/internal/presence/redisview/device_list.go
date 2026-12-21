@@ -1,4 +1,4 @@
-// Package redisview reads the Device-owned presence projection for user queries.
+// Package redisview reads the Device-owned presence projection for device queries.
 package redisview
 
 import (
@@ -15,17 +15,22 @@ import (
 
 type DeviceList struct{ Client *redis.Client }
 
-// DeviceOnline reads projection values and consumer heartbeats in one Redis
-// snapshot. A missing projection is evidence of absence only while Device is
-// consuming and has had time to rebuild the projection after a restart.
-func (r DeviceList) DeviceOnline(ctx context.Context, ids []string) (map[string]bool, error) {
-	online := make(map[string]bool, len(ids))
+// Snapshot contains the existing online records and the coverage needed to
+// interpret a missing record as offline.
+type Snapshot struct {
+	Projections   map[string]string
+	CoversMissing bool
+}
+
+// ReadSnapshot reads online records and consumer heartbeats in one MGET
+// after looking up the registered Device instances.
+func (r DeviceList) ReadSnapshot(ctx context.Context, ids []string) (Snapshot, error) {
 	if len(ids) == 0 {
-		return online, nil
+		return Snapshot{}, nil
 	}
 	heartbeats, err := servicestatus.DeviceHeartbeatKeys(ctx, r.Client)
 	if err != nil {
-		return nil, err
+		return Snapshot{}, err
 	}
 	keys := make([]string, 0, len(ids)+len(heartbeats))
 	for _, id := range ids {
@@ -33,16 +38,30 @@ func (r DeviceList) DeviceOnline(ctx context.Context, ids []string) (map[string]
 	}
 	values, err := r.Client.MGet(ctx, append(keys, heartbeats...)...).Result()
 	if err != nil {
+		return Snapshot{}, err
+	}
+	snapshot := Snapshot{Projections: make(map[string]string, len(ids))}
+	for i, id := range ids {
+		if value, ok := values[i].(string); ok {
+			snapshot.Projections[id] = value
+		}
+	}
+	snapshot.CoversMissing = coversMissingDevices(values[len(ids):], time.Now())
+	return snapshot, nil
+}
+
+// DeviceOnline requires a known status for every device in a User result.
+func (r DeviceList) DeviceOnline(ctx context.Context, ids []string) (map[string]bool, error) {
+	snapshot, err := r.ReadSnapshot(ctx, ids)
+	if err != nil {
 		return nil, err
 	}
-	missing := false
-	for i, id := range ids {
-		value, _ := values[i].(string)
-		online[id] = value != ""
-		missing = missing || value == ""
-	}
-	if missing && !coversMissingDevices(values[len(ids):], time.Now()) {
-		return nil, errors.New("device presence coverage unavailable")
+	online := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		online[id] = snapshot.Projections[id] != ""
+		if !online[id] && !snapshot.CoversMissing {
+			return nil, errors.New("device presence coverage unavailable")
+		}
 	}
 	return online, nil
 }

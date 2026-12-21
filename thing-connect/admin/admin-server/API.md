@@ -130,13 +130,21 @@ MFA 用于登录及首次绑定确认。登录后的管理写操作和恢复码�
 `status` 为 `found`（至少有一个中文归属字段）、`unknown`（无匹配）、`unavailable`（库不可用）、`loopback`、`private`、`reserved`、`invalid` 或 `empty`。部分地区或运营商未知时字段省略，客户端不得自行推断。查询使用服务器离线库，不修改原始 IP 或历史时间；归属地随库版本变化，不代表设备的精确物理位置。
 
 
-`GET /devices` 和 `GET /devices/:device_id` 的设备对象包含在线状态字段：
+`GET /devices`、`GET /devices/:device_id` 和 `GET /users/:id` 中的设备对象包含在线状态字段：
 
 ```json
 {"online":true,"presence_known":true,"last_seen_at":"2026-08-20T12:30:45Z"}
 ```
 
-`online` 依据 Redis 中 150 秒有效期的 MQTT 在线记录判定；设备心跳或 Broker 连接事件会刷新记录。无法确认连接代次的断开事件不直接删除记录，设备离线可能需要等待最后一次有效观测后的 150 秒 TTL 到期。`presence_known=false` 表示 Admin Server 当时无法读取 Redis，不能按离线处理。在线设备的 `last_seen_at` 可能为空；设备产生下一次心跳后会写入最近观测时间。
+Admin 按设备返回状态：
+
+| `presence_known` | `online` | 含义 |
+|---|---|---|
+| `true` | `true` | Redis 中存在有效期内的 MQTT 在线记录 |
+| `true` | `false` | 在线记录缺失，且 Device 的在线状态消费覆盖有效 |
+| `false` | `false` | 状态未知。Redis 读取失败，或在线记录缺失且消费覆盖不足 |
+
+设备心跳或 Broker 连接事件会刷新在线记录。无法确认连接代次的断开事件不直接删除记录，设备离线可能需要等待最后一次有效观测后的 150 秒 TTL 到期。在线设备的 `last_seen_at` 可能为空；设备产生下一次心跳后会写入最近观测时间。消费覆盖的排查步骤见[部署指南](../../deployment.md#设备在线状态消费与升级验收)。
 
 `GET /devices` 列表与设备详情可返回 `firmware_family`、`firmware_version` 和 `build_number`，来自最近的设备上报。
 
