@@ -1065,6 +1065,16 @@ func TestBindByDeviceID_Success(t *testing.T) {
 	if err := json.Unmarshal(listR.Data, &devices); err != nil || len(devices) == 0 {
 		t.Fatalf("device list should contain bound device, parse: %v len=%d", err, len(devices))
 	}
+
+	if err := s.rdb.Del(context.Background(), key).Err(); err != nil {
+		t.Fatal(err)
+	}
+	unavailable := s.usrGET(t, "/v1/user/device/list", tok)
+	if unavailable.HTTPStatus != http.StatusServiceUnavailable || unavailable.Code != 503 ||
+		unavailable.Msg != "设备在线状态暂不可用，请稍后刷新" {
+		t.Fatalf("device list without coverage: HTTP %d, code %d, msg %q",
+			unavailable.HTTPStatus, unavailable.Code, unavailable.Msg)
+	}
 }
 
 // TC-BindByDeviceID-02: CommitBindByDeviceID は FK がないため device_id が存在しなくても

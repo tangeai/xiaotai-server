@@ -21,6 +21,7 @@ const server=http.createServer((req,res)=>{const url=new URL(req.url,'http://loc
   });
   const open=async()=>{await page.goto('http://127.0.0.1:'+server.address().port+'/admin/devices');await page.getByRole('button',{name:'详情与上报属性'}).click();await page.getByText('设备上报属性',{exact:true}).waitFor();};
   await open();const drawer=page.getByRole('dialog');
+  await page.getByText('当前无在线心跳',{exact:true}).waitFor();
   for(const value of ['0','1.0','Team/Repo'])await drawer.getByText(value,{exact:true}).first().waitFor();
   await drawer.getByText('1.3',{exact:true}).waitFor();
   await drawer.getByRole('tab',{name:'实时音视频',exact:true}).click();await drawer.getByText('h264 / mjpeg',{exact:true}).waitFor();
@@ -28,7 +29,11 @@ const server=http.createServer((req,res)=>{const url=new URL(req.url,'http://loc
   await drawer.getByRole('tab',{name:'设备通话',exact:true}).click();await drawer.getByText('是',{exact:true}).waitFor();
   await drawer.getByRole('tab',{name:'微信通话',exact:true}).click();await drawer.getByText('此场景尚未上报',{exact:true}).waitFor();
   await page.setViewportSize({width:390,height:844});await page.waitForFunction(()=>{const box=document.querySelector('[role="dialog"]').getBoundingClientRect();return box.x>=-1&&box.right<=innerWidth+1;});
-  empty=true;await open();await drawer.getByText('暂无可展示的能力上报',{exact:true}).waitFor();
+  empty=true;device.presence_known=false;await open();await drawer.getByText('暂无可展示的能力上报',{exact:true}).waitFor();
+  const row=page.getByRole('row').filter({hasText:'test-device'});
+  await row.getByText('状态未知',{exact:true}).waitFor();
+  await row.getByText('在线状态暂不可确认（Redis 不可用或设备服务暂未覆盖）',{exact:true}).waitFor();
+  assert.equal(await row.getByText('离线',{exact:true}).count(),0);
   for(const key of ['固件来源','固件版本','固件构建号'])assert.equal(await drawer.getByText(key,{exact:true}).locator('xpath=ancestor-or-self::th[1]/following-sibling::td[1]').innerText(),'');
   assert.deepEqual(errors,[]);console.log('PASS admin device profile: offline device, three scenes, codec arrays, boolean/zero values, JSON, absent profiles and mobile drawer');
  } finally {await browser.close();server.close();}

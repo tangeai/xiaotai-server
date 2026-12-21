@@ -59,6 +59,8 @@ type DevicePresence struct {
 	Online     bool
 	LastSeenAt *time.Time
 }
+
+// ResourcePresenceReader returns entries for known device states only.
 type ResourcePresenceReader interface {
 	Read(context.Context, []string) (map[string]DevicePresence, error)
 }
@@ -191,8 +193,8 @@ func (s *ResourceService) enrich(ctx context.Context, rows []ManagedDevice) {
 		return
 	}
 	for i := range rows {
-		v := values[rows[i].DeviceID]
-		rows[i].PresenceKnown = true
+		v, known := values[rows[i].DeviceID]
+		rows[i].PresenceKnown = known
 		rows[i].Online = v.Online
 		rows[i].LastSeenAt = v.LastSeenAt
 	}
