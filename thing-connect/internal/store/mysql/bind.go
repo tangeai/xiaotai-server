@@ -464,13 +464,6 @@ func (s *cacheStore) IncrReportAttempt(ctx context.Context, physHash string, win
 	return count, nil
 }
 
-func (s *cacheStore) SetReportReplay(ctx context.Context, physHash string, val []byte, ttl time.Duration) error {
-	if err := s.rdb.Set(ctx, "rate_reply:"+physHash, string(val), ttl).Err(); err != nil {
-		return fmt.Errorf("cacheStore.SetReportReplay: %w", err)
-	}
-	return nil
-}
-
 func (s *cacheStore) GetReportReplay(ctx context.Context, physHash string) ([]byte, error) {
 	val, err := s.rdb.Get(ctx, "rate_reply:"+physHash).Bytes()
 	if errors.Is(err, redis.Nil) {
@@ -480,14 +473,6 @@ func (s *cacheStore) GetReportReplay(ctx context.Context, physHash string) ([]by
 		return nil, fmt.Errorf("cacheStore.GetReportReplay: %w", err)
 	}
 	return val, nil
-}
-
-func (s *cacheStore) SetVerifyRecord(ctx context.Context, physHash string, val []byte, ttl time.Duration) (bool, error) {
-	ok, err := s.rdb.SetNX(ctx, "verify:"+physHash, string(val), ttl).Result()
-	if err != nil {
-		return false, fmt.Errorf("cacheStore.SetVerifyRecord: %w", err)
-	}
-	return ok, nil
 }
 
 func (s *cacheStore) GetVerifyRecord(ctx context.Context, physHash string) ([]byte, error) {
@@ -501,14 +486,6 @@ func (s *cacheStore) GetVerifyRecord(ctx context.Context, physHash string) ([]by
 	return val, nil
 }
 
-func (s *cacheStore) ReserveDeviceCode(ctx context.Context, code, physHash string, ttl time.Duration) (bool, error) {
-	ok, err := s.rdb.SetNX(ctx, "device_code_lookup:"+code, physHash, ttl).Result()
-	if err != nil {
-		return false, fmt.Errorf("cacheStore.ReserveDeviceCode: %w", err)
-	}
-	return ok, nil
-}
-
 func (s *cacheStore) GetDeviceCodeLookup(ctx context.Context, code string) (string, error) {
 	val, err := s.rdb.Get(ctx, "device_code_lookup:"+code).Result()
 	if errors.Is(err, redis.Nil) {
@@ -518,13 +495,6 @@ func (s *cacheStore) GetDeviceCodeLookup(ctx context.Context, code string) (stri
 		return "", fmt.Errorf("cacheStore.GetDeviceCodeLookup: %w", err)
 	}
 	return val, nil
-}
-
-func (s *cacheStore) DelDeviceCodeLookup(ctx context.Context, code string) error {
-	if err := s.rdb.Del(ctx, "device_code_lookup:"+code).Err(); err != nil {
-		return fmt.Errorf("cacheStore.DelDeviceCodeLookup: %w", err)
-	}
-	return nil
 }
 
 func (s *cacheStore) SetEmailCode(ctx context.Context, email, code string, ttl time.Duration) error {
@@ -601,24 +571,6 @@ func (s *cacheStore) IsInCall(ctx context.Context, deviceID string) (bool, error
 	return true, nil
 }
 
-func (s *cacheStore) DelVerifyAndCode(ctx context.Context, physHash, code string) error {
-	// Clean up verify record, code lookup, rate counter, and replay cache
-	// so the same fingerprint can get a fresh verification code on next Report.
-	if err := s.rdb.Del(ctx,
-		"verify:"+physHash,
-		"device_code_lookup:"+code,
-		"code_lookup:"+code, // remove a pre-isolation key during rolling upgrades
-		"rate:"+physHash,
-		"rate_reply:"+physHash,
-	).Err(); err != nil {
-		return fmt.Errorf("cacheStore.DelVerifyAndCode: %w", err)
-	}
-	// Release one slot from the global pending counter so a new device
-	// can obtain a verification code.
-	s.rdb.Decr(ctx, "global:pending_codes") //nolint:errcheck
-	return nil
-}
-
 // DelEmailCode removes an email verification code (SendCode/Register flow).
 // Unlike DelVerifyAndCode, it does NOT touch global:pending_codes — that
 // counter tracks device report codes only, and email codes never increment it.
@@ -635,13 +587,6 @@ func (s *cacheStore) SetNonce(ctx context.Context, nonce string, ttl time.Durati
 		return false, fmt.Errorf("cacheStore.SetNonce: %w", err)
 	}
 	return ok, nil
-}
-
-func (s *cacheStore) SetPendingBind(ctx context.Context, deviceID, tempClientID string, ttl time.Duration) error {
-	if err := s.rdb.Set(ctx, "pending_bind:"+deviceID, tempClientID, ttl).Err(); err != nil {
-		return fmt.Errorf("cacheStore.SetPendingBind: %w", err)
-	}
-	return nil
 }
 
 func (s *cacheStore) GetPendingBind(ctx context.Context, deviceID string) (string, error) {
@@ -677,48 +622,6 @@ func (s *cacheStore) AddIPFingerprint(ctx context.Context, ip, physHash string, 
 		return false, 0, fmt.Errorf("cacheStore.AddIPFingerprint SCard: %w", err)
 	}
 	return added > 0, count, nil
-}
-
-func (s *cacheStore) IncrGlobalPending(ctx context.Context) (int64, error) {
-	count, err := s.rdb.Incr(ctx, "global:pending_codes").Result()
-	if err != nil {
-		return 0, fmt.Errorf("cacheStore.IncrGlobalPending: %w", err)
-	}
-	return count, nil
-}
-
-func (s *cacheStore) DecrGlobalPending(ctx context.Context) error {
-	if err := s.rdb.Decr(ctx, "global:pending_codes").Err(); err != nil {
-		return fmt.Errorf("cacheStore.DecrGlobalPending: %w", err)
-	}
-	return nil
-}
-
-func (s *cacheStore) ReconcileGlobalPending(ctx context.Context) error {
-	var cursor uint64
-	var count int64
-	for {
-		keys, nextCursor, err := s.rdb.Scan(ctx, cursor, "verify:*", 100).Result()
-		if err != nil {
-			return fmt.Errorf("cacheStore.ReconcileGlobalPending Scan: %w", err)
-		}
-		count += int64(len(keys))
-		cursor = nextCursor
-		if cursor == 0 {
-			break
-		}
-	}
-	if err := s.rdb.Set(ctx, "global:pending_codes", count, 0).Err(); err != nil {
-		return fmt.Errorf("cacheStore.ReconcileGlobalPending Set: %w", err)
-	}
-	return nil
-}
-
-func (s *cacheStore) SetReportFingerprint(ctx context.Context, deviceID, physHash string, ttl time.Duration) error {
-	if err := s.rdb.Set(ctx, "report_fp:"+deviceID, physHash, ttl).Err(); err != nil {
-		return fmt.Errorf("cacheStore.SetReportFingerprint: %w", err)
-	}
-	return nil
 }
 
 func (s *cacheStore) GetReportFingerprint(ctx context.Context, deviceID string) (string, error) {

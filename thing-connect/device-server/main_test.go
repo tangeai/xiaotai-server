@@ -36,3 +36,32 @@ func TestDeviceStatusIncludesBrokerACKMetrics(t *testing.T) {
 		t.Errorf("expected one canceled ACK wait in the snapshot: %v", snapshot)
 	}
 }
+func TestGlobalPendingGCShutdownCancelsBoundedPass(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	rounds := make(chan context.Context, 1)
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		globalPendingGC(ctx, time.Millisecond, func(round context.Context) error {
+			rounds <- round
+			<-round.Done()
+			return round.Err()
+		})
+	}()
+	select {
+	case round := <-rounds:
+		if deadline, ok := round.Deadline(); !ok || time.Until(deadline) > 5*time.Second {
+			t.Fatal("GC pass must have its own five-second deadline")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("GC did not start")
+	}
+	cancel()
+	select {
+	case <-stopped:
+	case <-time.After(time.Second):
+		t.Fatal("in-flight GC pass did not stop with the worker")
+	}
+}

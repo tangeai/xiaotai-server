@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math/big"
 	"strconv"
@@ -239,84 +240,18 @@ func (s *DeviceService) reportSigned(ctx context.Context, hdr ReportHeaders, mac
 			if err != nil {
 				return nil, fmt.Errorf("service.reportSigned GetPendingBind: %w", err)
 			}
-			if storedFP == physHash && pending != "" {
+			if storedFP == physHash && pending != "" && pending == result.TempClientID {
 				return &result, nil
 			}
 			// Upgrade the outstanding anonymous report to a signed report. The
 			// old six-digit code must no longer resolve to the anonymous record.
-			if err := s.cache.DelVerifyAndCode(ctx, physHash, result.Code); err != nil {
+			if err := s.cache.DelVerifyAndCode(ctx, physHash, store.DeviceCodeGeneration{Code: result.Code, TempToken: result.TempToken, TempClientID: result.TempClientID}); err != nil {
 				return nil, fmt.Errorf("service.reportSigned clear unsigned replay: %w", err)
 			}
 		}
 	}
 
-	// ── Generate new code ─────────────────────────────────────────────────
-	// Track in global pending counter for ledger balance (DelVerifyAndCode
-	// unconditionally decrements), but do NOT enforce the cap — signed devices
-	// are trusted.
-	s.cache.IncrGlobalPending(ctx) //nolint:errcheck
-
-	code, err := s.reserveDeviceCode(ctx, physHash)
-	if err != nil {
-		s.cache.DecrGlobalPending(ctx) //nolint:errcheck
-		return nil, fmt.Errorf("service.reportSigned reserveDeviceCode: %w", err)
-	}
-	tempClientID := "tmp_" + generateRandHex4()
-	tempToken, err := issueMQTTToken(tempClientID, tempClientID, s.jwtSecret, cfg.CodeTTL)
-	if err != nil {
-		s.cache.DelDeviceCodeLookup(ctx, code) //nolint:errcheck
-		s.cache.DecrGlobalPending(ctx)         //nolint:errcheck
-		return nil, fmt.Errorf("service.reportSigned issueMQTTToken: %w", err)
-	}
-
-	// Verify record carries the real (trusted) device_id so Bind()'s
-	// pre-burned-device branch triggers automatically for scan-code binds.
-	verifyVal, err := json.Marshal(map[string]string{
-		"code":           code,
-		"temp_token":     tempToken,
-		"physical_id":    physicalID,
-		"device_id":      hdr.DeviceID,
-		"temp_client_id": tempClientID,
-	})
-	if err != nil {
-		s.cache.DelDeviceCodeLookup(ctx, code) //nolint:errcheck
-		s.cache.DecrGlobalPending(ctx)         //nolint:errcheck
-		return nil, fmt.Errorf("service.reportSigned marshal verify: %w", err)
-	}
-
-	set, err := s.cache.SetVerifyRecord(ctx, physHash, verifyVal, cfg.CodeTTL)
-	if err != nil {
-		s.cache.DelDeviceCodeLookup(ctx, code) //nolint:errcheck
-		s.cache.DecrGlobalPending(ctx)         //nolint:errcheck
-		return nil, fmt.Errorf("service.reportSigned SetVerifyRecord: %w", err)
-	}
-	if !set {
-		s.cache.DelDeviceCodeLookup(ctx, code) //nolint:errcheck
-		s.cache.DecrGlobalPending(ctx)         //nolint:errcheck
-		return nil, ErrVerifyPending
-	}
-
-	// Store pending_bind so BindByDeviceID can find the temp MQTT client.
-	if err := s.cache.SetPendingBind(ctx, hdr.DeviceID, tempClientID, cfg.CodeTTL); err != nil {
-		return nil, fmt.Errorf("service.reportSigned SetPendingBind: %w", err)
-	}
-
-	// Store baseline fingerprint for consistency checks on subsequent reports.
-	if err := s.cache.SetReportFingerprint(ctx, hdr.DeviceID, physHash, cfg.CodeTTL); err != nil {
-		return nil, fmt.Errorf("service.reportSigned SetReportFingerprint: %w", err)
-	}
-
-	result := &ReportResult{Code: code, TempToken: tempToken, TempClientID: tempClientID}
-
-	replayVal, err := json.Marshal(result)
-	if err != nil {
-		return nil, fmt.Errorf("service.reportSigned marshal replay: %w", err)
-	}
-	if err := s.cache.SetReportReplay(ctx, physHash, replayVal, cfg.CodeTTL); err != nil {
-		return nil, fmt.Errorf("service.reportSigned SetReportReplay: %w", err)
-	}
-
-	return result, nil
+	return s.createDeviceVerification(ctx, cfg, physHash, physicalID, hdr.DeviceID)
 }
 
 // reportUnsigned handles 情况2: no signature headers, no trusted device_id.
@@ -359,69 +294,7 @@ func (s *DeviceService) reportUnsigned(ctx context.Context, clientIP, mac, devic
 		}
 	}
 
-	// ── L4: global pending verification code cap ──────────────────────────
-	globalCount, err := s.cache.IncrGlobalPending(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("service.reportUnsigned IncrGlobalPending: %w", err)
-	}
-	if globalCount > int64(cfg.GlobalMaxPendingCodes) {
-		s.cache.DecrGlobalPending(ctx) //nolint:errcheck
-		return nil, ErrGlobalBusy
-	}
-
-	// ── Generate new verification code ────────────────────────────────────
-	code, err := s.reserveDeviceCode(ctx, physHash)
-	if err != nil {
-		s.cache.DecrGlobalPending(ctx) //nolint:errcheck
-		return nil, fmt.Errorf("service.reportUnsigned reserveDeviceCode: %w", err)
-	}
-	tempClientID := "tmp_" + generateRandHex4()
-	tempToken, err := issueMQTTToken(tempClientID, tempClientID, s.jwtSecret, cfg.CodeTTL)
-	if err != nil {
-		s.cache.DelDeviceCodeLookup(ctx, code) //nolint:errcheck
-		s.cache.DecrGlobalPending(ctx)         //nolint:errcheck
-		return nil, fmt.Errorf("service.reportUnsigned issueMQTTToken: %w", err)
-	}
-
-	verifyVal, err := json.Marshal(map[string]string{
-		"code":           code,
-		"temp_token":     tempToken,
-		"physical_id":    physicalID,
-		"device_id":      deviceID,
-		"temp_client_id": tempClientID,
-	})
-	if err != nil {
-		s.cache.DelDeviceCodeLookup(ctx, code) //nolint:errcheck
-		s.cache.DecrGlobalPending(ctx)         //nolint:errcheck
-		return nil, fmt.Errorf("service.reportUnsigned marshal verify: %w", err)
-	}
-
-	set, err := s.cache.SetVerifyRecord(ctx, physHash, verifyVal, cfg.CodeTTL)
-	if err != nil {
-		s.cache.DelDeviceCodeLookup(ctx, code) //nolint:errcheck
-		s.cache.DecrGlobalPending(ctx)         //nolint:errcheck
-		return nil, fmt.Errorf("service.reportUnsigned SetVerifyRecord: %w", err)
-	}
-	if !set {
-		s.cache.DelDeviceCodeLookup(ctx, code) //nolint:errcheck
-		s.cache.DecrGlobalPending(ctx)         //nolint:errcheck
-		return nil, ErrVerifyPending
-	}
-
-	// deviceID is always "" here: 情况3 (body device_id without signature)
-	// is rejected by Report() before reportUnsigned is called.
-
-	result := &ReportResult{Code: code, TempToken: tempToken, TempClientID: tempClientID}
-
-	replayVal, err := json.Marshal(result)
-	if err != nil {
-		return nil, fmt.Errorf("service.reportUnsigned marshal replay: %w", err)
-	}
-	if err := s.cache.SetReportReplay(ctx, physHash, replayVal, cfg.CodeTTL); err != nil {
-		return nil, fmt.Errorf("service.reportUnsigned SetReportReplay: %w", err)
-	}
-
-	return result, nil
+	return s.createDeviceVerification(ctx, cfg, physHash, physicalID, deviceID)
 }
 
 // Token verifies HMAC signature and issues an MQTT JWT token.
@@ -516,24 +389,53 @@ func generate6DigitCode() (string, error) {
 
 const deviceCodeReserveAttempts = 10
 
-// reserveDeviceCode generates a code and atomically reserves its reverse
-// lookup. Six-digit codes have a small key space, so generation must retry
-// instead of overwriting an active device's lookup on collision.
-func (s *DeviceService) reserveDeviceCode(ctx context.Context, physHash string) (string, error) {
+// createDeviceVerification retries only reverse-lookup collisions; publication
+// of the record, replay, expiry index and signed-report proof is one operation.
+func (s *DeviceService) createDeviceVerification(ctx context.Context, cfg ServiceConfig, physHash, physicalID, deviceID string) (*ReportResult, error) {
+	tempClientID := "tmp_" + generateRandHex4()
+	tempToken, err := issueMQTTToken(tempClientID, tempClientID, s.jwtSecret, cfg.CodeTTL)
+	if err != nil {
+		return nil, fmt.Errorf("issue temporary MQTT token: %w", err)
+	}
+
+	reviewed := false
 	for attempt := 0; attempt < deviceCodeReserveAttempts; attempt++ {
 		code, err := generate6DigitCode()
 		if err != nil {
-			return "", err
+			return nil, err
 		}
-		reserved, err := s.cache.ReserveDeviceCode(ctx, code, physHash, s.Config().CodeTTL)
+		result := &ReportResult{Code: code, TempToken: tempToken, TempClientID: tempClientID}
+		record, err := json.Marshal(bindCodeRecord{Code: code, TempToken: tempToken, PhysicalID: physicalID, DeviceID: deviceID, TempClientID: tempClientID})
 		if err != nil {
-			return "", err
+			return nil, err
 		}
-		if reserved {
-			return code, nil
+		replay, err := json.Marshal(result)
+		if err != nil {
+			return nil, err
+		}
+		verification := store.DeviceVerification{
+			DeviceCodeGeneration: store.DeviceCodeGeneration{Code: code, TempToken: tempToken, TempClientID: tempClientID, DeviceID: deviceID},
+			Fingerprint:          physHash, Record: record, Replay: replay, TTL: cfg.CodeTTL, Limit: cfg.GlobalMaxPendingCodes,
+		}
+		err = s.cache.CreateDeviceVerification(ctx, verification)
+		if errors.Is(err, store.ErrDeviceVerificationFull) && !reviewed {
+			reviewed = true
+			err = s.cache.RetryDeviceVerificationAfterReview(ctx, verification)
+		}
+		switch {
+		case err == nil:
+			return result, nil
+		case errors.Is(err, store.ErrDeviceVerificationCollision):
+			continue
+		case errors.Is(err, store.ErrDeviceVerificationPending):
+			return nil, ErrVerifyPending
+		case errors.Is(err, store.ErrDeviceVerificationFull):
+			return nil, ErrGlobalBusy
+		default:
+			return nil, fmt.Errorf("create device verification: %w", err)
 		}
 	}
-	return "", ErrGlobalBusy
+	return nil, ErrGlobalBusy
 }
 
 func isSixDigitCode(code string) bool {

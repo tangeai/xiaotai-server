@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"thing-connect/internal/model"
@@ -54,22 +55,36 @@ type UnbindCleanupStore interface {
 	CommitUnbindWithCleanup(ctx context.Context, deviceID string, userID int64, targets []string) error
 }
 
+// DeviceCodeGeneration identifies the report that produced a binding code.
+type DeviceCodeGeneration struct {
+	Code, TempToken, TempClientID, DeviceID string
+}
+
+type DeviceVerification struct {
+	DeviceCodeGeneration
+	Fingerprint    string
+	Record, Replay []byte
+	TTL            time.Duration
+	Limit          int // Applies to unsigned reports only.
+}
+
+var (
+	ErrDeviceVerificationCollision = errors.New("device verification code already reserved")
+	ErrDeviceVerificationPending   = errors.New("device verification already pending for fingerprint")
+	ErrDeviceVerificationFull      = errors.New("device verification limit reached")
+)
+
 // CacheStore handles Redis operations for verification codes and online status.
 type CacheStore interface {
 	// IncrReportAttempt counts Report calls for physHash within window, starting
 	// the window (setting its TTL) on the first call. Returns the count after
 	// incrementing.
 	IncrReportAttempt(ctx context.Context, physHash string, window time.Duration) (int64, error)
-	SetReportReplay(ctx context.Context, physHash string, val []byte, ttl time.Duration) error
+	CreateDeviceVerification(context.Context, DeviceVerification) error
+	RetryDeviceVerificationAfterReview(context.Context, DeviceVerification) error
 	GetReportReplay(ctx context.Context, physHash string) ([]byte, error)
-	SetVerifyRecord(ctx context.Context, physHash string, val []byte, ttl time.Duration) (bool, error)
 	GetVerifyRecord(ctx context.Context, physHash string) ([]byte, error)
-	// Device verification codes need a reverse lookup because the user scans
-	// the six-digit code without knowing the physical fingerprint. Reservation
-	// is collision-safe: reserved=false means another device already owns code.
-	ReserveDeviceCode(ctx context.Context, code, physHash string, ttl time.Duration) (reserved bool, err error)
 	GetDeviceCodeLookup(ctx context.Context, code string) (string, error)
-	DelDeviceCodeLookup(ctx context.Context, code string) error
 
 	// Email verification codes are keyed by email, not by the six-digit code.
 	// This keeps registration completely separate from device binding and lets
@@ -90,10 +105,9 @@ type CacheStore interface {
 	// owns that key; this just reads it so other services (e.g. user-server's
 	// live-preview token issuance) can surface "device busy in a call" to callers.
 	IsInCall(ctx context.Context, deviceID string) (bool, error)
-	DelVerifyAndCode(ctx context.Context, physHash, code string) error
+	DelVerifyAndCode(ctx context.Context, physHash string, generation DeviceCodeGeneration) error
 
 	SetNonce(ctx context.Context, nonce string, ttl time.Duration) (bool, error)
-	SetPendingBind(ctx context.Context, deviceID, tempClientID string, ttl time.Duration) error
 	GetPendingBind(ctx context.Context, deviceID string) (string, error)
 	DelPendingBind(ctx context.Context, deviceID string) error
 
@@ -101,23 +115,6 @@ type CacheStore interface {
 	// (added=true, count) if the fingerprint is new, or (added=false, count)
 	// if it already existed. count is the total unique fingerprints from this IP.
 	AddIPFingerprint(ctx context.Context, ip, physHash string, window time.Duration) (added bool, count int64, err error)
-
-	// IncrGlobalPending increments the global pending verification code counter.
-	IncrGlobalPending(ctx context.Context) (int64, error)
-
-	// DecrGlobalPending decrements the global pending verification code counter.
-	DecrGlobalPending(ctx context.Context) error
-
-	// ReconcileGlobalPending counts active verify:* keys and resets the
-	// global:pending_codes counter to the actual count. Used by the periodic
-	// GC to correct drift caused by expired verification codes whose
-	// DelVerifyAndCode was never called.
-	ReconcileGlobalPending(ctx context.Context) error
-
-	// SetReportFingerprint stores the baseline physHash for a deviceID that
-	// has proven its identity via signature. Used by the signed-report path
-	// for fingerprint consistency checks and by BindByDeviceID for liveness.
-	SetReportFingerprint(ctx context.Context, deviceID, physHash string, ttl time.Duration) error
 
 	// GetReportFingerprint returns the stored baseline physHash for deviceID,
 	// or an empty string if no record exists.
