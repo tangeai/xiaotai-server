@@ -36,7 +36,7 @@ type sharedAuthBroker struct {
 	rooms map[string]int
 }
 
-func (b *sharedAuthBroker) Publish(topic string, _ byte, payload any) error {
+func (b *sharedAuthBroker) PublishContext(_ context.Context, topic string, _ byte, payload any) error {
 	if strings.HasSuffix(topic, "/cmd") {
 		envelope := payload.(map[string]any)
 		fields := envelope["payload"].(map[string]any)

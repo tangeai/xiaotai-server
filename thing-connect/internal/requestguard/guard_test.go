@@ -213,3 +213,25 @@ func TestInvalidLimitsFailBeforeServing(t *testing.T) {
 		}
 	}
 }
+
+func TestClassifyUserDeviceCredentials(t *testing.T) {
+	tests := []struct {
+		method string
+		path   string
+		want   string
+	}{
+		{http.MethodGet, "/v1/user/device/rtc-token?device_id=100001", "token"},
+		{http.MethodPost, "/v1/user/device/watch", "token"},
+		{http.MethodGet, "/v1/user/device/watch", "query"},
+		{http.MethodPost, "/v1/device/watch/lease", "upstream"},
+		{http.MethodPost, "/v1/device/watch/ended", "upstream"},
+	}
+	for _, tt := range tests {
+		tt := tt
+		t.Run(tt.method+" "+tt.path, func(t *testing.T) {
+			if got := Classify(httptest.NewRequest(tt.method, tt.path, nil)); got != tt.want {
+				t.Errorf("Classify = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}

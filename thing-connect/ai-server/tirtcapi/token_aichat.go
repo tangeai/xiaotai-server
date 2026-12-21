@@ -62,7 +62,7 @@ func PostTokenAichat(ctx context.Context, client *http.Client, baseURL, accessKe
 		return "", "", 0, "", fmt.Errorf("aichat: secret_key_id is empty")
 	}
 	if client == nil {
-		client = http.DefaultClient
+		client = internaltirtcapi.DefaultHTTPClient()
 	}
 
 	body, err := json.Marshal(aichatRequest{DeviceID: deviceID, RoleID: roleID})

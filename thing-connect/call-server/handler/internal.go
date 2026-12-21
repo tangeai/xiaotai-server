@@ -38,7 +38,7 @@ func (s *Server) postInternalUnbind(c *gin.Context) {
 		return
 	}
 	for _, peer := range peers {
-		s.publishCallersUpdate(peer, "delete", "device", body.DeviceID)
+		s.publishCallersUpdate(ctx, peer, "delete", "device", body.DeviceID)
 	}
 
 	apiresp.OK(c, nil)

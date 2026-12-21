@@ -135,7 +135,7 @@ func (s *Server) postDeviceContactRequest(c *gin.Context) {
 			apiresp.Fail(c, apiresp.ErrInternal, err.Error())
 			return
 		}
-		s.publishCallersUpdate(body.TargetDeviceID, "accept", "device", self)
+		s.publishCallersUpdate(ctx, body.TargetDeviceID, "accept", "device", self)
 		apiresp.OK(c, gin.H{"status": "accepted", "source": "auto"})
 		return
 	}
@@ -155,7 +155,7 @@ func (s *Server) postDeviceContactRequest(c *gin.Context) {
 		apiresp.Fail(c, contactErrCode(err), err.Error())
 		return
 	}
-	s.publishCallersUpdate(body.TargetDeviceID, "request", "device", self)
+	s.publishCallersUpdate(ctx, body.TargetDeviceID, "request", "device", self)
 	apiresp.OK(c, gin.H{"status": statusName(row.Status), "source": row.Source})
 }
 
@@ -179,7 +179,7 @@ func (s *Server) postDeviceContactRespond(c *gin.Context) {
 		apiresp.Fail(c, contactErrCode(err), err.Error())
 		return
 	}
-	s.publishCallersUpdate(body.PeerDeviceID, body.Action, "device", self)
+	s.publishCallersUpdate(ctx, body.PeerDeviceID, body.Action, "device", self)
 	apiresp.OK(c, gin.H{"status": statusName(row.Status)})
 }
 
@@ -203,7 +203,7 @@ func (s *Server) deleteDeviceContact(c *gin.Context) {
 		apiresp.Fail(c, contactErrCode(err), err.Error())
 		return
 	}
-	s.publishCallersUpdate(peerID, "delete", "device", self)
+	s.publishCallersUpdate(c.Request.Context(), peerID, "delete", "device", self)
 	apiresp.OK(c, nil)
 }
 

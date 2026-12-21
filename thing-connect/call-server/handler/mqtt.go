@@ -39,14 +39,14 @@ func newEnvelope(from, msgType string, msg any) envelope {
 	}
 }
 
-func (s *Server) publish(deviceID string, qos byte, topic string, msgType, from string, msg any) {
-	if err := s.broker.Publish(topic, qos, newEnvelope(from, msgType, msg)); err != nil {
+func (s *Server) publish(ctx context.Context, deviceID string, qos byte, topic string, msgType, from string, msg any) {
+	if err := s.broker.PublishContext(ctx, topic, qos, newEnvelope(from, msgType, msg)); err != nil {
 		log.Printf("call-server: publish %s to %s failed: %v", msgType, deviceID, err)
 	}
 }
 
-func (s *Server) publishCallersUpdate(target, action, contactType, peerID string) {
-	s.publish(target, 1, mqttc.DeviceNotifyTopic(snClientID(target)), "callers_update", "", map[string]any{
+func (s *Server) publishCallersUpdate(ctx context.Context, target, action, contactType, peerID string) {
+	s.publish(ctx, target, 1, mqttc.DeviceNotifyTopic(snClientID(target)), "callers_update", "", map[string]any{
 		"action":       action,
 		"contact_type": contactType,
 		"peer_id":      peerID,

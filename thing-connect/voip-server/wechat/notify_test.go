@@ -152,7 +152,7 @@ type stubPublisher struct {
 	payload any
 }
 
-func (s *stubPublisher) Publish(_ string, _ byte, payload any) error {
+func (s *stubPublisher) PublishContext(_ context.Context, _ string, _ byte, payload any) error {
 	s.called = true
 	s.count++
 	s.payload = payload

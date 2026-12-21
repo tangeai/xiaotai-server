@@ -202,7 +202,7 @@ func PostTokenService(ctx context.Context, client *http.Client, baseURL, accessI
 		return "", "", fmt.Errorf("tirtc app_id is empty")
 	}
 	if client == nil {
-		client = http.DefaultClient
+		client = internaltirtcapi.DefaultHTTPClient()
 	}
 
 	path := tokenWxvoipPath

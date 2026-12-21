@@ -18,7 +18,7 @@ import (
 )
 
 type MQTTPublisher interface {
-	Publish(topic string, qos byte, payload any) error
+	PublishContext(ctx context.Context, topic string, qos byte, payload any) error
 }
 
 type mqttOnlineChecker interface {

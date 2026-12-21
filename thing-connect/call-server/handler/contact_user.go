@@ -257,8 +257,8 @@ func (s *Server) postUserContactRequest(c *gin.Context) {
 			apiresp.Fail(c, apiresp.ErrInternal, err.Error())
 			return
 		}
-		s.publishCallersUpdate(body.DeviceID, "accept", "device", body.TargetDeviceID)
-		s.publishCallersUpdate(body.TargetDeviceID, "accept", "device", body.DeviceID)
+		s.publishCallersUpdate(ctx, body.DeviceID, "accept", "device", body.TargetDeviceID)
+		s.publishCallersUpdate(ctx, body.TargetDeviceID, "accept", "device", body.DeviceID)
 		apiresp.OK(c, gin.H{"status": "accepted", "source": "auto"})
 		return
 	}
@@ -278,7 +278,7 @@ func (s *Server) postUserContactRequest(c *gin.Context) {
 		apiresp.Fail(c, contactErrCode(err), err.Error())
 		return
 	}
-	s.publishCallersUpdate(body.TargetDeviceID, "request", "device", body.DeviceID)
+	s.publishCallersUpdate(ctx, body.TargetDeviceID, "request", "device", body.DeviceID)
 	apiresp.OK(c, gin.H{"status": statusName(row.Status), "source": row.Source})
 }
 
@@ -326,8 +326,8 @@ func (s *Server) postUserContactRespond(c *gin.Context) {
 		apiresp.Fail(c, contactErrCode(err), err.Error())
 		return
 	}
-	s.publishCallersUpdate(responderDevice, body.Action, "device", initiatorDevice)
-	s.publishCallersUpdate(initiatorDevice, body.Action, "device", responderDevice)
+	s.publishCallersUpdate(ctx, responderDevice, body.Action, "device", initiatorDevice)
+	s.publishCallersUpdate(ctx, initiatorDevice, body.Action, "device", responderDevice)
 	apiresp.OK(c, gin.H{"status": statusName(updated.Status)})
 }
 
@@ -412,7 +412,7 @@ func (s *Server) deleteUserContact(c *gin.Context) {
 		return
 	}
 	// The H5 initiated the mutation, so both device caches need invalidation.
-	s.publishCallersUpdate(self, "delete", "device", peer)
-	s.publishCallersUpdate(peer, "delete", "device", self)
+	s.publishCallersUpdate(ctx, self, "delete", "device", peer)
+	s.publishCallersUpdate(ctx, peer, "delete", "device", self)
 	apiresp.OK(c, nil)
 }
