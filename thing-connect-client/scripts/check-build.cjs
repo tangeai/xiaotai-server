@@ -45,6 +45,9 @@ if (target === 'h5') {
   const widget = read('native/captcha/index.wxml').match(/<ne-captcha\b[^>]*>/)?.[0];
   assert.ok(widget, 'Native captcha must render the plugin widget');
   assert.ok(widget.includes(' wx:if="{{mounted && captchaId}}"'), 'Captcha widget must support remounting');
+  for (const attribute of ['data-generation="{{generation}}"', 'id="verification"', 'captcha-id="{{captchaId}}"']) {
+    assert.ok(widget.includes(` ${attribute}`), `ne-captcha must include ${attribute}`);
+  }
   for (const event of ['Init', 'Ready', 'Error', 'Verify', 'Close']) {
     assert.ok(widget.includes(` bind${event.toLowerCase()}="on${event}"`), `ne-captcha must bind ${event}`);
   }
