@@ -1,1 +1,1 @@
-<ne-captcha id="verification" captcha-id="{{captchaId}}" width="630rpx" bindverify="onVerify" bindclose="onClose" />
+<ne-captcha wx:if="{{mounted && captchaId}}" id="verification" captcha-id="{{captchaId}}" width="630rpx" data-generation="{{generation}}" bindinit="onInit" bindready="onReady" binderror="onError" bindverify="onVerify" bindclose="onClose" />

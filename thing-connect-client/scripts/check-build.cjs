@@ -36,6 +36,24 @@ if (target === 'h5') {
   }
   assert.equal(JSON.parse(read('native/captcha/index.json')).usingComponents['ne-captcha'], 'plugin://captcha/ne-captcha');
   assert.match(read('base.wxml'), /<auth-captcha\b/, 'Captcha must survive Taro template compilation');
+  for (const [tag] of read('base.wxml').matchAll(/<auth-captcha\b[^>]*>/g)) {
+    assert.match(tag, /\scaptchaId="\{\{[^"]+\}\}"/, 'Captcha ID must be bound on auth-captcha');
+    for (const event of ['verify', 'close', 'error', 'ready']) {
+      assert.ok(tag.includes(` bind${event}="eh"`), `auth-captcha must forward ${event} to Taro`);
+    }
+  }
+  const widget = read('native/captcha/index.wxml').match(/<ne-captcha\b[^>]*>/)?.[0];
+  assert.ok(widget, 'Native captcha must render the plugin widget');
+  assert.ok(widget.includes(' wx:if="{{mounted && captchaId}}"'), 'Captcha widget must support remounting');
+  for (const event of ['Init', 'Ready', 'Error', 'Verify', 'Close']) {
+    assert.ok(widget.includes(` bind${event.toLowerCase()}="on${event}"`), `ne-captcha must bind ${event}`);
+  }
+  assert.equal(app.plugins?.captcha?.provider, 'wxb7c8f9ea9ceb4663');
+  assert.equal(app.plugins?.captcha?.version, '1.4.1');
+  for (const page of ['login', 'register', 'forgot-password']) {
+    const config = JSON.parse(read(`pages/${page}/index.json`));
+    assert.equal(config.usingComponents?.['auth-captcha'], '../../native/captcha/index', `${page} must register auth-captcha`);
+  }
   assert.match(read('base.wxml'), /<corner-close\b/, 'Corner close must use the native mini program component');
   assert.match(read('native/corner-close/index.wxml'), /<button\b[^>]*aria-label="\{\{label\}\}"/, 'Corner close must retain its accessible name');
   assert.match(wxss, /\.page \.corner-close::?after\s*\{\s*border:\s*0\s*\}/, 'Corner close must suppress the native button rim');

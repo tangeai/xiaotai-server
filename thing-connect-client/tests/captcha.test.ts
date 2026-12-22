@@ -2,7 +2,10 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import fs from 'node:fs';
 import vm from 'node:vm';
-import ts from 'typescript';
+import { fileURLToPath } from 'node:url';
+import { loadSource } from './helpers/load-source.ts';
+
+const nativeSource = fs.readFileSync(new URL('../src/native/captcha/index.js', import.meta.url), 'utf8');
 
 test('插件宽度采用支持的单位，不能使用百分比', () => {
   const template = fs.readFileSync(new URL('../src/native/captcha/index.wxml', import.meta.url), 'utf8');
@@ -10,29 +13,229 @@ test('插件宽度采用支持的单位，不能使用百分比', () => {
   assert.match(width || '', /^(?:auto|[0-9]+(?:\.[0-9]+)?(?:px|rpx|rem)?)$/);
 });
 
-test('首次打开不重置未初始化插件，验证成功与关闭均结束等待', async () => {
-  let opened = 0, resets = 0, solved = false, stale = false;
-  const widget = { popup() { opened++; stale = solved; }, reset() { if (!opened) throw new Error('Cannot read properties of null (reading reset)'); resets++; solved = false; } };
-  let definition: any, rendered: any, handle: any;
-  vm.runInNewContext(fs.readFileSync(new URL('../src/native/captcha/index.js', import.meta.url), 'utf8'), { Component(value: unknown) { definition = value; } });
-  const wrapper = { ...definition.methods, selectComponent() { return widget; }, triggerEvent(name: string, detail: unknown) { rendered.props[name === 'verify' ? 'onVerify' : 'onClose']({ detail }); } };
-  const exports: any = {};
-  const code = ts.transpileModule(fs.readFileSync(new URL('../src/platform/captcha.weapp.tsx', import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true } }).outputText;
-  vm.runInNewContext(code, { exports, setTimeout, clearTimeout, require(name: string) {
-    if (name === '@tarojs/taro') return { __esModule: true, default: { getCurrentPages: () => [{ selectComponent: () => wrapper }] } };
-    if (name === 'react') return { forwardRef: (f: unknown) => f, useEffect() {}, useRef: () => ({ current: undefined }), useImperativeHandle: (_: unknown, factory: () => unknown) => { handle = factory(); } };
-    if (name === 'react/jsx-runtime') return { jsx: (type: string, props: unknown) => ({ type, props }) };
-    if (name === '../domain/http') return { ApiError: class extends Error { constructor(_code: number, message: string) { super(message); } } };
-    throw new Error('Unexpected import: ' + name);
-  } });
-  rendered = exports.Captcha({ config: { enabled: true, provider: 'yidun', public_config: { mini_program_captcha_id: 'fixture-id' } } }, {});
-  const result = handle.verify().catch((error: Error) => error);
-  if (!opened) { await result; assert.fail('首次验证没有调用 popup'); }
-  solved = true; wrapper.onVerify({ detail: [null, 'fixture-proof'] });
-  assert.equal((await result).token, 'fixture-proof');
-  const cancelled = handle.verify(); wrapper.onClose();
-  await assert.rejects(cancelled, /验证已取消/);
-  assert.equal(opened, 2);
-  assert.equal(resets, 1, '业务登录失败后再次验证，必须重置已成功的验证码');
-  assert.equal(stale, false, '第二次不能展示上次成功的勾选状态');
+function fixture(method = 'verify', withNative = true) {
+  let now = 0;
+  let serial = 0;
+  const timers = new Map<number, { at: number; run(): void }>();
+  const clock = {
+    setTimeout(run: () => void, delay: number) {
+      timers.set(++serial, { at: now + delay, run });
+      return serial;
+    },
+    clearTimeout(id: number) { timers.delete(id); },
+    tick(ms: number) {
+      const until = now + ms;
+      for (;;) {
+        const next = [...timers].sort((a, b) => a[1].at - b[1].at)[0];
+        if (!next || next[1].at > until) break;
+        const [id, task] = next;
+        timers.delete(id);
+        now = task.at;
+        task.run();
+      }
+      now = until;
+    },
+  };
+
+  let definition: any, rendered: any, cleanup: () => void, handle: any;
+  const opens: string[] = [];
+  const commits: boolean[] = [];
+  const events: { name: string; detail: unknown }[] = [];
+  const widget = method ? {
+    [method]() {
+      assert.equal(this, widget);
+      opens.push(method);
+    },
+    ...(method === 'verify' ? { popUp() { assert.fail('verify must take precedence'); } } : {}),
+  } : undefined;
+
+  vm.runInNewContext(nativeSource, { ...clock, Component(value: unknown) { definition = value; } });
+  const wrapper = {
+    ...definition.methods,
+    data: { ...definition.data },
+    selectComponent() { return widget; },
+    setData(data: { mounted: boolean }, done: () => void) {
+      Object.assign(this.data, data);
+      commits.push(data.mounted);
+      clock.setTimeout(done, 1);
+    },
+    triggerEvent(name: string, detail: unknown) {
+      events.push({ name, detail });
+      rendered.props['on' + name[0].toUpperCase() + name.slice(1)]({ detail });
+    },
+  };
+  const ref = { current: undefined };
+  let component = withNative ? wrapper : widget;
+  const { Captcha } = loadSource(fileURLToPath(new URL('../src/platform/captcha.weapp.tsx', import.meta.url)), {
+    '@tarojs/taro': { __esModule: true, default: { getCurrentPages: () => [{ selectComponent: () => component }] } },
+    react: {
+      forwardRef: (fn: unknown) => fn,
+      useLayoutEffect: (effect: () => () => void) => { cleanup = effect(); },
+      useRef: () => ref,
+      useImperativeHandle: (_: unknown, factory: () => unknown) => { handle = factory(); },
+    },
+    'react/jsx-runtime': { jsx: (type: string, props: unknown) => ({ type, props }) },
+  }, clock);
+
+  function render(id: string) {
+    cleanup?.();
+    rendered = Captcha({ config: { enabled: true, provider: 'yidun', public_config: { mini_program_captcha_id: id } } }, {});
+  }
+  definition.lifetimes.created.call(wrapper);
+  definition.observers.captchaId.call(wrapper, 'fixture-id');
+  render('fixture-id');
+  return {
+    wrapper, widget, commits, opens, events, clock, timers,
+    verify: () => handle.verify(),
+    setComponent(value: any) { component = value; },
+    emit(name: string, detail?: unknown, generation = wrapper.data.generation) {
+      const event = { detail, currentTarget: { dataset: { generation } } };
+      if (withNative) wrapper['on' + name](event);
+      else rendered.props['on' + name](event);
+    },
+    changeId(id: string) {
+      definition.observers.captchaId.call(wrapper, id);
+      render(id);
+    },
+    detach() {
+      cleanup();
+      definition.lifetimes.detached.call(wrapper);
+    },
+  };
+}
+
+test('桥接优先使用 verify，兼容 show、popUp、popup 并保留接收者', async () => {
+  for (const method of ['verify', 'show', 'popUp', 'popup']) {
+    for (const withNative of [true, false]) {
+      const f = fixture(method, withNative);
+      const proof = f.verify();
+      assert.deepEqual(f.opens, [method]);
+      f.emit('Verify', [null, 'proof']);
+      assert.equal((await proof).token, 'proof');
+      f.detach();
+    }
+  }
+});
+
+test('滑块先错、空载荷和带错误的票据保持原验证，对象载荷才完成当前请求', async () => {
+  const f = fixture();
+  const first = f.verify();
+  assert.deepEqual(f.opens, ['verify'], '没有 ready 的首次提交也立即触发');
+  const failures = [[new Error('slider'), 'stale'], [null, ''], [null, { validate: '  ' }]];
+  for (const detail of failures) f.emit('Verify', detail);
+  assert.equal(f.timers.size, 1);
+  await assert.rejects(f.verify(), /正在进行/);
+  const success = [null, { validate: 'new-proof' }];
+  f.emit('Verify', success);
+  const proof = await first;
+  assert.equal(proof.token, 'new-proof');
+  assert.equal(proof.metadata.captcha_id, 'fixture-id');
+  assert.deepEqual(f.events.map(event => event.detail), [...failures, success]);
+  assert.deepEqual(f.commits, [], '成功事件先于异步重建');
+  f.detach();
+});
+
+test('重建期间重复触发合并为一次，init/ready 和旧事件不会重复打开', async () => {
+  const f = fixture();
+  f.emit('Init', { initialized: true });
+  const first = f.verify();
+  f.emit('Verify', [null, 'first']);
+  await first;
+  const second = f.verify();
+  f.wrapper.show();
+  f.clock.tick(1);
+  f.emit('Ready');
+  f.emit('Verify', [null, 'stale'], 0);
+  f.emit('Close', undefined, 0);
+  f.clock.tick(2);
+  f.emit('Ready');
+  f.clock.tick(1200);
+  assert.deepEqual(f.commits, [false, true]);
+  assert.deepEqual(f.opens, ['verify', 'verify']);
+  f.emit('Verify', [null, 'second']);
+  assert.equal((await second).token, 'second');
+  f.detach();
+});
+
+test('重建后缺少 ready 时短兜底，延迟 ready 不重复触发', async () => {
+  const f = fixture();
+  const first = f.verify();
+  f.emit('Verify', [null, 'first']);
+  await first;
+  const second = f.verify();
+  f.clock.tick(800);
+  f.wrapper.verify();
+  assert.equal(f.opens.length, 1);
+  f.clock.tick(700);
+  assert.equal(f.opens.length, 2);
+  f.emit('Ready');
+  assert.equal(f.opens.length, 2);
+  f.emit('Verify', [null, 'second']);
+  assert.equal((await second).token, 'second');
+  f.detach();
+});
+
+test('插件 error 原样转发并立即释放，关闭后可重新触发', async () => {
+  const f = fixture();
+  const first = f.verify();
+  const error = { code: 123, message: 'fixture' };
+  f.emit('Error', error);
+  await assert.rejects(first, /人机验证加载或校验失败，请重试/);
+  assert.equal(f.events.at(-1)?.detail, error);
+  const second = f.verify();
+  f.clock.tick(3);
+  f.emit('Ready');
+  f.emit('Close');
+  await assert.rejects(second, /验证已取消/);
+  const third = f.verify();
+  f.clock.tick(3);
+  f.emit('Ready');
+  f.emit('Verify', [null, 'third']);
+  assert.equal((await third).token, 'third');
+  assert.equal(f.opens.length, 3);
+  f.detach();
+});
+
+test('验证码 ID 变更及卸载使旧等待、计时器和重建回调失效', async () => {
+  const f = fixture();
+  const old = f.verify();
+  f.changeId('new-id');
+  await assert.rejects(old, /验证已取消/);
+  const current = f.verify();
+  f.clock.tick(3);
+  f.emit('Ready');
+  f.emit('Verify', [null, 'old-proof'], 0);
+  f.emit('Verify', [null, 'new-proof']);
+  const proof = await current;
+  assert.equal(proof.token, 'new-proof');
+  assert.equal(proof.metadata.captcha_id, 'new-id');
+  const last = f.verify();
+  f.clock.tick(0);
+  f.detach();
+  await assert.rejects(last, /验证已取消/);
+  f.clock.tick(120000);
+  assert.equal(f.timers.size, 0);
+  assert.deepEqual(f.commits, [false, true, false]);
+});
+
+test('缺失组件、方法抛错与超时均结束等待，超时后的旧票据无效', async () => {
+  const absent = fixture('', false);
+  await assert.rejects(absent.verify(), /验证控件尚未就绪/);
+  const missingWidget = fixture('');
+  await assert.rejects(missingWidget.verify(), /无法打开验证控件/);
+  assert.equal(missingWidget.timers.size, 0);
+  absent.setComponent({ verify() { throw new Error('fixture'); }, show() { assert.fail('verify threw'); } });
+  await assert.rejects(absent.verify(), /无法打开验证控件/);
+  assert.equal(absent.timers.size, 0);
+  const f = fixture();
+  const expired = f.verify();
+  f.clock.tick(120000);
+  await assert.rejects(expired, /验证超时/);
+  const next = f.verify();
+  f.emit('Verify', [null, 'expired'], 0);
+  f.clock.tick(3);
+  f.emit('Ready');
+  f.emit('Verify', [null, 'fresh']);
+  assert.equal((await next).token, 'fresh');
+  f.detach();
 });

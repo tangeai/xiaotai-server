@@ -96,18 +96,48 @@ test('小程序页面请求短信、注册、密码登录、找回并用新密�
     },
   };
 
-  const widget = { popUp: () => {
-    challenges++;
-    queueMicrotask(() => miniWrapper.onVerify({ detail: [null, 'fixture-human-proof'] }));
-  }, reset() {} };
+  const openedGenerations: number[] = [];
+  let widget: { verify(): void };
+  function newWidget(generation: number) {
+    return { verify() {
+      challenges++;
+      openedGenerations.push(generation);
+      queueMicrotask(() => {
+        const currentTarget = { dataset: { generation } };
+        miniWrapper.onVerify({ currentTarget, detail: [new Error('滑块位置有误'), ''] });
+        miniWrapper.onVerify({ currentTarget, detail: [null, { validate: 'fixture-human-proof' }] });
+      });
+    } };
+  }
+  widget = newWidget(0);
   let native: any;
   const bridge: { current?: { verify(): Promise<unknown> } } = {};
   let definition: any;
-  vm.runInNewContext(fs.readFileSync(source('native/captcha/index.js'), 'utf8'), { Component: (value: unknown) => { definition = value; } });
-  miniWrapper = { ...definition.methods, selectComponent: () => widget, triggerEvent: (_event: string, detail: unknown) => native.props.onVerify({ detail }) };
+  vm.runInNewContext(fs.readFileSync(source('native/captcha/index.js'), 'utf8'), {
+    Component: (value: unknown) => { definition = value; }, setTimeout, clearTimeout,
+  });
+  miniWrapper = {
+    ...definition.methods,
+    data: { ...definition.data },
+    selectComponent: () => widget,
+    setData(data: typeof definition.data, callback: () => void) {
+      Object.assign(this.data, data);
+      if (data.mounted) {
+        widget = newWidget(data.generation);
+        this.onInit({ currentTarget: { dataset: { generation: data.generation } } });
+      }
+      callback();
+    },
+    triggerEvent(event: string, detail: unknown) {
+      const handler = 'on' + event[0].toUpperCase() + event.slice(1);
+      native.props[handler]({ detail });
+    },
+  };
+  definition.lifetimes.created.call(miniWrapper);
+  definition.observers.captchaId.call(miniWrapper, 'fixture-mini-id');
   const { Captcha } = loadSource(source('platform/captcha.weapp.tsx'), {
     '@tarojs/taro': { __esModule: true, default: taro },
-    react: { forwardRef: (fn: unknown) => fn, useEffect() {}, useRef: () => ({ current: undefined }),
+    react: { forwardRef: (fn: unknown) => fn, useLayoutEffect() {}, useRef: () => ({ current: undefined }),
       useImperativeHandle: (ref: typeof bridge, factory: () => typeof bridge.current) => { ref.current = factory(); } },
     'react/jsx-runtime': runtime,
   });
@@ -242,10 +272,14 @@ test('小程序页面请求短信、注册、密码登录、找回并用新密�
   button('auth-submit');
   await until(() => screen()[0].props.className === 'page auth-page auth-login');
   assert.equal(get(node => node.props.name === 'identifier').value, phone.slice(3));
+  const beforeRejectedLogin = challenges;
   consent(); input('password', 'weapp-password'); button('auth-submit');
   await until(() => screen().some(node => node.props.children === '账号或密码凭证无效'));
+  assert.equal(challenges, beforeRejectedLogin + 1);
   input('password', 'weapp-new-password'); button('auth-submit');
   await until(() => departures.length === 3);
+  assert.equal(challenges, beforeRejectedLogin + 2);
+  assert.ok(openedGenerations.at(-1)! > openedGenerations.at(-2)!, '401 后用新插件实例完成二次验证');
   assert.deepEqual(calls.map(call => [call.path.split('/phone')[1], call.status]), [
     ['/send-code', 200], ['/register/verify-code', 400], ['/register/verify-code', 200], ['/register', 200], ['/login', 200], ['/password-reset/send-code', 200],
     ['/password-reset', 200], ['/login', 401], ['/login', 200],
