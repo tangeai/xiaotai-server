@@ -46,14 +46,18 @@ function fixture(method = 'verify', withNative = true) {
       assert.equal(this, widget);
       opens.push(method);
     },
-    ...(method === 'verify' ? { popUp() { assert.fail('verify must take precedence'); } } : {}),
+    ...(method === 'verify' ? {
+      getCaptchaType: () => 'intellisense',
+      popUp() { assert.fail('verify must take precedence'); },
+    } : {}),
   } : undefined;
 
+  let plugin: unknown = widget;
   vm.runInNewContext(nativeSource, { ...clock, Component(value: unknown) { definition = value; } });
   const wrapper = {
     ...definition.methods,
     data: { ...definition.data },
-    selectComponent() { return widget; },
+    selectComponent() { return plugin; },
     setData(data: { mounted: boolean }, done: () => void) {
       Object.assign(this.data, data);
       commits.push(data.mounted);
@@ -87,6 +91,7 @@ function fixture(method = 'verify', withNative = true) {
   return {
     wrapper, widget, commits, opens, events, clock, timers,
     verify: () => handle.verify(),
+    setWidget(value: unknown) { plugin = value; },
     setComponent(value: any) { component = value; },
     emit(name: string, detail?: unknown, generation = wrapper.data.generation) {
       const event = { detail, currentTarget: { dataset: { generation } } };
@@ -115,6 +120,217 @@ test('桥接优先使用 verify，兼容 show、popUp、popup 并保留接收者
       f.detach();
     }
   }
+});
+
+const initializedPopup = { smart: false };
+const cases = [
+  { name: 'intellisense 优先于 smart=false', type: ' Intellisense ', data: { isInit: true, smart: false }, open: 'verify' },
+  { name: 'bind 使用无感入口', type: 'bind', open: 'verify' },
+  { name: 'invisible 使用无感入口', type: 'invisible', open: 'verify' },
+  { name: 'jigsaw 优先于 smart=true', type: 'JIGSAW', data: { isInit: true, smart: true }, open: 'popup' },
+  { name: '未知非空类型使用弹窗', type: 'future-challenge', open: 'popup' },
+  { name: '空类型和 ready 使用 smart=false', type: ' ', ready: true, data: initializedPopup, open: 'popup' },
+  { name: '空类型和 isInit 使用 configSmart=false', type: '', data: { isInit: true, configSmart: false }, open: 'popup' },
+  { name: '空类型和 serverConfig 优先使用其 smart=false', type: '', data: { smart: true, config: { __serverConfig__: initializedPopup } }, open: 'popup' },
+  { name: 'serverConfig 的 smart=true 优先于组件的 false', data: { smart: false, config: { __serverConfig__: { smart: true } } }, open: 'verify' },
+  { name: '未初始化时忽略默认 false', data: { isInit: false, smart: false, configSmart: false }, open: 'verify' },
+  { name: '初始化后不将字符串 false 当成布尔值', data: { isInit: true, smart: 'false' }, open: 'verify' },
+  { name: '类型探测抛错后使用初始化状态', probeThrows: true, data: { isInit: true, smart: false }, open: 'popup' },
+  { name: '类型探测抛错且状态未知时使用 verify', probeThrows: true, open: 'verify' },
+  { name: '缺少弹窗方法时回退到 show', type: 'slider', noPopup: true, open: 'show' },
+  { name: '缺少 verify 时回退到 popup', type: 'intellisense', noVerify: true, open: 'popup' },
+];
+
+for (const { name, type, ready, data, open, probeThrows, noPopup, noVerify } of cases) {
+  test(name, async () => {
+    const f = fixture();
+    Object.assign(f.widget!, {
+      data,
+      getCaptchaType: type === undefined && !probeThrows ? undefined : function (this: unknown) {
+        assert.equal(this, f.widget);
+        if (probeThrows) throw new Error('type unavailable');
+        return type;
+      },
+      verify: noVerify ? null : function (this: unknown) {
+        assert.equal(this, f.widget);
+        f.opens.push('verify');
+      },
+      popUp: 'not a method',
+      popup: noPopup ? undefined : function (this: unknown) {
+        assert.equal(this, f.widget);
+        f.opens.push('popup');
+      },
+      show() {
+        assert.equal(this, f.widget);
+        f.opens.push('show');
+      },
+    });
+    if (ready) f.emit('Ready');
+    const proof = f.verify();
+    assert.deepEqual(f.opens, [open]);
+    f.emit('Verify', [null, 'proof']);
+    assert.equal((await proof).token, 'proof');
+    f.detach();
+  });
+}
+
+test('弹窗调用抛错时释放等待且同一次触发不会回退到 verify', async () => {
+  const f = fixture();
+  Object.assign(f.widget!, {
+    getCaptchaType: () => 'jigsaw',
+    popUp() {
+      f.opens.push('popUp');
+      throw new Error('popup failed');
+    },
+  });
+  await assert.rejects(f.verify(), /无法打开验证控件/);
+  assert.deepEqual(f.opens, ['popUp']);
+  assert.equal(f.timers.size, 0);
+  f.detach();
+});
+
+test('排队时 init 的空类型不触发，ready 后无感才用 verify', async () => {
+  const f = fixture();
+  let type = '';
+  f.setWidget({
+    popup() { f.opens.push('popup'); },
+    reset() {},
+    getCaptchaType: () => type,
+    verify() { f.opens.push('verify'); },
+  });
+  f.wrapper.cancel();
+  const proof = f.verify();
+  f.clock.tick(3);
+  f.emit('Init');
+  f.clock.tick(998);
+  assert.deepEqual(f.opens, []);
+  assert.deepEqual(f.events, []);
+  type = 'intellisense';
+  f.emit('Ready');
+  assert.deepEqual(f.opens, ['verify']);
+  f.emit('Verify', [null, 'ready-proof']);
+  assert.equal((await proof).token, 'ready-proof');
+  f.detach();
+});
+
+test('滑块 ready 后类型仍为空，仅用 popup，关闭后可再次验证', async () => {
+  const f = fixture();
+  let type = '';
+  f.setWidget({
+    popup() { f.opens.push('popup'); type = 'jigsaw'; },
+    reset() { type = ''; },
+    getCaptchaType: () => type,
+    verify() { f.opens.push('verify'); },
+  });
+  f.emit('Ready');
+  const closed = f.verify();
+  assert.deepEqual(f.opens, ['popup']);
+  f.emit('Close');
+  await assert.rejects(closed, /验证已取消/);
+  type = '';
+  const proof = f.verify();
+  f.clock.tick(3);
+  f.emit('Ready');
+  assert.deepEqual(f.opens, ['popup', 'popup']);
+  f.emit('Verify', [null, 'slider-proof']);
+  assert.equal((await proof).token, 'slider-proof');
+  f.detach();
+});
+
+const mismatch = 'verify can only be invoked in intellisense mode';
+
+test('未 ready 抢先点击和 1 秒兜底的错配只回退一次且保留票据等待', async () => {
+  for (const queued of [false, true]) {
+    const f = fixture();
+    f.setWidget({
+      popup() { f.opens.push('popup'); },
+      reset() {},
+      getCaptchaType: () => '',
+      verify() {
+        f.opens.push('verify');
+        if (!queued) f.emit('Error', new Error(mismatch));
+      },
+    });
+    if (queued) f.wrapper.cancel();
+    const proof = f.verify();
+    if (queued) {
+      f.clock.tick(3);
+      f.emit('Init');
+      f.clock.tick(998);
+      assert.deepEqual(f.opens, []);
+      f.clock.tick(1);
+      assert.deepEqual(f.opens, ['verify']);
+      f.emit('Error', { errMsg: mismatch.toUpperCase() });
+    }
+    assert.deepEqual(f.opens, ['verify', 'popup']);
+    assert.deepEqual(f.events, []);
+    assert.equal(f.wrapper.data.generation, queued ? 1 : 0);
+    await assert.rejects(f.verify(), /正在进行/);
+    f.emit('Verify', [null, 'fallback-proof']);
+    assert.equal((await proof).token, 'fallback-proof');
+    f.detach();
+  }
+});
+
+test('重复错配、缺少弹窗、调用抛错及一般错误立即释放等待', async () => {
+  for (const failure of ['repeated', 'missing', 'throw', 'generic']) {
+    const f = fixture();
+    const detail = { message: failure === 'generic' ? 'network error' : mismatch };
+    f.setWidget({
+      getCaptchaType: () => '',
+      verify() { f.opens.push('verify'); f.emit('Error', detail); },
+      popup: failure === 'missing' ? undefined : () => {
+        f.opens.push('popup');
+        if (failure === 'throw') throw new Error('popup failed');
+        f.emit('Error', mismatch);
+      },
+    });
+    await assert.rejects(f.verify(), /人机验证加载或校验失败，请重试/);
+    assert.deepEqual(f.opens, failure === 'missing' || failure === 'generic' ? ['verify'] : ['verify', 'popup']);
+    assert.equal(f.events.filter(event => event.name === 'error').length, 1);
+    f.detach();
+  }
+});
+
+test('初始和重建期间的加载错误等待显式重试，过期事件不会影响新请求', async () => {
+  const f = fixture();
+  f.emit('Error');
+  f.clock.tick(3000);
+  assert.deepEqual(f.commits, []);
+  assert.equal(f.timers.size, 0);
+
+  const first = f.verify();
+  f.clock.tick(1);
+  f.emit('Error');
+  await assert.rejects(first, /人机验证加载或校验失败，请重试/);
+  f.clock.tick(3000);
+  assert.deepEqual(f.commits, [false, true]);
+  assert.deepEqual(f.opens, []);
+  assert.equal(f.timers.size, 0);
+
+  const retry = f.verify();
+  f.clock.tick(3);
+  f.emit('Error', undefined, 1);
+  f.emit('Init');
+  f.emit('Ready');
+  f.clock.tick(3000);
+  assert.deepEqual(f.commits, [false, true, false, true]);
+  assert.deepEqual(f.opens, ['verify']);
+  f.emit('Verify', [null, 'retry-proof']);
+  assert.equal((await retry).token, 'retry-proof');
+  f.detach();
+});
+
+test('同代插件在初始错误后就绪时可直接完成验证', async () => {
+  const f = fixture();
+  f.emit('Error');
+  f.emit('Ready');
+  const proof = f.verify();
+  assert.deepEqual(f.opens, ['verify']);
+  assert.deepEqual(f.commits, []);
+  f.emit('Verify', [null, 'recovered-proof']);
+  assert.equal((await proof).token, 'recovered-proof');
+  f.detach();
 });
 
 test('滑块先错、空载荷和带错误的票据保持原验证，对象载荷才完成当前请求', async () => {
