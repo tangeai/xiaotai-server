@@ -99,13 +99,23 @@ test('小程序页面请求短信、注册、密码登录、找回并用新密�
   const openedGenerations: number[] = [];
   const openedMethods: string[] = [];
   let widget: ReturnType<typeof newWidget>;
+  let widgetReady = false;
   function newWidget(generation: number) {
     const slider = generation % 2 === 1;
-    function open(method: string) {
-      assert.equal(method, slider ? 'popup' : 'verify');
-      challenges++;
+    let sliderOpened = false;
+    function open(method: 'verify' | 'popup') {
       openedGenerations.push(generation);
       openedMethods.push(method);
+      if (slider && method === 'verify') {
+        queueMicrotask(() => miniWrapper.onError({
+          currentTarget: { dataset: { generation } },
+          detail: { errMsg: 'verify can only be invoked in intellisense mode' },
+        }));
+        return;
+      }
+      if (!slider && method === 'popup') return;
+      sliderOpened = slider;
+      challenges++;
       queueMicrotask(() => {
         const currentTarget = { dataset: { generation } };
         if (slider) miniWrapper.onVerify({ currentTarget, detail: [new Error('滑块位置有误'), ''] });
@@ -113,9 +123,10 @@ test('小程序页面请求短信、注册、密码登录、找回并用新密�
       });
     }
     return {
-      getCaptchaType: () => slider ? 'jigsaw' : 'intellisense',
+      getCaptchaType: () => slider ? (sliderOpened ? 'jigsaw' : '') : (widgetReady ? 'intellisense' : ''),
       verify: () => open('verify'),
       popup: () => open('popup'),
+      reset() { sliderOpened = false; },
     };
   }
   widget = newWidget(0);
@@ -132,8 +143,15 @@ test('小程序页面请求短信、注册、密码登录、找回并用新密�
     setData(data: typeof definition.data, callback: () => void) {
       Object.assign(this.data, data);
       if (data.mounted) {
+        widgetReady = false;
         widget = newWidget(data.generation);
-        this.onInit({ currentTarget: { dataset: { generation: data.generation } } });
+        const event = { currentTarget: { dataset: { generation: data.generation } } };
+        this.onInit(event);
+        // The third challenge relies on the bridge timeout and same-instance fallback.
+        if (data.generation !== 3) queueMicrotask(() => {
+          widgetReady = true;
+          this.onReady(event);
+        });
       }
       callback();
     },
@@ -280,6 +298,8 @@ test('小程序页面请求短信、注册、密码登录、找回并用新密�
   now += 61000;
   input('identifier', phone); button('auth-inline-button');
   await until(() => calls.length === 6 && !get(node => node.props.className === 'auth-submit').disabled);
+  assert.deepEqual(openedMethods.slice(2), ['verify', 'popup']);
+  assert.deepEqual(openedGenerations.slice(2), [3, 3]);
   assert.deepEqual(JSON.parse(JSON.stringify(calls[5].body)), { phone, captcha: expectedProof });
   input('code', await sms('password_reset', '123456'));
   input('password', 'weapp-new-password'); input('confirm', 'weapp-new-password');

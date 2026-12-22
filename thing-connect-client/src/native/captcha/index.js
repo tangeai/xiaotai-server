@@ -1,5 +1,7 @@
 const READY_FALLBACK_MS = 1000;
 const INVISIBLE_TYPES = ['intellisense', 'bind', 'invisible'];
+const POPUP_METHODS = ['popUp', 'popup', 'show'];
+const VERIFY_MODE_ERROR = /only be invoked in intellisense/i;
 
 function prefersPopup(widget, ready) {
   let type;
@@ -17,9 +19,21 @@ function prefersPopup(widget, ready) {
   // The plugin can expose a default smart=false before it has initialized.
   if (ready === true || data?.isInit === true || serverConfig != null) {
     const smart = serverConfig?.smart ?? data?.smart ?? data?.configSmart;
-    return smart === false;
+    if (smart === true) return false;
+    if (smart === false) return true;
   }
-  return false;
+  // The cross-plugin handle may expose neither a type nor data before opening a slider.
+  return ready === true;
+}
+
+function isVerifyModeError(detail) {
+  try {
+    return VERIFY_MODE_ERROR.test(detail?.message)
+      || VERIFY_MODE_ERROR.test(detail?.errMsg)
+      || VERIFY_MODE_ERROR.test(String(detail));
+  } catch {
+    return false;
+  }
 }
 
 Component({
@@ -29,7 +43,8 @@ Component({
     created() {
       this.captcha = {
         generation: 0, ready: false, errored: false, verified: false, remounting: false,
-        pendingTrigger: false, active: false, timer: undefined,
+        pendingTrigger: false, active: false, openedMethod: undefined, popupRetried: false,
+        timer: undefined,
       };
     },
     detached() {
@@ -71,20 +86,28 @@ Component({
       this.clearTrigger();
       this.remount();
     },
-    openWidget() {
+    openWidget(popupOnly = false) {
       const state = this.captcha;
       const widget = this.selectComponent('#verification');
       if (!widget) throw new Error('验证控件尚未就绪');
-      const methods = prefersPopup(widget, state.ready)
-        ? ['popUp', 'popup', 'show', 'verify']
-        : ['verify', 'popUp', 'popup', 'show'];
+      if (!popupOnly) state.popupRetried = false;
+      let methods = POPUP_METHODS;
+      if (!popupOnly) {
+        methods = prefersPopup(widget, state.ready) ? [...POPUP_METHODS, 'verify'] : ['verify', ...POPUP_METHODS];
+      }
+      const generation = state.generation;
       for (const name of methods) {
         const open = widget[name];
         if (typeof open !== 'function') continue;
+        const openedMethod = name === 'verify' ? 'verify' : 'popup';
+        state.openedMethod = openedMethod;
         state.active = true;
         try {
           open.call(widget);
         } catch {
+          // A synchronous plugin callback may already have retried or finished this attempt.
+          if (this.captcha !== state || state.generation !== generation
+              || !state.active || state.openedMethod !== openedMethod) return;
           state.active = false;
           throw new Error('无法打开验证控件');
         }
@@ -139,7 +162,9 @@ Component({
       return this.captcha && this.data.mounted && !this.captcha.verified
         && String(event.currentTarget?.dataset?.generation) === String(this.captcha.generation);
     },
-    onInit(event) { this.onReady(event); },
+    onInit(event) {
+      if (this.isCurrentEvent(event)) this.captcha.errored = false;
+    },
     onReady(event) {
       if (!this.isCurrentEvent(event)) return;
       this.captcha.ready = true;
@@ -149,12 +174,24 @@ Component({
     },
     onError(event) {
       if (!this.isCurrentEvent(event)) return;
-      const wasActive = this.captcha.active;
-      if (!wasActive) this.captcha.errored = true;
-      if (this.captcha.remounting) this.captcha.pendingTrigger = false;
+      const state = this.captcha;
+      const wasActive = state.active;
+      const detail = event.detail;
+      if (wasActive && state.openedMethod === 'verify' && !state.popupRetried && isVerifyModeError(detail)) {
+        state.popupRetried = true;
+        state.active = false;
+        try {
+          this.openWidget(true);
+          return;
+        } catch {
+          // Report the plugin error when no popup method can open the challenge.
+        }
+      }
+      if (!wasActive) state.errored = true;
+      if (state.remounting) state.pendingTrigger = false;
       else this.clearTrigger();
       if (wasActive) this.remount();
-      this.triggerEvent('error', event.detail);
+      this.triggerEvent('error', detail);
     },
     onClose(event) {
       if (!this.isCurrentEvent(event)) return;

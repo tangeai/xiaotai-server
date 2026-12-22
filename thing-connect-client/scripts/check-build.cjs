@@ -42,14 +42,14 @@ if (target === 'h5') {
       assert.ok(tag.includes(` bind${event}="eh"`), `auth-captcha must forward ${event} to Taro`);
     }
   }
-  const widget = read('native/captcha/index.wxml').match(/<ne-captcha\b[^>]*>/)?.[0];
+  const widget = read('native/captcha/index.wxml').match(/<ne-captcha(?=\s|\/?>)[^>]*>/)?.[0];
   assert.ok(widget, 'Native captcha must render the plugin widget');
-  assert.ok(widget.includes(' wx:if="{{mounted && captchaId}}"'), 'Captcha widget must support remounting');
-  for (const attribute of ['data-generation="{{generation}}"', 'id="verification"', 'captcha-id="{{captchaId}}"']) {
-    assert.ok(widget.includes(` ${attribute}`), `ne-captcha must include ${attribute}`);
-  }
+  assert.match(widget, /\swx:if="{{mounted && captchaId}}"(?=\s|\/?>)/, 'Captcha widget must support remounting');
+  assert.match(widget, /\sdata-generation="{{generation}}"(?=\s|\/?>)/, 'ne-captcha must bind its generation');
+  assert.match(widget, /\sid="verification"(?=\s|\/?>)/, 'ne-captcha must expose the verification selector');
+  assert.match(widget, /\scaptcha-id="{{captchaId}}"(?=\s|\/?>)/, 'ne-captcha must bind its captcha ID');
   for (const event of ['Init', 'Ready', 'Error', 'Verify', 'Close']) {
-    assert.ok(widget.includes(` bind${event.toLowerCase()}="on${event}"`), `ne-captcha must bind ${event}`);
+    assert.match(widget, new RegExp(`\\sbind${event.toLowerCase()}="on${event}"(?=\\s|/?>)`), `ne-captcha must bind ${event}`);
   }
   assert.equal(app.plugins?.captcha?.provider, 'wxb7c8f9ea9ceb4663');
   assert.equal(app.plugins?.captcha?.version, '1.4.1');
