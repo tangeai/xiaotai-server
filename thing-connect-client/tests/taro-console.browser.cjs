@@ -71,6 +71,78 @@ async function verifyRoleDialogHintStyles(dialog) {
   assert.deepEqual(hint, { fontSize: '13.52px', color: 'rgb(88, 103, 95)' });
 }
 
+async function verifyLoginLoading(page) {
+  const configResponse = Promise.withResolvers();
+  let loginResponse = Promise.withResolvers();
+  let requests = 0;
+  const configURL = site + '/v1/config/captcha';
+  const loginURL = site + '/v1/user/login';
+  const loadConfig = async route => {
+    await configResponse.promise;
+    await route.fallback();
+  };
+  const rejectLogin = async route => {
+    requests++;
+    await loginResponse.promise;
+    await route.fulfill({ json: { code: 401, msg: '账号或密码凭证无效' } });
+  };
+  await page.route(configURL, loadConfig);
+  await page.route(loginURL, rejectLogin);
+  try {
+    await page.goto(site + '/login');
+    const submit = page.locator('.auth-submit');
+    const spinner = submit.locator('.weui-loading');
+    const ready = async () => {
+      await submit.getByText('登录', { exact: true }).waitFor();
+      await spinner.waitFor({ state: 'detached' });
+      assert.ok(await submit.isEnabled());
+    };
+    const loading = async label => {
+      await submit.getByText(label, { exact: true }).waitFor();
+      await spinner.waitFor({ timeout: 5000 });
+      assert.ok(await submit.isDisabled());
+      const icon = await spinner.boundingBox();
+      const button = await submit.boundingBox();
+      assert.ok(icon.width > 0 && icon.height > 0);
+      assert.ok(icon.x >= button.x && icon.x + icon.width <= button.x + button.width);
+      assert.ok(icon.y >= button.y && icon.y + icon.height <= button.y + button.height);
+    };
+    await loading('正在加载验证…');
+    configResponse.resolve();
+    await ready();
+    await page.locator('input[name="identifier"]').fill('fixture@example.test');
+    const hiddenPassword = page.locator('input[name="password"][type="password"]');
+    await hiddenPassword.fill('browser-fixture');
+    const visibility = page.locator('.auth-visibility');
+    await visibility.click();
+    await page.locator('input[name="password"][type="text"]').waitFor();
+    await visibility.click();
+    await hiddenPassword.waitFor();
+    await page.locator('.auth-checkbox').click();
+    const idleBox = await submit.boundingBox();
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      const request = page.waitForRequest(loginURL);
+      await submit.click();
+      await request;
+      await loading('处理中');
+      const busyBox = await submit.boundingBox();
+      assert.equal(busyBox.width, idleBox.width);
+      assert.equal(busyBox.height, idleBox.height);
+      await submit.press('Enter');
+      loginResponse.resolve();
+      await page.locator('.auth-feedback').getByText('账号或密码凭证无效').waitFor();
+      await ready();
+      assert.equal(requests, attempt);
+      loginResponse = Promise.withResolvers();
+    }
+  } finally {
+    configResponse.resolve();
+    loginResponse.resolve();
+    await page.unroute(configURL, loadConfig);
+    await page.unroute(loginURL, rejectLogin);
+  }
+}
+
 async function verify(browser, width) {
   const page = await browser.newPage({ viewport: { width, height: 860 }, locale: 'zh-CN' });
   let unavailable = true;
@@ -136,6 +208,10 @@ async function verify(browser, width) {
   const savedIntervals = [];
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
+  // Stencil catches DOM render failures and reports them through the console.
+  page.on('console', message => {
+    if (message.type() === 'error' && /NotFoundError/.test(message.text())) errors.push(message.text());
+  });
   async function verifyAuthentication() {
     await page.clock.install();
     const digits = process.env.PHONE_AUTH_FIXTURE_NUMBER || '1990000012';
@@ -1403,6 +1479,7 @@ async function verify(browser, width) {
     assert.equal(registration.registration_token, 'email-fixture-grant');
     if (width === 390) await verifyAccountStatuses();
     await page.evaluate(() => localStorage.removeItem('token'));
+    if (width === 390) await verifyLoginLoading(page);
     await page.goto(site + '/agent?device_id=fixture');
     await page.waitForURL('**/login');
     const emailInput = page.locator('input[name="identifier"]');

@@ -2,7 +2,7 @@ import { Button as TaroButton } from '@tarojs/components';
 import type { ComponentProps, KeyboardEvent } from 'react';
 
 // Keep pointer events in Taro's event system, including inside modal sheets.
-export function Button(props: ComponentProps<typeof TaroButton>) {
+export function Button({ children, ...props }: ComponentProps<typeof TaroButton>) {
   const keyboard = {
     role: 'button',
     tabIndex: props.disabled ? -1 : 0,
@@ -13,5 +13,7 @@ export function Button(props: ComponentProps<typeof TaroButton>) {
       event.currentTarget.click();
     },
   };
-  return <TaroButton {...props} {...keyboard} />;
+  // React's direct text children use textContent, which removes Stencil's slot markers.
+  // A Fragment lets React update the text node without adding a DOM wrapper.
+  return <TaroButton {...props} {...keyboard}><>{children}</></TaroButton>;
 }
