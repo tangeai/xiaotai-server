@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react';
+import { presentation } from './presentation';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { createRoot } from 'react-dom/client';
-import { MediaSession, type Credential, type MediaSDK, type PlayerState, type StreamProfile } from './session';
+import { MediaSession, type Credential, type MediaSDK, type PlayerState } from './session';
 import { openWatch, sessionToken } from './api';
 import messages from '../../thing-connect/user-server/user-i18n.json';
 import './player.css';
@@ -9,21 +10,6 @@ window.WebI18n?.addMessages(messages);
 const t = (text: string) => window.WebI18n?.t(text) ?? text;
 const subscribeLanguage = (listener: () => void) => window.WebI18n?.onChange(listener) ?? (() => {});
 
-function presentation(profile?: StreamProfile): { box: CSSProperties; canvas: CSSProperties } {
-  const value = profile?.aspect_ratio;
-  let ratio = 16 / 9;
-  if (typeof value === 'number' && Number.isFinite(value) && value > 0) ratio = value;
-  if (typeof value === 'string') {
-    const match = /^(\d+):(\d+)$/.exec(value.trim());
-    if (match && +match[1] >= 1 && +match[1] <= 9999 && +match[2] >= 1 && +match[2] <= 9999) ratio = +match[1] / +match[2];
-    else if (Number.isFinite(Number(value)) && Number(value) > 0) ratio = Number(value);
-  }
-  const rotation = typeof profile?.camera_rotation === 'number' && [0, 90, 180, 270].includes(profile.camera_rotation) ? profile.camera_rotation : 0;
-  const swap = rotation === 90 || rotation === 270, displayRatio = swap ? 1 / ratio : ratio;
-  const fit = profile?.object_fit;
-  return { box: { aspectRatio: displayRatio, '--display-ratio': displayRatio } as CSSProperties, canvas: { width: swap ? `${100 / displayRatio}%` : '100%', height: swap ? `${100 * displayRatio}%` : '100%', objectFit: fit === 'fill' || fit === 'cover' ? fit : 'contain',
-    transform: `translate(-50%, -50%) rotate(${rotation}deg) scaleX(${profile?.hor_mirror === true ? -1 : 1}) scaleY(${profile?.vert_mirror === true ? -1 : 1})` } };
-}
 function Player() {
   const language = useSyncExternalStore(subscribeLanguage, () => window.WebI18n?.getLanguage() || 'zh-CN');
   const device = new URLSearchParams(location.search).get('device_id') ?? '';
@@ -65,9 +51,9 @@ function Player() {
   const embedded = window.MiniProgramPage.embedded;
   const languageControl = window.WebLanguageConfig?.allow_switch && <button onClick={() => window.WebI18n?.setLanguage(language === 'en' ? 'zh-CN' : 'en')}>{language === 'en' ? '简体中文' : 'English'}</button>;
   const content = <main className="player-layout"><div className="player-heading"><div><h1>{state.deviceName || t('未命名设备')}</h1><span className="muted">{device}</span></div>{embedded && languageControl}</div><section className="player-card" aria-label={t('实时查看')}><div className="player-stage">{!state.connected && <div className="player-placeholder" aria-hidden="true">{t(state.connecting ? '正在连接设备…' : '暂无实时画面')}</div>}
-    <div className="canvas-box" style={style.box}>
-      <canvas id="canvas" style={style.canvas}/>
-      <canvas id="jpeg422" style={style.canvas} hidden/>
+    <div className="canvas-box" data-fit={style.fit} style={style.box}>
+      <canvas id="canvas" style={style.wasmCanvas}/>
+      <canvas id="jpeg422" style={style.nativeCanvas} hidden/>
     </div></div>
     <div className="player-toolbar"><div className="player-connection"><p role="status">{t(state.message)}</p>{!state.connected && !state.connecting && device && <button onClick={() => void session.current?.start()}>{t('重新连接')}</button>}</div>
     <div className="player-controls"><button type="button" disabled={!state.connected} className={state.talking ? 'danger talking' : 'primary'} aria-pressed={state.talking} onPointerDown={event => { if (event.button !== 0) return; event.preventDefault(); event.currentTarget.setPointerCapture(event.pointerId); void session.current?.startTalk(); }} onPointerUp={() => session.current?.stopTalk()} onPointerCancel={() => session.current?.stopTalk()} onLostPointerCapture={() => session.current?.stopTalk()} onKeyDown={event => { if ([' ', 'Enter'].includes(event.key) && !event.repeat) { event.preventDefault(); void session.current?.startTalk(); } }} onBlur={() => session.current?.stopTalk()} onKeyUp={event => { if ([' ', 'Enter'].includes(event.key)) { event.preventDefault(); session.current?.stopTalk(); } }} onContextMenu={event => event.preventDefault()}>{t(state.talking ? '说话中…' : '按住说话')}</button><button type="button" disabled={!state.connected} aria-pressed={!state.muted} onClick={() => session.current?.toggleMute()}>{t(state.muted ? '开启声音' : '关闭声音')}</button></div>

@@ -1,0 +1,61 @@
+const fs = require('node:fs');
+const path = require('node:path');
+
+const root = path.resolve(__dirname, '..');
+const app = 'https://player.test';
+// Run the shipping decoder, renderer and Web Audio output. The fixture replaces
+// credentials and transport only, so it can deliberately omit frames on denial.
+const transportFixture = `
+  import * as sdk from './shipping-tirtc.es.min.js';
+  export * from './shipping-tirtc.es.min.js';
+  export function TiRtcConn() {
+    const connection = new sdk.TiRtcConn();
+    const channel = () => ({ readyState: 'open', send() {} });
+    const cmdChannel = channel(), audioChannel = channel(), videoChannel = channel();
+    connection.connect = async () => {
+      connection.cmdChannel = cmdChannel;
+      connection.audioChannel = audioChannel;
+      connection.mountDataChannelsMessage({
+        cmdChannel, audioChannel, videoChannel,
+        cardRecordingAudioChannel: {}, cardRecordingVideoChannel: {},
+      });
+      connection.peerConnectionManager = { disconnect() {} };
+      window.feed = (stream, codec, payload) => {
+        const packet = new Uint8Array(12 + payload.length);
+        packet.set([stream, codec, stream === 11 ? 1 : 0, 0]);
+        const header = new DataView(packet.buffer);
+        header.setUint32(4, performance.now());
+        header.setUint32(8, payload.length);
+        packet.set(payload, 12);
+        (stream === 11 ? videoChannel : audioChannel).onmessage({ data: packet.buffer });
+      };
+      window.remoteClose = () => connection.emit('connectionStateChange', { state: 'disconnected' });
+    };
+    return connection;
+  }
+`;
+
+async function routePlayer(context, stream) {
+  await context.route(app + '/**', route => {
+    const url = new URL(route.request().url());
+    switch (url.pathname) {
+      case '/v1/config/language.js': return route.fulfill({ contentType: 'text/javascript', body:
+        'window.WebLanguageConfig={default:"zh-CN"};' +
+        fs.readFileSync(path.join(root, '../thing-connect/internal/webui/runtime.js'), 'utf8') });
+      case '/v1/user/device/watch': return route.fulfill({ json: { code: 200, data: { app_id: 'app', token: 'rtc', profiles: { stream } } } });
+      case '/static/js/mini-program-page.js': return route.fulfill({ path: path.join(root, 'src/assets/web/js/mini-program-page.js') });
+      case '/static/js/tirtc.es.min.js': return route.fulfill({ contentType: 'text/javascript', body: transportFixture });
+      case '/static/js/shipping-tirtc.es.min.js': return route.fulfill({ path: path.join(root, 'player/sdk/tirtc.es.min.js') });
+      case '/static/js/librender.wasm': return route.fulfill({ path: path.join(root, 'player/sdk/librender.wasm') });
+      case '/static/js/plugin.wasm': return route.fulfill({ path: path.join(root, 'player/sdk/plugin.wasm') });
+      case '/player': return route.fulfill({ path: path.join(root, 'dist/player/index.html') });
+      default:
+        if (url.pathname.startsWith('/static/player/')) return route.fulfill({
+          path: path.join(root, 'dist/player', url.pathname.slice('/static/player/'.length)),
+        });
+        return route.abort();
+    }
+  });
+}
+
+module.exports = { app, routePlayer };
