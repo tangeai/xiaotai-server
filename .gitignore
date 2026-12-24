@@ -65,3 +65,8 @@ __pycache__/
 # Offline IP databases are deployed as private runtime assets, not source code.
 /thing-connect/resources/ipdb/*.dat
 /thing-connect/resources/ipdb/*.mmdb
+
+/deploy/docker/.verify/
+/deploy/docker/.env
+/deploy/docker/configs/
+/deploy/docker/data/
