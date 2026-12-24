@@ -6,7 +6,7 @@ XiaoTai is an end-to-end open-source example built on the [TiRTC real-time audio
 
 `xiaotai-server` (ThingConnect) is the backend and client suite for XiaoTai. It connects smart devices, the web console, the WeChat Mini Program, and the Admin panel, providing device binding, live audio and video, AI voice chat, WeChat calling, device-to-device calls, group intercom, idle sound recognition, and OTA firmware updates.
 
-[Try XiaoTai](https://xiaotai.chat/) · [Open the console](https://xiaotai.chat/devices) · [Self-hosting guide](thing-connect/deployment.md) · [Developer guide (Chinese)](thing-connect/README.md) · [HTTP API (Chinese)](thing-connect/api-reference.md) · [Latest release](https://github.com/tangeai/xiaotai-server/releases/latest)
+[Try XiaoTai](https://xiaotai.chat/) · [Open the console](https://xiaotai.chat/devices) · [Self-hosting](#self-hosting) · [Developer guide (Chinese)](thing-connect/README.md) · [HTTP API (Chinese)](thing-connect/api-reference.md) · [Latest release](https://github.com/tangeai/xiaotai-server/releases/latest)
 
 ## Core capabilities
 
@@ -82,15 +82,30 @@ Scan the QR code in WeChat to open the Mini Program and try WeChat calling. For 
 
 ## Self-hosting
 
-Use the [latest stable release](https://github.com/tangeai/xiaotai-server/releases/latest) for production (Ubuntu 22.04/24.04). Prepare **MySQL 8** and **Redis 7+** before installation; MQTT Broker, TiRTC, AI, WeChat, OTA object storage, and HTTPS are configured in Admin after setup.
+- **[Docker Compose (Chinese)](deploy/docker/README.md)** is recommended for a quick trial or container-based hosting. It includes MySQL, Redis and EMQX.
+- [Host installation (Chinese)](thing-connect/deployment.md) covers Ubuntu 22.04/24.04, upgrades, recovery and OTA setup.
+- [Local development (Chinese)](thing-connect/deployment-local.md) covers Linux and WSL.
 
-1. Prepare MySQL 8, Redis 7+, and database accounts, then run `install.sh` on the server to start Admin.
-2. Open `http://<server-ip>:9000/admin/` in a browser and complete the web installer with the one-time token.
-3. Sign in to Admin, publish required settings (`common/tirtc` and MQTT settings for Device/User), and enable optional services as needed.
-4. Run `service-local.sh start-all` on the server, verify `/health/ready` on enabled services, and set up process management and HTTPS.
+For a fresh install, get the complete repository at the matching release tag and run these four steps from its root in the same shell with Docker Engine, Compose v2 and Python 3. The image supports `linux/amd64` and `linux/arm64`. Pin a tested version in production, such as `v1.10.1`.
 
-- Full installation, upgrades, recovery, and OTA release setup: [Deployment guide (Chinese)](thing-connect/deployment.md).
-- Local development stack on Linux or WSL: [Local deployment guide (Chinese)](thing-connect/deployment-local.md).
+```sh
+export APP_IMAGE=ghcr.io/tangeai/xiaotai-server:v1.10.1
+docker pull "$APP_IMAGE"
+
+cd deploy/docker && ./init-configs.sh
+```
+
+For the first admin, set `ADMIN_INIT_EMAIL` in `.env` after step 2 and keep `ADMIN_INIT_PASSWORD` safe. Save the same `APP_IMAGE` in `.env` for future sessions. Shell variables take precedence.
+
+```sh
+docker compose run --rm migrate && docker compose --profile init run --rm init-admin
+
+docker compose up -d --wait
+```
+
+Sign in at [Admin](http://127.0.0.1:8080/admin/) and check the [user login page](http://127.0.0.1:8080/login).
+
+For the full stack, use `./init-configs.sh --full` in step 2 and `docker compose --profile full up -d --wait` in step 4. Follow the Docker guide before exposing services publicly.
 
 ## Secondary development
 

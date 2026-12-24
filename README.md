@@ -6,7 +6,7 @@
 
 `xiaotai-server`（ThingConnect）包含小钛的服务端与客户端，连接智能硬件、Web 控制台、微信小程序与管理后台。它提供设备绑定、实时音视频、AI 语音对话、微信通话、设备互呼、多人对讲、空闲声音识别和 OTA 固件升级。
 
-[官网快速体验](https://xiaotai.chat/) · [打开控制台](https://xiaotai.chat/devices) · [自建部署](thing-connect/deployment.md) · [开发者文档](thing-connect/README.md) · [HTTP API](thing-connect/api-reference.md) · [最新发布](https://github.com/tangeai/xiaotai-server/releases/latest)
+[官网快速体验](https://xiaotai.chat/) · [打开控制台](https://xiaotai.chat/devices) · [自建部署](#自建部署) · [开发者文档](thing-connect/README.md) · [HTTP API](thing-connect/api-reference.md) · [最新发布](https://github.com/tangeai/xiaotai-server/releases/latest)
 
 ## 核心功能
 
@@ -82,15 +82,30 @@ curl -fL "https://github.com/tangeai/xiaotai-sim/releases/latest/download/XiaoTa
 
 ## 自建部署
 
-生产部署建议使用[最新稳定版](https://github.com/tangeai/xiaotai-server/releases/latest)（Ubuntu 22.04/24.04）。安装前只需准备 **MySQL 8** 和 **Redis 7+**；MQTT Broker、TiRTC、AI、微信、OTA 对象存储和 HTTPS 均可在安装完成后通过 Admin 动态配置。
+- **[Docker Compose 部署指南](deploy/docker/README.md)**：推荐用于快速体验和容器自建，包含 MySQL、Redis 和 EMQX。
+- [宿主机部署](thing-connect/deployment.md)：适用于 Ubuntu 22.04/24.04，涵盖安装、升级、中断恢复和 OTA 配置。
+- [本地开发联调](thing-connect/deployment-local.md)：适用于 Linux 和 WSL。
 
-1. 准备 MySQL 8、Redis 7+ 及数据库账号，在服务器运行 `install.sh` 启动 Admin 服务。
-2. 浏览器打开 `http://<服务器IP>:9000/admin/`，输入一次性令牌完成 Web 安装向导。
-3. 登录 Admin 发布必填配置（`common/tirtc` 与 Device/User 的 MQTT 配置），按需启用其他业务服务。
-4. 在服务器执行 `service-local.sh start-all` 启动服务，检查各服务的 `/health/ready` 并配置进程托管与 HTTPS。
+首次容器部署请先取得与镜像版本匹配的完整仓库，准备 Docker Engine、Compose v2 和 Python 3。从仓库根目录开始，在同一终端依次执行以下四步。镜像支持 `linux/amd64` 和 `linux/arm64`，生产环境请固定已验证的版本，例如 `v1.10.1`。
 
-- 完整安装、版本更新、中断恢复与 OTA 固件发布配置见[安装指南](thing-connect/deployment.md)。
-- 在 Linux 或 WSL 本机联调见[本地开发联调部署](thing-connect/deployment-local.md)。
+```sh
+export APP_IMAGE=ghcr.io/tangeai/xiaotai-server:v1.10.1
+docker pull "$APP_IMAGE"
+
+cd deploy/docker && ./init-configs.sh
+```
+
+第 2 步后在 `.env` 中设置首个管理员的 `ADMIN_INIT_EMAIL`，保管好 `ADMIN_INIT_PASSWORD`。为后续终端会话在 `.env` 中保存相同的 `APP_IMAGE`，Shell 环境变量优先。
+
+```sh
+docker compose run --rm migrate && docker compose --profile init run --rm init-admin
+
+docker compose up -d --wait
+```
+
+启动后登录[管理后台](http://127.0.0.1:8080/admin/)，检查[用户登录页](http://127.0.0.1:8080/login)。
+
+全量部署时，第 2 步用 `./init-configs.sh --full` 生成配置，第 4 步用 `docker compose --profile full up -d --wait` 启动。上公网前请按 Docker 指南完成配置和验收。
 
 ## 二次开发
 
