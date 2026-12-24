@@ -1,13 +1,21 @@
 # 用 Docker Compose 运行小钛
 
-在仓库根目录使用 Docker Engine、Compose v2 和 Python 3。保留仓库目录结构，EMQX 直接读取仓库的 [ACL](../../thing-connect/deploy/emqx/acl.conf)。默认只把 HTTP 映射到本机的 `127.0.0.1:8080`。确认 Docker 网段 `172.29.80.0/24` 空闲，如有冲突，同时调整 Compose 的子网和两份模板的 `trusted_proxies`。
+准备 Docker Engine、Compose v2 和 Python 3。先克隆完整仓库，建议检出与镜像相同的发布标签。以下以 `v1.10.1` 为例。
+
+```sh
+git clone https://github.com/tangeai/xiaotai-server.git
+cd xiaotai-server
+git checkout v1.10.1
+```
+
+保留仓库目录结构。Compose 从 `deploy/docker` 挂载 [`../../thing-connect/deploy/emqx/acl.conf`](../../thing-connect/deploy/emqx/acl.conf)，初始化脚本读取 [templates/](templates/) 和 [emqx/](emqx/) 中的模板。默认仅在本机 `127.0.0.1:8080` 提供 HTTP。初装前检查端口和 `172.29.80.0/24` 网段，如有冲突见[常见问题](#常见问题)。
 
 ## 初装
 
 1. 选择镜像。已发布版本可从 GHCR 拉取，生产环境请固定到已验证的版本标签或摘要。
 
    ```sh
-   export APP_IMAGE=ghcr.io/tangeai/xiaotai-server:latest
+   export APP_IMAGE=ghcr.io/tangeai/xiaotai-server:v1.10.1
    docker pull "$APP_IMAGE"
    ```
 
@@ -27,11 +35,11 @@
    docker compose config -q
    ```
 
-   用本地编辑器设置 `.env` 中的 `ADMIN_INIT_EMAIL`，保管随机生成的 `ADMIN_INIT_PASSWORD`。可追加 `APP_IMAGE` 和 `HTTP_PORT` 固定部署选项，Shell 环境变量优先。避免把 `docker compose config` 的展开结果写入日志。生成器保留密钥和自定义项，按模式管理默认互访地址。其他模板变动需人工同步。部署用户独占 `.env` 和 `configs/` 目录，容器通过只读挂载读取各自的文件。加密备份两者，丢失 AES 密钥将无法解密数据库里的动态配置。
+   用本地编辑器设置 `.env` 中的 `ADMIN_INIT_EMAIL`，保管随机生成的 `ADMIN_INIT_PASSWORD`。建议追加 `APP_IMAGE=ghcr.io/tangeai/xiaotai-server:v1.10.1`（按实际镜像填写），避免新终端回退到 `latest`。[Shell 环境变量优先于 .env](https://docs.docker.com/compose/how-tos/environment-variables/variable-interpolation/)，升级时同步更新或取消旧的导出值。避免把 `docker compose config` 的展开结果写入日志。生成器保留密钥和自定义项，按模式管理默认互访地址。其他模板变动需人工同步。部署用户独占 `.env` 和 `configs/` 目录，容器通过只读挂载读取各自的文件。加密备份两者，丢失 AES 密钥将无法解密数据库里的动态配置。
 
    `.env` 每行写一个 `名称=值`，支持空白行和整行 `#` 注释。名称由字母、数字、下划线组成，不能以数字开头或重复。生成器管理的凭据和邮箱只接受 ASCII 字母、数字和 `@._+/=-`，不要添加引号、内部空格或行尾注释。保留生成的强密码和 AES 密钥，避免在 Shell 中覆盖 `USER_LINKS_MODE`。
 
-3. 迁移并创建首个管理员。MySQL 首次初始化会创建独立的迁移账号和只具备 DML 权限的应用账号。迁移任务等待 MySQL 可用，重复运行会检查当前版本。已有管理员的数据库跳过初始化命令。
+3. 迁移并创建首个管理员。MySQL 首次初始化会创建独立的迁移账号和只具备 DML 权限的应用账号。迁移任务等待 MySQL 可用，重复运行会检查当前版本。`init-admin` 属于 `init` 配置组，和 Admin 一样等待迁移成功且 Redis 健康。已有管理员的数据库跳过 `init-admin`。
 
    ```sh
    docker compose run --rm migrate
@@ -53,6 +61,15 @@
 
    切回核心模式前先确认待处理解绑任务已完成，再依次执行 `docker compose --profile full down`、`./init-configs.sh`、`docker compose up -d --wait`。核心模式移除生成器写入的三个默认清理地址。自定义地址保留，请确认它们在当前模式中可达。保留卷，避免使用 `down -v`。
 
+## 常见问题
+
+以下路径均相对于 `deploy/docker`。
+
+- **8080 被占用**。生成配置后，在 `.env` 设置 `HTTP_PORT=18080`，检查 Shell 中是否有同名覆盖值。重新执行对应模式的 `up -d --wait`，用 `http://127.0.0.1:18080/admin/` 访问。
+- **网段冲突**。选择空闲的私有网段，将 `docker-compose.yml` 的 `networks.default.ipam.config[0].subnet` 和 `templates/admin.yaml.example`、`templates/business.yaml.example` 的 `server.trusted_proxies` 中的 `172.29.80.0/24` 同步替换为新网段。已有配置不会被模板覆盖，须同步修改 `configs/admin-migrate.yaml` 和所有 `configs/*-server.yaml`，编辑后恢复文件权限 `0444`。若已创建网络，先在维护窗口执行 `docker compose --profile full down`，再按原模式启动以重建网络和容器。
+- **启动失败**。用 `docker compose ps -a` 查看退出码和健康状态，用 `docker compose logs --tail=100 migrate admin-server nginx` 定位失败环节。全量模式在 `compose` 后加 `--profile full`，按需替换服务名。检查 `run --rm` 任务时查看命令当时的输出。
+- **停机或升级**。保留命名卷，避免执行 `docker compose down -v`，该命令会删除数据库等持久数据。
+
 ## 网关就绪与运行中断连
 
 - 核心模式只检查网关到 User 的登录页和核心依赖。未启动的可选服务可能在 Nginx 日志中出现 `could not be resolved`，对应接口不可用。网关通过 Docker DNS 定期重新解析。
@@ -66,7 +83,7 @@
 ## 配置和验收
 
 - 业务服务的健康检查访问各自的 `/health/ready`。Device 还运行仓库的只读探针 `local-presence-ready`，等待 Redis 中的心跳确认离线设备可判定后才启动网关。用 `docker compose logs migrate device-server` 检查迁移结果和 Broker 在线核对。核对失败时检查 Admin 发布的 `device-server/mqtt.broker_api`、EMQX API 密钥及 `http://emqx:18083` 的容器内连通性。空库启动使用本地 MQTT 账号，JWT 使用业务共享密钥，设备的 `device_id` 必须匹配 MQTT 用户名。
-- TiRTC 使用本地占位配置，仅用于启动验证。实际使用前在 Admin 发布自己的 `common/tirtc` 并重启相应服务。按[部署指南](../../thing-connect/deployment.md)配置邮件、验证码、微信、AI 等依赖。健康检查通过并不代表外部业务可用。已发布的动态配置优先于 YAML，迁移已有数据库时先核对 MQTT 地址、账号和密钥。
+- TiRTC 使用本地占位配置，仅用于启动验证。实际使用或上公网前，在 Admin 发布真实的 `common/tirtc` 替换占位配置，并重启相应服务。按[部署指南](../../thing-connect/deployment.md)配置邮件、验证码、微信、AI 等依赖。健康检查通过并不代表外部业务可用。已发布的动态配置优先于 YAML，迁移已有数据库时先核对 MQTT 地址、账号和密钥。
 - 对外接入前配置 HTTPS、启用 Admin 的 `cookie_secure`，按实际代理链调整转发头和可信网段，并为设备单独配置受保护的 MQTT TLS 入口和服务发现地址。不要向公网开放管理接口、数据库、Redis、EMQX Dashboard 或内部服务端口。
 - 官网由 Admin 在 `site-data:/data` 下发布，通过原子重命名切换 `www`。Nginx 只读挂载同一个父卷，未发布时首页由 User 响应。禁止单独挂载 `/data/www`。板卡图片由 Admin 从 `/data/var/board-images` 提供，任务文件保存在 `admin-jobs` 卷。
 - 离线 IP 库放在仓库的 `thing-connect/resources/ipdb/`，允许 UID 10001 读取，取消 Compose 中 `/data/ipdb:ro` 挂载的注释后重建 Admin。不要将私有库放入镜像。
@@ -89,4 +106,8 @@ docker compose up -d --wait   # 全量部署用 docker compose --profile full up
 
 ## 镜像发布
 
-PR 仅构建和检查 amd64 镜像。手动工作流和标签构建先执行 amd64 冒烟检查，成功后进入多架构构建。手动工作流默认只构建，发布任务支持 linux/amd64 和 linux/arm64。正式版本标签生成完整版本、主次版本、短提交和 latest 标签，预发布版本仅生成完整版本和短提交标签。首次发布后，包管理员在 GitHub 组织的 Packages 中进入 xiaotai-server 的 Package settings，核对可公开内容后将可见性设为 Public，匿名客户端才能直接拉取。
+PR 仅构建和检查 amd64 镜像。手动工作流和标签构建先执行 amd64 冒烟检查，成功后进入多架构构建。手动工作流默认只构建，发布任务支持 linux/amd64 和 linux/arm64。正式版本标签生成完整版本、主次版本、短提交和 latest 标签，预发布版本仅生成完整版本和短提交标签。
+
+使用本项目镜像的部署者无需更改包可见性。公开的 GHCR 镜像允许匿名拉取。
+
+Fork 自行发布时，先将工作流中的 `env.IMAGE` 改为自己的 GHCR 地址，部署时同步设置 `APP_IMAGE`。新包首次发布默认私有。仅在需要匿名分发且组织策略允许时，由拥有该包管理权限的管理员核对可公开内容，在 GitHub 的对应包页面依次选择 **Package settings → Danger Zone → Change visibility → Public** 并确认。**公开后无法改回私有**，详见 [GitHub 包访问控制与可见性](https://docs.github.com/en/packages/learn-github-packages/configuring-a-packages-access-control-and-visibility)。

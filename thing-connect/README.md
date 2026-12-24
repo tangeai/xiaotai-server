@@ -694,6 +694,7 @@ HTTP 接口的请求和返回字段、成功码、业务错误码及微信回调
 | [设备会话竞态仲裁](device-session-arbiter.md) | 待处理来电、会话代次、迟到回调与事件队列 |
 | [从 Linux C 参考实现进行二次开发](device-porting.md) | Linux 交叉编译 / 十项产品 TODO 与验收 |
 | [微信小程序开发](../thing-connect-client/README.md) | 做小程序 |
+| [Docker Compose 部署指南](../deploy/docker/README.md) | 快速体验 / 容器自建 |
 | [部署与运维](deployment.md) | 上生产 / 二次开发服务端 |
 | [API Reference](api-reference.md) | 联调字段、排错 |
 | [API 错误响应规范](error-response-policy.md) | 错误码兼容、`msg` 使用和安全边界 |
