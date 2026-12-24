@@ -42,11 +42,11 @@ func (r *controlsRequest) decode(body io.Reader) bool {
 		seen[key] = true
 		switch key {
 		case "device_id":
-			if dec.Decode(&r.device) != nil {
+			if dec.Decode(&r.device) != nil || strings.IndexFunc(r.device, unicode.IsControl) >= 0 {
 				return false
 			}
 			r.device = strings.TrimSpace(r.device)
-			if r.device == "" || len(r.device) > 64 || strings.IndexFunc(r.device, unicode.IsControl) >= 0 {
+			if r.device == "" || len(r.device) > 64 {
 				return false
 			}
 		case "controls":

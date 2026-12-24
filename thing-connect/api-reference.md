@@ -2066,7 +2066,7 @@ Authorization: Bearer <user_jwt>
 {"device_id":"dev-001","controls":{"default_collapsed":false,"dpad":{"values":{"stop":"0"}},"keys":[{"slot":"k1","label":"开锁","field":"lock","value":"open","mode":"confirm","confirm_text":"确认开锁？"}]}}
 ```
 
-请求字段名区分大小写，不能重复。`device_id` 去除两端空白后不能为空，最多 64 字节。用 `controls` 替换当前绑定代次的主人覆盖，或用 `{"device_id":"dev-001","reset":true}` 删除覆盖。二者必须且只能指定一个。解绑后旧配置隔离。
+请求字段名区分大小写，不能重复。`device_id` 不得含控制字符，去除两端空格后不能为空，最多 64 字节。用 `controls` 替换当前绑定代次的主人覆盖，或用 `{"device_id":"dev-001","reset":true}` 删除覆盖。二者必须且只能指定一个。解绑后旧配置隔离。
 
 设备和主人均可局部配置，单段 JSON 最多 4096 字节，拒绝未知字段和 null。除键槽编号外均可省略。字符串不得含控制字符，长度按去除两端空白后的 Unicode 字符数计算。
 
@@ -2074,10 +2074,12 @@ Authorization: Bearer <user_jwt>
 |---|---|
 | default_collapsed | 布尔值，默认 false |
 | dpad | 对象，visible 默认 true，field 默认 dpad，mode 为 hold（默认）或 click。values 对象的 up、down、left、right、stop 默认取同名字符串，每项 1～64 字符 |
-| center | 按钮对象，默认显示，label 为重置，field 为 center，value 为 reset |
-| keys | 最多七个按钮的数组，必须提供唯一 slot（k1～k7），默认显示，label 为大写槽名，field 为槽名，value 为字符串 1 |
-| 按钮字段 | visible 为布尔值，label 为 1～16 字符，value 为 1～64 字符。mode 为 click（默认）、hold 或 confirm。stop_value 最多 64 字符，空时使用 stop。confirm_text 最多 80 字符，空时按名称询问 |
+| center | 按钮对象，默认显示，label 为 1～4 个字符，默认「重置」，field 为 center，value 为 reset |
+| keys | 最多七个按钮的数组，必须提供唯一 slot（k1～k7），默认显示，label 为 1～6 个字符，默认使用大写槽名，field 为槽名，value 为字符串 1 |
+| 按钮字段 | visible 为布尔值，value 为 1～64 字符。mode 为 click（默认）、hold 或 confirm。stop_value 最多 64 字符，空时使用 stop。confirm_text 最多 80 字符，空时按名称询问 |
 | 所有 field | 1～32 位英文字母、数字、下划线、点或连字符 |
+
+设备上报和主人保存时，服务端对超长名称均返回 HTTP 400、业务码 40000。窄屏或圆形按键上仍可能出现折行或截断。建议固件使用 2～4 字的简明名称，把区分操作的关键信息放在前面。
 
 **成功响应**（HTTP 200）
 

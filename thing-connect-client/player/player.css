@@ -29,7 +29,7 @@ canvas{position:absolute;left:50%;top:50%}
 @media(max-width:640px){.player-layout{padding:10px}.player-controls{width:100%}.player-controls button{flex:1}}
 .player-body{display:flex;gap:12px;flex:1;min-height:0}
 .player-card{width:100%;min-width:0}
-/* An 84px hub fits four lines inside its circle. Leave a 49px ring
+/* Leave a 49px ring around the 84px hub
    so each curved sector still contains a 44px square. */
 .hardware{--diameter:182px;flex:0 0 364px;align-self:center;max-height:100%;overflow:auto;padding:16px;background:white;border-radius:14px;box-shadow:0 3px 16px #12382409}
 .hardware-title,.main-keys,.wheel-row{display:flex;align-items:center;gap:8px}
@@ -71,7 +71,8 @@ canvas{position:absolute;left:50%;top:50%}
  .player-body{flex-direction:column;gap:4px}
  .hardware{flex:none;width:100%;max-height:none;overflow:visible}
  .player-card{flex:1 0 auto}
- .player-stage{min-height:calc(40dvh + 1px)}
+ /* A definite basis keeps 100cqh nonzero when the stage reaches its minimum. */
+ .player-stage{flex:1 0 calc(40dvh + 1px);min-height:calc(40dvh + 1px)}
  .player-heading{display:flex;align-items:center;justify-content:space-between}
  .player-heading h1{font-size:16px}
 }
@@ -105,6 +106,7 @@ canvas{position:absolute;left:50%;top:50%}
  .wheel-row button:not(.center,[data-control^=dpad]){font-size:13px;padding:1px}
 }
 @media(orientation:portrait) and (max-height:650px){
+ header{padding-block:0}
  .player-heading,.mini-program .player-heading:not(:has(button)){display:none}
  .mini-program .player-heading button{font-size:14px;padding:2px 8px}
 }
@@ -112,8 +114,11 @@ canvas{position:absolute;left:50%;top:50%}
 @media(orientation:portrait) and (max-height:740px){
  .player-body{gap:2px}
  .hardware{position:relative}
- .player-layout{padding-block:0}
- .player-toolbar{padding-block:0}
+ .player-layout{padding-block:0;overflow-y:auto}
+ .player-toolbar{padding-block:0;gap:0}
+ .player-connection{line-height:1.25}
+ .player-controls{gap:3px}
+ .player-controls button{line-height:1.2;padding:2px}
  .hardware>.hardware-title{position:absolute;right:2px;bottom:calc(100% + 2px);width:80px}
  .hardware>.hardware-title button{width:100%;padding:2px;overflow-wrap:anywhere}
  .hardware>.hardware-title strong{display:none}

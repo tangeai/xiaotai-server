@@ -62,19 +62,94 @@ function measurePanel() {
       !el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))) issues.push(id + ' obscured');
     if (el.scrollHeight > el.clientHeight || el.scrollWidth > el.clientWidth)
       issues.push(id + ' clipped ' + el.clientHeight + '/' + el.scrollHeight);
+    if (el.dataset.control && !id.startsWith('dpad_')) {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      for (const line of range.getClientRects()) {
+        for (const x of [line.left, line.right - 1]) {
+          for (const y of [line.top, line.bottom - 1]) {
+            if (document.elementFromPoint(x, y) !== el) issues.push(id + ' text outside button');
+          }
+        }
+      }
+    }
     if (el.dataset.control && (r.width < 44 || r.height < 44 || parseFloat(getComputedStyle(el).fontSize) < 13))
       issues.push(id + ' too small');
   }
   return { squares, issues, height: document.documentElement.scrollHeight };
 }
 
-async function run(browser, mini, guest, long = false) {
+async function loadFrame(page, mini) {
+  await page.goto(app + '/player?device_id=one' + (mini ? '&source=miniprogram#mini_token=fixture' : ''));
+  await page.waitForFunction(() => !!window.feed);
+  await page.evaluate(
+    (data) =>
+      window.feed(
+        11,
+        66,
+        Uint8Array.from(atob(data), (c) => c.charCodeAt(0)),
+      ),
+    frame,
+  );
+  await page.locator('.player-placeholder').waitFor({ state: 'hidden' });
+}
+
+async function initialCanvas(browser) {
+  const failures = [];
+  for (const [width, height, bottom = 0, language = 'zh-CN', mini = false] of [
+    [375, 560], [375, 560, 34], [320, 568, 34], [320, 568, 0, 'en'],
+    [320, 560], [390, 550], [375, 520, 34, 'zh-CN', true],
+  ]) {
+    const page = await browser.newPage({ viewport: { width, height }, hasTouch: true });
+    try {
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { bottom } });
+      await page.addInitScript(() => localStorage.setItem('token', 'fixture'));
+      await page.route('https://res.wx.qq.com/**', r => r.abort());
+      const view = { can_edit: true, has_override: false, effective: config, device_default: config };
+      await routePlayer(page.context(), {}, { player_controls: view }, language);
+      await loadFrame(page, mini);
+      assert.equal(await page.locator('#root').evaluate(el => getComputedStyle(el).paddingBottom), bottom + 'px');
+      assert.equal(await page.locator('html').getAttribute('lang'), language);
+      const name = ['initial', mini ? 'mini' : 'web', width, height, bottom, language].join('-');
+      const stage = page.locator('.player-stage');
+      const png = await stage.screenshot({ path: path.join(evidence, name + '.png') });
+      // The decoded H.264 fixture has a white disk in the centre, on a grey field.
+      const rendered = await page.evaluate(async data => {
+        const bmp = await createImageBitmap(new Blob([Uint8Array.from(atob(data), c => c.charCodeAt(0))]));
+        const ctx = new OffscreenCanvas(bmp.width, bmp.height).getContext('2d');
+        ctx.drawImage(bmp, 0, 0);
+        const sample = x => ctx.getImageData(x * bmp.width, bmp.height / 2, 1, 1).data[0];
+        return sample(0.5) > 180 && sample(0.25) > 60 && sample(0.25) < 130;
+      }, png.toString('base64'));
+      const sizes = await page.locator('.canvas-box,#canvas').evaluateAll(nodes =>
+        nodes.map(el => { const { width, height } = el.getBoundingClientRect(); return [width, height]; }));
+      await page.screenshot({ path: path.join(evidence, name + '-page.png') });
+      const overflow = await page.locator('.player-layout').evaluate(el => el.scrollHeight - el.clientHeight);
+      if (!bottom) assert.equal(overflow, 0, name);
+      await page.locator('.player-layout').evaluate(el => { el.scrollTop = el.scrollHeight; });
+      const last = await page.locator('[data-control=k3]').boundingBox();
+      assert.ok(last.y + last.height <= height - bottom + 1, name);
+      console.log(name, JSON.stringify(sizes), { rendered, overflow });
+      if (!rendered || sizes.length !== 2 || sizes.some(([w,h]) =>
+        w <= 200 || h <= 100 || Math.abs(w/h - 16/9) >= 0.01)) failures.push(name);
+    } finally {
+      await page.close();
+    }
+  }
+  assert.deepEqual(failures, []);
+}
+
+async function run(browser, mini, guest, labels = '') {
   const page = await browser.newPage({ viewport: { width: 390, height: 840 }, hasTouch: true });
   page.setDefaultTimeout(6000);
   await page.addInitScript(() => localStorage.setItem('token', 'fixture'));
   await page.route('https://res.wx.qq.com/**', (r) => r.abort());
   const effective = structuredClone(config);
-  if (long) for (const b of [effective.center, ...effective.keys]) b.label = '远程控制'.repeat(4);
+  if (labels) {
+    effective.center.label = labels === 'wide' ? 'W'.repeat(4) : '一键回中';
+    for (const b of effective.keys) b.label = labels === 'wide' ? 'W'.repeat(6) : '远程控制测试';
+  }
   if (guest) {
     effective.dpad.visible = false;
     effective.default_collapsed = true;
@@ -90,18 +165,7 @@ async function run(browser, mini, guest, long = false) {
     if (input.controls) effective.center.label = input.controls.center.label;
     return route.fulfill({ json: { code: 200, data: { ...view, effective } } });
   });
-  await page.goto(app + '/player?device_id=one' + (mini ? '&source=miniprogram#mini_token=fixture' : ''));
-  await page.waitForFunction(() => !!window.feed);
-  await page.evaluate(
-    (data) =>
-      window.feed(
-        11,
-        66,
-        Uint8Array.from(atob(data), (c) => c.charCodeAt(0)),
-      ),
-    frame,
-  );
-  await page.locator('.player-placeholder').waitFor({ state: 'hidden' });
+  await loadFrame(page, mini);
   const key = (id) => page.locator('[data-control="' + id + '"]');
   const edit = page.getByText('自定义', { exact: false });
   const cmds = () => page.evaluate(() => window.commands);
@@ -122,7 +186,7 @@ async function run(browser, mini, guest, long = false) {
   for (const [width, height] of sizes) {
     await page.setViewportSize({ width, height });
     await page.evaluate(() => document.fonts.ready);
-    const name = 'controls-' + (mini ? 'mini' : 'web') + width + 'x' + height + (long ? '-long' : '');
+    const name = 'controls-' + (mini ? 'mini' : 'web') + width + 'x' + height + (labels ? '-' + labels : '');
     const metrics = await page.evaluate(measurePanel);
     await page.screenshot({ path: path.join(evidence, name + '.png'), fullPage: true });
     const video = await page.locator('#canvas').boundingBox();
@@ -149,7 +213,7 @@ async function run(browser, mini, guest, long = false) {
     await page.getByText('展开控制').click();
     assert.equal(await page.locator('[data-control]').count(), 12);
   }
-  if (long) {
+  if (labels) {
     await page.close();
     return;
   }
@@ -179,7 +243,21 @@ async function run(browser, mini, guest, long = false) {
   await page.getByText('展开控制').click();
   await edit.click();
   await page.locator('summary').filter({ hasText: '中心键' }).click();
-  await page.locator('details[open]').getByLabel('名称').fill('Test');
+  const centerName = page.locator('details[open]').getByLabel('名称');
+  assert.equal(await centerName.getAttribute('maxlength'), '4');
+  await centerName.fill('🔔🔔🔔');
+  assert.equal(await centerName.inputValue(), '🔔🔔');
+  await centerName.fill('    ');
+  await page.getByText('保存', { exact: true }).click();
+  assert.match(await page.getByRole('alert').textContent(), /中心键名称限 1～4 字，K 键名称限 1～6 字/);
+  assert.equal(writes.length, 0);
+  await centerName.fill('Test');
+  const k1 = page.locator('details').filter({ has: page.locator('summary', { hasText: 'K1' }) });
+  await k1.locator('summary').click();
+  const keyName = k1.getByLabel('名称');
+  assert.equal(await keyName.getAttribute('maxlength'), '6');
+  await keyName.fill('远程控制测试长');
+  assert.equal(await keyName.inputValue(), '远程控制测试');
   await page.getByText('保存', { exact: true }).click();
   await page.getByText('Test', { exact: true }).waitFor();
   await edit.click();
@@ -261,8 +339,11 @@ async function run(browser, mini, guest, long = false) {
 (async () => {
   const browser = await chromium.launch({ args: ['--no-sandbox'] });
   try {
-    await run(browser, false, false, true);
-    await run(browser, true, false, true);
+    await initialCanvas(browser);
+    for (const labels of ['long', 'wide']) {
+      await run(browser, false, false, labels);
+      await run(browser, true, false, labels);
+    }
     await run(browser, true, false);
     await run(browser, false, true);
     await run(browser, false, false);
