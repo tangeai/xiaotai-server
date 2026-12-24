@@ -76,7 +76,17 @@ function measurePanel() {
     if (el.dataset.control && (r.width < 44 || r.height < 44 || parseFloat(getComputedStyle(el).fontSize) < 13))
       issues.push(id + ' too small');
   }
-  return { squares, issues, height: document.documentElement.scrollHeight };
+  const rect = id => document.querySelector(`[data-control="${id}"]`).getBoundingClientRect();
+  const size = r => [r.width, r.height];
+  const keys = Array.from({ length: 7 }, (_, i) => rect('k' + (i + 1)));
+  const columns = [3, 5].map(i => {
+    const a = keys[i], b = keys[i + 1];
+    const top = Math.min(a.top, b.top) - wheel.top;
+    const bottom = wheel.bottom - Math.max(a.bottom, b.bottom);
+    return { top, bottom, offset: (top - bottom) / 2, gap: b.top - a.bottom };
+  });
+  return { wheel: size(wheel), center: size(rect('center')), keys: keys.map(size), columns,
+    squares, issues, height: document.documentElement.scrollHeight };
 }
 
 async function loadFrame(page, mini) {
@@ -180,7 +190,7 @@ async function run(browser, mini, guest, labels = '') {
   }
   assert.equal(await page.locator('[data-control]').count(), 12);
   const sizes = [
-    [320, 568], [360, 640], [390, 840], [390, 700], [568, 320],
+    [320, 568], [360, 640], [390, 840], [390, 844], [390, 700], [568, 320],
     [667, 375], [740, 360], [840, 390], [1440, 900],
   ];
   for (const [width, height] of sizes) {
@@ -196,6 +206,16 @@ async function run(browser, mini, guest, labels = '') {
     assert.ok(video.width > 0 && video.height > 0 && Math.abs(video.width / video.height - 16 / 9) < 0.01);
     assert.deepEqual(metrics.issues, [], name);
     assert.ok(metrics.height <= height, name);
+    assert.deepEqual(metrics.wheel, [182, 182], name);
+    assert.deepEqual(metrics.center, [84, 84], name);
+    for (const { top, bottom, offset, gap } of metrics.columns) {
+      assert.ok(top > 0 && bottom > 0 && Math.abs(offset) <= 2 && gap > 0, name);
+    }
+    const minimum = width > 850 && height > 500 ? 48 : 44;
+    for (const [, h] of metrics.keys) {
+      assert.ok(h >= minimum && h <= 52, name + ' key height ' + h);
+      if (!labels) assert.ok(metrics.keys.slice(0, 3).every(([, base]) => Math.abs(h - base) <= 4), name);
+    }
     for (const id of ['center', 'dpad_up', 'dpad_down', 'dpad_left', 'dpad_right'])
       assert.ok(metrics.squares[id] >= 44, name + ' ' + id);
     for (const b of [effective.center, ...effective.keys])

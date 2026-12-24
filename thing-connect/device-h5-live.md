@@ -612,6 +612,41 @@ H5 实时查看采用设备常驻监听、H5 主动连入的方式。它和 VoIP
 
 ## 硬件控制
 
+固件使用正式设备令牌调用 [`POST /v1/device/profile`](api-reference.md#post-v1deviceprofile)，上报播放器默认按键。**上报会整份替换 `stream` 场景**，请同时提交要保留的媒体字段。以下示例启用按住移动、点击回中和开灯，关灯前要求确认，并隐藏 K3。
+
+```http
+POST /v1/device/profile HTTP/1.1
+Host: api.example.com
+Authorization: Bearer <mqtt_token>
+Content-Type: application/json
+
+{
+  "profiles": {
+    "stream": {
+      "up_audio_streamid": 10,
+      "up_video_streamid": 11,
+      "down_audio_streamid": 14,
+      "up_audio_mt": ["alaw"],
+      "up_video_mt": ["h264"],
+      "down_audio_mt": ["alaw"],
+      "audio_rate": 8000,
+      "audio_channels": 1,
+      "controls": {
+        "dpad": {"visible": true, "field": "move", "mode": "hold"},
+        "center": {"label": "一键回中", "field": "move", "value": "home", "mode": "click"},
+        "keys": [
+          {"slot": "k1", "label": "开灯", "field": "light", "value": "on", "mode": "click"},
+          {"slot": "k2", "label": "关灯", "field": "light", "value": "off", "mode": "confirm", "confirm_text": "确认关灯？"},
+          {"slot": "k3", "visible": false}
+        ]
+      }
+    }
+  }
+}
+```
+
+示例省略的 K4～K7 按系统默认显示。主人可使用用户 JWT 调用 [`PUT /v1/user/device/player-controls`](api-reference.md#put-v1userdeviceplayer-controls) 覆盖指定字段。恢复默认会清除主人覆盖，回到设备上报的配置。
+
 固件上报 `profiles.stream.controls` 时，中心键 `center.label` 限 1～4 个 Unicode 字符，K1～K7 的 `keys[].label` 限 1～6 个。设备上报或主人保存超长名称时，服务端拒绝请求并返回 HTTP 400、业务码 40000。窄屏或圆形按键仍有折行、截断风险，建议使用 2～4 字的简明名称，避免把关键区分信息放在末尾。完整字段见[播放页控制配置](api-reference.md#put-v1userdeviceplayer-controls)。
 
 播放器从[观看会话](api-reference.md#post-v1userdevicewatch)取得按键映射。主人与共享访客均可操作，仅主人可编辑。命令复用当前 TiRTC P2P 连接，采用 UTF-8 JSON。启用租约的设备只接受本连接已准入且租约有效的命令，租约失效立即停止。固件应独立校验允许的字段和值。

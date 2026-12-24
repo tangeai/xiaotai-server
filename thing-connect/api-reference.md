@@ -512,7 +512,9 @@ int device_sign(const char *device_id, const char *device_key,
 
 **调用方**：设备。
 
-可选对象 `profiles.stream.controls` 仅适用于实时查看，字段和校验见[播放页控制配置](#put-v1userdeviceplayer-controls)。
+> **每个随请求提交的场景都会被整份替换。** 添加 `profiles.stream.controls` 时，须在同一份 `stream` 中带齐要保留的流 ID、编解码等媒体字段。只传 `controls` 会清除原有的流配置。若同时上报 `call` 或 `voip`，也须带齐该场景要保留的字段。未提交的场景保持原样。
+
+`controls` 内可只配置部分字段，每个按键条目须指定 `slot`。未上报的槽位使用系统默认值，隐藏按键请显式设置 `"visible": false`。主人保存的配置按字段优先于设备上报值，恢复默认后使用设备上报的配置。
 
 设备信息上报接口。请求体中的 `profiles` 提供媒体能力，供“我的设备 → 更多 → 设备信息”按场景展示。该接口不修改正在进行的通话或媒体协商参数。
 
@@ -586,6 +588,7 @@ int device_sign(const char *device_id, const char *device_key,
 
 | 字段 | 类型 | 适用场景 | 必填 | 说明 |
 |---|---|---|:---:|---|
+| `controls` | object | `stream` | 否 | 配置方向盘、中心键（名称 1～4 字）和 `k1`～`k7`（名称各 1～6 字）的操作模式与可见性。见[完整字段与约束](#put-v1userdeviceplayer-controls)和[硬件控制上报示例与指令协议](device-h5-live.md#硬件控制) |
 | `up_audio_mt` | string[] | `stream`、`call` | 否 | 设备发送音频的编码，最多 8 项，按首选顺序排列 |
 | `down_audio_mt` | string[] | `stream`、`call` | 否 | 设备接收音频的编码，最多 8 项，按首选顺序排列 |
 | `up_audio_mt` | string | `voip` | 否 | 设备发送给微信小程序的音频编码，仅用于能力展示 |
