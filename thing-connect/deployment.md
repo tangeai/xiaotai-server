@@ -590,7 +590,9 @@ sudo /opt/thing-connect/service-local.sh start thing-connect:call-server
 - **配置**：每个进程使用安装器生成的 `config-current/<service>/config.yaml`，不要复制或手工拆分配置 revision。
 - **实例 ID**：每个进程设置稳定且唯一的 `SERVICE_INSTANCE_ID`；Username MQTT 模式依赖它生成不冲突的 ClientID。
 - **多实例**：除 Admin 外的业务服务可以运行多个实例，见[业务服务多实例](#multi-instance)。
-- **停止**：发送 `SIGTERM` 并留出优雅退出时间，不把强制终止作为正常重启方式。退出时间不得短于后台投递的收尾时间：User 至少 50 秒（排空 HTTP 后等待邮件和队列确认），Recognition 至少 100 秒，Push 至少 30 秒。Supervisor 对应 `stopwaitsecs`，取值见 [Supervisor 模板](deploy/supervisor/thing-connect.supervisor.conf)；沿用旧模板的配置须同步这些等待时间，否则超时后进程被强制终止，未完成的后台投递会被中断。
+- **停止**：发送 `SIGTERM` 并留出后台投递的收尾时间。等待超时后强制终止进程可能中断投递。
+  - [Supervisor 模板](deploy/supervisor/thing-connect.supervisor.conf) 的 `stopwaitsecs` 和 [Docker Compose](../deploy/docker/docker-compose.yml) 的 `stop_grace_period` 均为 User 留出 50 秒、Recognition 100 秒、Push 30 秒。自定义部署时请核对这些等待时间。
+  - [service-local.sh](scripts/service-local.sh) 对 User 和 Recognition 分别等待 50 秒和 100 秒。`push-server` 及其多实例（如 `push-server-2`）使用默认的 15 秒，超时后脚本向仍在运行的进程或进程组发送 `SIGKILL`。
 - **健康检查**：对全部业务服务执行 readiness 检查；`/health/live` 不能替代 `/health/ready`。
 - **运维职责**：部署环境负责异常重启、开机自启、日志收集和日志轮转。
 - **运行账号**：安装产物默认归 `root` 所有。改用非 `root` 账号时，只调整该账号必需的配置读取、日志和任务目录权限，并继续保护 `0600` 配置中的数据库与服务密钥。

@@ -60,7 +60,7 @@ Redis 或 MySQL 连接预检失败时返回 `503`，`msg` 只标识失败依赖�
 
 所有响应设置 `Cache-Control: no-store`。安装令牌、数据库/Redis 密码、首个管理员密码和生成密钥不出现在状态响应中。安装完成后写接口返回 `410`；重新授权只能在服务器本地执行部署流程，普通配置错误不会重新开放这些接口。
 
-除登录、MFA 验证、刷新和退出外，请求使用 `Authorization: Bearer <access_token>`。刷新令牌保存在 HttpOnly Cookie `admin_refresh` 中；Admin Web 只在页面内存中保存短期访问令牌，页面重新加载时通过刷新 Cookie 恢复会话。
+常规管理接口使用 `Authorization: Bearer <access_token>`。登录、MFA 验证、TOTP 首次绑定、刷新和退出分别按下表传递凭证。刷新令牌保存在 HttpOnly Cookie `admin_refresh` 中；Admin Web 只在页面内存中保存短期访问令牌，页面重新加载时通过刷新 Cookie 恢复会话。
 
 Admin Web 和二次开发客户端发送 `X-Admin-Request: 1`。使用 Cookie 的刷新与退出接口缺少该请求头时会被拒绝，以阻止跨站表单触发会话操作。列表接口通常接受 `page`、`page_size` 和页面对应的筛选参数。
 
@@ -68,12 +68,12 @@ Admin Web 和二次开发客户端发送 `X-Admin-Request: 1`。使用 Cookie �
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| POST | `/v1/admin/auth/login` | 邮箱和密码登录；返回完整会话、MFA challenge 或 MFA setup token |
+| POST | `/v1/admin/auth/login` | 邮箱和密码登录；返回完整会话、MFA challenge 或首次绑定令牌 `mfa_setup_token` |
 | POST | `/v1/admin/auth/mfa/verify` | 使用 TOTP 或恢复码完成 challenge |
 | POST | `/v1/admin/auth/refresh` | 使用刷新 Cookie 换取访问令牌并轮换刷新令牌 |
 | POST | `/v1/admin/auth/logout` | 注销当前刷新会话 |
-| POST | `/v1/admin/me/mfa/totp/enroll` | 使用一次性 setup token 获取 TOTP 绑定信息 |
-| POST | `/v1/admin/me/mfa/totp/confirm` | 确认 TOTP 并生成恢复码 |
+| POST | `/v1/admin/me/mfa/totp/enroll` | 首次绑定使用 `Authorization: Bearer <mfa_setup_token>` 获取 TOTP 绑定信息 |
+| POST | `/v1/admin/me/mfa/totp/confirm` | 沿用 enroll 的同一 `mfa_setup_token` 作为 Bearer，另提交 `{"code":"123456"}` 确认绑定并获取会话和恢复码 |
 | GET | `/v1/admin/me` | 当前管理员信息 |
 | PUT | `/v1/admin/me/password` | 修改当前管理员密码 |
 | GET | `/v1/admin/permissions` | 当前管理员权限列表 `data.permissions` |
@@ -86,7 +86,7 @@ Admin Web 和二次开发客户端发送 `X-Admin-Request: 1`。使用 Cookie �
 {"email":"admin@example.com","password":"your-password"}
 ```
 
-MFA 验证请求：
+已绑定 TOTP 的管理员登录后，使用 `POST /v1/admin/auth/mfa/verify` 完成 MFA 验证：
 
 ```json
 {"mfa_challenge_token":"...","code":"123456"}
