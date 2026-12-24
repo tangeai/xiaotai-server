@@ -10,12 +10,12 @@
 - [`core/001_call.sql`](core/001_call.sql)：设备联系人。
 - [`core/001_zzz_schema_comments.sql`](core/001_zzz_schema_comments.sql)：业务表和字段的完整中文元数据注释。
 - [`core/004_board_resources.sql`](core/004_board_resources.sql)：官网开发板资料目录。
-- [`admin/`](admin)：Admin Server 拥有的版本 1 基线；`001_installation_state.sql`
-  也是空库领取与中断恢复共用的唯一所有权标记定义。
+- [`admin/`](admin)：Admin Server 私有迁移，其中`001_installation_state.sql`
+  是空库领取与中断恢复共用的唯一所有权标记定义。
 
-首次发布基线中，`core` 和 `admin` 都只有版本 1。同一版本可以按领域拆成多个
-`001_*.sql` 文件。执行器按文件名排序后统一执行，只写入一条组件版本记录。
-拆分文件是为了区分职责，不代表安装时存在多次升级。
+`core` 和 `admin` 分别从版本 1 的基线独立演进。当前迁移范围为
+[`core` 001–039](core/039_player_controls.sql) 和 [`admin` 001–009](admin/009_restore_public_board_slugs.sql)。
+同一版本可按领域拆成多个 `NNN_*.sql` 文件，执行器按文件名排序执行，每个组件的同一版本只写入一条版本记录。
 
 文件通过 `go:embed` 打包进二进制。执行器启动时自动发现
 `core/NNN_*.sql` 和 `admin/NNN_*.sql`，校验每个组件的版本从 1 开始且保持连续，
@@ -24,7 +24,7 @@
 首次安装和 `deploy-prod.sh update` 使用同一套迁移，无需在 Go 代码或安装脚本中
 重复登记版本数字和文件路径。
 
-版本 1 对外发布后，新增表或修改表时：
+新增表或修改表时：
 
 1. 在所属组件中追加下一个连续版本的 `NNN_description.sql`；业务服务共享表使用
    `core`，Admin 私有表使用 `admin`。

@@ -19,7 +19,7 @@ redis:
   db: 0
 
 internal:
-  # Must match the five services; protects internal dynamic-config reads.
+  # Must match the seven business services; protects internal dynamic-config reads.
   key: "replace-with-an-internal-key-at-least-32-characters"
 
 admin:

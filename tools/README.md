@@ -11,7 +11,7 @@
 
 ## 核心算法：TGV1-HMAC-SHA256
 
-两个项目的签名核心一致，均为探鸽云 OpenAPI 的 TGV1-HMAC-SHA256 签权方案。
+两个项目均使用 TGV1-HMAC-SHA256。接入时按目标服务的校验规则选择签名实现，核对参与签名的请求头。
 
 ### 8 步签名流程
 
@@ -28,12 +28,14 @@
 
 ### 签名头规则
 
-| 方法 | 参与签名的头 |
-|------|-------------|
-| `POST` / `PUT` / `PATCH` | `content-length;content-type;x-tg-app-id;x-tg-date` |
-| `GET` / `DELETE` | `x-tg-app-id;x-tg-date` |
+以下为 Go 实现的 `SignedHeaders`。三个实现都发送 `x-tg-algorithm` 和 `x-tg-content-sha256`，仅 `tirtc-api-client` 将这两个头排除在签名之外。
 
-> `x-tg-algorithm` 和 `x-tg-content-sha256` 随请求发送但**不参与签名**。
+| 请求方法 | [生产服务端](../thing-connect/internal/tirtcapi/sign.go) 与 [tirtc-device-token](tirtc-device-token/go/tirtc_signing.go) | [tirtc-api-client](tirtc-api-client/go/signing/signing.go) |
+|---|---|---|
+| `POST` / `PUT` / `PATCH` | `content-length;content-type;x-tg-algorithm;x-tg-app-id;x-tg-content-sha256;x-tg-date` | `content-length;content-type;x-tg-app-id;x-tg-date` |
+| `GET` / `DELETE` | `x-tg-algorithm;x-tg-app-id;x-tg-content-sha256;x-tg-date` | `x-tg-app-id;x-tg-date` |
+
+生产服务端对请求体非空的 `DELETE` 使用与 `POST` 相同的六个签名头。
 
 ### Credential Scope
 
