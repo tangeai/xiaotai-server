@@ -325,7 +325,7 @@ func TestCore38BackfillAudioASRTaskOwnerOnlyReplay(t *testing.T) {
 
 	// Replay core 38 twice to verify PK-cursor backfill + idempotency on real MySQL 8.
 	for i := 0; i < 2; i++ {
-		exec(`DELETE FROM schema_migrations WHERE component='core' AND version=38`)
+		exec(`DELETE FROM schema_migrations WHERE component='core' AND version>=38`)
 		if err := migrate.Migrate(db); err != nil {
 			t.Fatalf("replay %d: %v", i+1, err)
 		}

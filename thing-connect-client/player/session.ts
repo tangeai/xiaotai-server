@@ -1,9 +1,10 @@
+import {Holds,type ControlsView,type Action} from './controls.ts';
 import { selectVideoOutput } from './mjpeg422.ts';
 
 export class WatchPermissionError extends Error {}
 
 export interface StreamProfile { [key: string]: unknown }
-export interface Credential { token: string; app_id: string; device_name?: string; watch_grant?: string; profiles?: { stream?: StreamProfile } }
+export interface Credential { player_controls?:ControlsView; in_call?:boolean; token: string; app_id: string; device_name?: string; watch_grant?: string; profiles?: { stream?: StreamProfile } }
 type ConnectionState = { state: string };
 type MediaEvent = 'audioChannelMessage' | `videoChannelMessage-${number}`;
 
@@ -40,7 +41,7 @@ function hasUplinkVideo(profile?: StreamProfile) {
   if (Array.isArray(codecs)) return codecs.some(codec => codec !== 'none');
   return codecs !== 'none';
 }
-export interface PlayerState { connected: boolean; connecting: boolean; talking: boolean; muted: boolean; message: string; deviceName?: string; profile?: StreamProfile }
+export interface PlayerState { controls?:ControlsView; inCall?:boolean; epoch?:number; active?:Record<string,boolean>; toast?:{message:string;warning:boolean}; connected: boolean; connecting: boolean; talking: boolean; muted: boolean; message: string; deviceName?: string; profile?: StreamProfile }
 interface Resources { connection: Connection; audio: Output; video?: Output; input: Input; ids: ReturnType<typeof streamIds>; audioSubscribed: boolean; videoSubscribed: boolean; removeListeners?: () => void }
 const safely = (action: () => unknown) => { try { Promise.resolve(action()).catch(() => {}); } catch { /* Release the remaining resources even if one SDK operation fails. */ } };
 
@@ -49,7 +50,10 @@ function waitForWatchAdmission(connection: Connection, grant: string, signal: Ab
   if (!send) throw new Error('当前播放器无法建立受保护的连接');
   return new Promise<void>((resolve, reject) => {
     const previous = connection.onCommand;
+    let waiting = true;
     const clear = () => {
+      if (!waiting) return;
+      waiting = false;
       signal.removeEventListener('abort', cancel);
       connection.onCommand = previous;
     };
@@ -81,25 +85,95 @@ export class MediaSession {
   private controller?: AbortController;
   private timeout?: ReturnType<typeof setTimeout>;
   private talkPending = false;
-  private state: PlayerState = { connected: false, connecting: false, talking: false, muted: true, message: '' };
+  private state: PlayerState = {
+    connected: false,
+    connecting: false,
+    talking: false,
+    muted: true,
+    message: '',
+  };
   private readonly device: string;
   private readonly loadSDK: () => Promise<MediaSDK>;
   private readonly credentials: (signal: AbortSignal) => Promise<Credential>;
   private readonly changed: (state: PlayerState) => void;
-  constructor(device: string, loadSDK: () => Promise<MediaSDK>, credentials: (signal: AbortSignal) => Promise<Credential>, changed: (state: PlayerState) => void) {
-    this.device = device; this.loadSDK = loadSDK; this.credentials = credentials; this.changed = changed;
+  constructor(
+    device: string,
+    loadSDK: () => Promise<MediaSDK>,
+    credentials: (signal: AbortSignal) => Promise<Credential>,
+    changed: (state: PlayerState) => void,
+  ) {
+    this.device = device;
+    this.loadSDK = loadSDK;
+    this.credentials = credentials;
+    this.changed = changed;
   }
-  private emit(patch: Partial<PlayerState>) { this.state = { ...this.state, ...patch }; this.changed(this.state); }
+  readonly holds = new Holds((...args) => this.sendControl(...args));
+  private sequence = 0;
+  private latest = new Map<string, string>();
+  private toastTimer?: ReturnType<typeof setTimeout>;
+  private sendControl(control: string, action: Action, field: string, value: string) {
+    const { connected, connecting, talking, inCall } = this.state;
+    const connection = this.resources?.connection;
+    if (!connected || connecting || talking || inCall || !connection?.sendCommand) {
+      this.holds.clear(false);
+      return;
+    }
+    const seq = ++this.sequence,
+      ts = Date.now(),
+      req_id = 'ctl-' + seq + '-' + ts;
+    this.latest.set(control, req_id);
+    const data = new TextEncoder().encode(JSON.stringify({ req_id, control, action, field, value, seq, ts }));
+    const failed = () => {
+      if (this.resources?.connection === connection) this.holds.clear();
+    };
+    try {
+      void connection.sendCommand({ commandId: 0x18004, data }).catch(failed);
+    } catch {
+      failed();
+    }
+  }
+  private receipt(data: ArrayBuffer) {
+    try {
+      const { control, req_id, active, message, ok } = JSON.parse(new TextDecoder().decode(data));
+      if (typeof req_id !== 'string' || this.latest.get(control) !== req_id) return;
+      this.latest.delete(control);
+      if (typeof active === 'boolean') this.emit({ active: { ...this.state.active, [control]: active } });
+      if ((typeof message === 'string' && message) || typeof ok === 'boolean') {
+        clearTimeout(this.toastTimer);
+        this.emit({
+          toast: {
+            message:
+              typeof message === 'string' && message ? message.slice(0, 160) : ok ? '操作成功' : '操作失败',
+            warning: ok === false,
+          },
+        });
+        this.toastTimer = setTimeout(() => this.emit({ toast: undefined }), 2500);
+      }
+    } catch {
+      /* Ignore malformed optional device feedback. */
+    }
+  }
+  updateControls(epoch: number, controls: ControlsView) {
+    if (this.generation !== epoch || !this.state.controls?.can_edit) return;
+    this.holds.clear();
+    this.latest.clear();
+    this.emit({ controls, active: {} });
+  }
+  private emit(patch: Partial<PlayerState>) {
+    this.state = { ...this.state, ...patch };
+    this.changed(this.state);
+  }
   async start() {
     if (this.state.connecting) return;
     this.close();
     const generation = this.generation;
-    const controller = this.controller = new AbortController();
+    const controller = (this.controller = new AbortController());
     this.emit({ connecting: true, message: '正在连接设备…' });
     this.timeout = setTimeout(() => {
       if (generation !== this.generation) return;
       const subscribed = this.resources?.videoSubscribed || this.resources?.audioSubscribed;
-      const message = subscribed ? '未收到实时媒体，请检查设备是否允许网页查看后重试'
+      const message = subscribed
+        ? '未收到实时媒体，请检查设备是否允许网页查看后重试'
         : '连接超时，请检查设备和手机网络后重试';
       this.close();
       this.emit({ message });
@@ -112,7 +186,13 @@ export class MediaSession {
       if (generation !== this.generation) return;
       const profile = credential.profiles?.stream;
       const hasVideo = hasUplinkVideo(profile);
-      this.emit({ profile, deviceName: credential.device_name });
+      this.emit({
+        epoch: generation,
+        controls: credential.player_controls,
+        inCall: credential.in_call,
+        profile,
+        deviceName: credential.device_name,
+      });
       sdk.TiRtc.initialize(sdk.TiRtcInitOptions({ appId: credential.app_id }));
       if (hasVideo) await sdk.TiRtc.videoOutputReady();
       else safely(() => sdk.TiRtc.videoOutputReady());
@@ -125,20 +205,35 @@ export class MediaSession {
       if (video) allocated.push(video);
       const input = new sdk.TiRtcAudioInput({ connection, streamId: ids.downAudio });
       allocated.push(input);
-      const resources: Resources = { connection, audio, video, input, ids, audioSubscribed: false, videoSubscribed: false };
-      this.resources = resources; owned = true;
+      const resources: Resources = {
+        connection,
+        audio,
+        video,
+        input,
+        ids,
+        audioSubscribed: false,
+        videoSubscribed: false,
+      };
+      this.resources = resources;
+      owned = true;
       // A TiRTC transport can open even when the device refuses viewing.
       const mediaEvent: MediaEvent = video ? `videoChannelMessage-${ids.upVideo}` : 'audioChannelMessage';
       const onMedia = ({ data }: MessageEvent<ArrayBuffer>) => {
         if (generation !== this.generation || data.byteLength <= 12) return;
-        if (video ? !resources.videoSubscribed : !resources.audioSubscribed || new Uint8Array(data)[0] !== ids.upAudio) return;
+        if (
+          video
+            ? !resources.videoSubscribed
+            : !resources.audioSubscribed || new Uint8Array(data)[0] !== ids.upAudio
+        )
+          return;
         resources.connection.off(mediaEvent, onMedia);
         if (video) resources.video = selectVideoOutput(video, resources.connection, ids.upVideo, data);
         clearTimeout(this.timeout);
         this.emit({ connected: true, connecting: false, message: '已连接 · 点击声音按钮开启或关闭声音' });
       };
       const onState = ({ state }: ConnectionState) => {
-        if (generation === this.generation && ['disconnected', 'failed', 'closed'].includes(state)) this.close();
+        if (generation === this.generation && ['disconnected', 'failed', 'closed'].includes(state))
+          this.close();
       };
       resources.removeListeners = () => {
         resources.connection.off(mediaEvent, onMedia);
@@ -148,14 +243,23 @@ export class MediaSession {
       connection.on('connectionStateChange', onState);
       input.setOptions({ sampleRate: 8000 });
       await connection.connect({ deviceId: this.device, token: credential.token });
-      if (generation !== this.generation) { safely(() => connection?.disconnect()); return; }
+      if (generation !== this.generation) {
+        safely(() => connection?.disconnect());
+        return;
+      }
       if (credential.watch_grant) {
         await waitForWatchAdmission(connection, credential.watch_grant, controller.signal);
         if (generation !== this.generation) return;
       }
+      connection.onCommand = ({ commandId, data }) => {
+        if (generation === this.generation && commandId === 0x18005 && data) this.receipt(data);
+      };
       if (video) {
         await video.attach();
-        if (generation !== this.generation) { safely(() => video.detach()); return; }
+        if (generation !== this.generation) {
+          safely(() => video.detach());
+          return;
+        }
         resources.videoSubscribed = true;
         connection.subscribeVideo({ streamId: ids.upVideo });
         if (generation !== this.generation) return;
@@ -166,13 +270,26 @@ export class MediaSession {
         connection.subscribeAudio({ streamId: ids.upAudio });
       }
     } catch (error) {
-      if (!owned) { for (const output of allocated) safely(() => output.detach()); if (connection) safely(() => connection?.disconnect()); }
-      if (generation !== this.generation) { if (connection) safely(() => connection?.disconnect()); return; }
-      this.close(); this.emit({ message: error instanceof WatchPermissionError ? '当前账号或设备暂不支持实时查看' : '暂时无法连接，请确认设备在线后重试' });
+      if (!owned) {
+        for (const output of allocated) safely(() => output.detach());
+        if (connection) safely(() => connection?.disconnect());
+      }
+      if (generation !== this.generation) {
+        if (connection) safely(() => connection?.disconnect());
+        return;
+      }
+      this.close();
+      this.emit({
+        message:
+          error instanceof WatchPermissionError
+            ? '当前账号或设备暂不支持实时查看'
+            : '暂时无法连接，请确认设备在线后重试',
+      });
     }
   }
   toggleMute() {
-    const muted = !this.state.muted, r = this.resources;
+    const muted = !this.state.muted,
+      r = this.resources;
     if (r && this.state.connected) {
       try {
         if (muted) {
@@ -188,21 +305,36 @@ export class MediaSession {
             r.connection.subscribeAudio({ streamId: r.ids.upAudio });
           }
         }
-      } catch { this.emit({ message: '声音暂不可用，请重试' }); return; }
+      } catch {
+        this.emit({ message: '声音暂不可用，请重试' });
+        return;
+      }
     }
     this.emit({ muted });
   }
   async startTalk() {
-    const r = this.resources, generation = this.generation;
+    const r = this.resources,
+      generation = this.generation;
     if (!r || !this.state.connected || this.state.talking || this.talkPending) return;
-    this.talkPending = true; this.emit({ talking: true });
+    this.holds.clear();
+    this.talkPending = true;
+    this.emit({ talking: true });
     try {
       await r.input.start();
-      if (generation !== this.generation || !this.state.talking) { safely(() => r.input.stop()); return; }
+      if (generation !== this.generation || !this.state.talking) {
+        safely(() => r.input.stop());
+        return;
+      }
       await r.input.attach();
       if (generation !== this.generation || !this.state.talking) safely(() => r.input.stop());
-    } catch { if (generation === this.generation) { this.stopTalk(); this.emit({ message: '麦克风失败' }); } }
-    finally { if (generation === this.generation) this.talkPending = false; }
+    } catch {
+      if (generation === this.generation) {
+        this.stopTalk();
+        this.emit({ message: '麦克风失败' });
+      }
+    } finally {
+      if (generation === this.generation) this.talkPending = false;
+    }
   }
   stopTalk() {
     if (!this.state.talking) return;
@@ -210,15 +342,36 @@ export class MediaSession {
     if (this.resources) safely(() => this.resources?.input.stop());
   }
   close() {
-    this.generation++; clearTimeout(this.timeout); this.controller?.abort(); this.controller = undefined;
-    this.stopTalk(); this.talkPending = false;
-    const r = this.resources; this.resources = undefined;
+    this.holds.clear();
+    this.latest.clear();
+    clearTimeout(this.toastTimer);
+    this.generation++;
+    clearTimeout(this.timeout);
+    this.controller?.abort();
+    this.controller = undefined;
+    this.stopTalk();
+    this.talkPending = false;
+    const r = this.resources;
+    this.resources = undefined;
     if (r) {
+      r.connection.onCommand = undefined;
       r.removeListeners?.();
       if (r.videoSubscribed) safely(() => r.connection.unsubscribeVideo({ streamId: r.ids.upVideo }));
       if (r.audioSubscribed) safely(() => r.connection.unsubscribeAudio({ streamId: r.ids.upAudio }));
-      safely(() => r.audio.detach()); safely(() => r.video?.detach()); safely(() => r.input.detach()); safely(() => r.connection.disconnect());
+      safely(() => r.audio.detach());
+      safely(() => r.video?.detach());
+      safely(() => r.input.detach());
+      safely(() => r.connection.disconnect());
     }
-    this.emit({ connected: false, connecting: false, talking: false, message: '连接已结束，请重新连接' });
+    this.emit({
+      epoch: undefined,
+      controls: undefined,
+      active: {},
+      toast: undefined,
+      connected: false,
+      connecting: false,
+      talking: false,
+      message: '连接已结束，请重新连接',
+    });
   }
 }

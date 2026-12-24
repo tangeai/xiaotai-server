@@ -3,6 +3,7 @@
 package deviceprofile
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -14,6 +15,7 @@ import (
 	"strings"
 
 	"thing-connect/internal/ota"
+	"thing-connect/internal/playercontrols"
 )
 
 var (
@@ -187,6 +189,8 @@ func validField(scene, key string, raw json.RawMessage) bool {
 		return false
 	}
 	switch key {
+	case "controls":
+		return scene == "stream" && playercontrols.ValidatePatch(raw) == nil
 	case "connection_proof_v1":
 		var flag bool
 		return scene == "call" && json.Unmarshal(raw, &flag) == nil
@@ -303,6 +307,15 @@ func Public(profile *string) map[string]map[string]json.RawMessage {
 		return result
 	}
 	for name, raw := range scenes {
+		// MySQL JSON adds whitespace on read. Remove it before enforcing the
+		// controls size limit so a valid report still projects after storage.
+		if name == "stream" {
+			var compact bytes.Buffer
+			if json.Compact(&compact, raw) != nil {
+				continue
+			}
+			raw = compact.Bytes()
+		}
 		var fields map[string]json.RawMessage
 		if json.Unmarshal(raw, &fields) != nil || fields == nil {
 			continue

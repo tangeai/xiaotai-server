@@ -59,6 +59,7 @@ func (s *deviceWatch) Open(ctx context.Context, device string, viewer int64, ses
 	if err != nil {
 		return result, err
 	}
+	result.IsOwner, result.BindingRevision = share == 0, binding.Revision
 	result.Gated, err = watchGate(ctx, tx, device)
 	if err != nil {
 		return result, err

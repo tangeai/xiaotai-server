@@ -10,6 +10,7 @@ import (
 	"thing-connect/internal/apiresp"
 	"thing-connect/internal/deviceprofile"
 	"thing-connect/internal/devicewatch"
+	"thing-connect/internal/playercontrols"
 	"thing-connect/internal/service"
 	"thing-connect/internal/tirtcapi"
 
@@ -97,7 +98,7 @@ func buildRtcTokenData(token, appID, endpoint string, inCall bool, profiles map[
 	return data
 }
 
-func RegisterDeviceWatch(r *gin.Engine, auth gin.HandlerFunc, watch *devicewatch.Service, bind *service.BindService, profiles *deviceprofile.Service) {
+func RegisterDeviceWatch(r *gin.Engine, auth gin.HandlerFunc, watch *devicewatch.Service, bind *service.BindService, profiles *deviceprofile.Service, controls *playercontrols.Service) {
 	r.POST("/v1/user/device/watch", auth, func(c *gin.Context) {
 		c.Header("Cache-Control", "no-store")
 		var input struct {
@@ -136,7 +137,9 @@ func RegisterDeviceWatch(r *gin.Engine, auth gin.HandlerFunc, watch *devicewatch
 			apiresp.FromError(c, err)
 			return
 		}
-		data := buildRtcTokenData(token, appID, endpoint, inCall, profiles.OptionalPublicSnapshot(ctx, input.Device))
+		snapshot := profiles.OptionalPublicSnapshot(ctx, input.Device)
+		data := buildRtcTokenData(token, appID, endpoint, inCall, snapshot)
+		data["player_controls"] = controls.Watch(ctx, input.Device, access.BindingRevision, access.IsOwner, snapshot["stream"]["controls"])
 		data["device_name"] = access.DeviceName
 		if access.Gated {
 			data["watch_grant"] = access.Grant

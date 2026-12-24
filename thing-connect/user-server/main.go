@@ -35,6 +35,7 @@ import (
 	"thing-connect/internal/logging"
 	mailerpkg "thing-connect/internal/mailer"
 	"thing-connect/internal/mqttc"
+	"thing-connect/internal/playercontrols"
 	"thing-connect/internal/presence/redisview"
 	"thing-connect/internal/queuehealth"
 	"thing-connect/internal/requestguard"
@@ -259,7 +260,9 @@ func main() {
 	userAuth := usrhandler.JWTAuth(cfg.JWTSecret, rdb, sqlDB)
 	usrhandler.NewServer(userSvc, bindSvc, profileSvc, presenceReader, userAuth, cleanupoutbox.TargetNames(targets)).Register(r)
 	usrhandler.RegisterDeviceShares(r, userAuth, shareSvc)
-	usrhandler.RegisterDeviceWatch(r, userAuth, watch, bindSvc, profileSvc)
+	controls := playercontrols.New(mysqlstore.NewPlayerControls(sqlDB), profileSvc)
+	usrhandler.RegisterPlayerControls(r, userAuth, controls)
+	usrhandler.RegisterDeviceWatch(r, userAuth, watch, bindSvc, profileSvc, controls)
 	usrhandler.RegisterPhone(r, phoneAuth)
 
 	addr := fmt.Sprintf(":%d", cfg.Server.HTTPPort)

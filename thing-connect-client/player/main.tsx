@@ -1,3 +1,4 @@
+import { Panel } from './control-panel';
 import { presentation } from './presentation';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -15,17 +16,30 @@ function Player() {
   const device = new URLSearchParams(location.search).get('device_id') ?? '';
 
   const [state, setState] = useState<PlayerState>({ connected: false, connecting: false, talking: false, muted: true, message: '正在连接设备…' });
+  const [collapsed, collapse] = useState(false);
   const session = useRef<MediaSession | undefined>(undefined);
   useEffect(() => {
-    let alive = true;
+    let alive = true, initialized = false;
     if (!device) { setState(value => ({ ...value, message: '未找到设备，请返回设备列表重新打开' })); return; }
     const owner = sessionToken();
     const loadSDK = async () => { const url = '/static/js/tirtc.es.min.js'; return await import(/* @vite-ignore */ url) as MediaSDK; };
-    const media = new MediaSession(device, loadSDK, signal => openWatch<Credential>(device, signal), value => { if (alive) setState(value); });
+    const media = new MediaSession(
+      device,
+      loadSDK,
+      (signal) => openWatch<Credential>(device, signal),
+      (value) => {
+        if (!alive) return;
+        if (!initialized && value.epoch !== undefined) {
+          initialized = true;
+          collapse(value.controls?.effective.default_collapsed ?? false);
+        }
+        setState(value);
+      },
+    );
     session.current = media;
     const close = () => media.close();
-    const blur = () => media.stopTalk();
-    const visibility = () => { if (document.hidden) media.stopTalk(); };
+    const blur = () => { media.holds.clear(); media.stopTalk(); };
+    const visibility = () => { if (document.hidden) blur(); };
     const accountChanged = (event: StorageEvent) => {
       if (window.MiniProgramPage.embedded || (event.key !== 'token' && event.key !== null)) return;
       const next = sessionToken();
@@ -50,14 +64,18 @@ function Player() {
   const style = presentation(state.profile);
   const embedded = window.MiniProgramPage.embedded;
   const languageControl = window.WebLanguageConfig?.allow_switch && <button onClick={() => window.WebI18n?.setLanguage(language === 'en' ? 'zh-CN' : 'en')}>{language === 'en' ? '简体中文' : 'English'}</button>;
-  const content = <main className="player-layout"><div className="player-heading"><div><h1>{state.deviceName || t('未命名设备')}</h1><span className="muted">{device}</span></div>{embedded && languageControl}</div><section className="player-card" aria-label={t('实时查看')}><div className="player-stage">{!state.connected && <div className="player-placeholder" aria-hidden="true">{t(state.connecting ? '正在连接设备…' : '暂无实时画面')}</div>}
+  const content = <main className="player-layout"><div className="player-heading"><div><h1>{state.deviceName || t('未命名设备')}</h1><span className="muted">{device}</span></div>{embedded && languageControl}</div><div className="player-body"><section className="player-card" aria-label={t('实时查看')}><div className="player-stage">{!state.connected && <div className="player-placeholder" aria-hidden="true">{t(state.connecting ? '正在连接设备…' : '暂无实时画面')}</div>}
     <div className="canvas-box" data-fit={style.fit} style={style.box}>
       <canvas id="canvas" style={style.wasmCanvas}/>
       <canvas id="jpeg422" style={style.nativeCanvas} hidden/>
     </div></div>
     <div className="player-toolbar"><div className="player-connection"><p role="status">{t(state.message)}</p>{!state.connected && !state.connecting && device && <button onClick={() => void session.current?.start()}>{t('重新连接')}</button>}</div>
-    <div className="player-controls"><button type="button" disabled={!state.connected} className={state.talking ? 'danger talking' : 'primary'} aria-pressed={state.talking} onPointerDown={event => { if (event.button !== 0) return; event.preventDefault(); event.currentTarget.setPointerCapture(event.pointerId); void session.current?.startTalk(); }} onPointerUp={() => session.current?.stopTalk()} onPointerCancel={() => session.current?.stopTalk()} onLostPointerCapture={() => session.current?.stopTalk()} onKeyDown={event => { if ([' ', 'Enter'].includes(event.key) && !event.repeat) { event.preventDefault(); void session.current?.startTalk(); } }} onBlur={() => session.current?.stopTalk()} onKeyUp={event => { if ([' ', 'Enter'].includes(event.key)) { event.preventDefault(); session.current?.stopTalk(); } }} onContextMenu={event => event.preventDefault()}>{t(state.talking ? '说话中…' : '按住说话')}</button><button type="button" disabled={!state.connected} aria-pressed={!state.muted} onClick={() => session.current?.toggleMute()}>{t(state.muted ? '开启声音' : '关闭声音')}</button></div>
+    <div className="player-controls"><button type="button" disabled={!state.connected} className={state.talking ? 'danger talking' : 'primary'} aria-pressed={state.talking} onPointerDown={event => { if (event.button !== 0) return; event.preventDefault(); event.currentTarget.setPointerCapture(event.pointerId); void session.current?.startTalk(); }} onPointerUp={() => session.current?.stopTalk()} onPointerCancel={() => session.current?.stopTalk()} onLostPointerCapture={() => session.current?.stopTalk()} onKeyDown={event => { if ([' ', 'Enter'].includes(event.key) && !event.repeat) { event.preventDefault(); void session.current?.startTalk(); } }} onBlur={() => session.current?.stopTalk()} onKeyUp={event => { if ([' ', 'Enter'].includes(event.key)) { event.preventDefault(); session.current?.stopTalk(); } }} onContextMenu={event => event.preventDefault()}>{t(state.talking ? '说话中…' : '按住说话')}</button><button type="button" disabled={!state.connected} aria-pressed={!state.muted} onClick={() => session.current?.toggleMute()}>{t(state.muted ? '开启声音' : '关闭声音')}</button>
+    <button aria-expanded={!collapsed} onClick={()=>{session.current?.holds.clear();collapse(!collapsed)}}>{t(collapsed?'展开控制':'收起控制')}</button></div>
     </div></section>
+    {!collapsed && <Panel key={device+'-'+state.epoch} device={device} media={session.current} state={state}/>}
+    </div>
+    {state.toast && <div role="status" className={'control-toast'+(state.toast.warning?' warning':'')}>{t(state.toast.message)}</div>}
   </main>;
   if (embedded) return content;
   return <><header><button onClick={() => window.MiniProgramPage.goBack()}>‹ {t('返回设备列表')}</button>

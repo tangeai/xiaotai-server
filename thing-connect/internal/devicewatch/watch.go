@@ -23,10 +23,12 @@ const (
 )
 
 type Credential struct {
-	DeviceName string
-	DeviceKey  string
-	Gated      bool
-	Grant      string
+	IsOwner         bool
+	BindingRevision int64
+	DeviceName      string
+	DeviceKey       string
+	Gated           bool
+	Grant           string
 }
 
 type Lease struct {
