@@ -1,0 +1,36 @@
+node {
+  name = "emqx@emqx.local"
+  cookie = "$EMQX_COOKIE"
+  data_dir = "/opt/emqx/data"
+}
+dashboard {
+  listeners.http.bind = 18083
+  default_password = "$EMQX_DASHBOARD_PASSWORD"
+}
+api_key.bootstrap_file = "/opt/emqx/etc/api-keys"
+authentication = [
+  {
+    mechanism = password_based
+    backend = built_in_database
+    user_id_type = username
+    bootstrap_file = "/opt/emqx/etc/users.csv"
+    bootstrap_type = plain
+  },
+  {
+    mechanism = jwt
+    use_jwks = false
+    from = password
+    algorithm = hmac-based
+    secret = "$JWT_SECRET"
+    secret_base64_encoded = false
+    verify_claims = { device_id = "$${username}" }
+  }
+]
+authorization {
+  no_match = deny
+  sources = [{type = file, enable = true, path = "/opt/emqx/etc/acl.conf"}]
+}
+sys_topics.sys_event_messages {
+  client_connected = true
+  client_disconnected = true
+}

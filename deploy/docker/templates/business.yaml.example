@@ -1,0 +1,17 @@
+server:
+  http_port: $PORT
+  trusted_proxies: ["172.29.80.0/24"]
+log: {level: info, format: text}
+database:
+  dsn: "app:$APP_PASSWORD@tcp(mysql:3306)/thing_connect?parseTime=true&charset=utf8mb4&loc=Local"
+  max_open_conns: 15
+  max_idle_conns: 5
+redis: {addr: "redis:6379", password: "$REDIS_PASSWORD", db: 0}
+internal: {key: "$INTERNAL_KEY"}
+jwt_secret: "$JWT_SECRET"
+admin: {server_url: "http://admin-server:9000"}
+tirtc:
+  endpoint: http://127.0.0.1:1
+  app_id: offline
+  access_key_id: "$RTC_ACCESS"
+  secret_key_id: "$RTC_SECRET"
