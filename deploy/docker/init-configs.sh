@@ -2,12 +2,19 @@
 set -eu
 cd "$(dirname "$0")"
 umask 077
-exec python3 - <<'PY'
+exec python3 - "$@" <<'PY'
 from base64 import b64encode
 from pathlib import Path
 from secrets import token_bytes, token_hex
 from string import Template
 import re
+import sys
+from tempfile import NamedTemporaryFile
+
+if sys.argv[1:] not in ([], ["--full"]):
+    raise SystemExit("usage: ./init-configs.sh [--full]")
+full = bool(sys.argv[1:])
+
 
 directory = Path("configs")
 env = Path(".env")
@@ -31,8 +38,15 @@ if not env.exists():
             print(f"{k}={v}", file=f)
 else:
     env.chmod(0o600)
-    saved = dict(line.split("=", 1) for line in env.read_text().splitlines()
-                 if line and not line.startswith("#"))
+    saved = {}
+    for raw in env.read_text().splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        key, sep, value = line.partition("=")
+        if not sep or not re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]*", key) or key in saved:
+            raise SystemExit("请检查 .env 的格式与重复字段")
+        saved[key] = value
     for key in values:
         if not re.fullmatch(r"[a-zA-Z0-9@._+/=-]+", saved.get(key, "")):
             raise SystemExit("缺失或不支持的 .env 字段 " + key)
@@ -67,8 +81,43 @@ for port, name in enumerate("device user voip ai call recognition push".split(),
         config += f'mqtt: {{broker: "mqtt://emqx:1883", username: "{account}", password: "{values[account]}"}}\n'
     if name == "device":
         config += 'broker_api: {{url: "http://emqx:18083", api_key: "{API_KEY}", api_secret: "{API_SECRET}"}}\n'.format(**values)
-    if name == "user":
-        for service, number in [("voip",9003), ("ai",9004), ("call",9005)]:
-            config += f'{service}: {{server_url: "http://{service}-server:{number}"}}\n'
     write(name+"-server.yaml", config)
+
+
+def replace(path, text, mode):
+    with NamedTemporaryFile("w", dir=directory, delete=False) as f:
+        f.write(text)
+    tmp = Path(f.name)
+    tmp.chmod(mode)
+    tmp.replace(path)
+
+
+def links(name, targets, enabled):
+    # Remove only exact defaults from this generator, including older bundles.
+    path = directory / (name + "-server.yaml")
+    old = path.read_text()
+    lines = old.splitlines(keepends=True)
+    for service, port in targets.items():
+        default = f'{service}: {{server_url: "http://{service}-server:{port}"}}'
+        if not enabled:
+            lines = [line for line in lines if line.rstrip("\n") != default]
+        elif not any(re.match(rf"""^['"]?{service}['"]?\s*:""", line) for line in lines):
+            if lines and not lines[-1].endswith("\n"):
+                lines[-1] += "\n"
+            lines.append(default + "\n")
+    text = "".join(lines)
+    if text != old:
+        replace(path, text, 0o444)
+
+
+links("user", {"voip": 9003, "ai": 9004, "call": 9005}, full)
+links("recognition", {"push": 9007}, True)
+
+# The mode label recreates User even if the bind mount path stays the same.
+old = env.read_text()
+mode = "USER_LINKS_MODE=" + ("full" if full else "core")
+lines = [line for line in old.splitlines() if not line.strip().startswith("USER_LINKS_MODE=")]
+text = "\n".join(lines + [mode]) + "\n"
+if text != old:
+    replace(env, text, 0o600)
 PY

@@ -50,7 +50,6 @@ jobs:
           if [[ "$VERSION" != *-* ]]; then echo "stable=true" >> "$GITHUB_OUTPUT"; fi
 
   smoke:
-    if: github.event_name == 'pull_request'
     needs: version
     runs-on: ubuntu-latest
     steps:
@@ -66,20 +65,22 @@ jobs:
           push: false
           tags: thingconnect:smoke
           build-args: |
-            BUILD_VERSION=dev
+            BUILD_VERSION=${{ needs.version.outputs.version }}
             BUILD_COMMIT=${{ github.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
       - run: |
           deploy/docker/smoke.sh thingconnect:smoke
           cd deploy/docker
+          ./init-configs-test.sh
           ./init-configs.sh
           docker compose config -q
+          ./init-configs.sh --full
           docker compose --profile full --profile init config -q
 
   release:
     if: github.event_name != 'pull_request'
-    needs: version
+    needs: [version, smoke]
     runs-on: ubuntu-latest
     permissions:
       contents: read

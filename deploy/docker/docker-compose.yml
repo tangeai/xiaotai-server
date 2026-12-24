@@ -105,6 +105,8 @@ services:
       timeout: 25s
 
   user-server:
+    labels:
+      io.thingconnect.user-links: ${USER_LINKS_MODE:-core}
     <<: *business
     command: [user-server, -c, /etc/thing-connect/user-server.yaml]
     volumes:
@@ -114,6 +116,8 @@ services:
       <<: *probe
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:9002/health/ready"]
 
+  # Check each new full-profile container through its protected gateway route.
+  # An already running gateway can still have no peers for a newly started service.
   voip-server:
     <<: *business
     profiles: ["full"]
@@ -123,7 +127,11 @@ services:
     stop_grace_period: 15s
     healthcheck:
       <<: *probe
-      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:9003/health/ready"]
+      test:
+        - CMD-SHELL
+        - >-
+          curl -fsS http://127.0.0.1:9003/health/ready &&
+          test "$$(curl -sS -o /dev/null -w '%{http_code}' http://nginx/v1/voip/user/contacts)" = 401
 
   ai-server:
     <<: *business
@@ -134,7 +142,11 @@ services:
     stop_grace_period: 15s
     healthcheck:
       <<: *probe
-      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:9004/health/ready"]
+      test:
+        - CMD-SHELL
+        - >-
+          curl -fsS http://127.0.0.1:9004/health/ready &&
+          test "$$(curl -sS -o /dev/null -w '%{http_code}' http://nginx/v1/ai/roles)" = 401
 
   call-server:
     <<: *business
@@ -145,7 +157,11 @@ services:
     stop_grace_period: 15s
     healthcheck:
       <<: *probe
-      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:9005/health/ready"]
+      test:
+        - CMD-SHELL
+        - >-
+          curl -fsS http://127.0.0.1:9005/health/ready &&
+          test "$$(curl -sS -o /dev/null -w '%{http_code}' http://nginx/v1/call/user/contacts)" = 401
 
   recognition-server:
     <<: *business
@@ -157,7 +173,11 @@ services:
     stop_grace_period: 100s
     healthcheck:
       <<: *probe
-      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:9006/health/ready"]
+      test:
+        - CMD-SHELL
+        - >-
+          curl -fsS http://127.0.0.1:9006/health/ready &&
+          test "$$(curl -sS -o /dev/null -w '%{http_code}' http://nginx/v1/recognition/requests)" = 401
 
   push-server:
     <<: *business
@@ -168,7 +188,11 @@ services:
     stop_grace_period: 30s
     healthcheck:
       <<: *probe
-      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:9007/health/ready"]
+      test:
+        - CMD-SHELL
+        - >-
+          curl -fsS http://127.0.0.1:9007/health/ready &&
+          test "$$(curl -sS -o /dev/null -w '%{http_code}' http://nginx/v1/push/user/capabilities)" = 401
 
   nginx:
     image: nginx:1.27-alpine
@@ -176,6 +200,9 @@ services:
     depends_on:
       device-server: {condition: service_healthy}
       user-server: {condition: service_healthy}
+    healthcheck:
+      <<: *probe
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/login"]
     ports: ["127.0.0.1:${HTTP_PORT:-8080}:80"]
     volumes:
       - ./nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
