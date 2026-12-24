@@ -68,16 +68,17 @@ Admin Web 和二次开发客户端发送 `X-Admin-Request: 1`。使用 Cookie �
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| POST | `/auth/login` | 邮箱和密码登录；返回完整会话、MFA challenge 或 MFA setup token |
-| POST | `/auth/mfa/verify` | 使用 TOTP 或恢复码完成 challenge |
-| POST | `/auth/refresh` | 使用刷新 Cookie 换取访问令牌并轮换刷新令牌 |
-| POST | `/auth/logout` | 注销当前刷新会话 |
-| POST | `/me/mfa/totp/enroll` | 使用一次性 setup token 获取 TOTP 绑定信息 |
-| POST | `/me/mfa/totp/confirm` | 确认 TOTP 并生成恢复码 |
-| GET | `/me` | 当前管理员信息 |
-| PUT | `/me/password` | 修改当前管理员密码 |
-| GET | `/me/navigation` | 当前管理员可见菜单 |
-| POST | `/me/mfa/recovery-codes/regenerate` | 重新生成恢复码 |
+| POST | `/v1/admin/auth/login` | 邮箱和密码登录；返回完整会话、MFA challenge 或 MFA setup token |
+| POST | `/v1/admin/auth/mfa/verify` | 使用 TOTP 或恢复码完成 challenge |
+| POST | `/v1/admin/auth/refresh` | 使用刷新 Cookie 换取访问令牌并轮换刷新令牌 |
+| POST | `/v1/admin/auth/logout` | 注销当前刷新会话 |
+| POST | `/v1/admin/me/mfa/totp/enroll` | 使用一次性 setup token 获取 TOTP 绑定信息 |
+| POST | `/v1/admin/me/mfa/totp/confirm` | 确认 TOTP 并生成恢复码 |
+| GET | `/v1/admin/me` | 当前管理员信息 |
+| PUT | `/v1/admin/me/password` | 修改当前管理员密码 |
+| GET | `/v1/admin/permissions` | 当前管理员权限列表 `data.permissions` |
+| GET | `/v1/admin/me/navigation` | 当前管理员可见菜单 |
+| POST | `/v1/admin/me/mfa/recovery-codes/regenerate` | 重新生成恢复码 |
 
 登录请求：
 
@@ -93,44 +94,81 @@ MFA 验证请求：
 
 也可提交 `recovery_code` 替代 `code`。访问令牌默认有效期 15 分钟，刷新令牌默认有效期 7 天，具体值由系统会话策略控制。
 
-`PUT /me/password` 接受 `current_password` 和 `new_password`，不要求 MFA 验证码。成功后撤销当前账号全部会话，返回 `changed=true`、`reauthenticate=true`，客户端重新登录。
+`PUT /v1/admin/me/password` 接受 `current_password` 和 `new_password`，不要求 MFA 验证码。成功后撤销当前账号全部会话，返回 `changed=true`、`reauthenticate=true`，客户端重新登录。
 
 MFA 用于登录及首次绑定确认。登录后的管理写操作和恢复码重新生成不重复要求 MFA，权限检查、操作原因和审计要求保持适用；修改 MFA 策略仍需对应权限及 `current_password`。旧客户端附带的 `current_mfa_code`、`current_recovery_code` 不参与校验，也不消耗恢复码。
 
 ## 管理资源
 
-| 资源 | 接口 |
+| 接口 | 权限码 |
 |---|---|
-| 服务状态 | `GET /services/status`、`GET /services/:service/status` |
-| 用户 | `GET /users`、`GET /users/:id`、`PUT /users/:id/status`、`PUT /users/:id/bind-quota`、`POST /users/:id/password-reset-email` |
-| 设备 | `GET /devices`、`GET /device-pool`、`GET /devices/:device_id`、`GET /devices/:device_id/bind-logs`、`POST /devices/:device_id/force-unbind` |
-| 管理员 | `GET/POST /admin-users`、`PUT /admin-users/:id`、`PUT /admin-users/:id/roles`、会话撤销和 MFA 重置 |
-| 角色与菜单 | `GET/POST/PUT /roles`、角色权限和菜单分配、`GET/POST/PUT /menus` |
-| 数据字典 | 字典类型、字典项增改查及 `GET /dictionaries/:code` |
-| 微信 VoIP | 应用列表、应用详情、应用设备及设备上报属性 |
-| 任务 | 设备池导入、任务列表、任务结果下载和失败任务重试 |
-| 日志 | `GET /login-logs`、`GET /audit-logs`、`GET /sms-logs` |
-| AI 角色类型 | `GET/POST /ai-role-types`、`GET /ai-role-types/voices`、`PUT /ai-role-types/:id`、`PUT /ai-role-types/:id/status` |
-| 开发板目录 | `GET/POST /boards`、`POST /boards/images`、`PUT/DELETE /boards/:id`、`PUT /boards/:id/status` |
+| `GET /v1/admin/services/status` | `dashboard.read` |
+| `GET /v1/admin/services/:service/status` | `service.status.read` |
+| `GET /v1/admin/users` | `user.read` |
+| `GET /v1/admin/sms-logs` | `sms_log.read` |
+| `GET /v1/admin/users/:id` | `user.read` |
+| `PUT /v1/admin/users/:id/status` | `user.status.write` |
+| `PUT /v1/admin/users/:id/bind-quota` | `user.quota.write` |
+| `POST /v1/admin/users/:id/password-reset-email` | `user.password_reset` |
+| `GET /v1/admin/devices` | `device.read` |
+| `GET /v1/admin/device-pool` | `device.read` |
+| `GET /v1/admin/devices/:device_id` | `device.read` |
+| `GET /v1/admin/devices/:device_id/bind-logs` | `device.read` |
+| `POST /v1/admin/devices/:device_id/force-unbind` | `device.unbind` |
+| `GET /v1/admin/roles` | `role.read` |
+| `POST /v1/admin/roles` | `role.manage` |
+| `PUT /v1/admin/roles/:id` | `role.manage` |
+| `PUT /v1/admin/roles/:id/permissions` | `role.manage` |
+| `GET /v1/admin/roles/:id/menus` | `role.read` |
+| `PUT /v1/admin/roles/:id/menus` | `role.manage` |
+| `GET /v1/admin/admin-users` | `admin.read` |
+| `POST /v1/admin/admin-users` | `admin.write` |
+| `PUT /v1/admin/admin-users/:id` | `admin.write` |
+| `PUT /v1/admin/admin-users/:id/roles` | `admin.write` |
+| `GET /v1/admin/admin-users/:id/sessions` | `admin.read` |
+| `POST /v1/admin/admin-users/:id/sessions/revoke` | `admin.session.revoke` |
+| `POST /v1/admin/admin-users/:id/mfa/reset` | `security.mfa.write` |
+| `GET /v1/admin/menus` | `role.read` |
+| `POST /v1/admin/menus` | `menu.manage` |
+| `PUT /v1/admin/menus/:id` | `menu.manage` |
+| `GET /v1/admin/dict-types` | `dictionary.read` |
+| `POST /v1/admin/dict-types` | `dictionary.write` |
+| `PUT /v1/admin/dict-types/:id` | `dictionary.write` |
+| `GET /v1/admin/dict-types/:code/items` | `dictionary.read` |
+| `POST /v1/admin/dict-types/:code/items` | `dictionary.write` |
+| `PUT /v1/admin/dict-items/:id` | `dictionary.write` |
+| `GET /v1/admin/dictionaries/:code` | `dictionary.read` |
+| `GET /v1/admin/login-logs` | `login_log.read` |
+| `GET /v1/admin/audit-logs` | `audit.read` |
+| `GET /v1/admin/voip/shared-cancellations` | `voip.app.read` |
+| `GET /v1/admin/voip/apps` | `voip.app.read` |
+| `GET /v1/admin/voip/apps/:app_id` | `voip.app.read` |
+| `GET /v1/admin/voip/apps/:app_id/devices` | `voip.app.read` |
+| `GET /v1/admin/voip/devices/:device_id/profile` | `voip.profile.read` |
+| `POST /v1/admin/device-pool/imports` | `device.import` |
+| `GET /v1/admin/jobs` | `job.read` |
+| `GET /v1/admin/jobs/:id` | `job.read` |
+| `GET /v1/admin/jobs/:id/result` | `job.read` |
+| `POST /v1/admin/jobs/:id/retry` | `job.retry` |
 
 服务状态的 `instances[]` 可包含 `metrics` 整数映射。Device 实例提供 `presence_queued`、`presence_rejected_total`、`presence_write_failures_total`、`connection_pending`、`connection_oldest_pending_age_ms`、`connection_backlog_measured_at_ms`，分别表示内存队列长度、累计拒收数、累计投影失败数、待补写设备数、最老待写年龄（毫秒）和指标采样时间（Unix 毫秒）。User 实例提供 `cleanup_pending`、`cleanup_oldest_pending_age_ms`、`cleanup_backlog_measured_at_ms`，分别表示解绑清理待处理任务数、最老任务等待时长（毫秒，自首次入队起）和采样时间（Unix 毫秒）；最老任务超过 15 分钟或采样过期时 `cleanup_outbox` 依赖不健康，但不影响 User 的 `/health/ready`。另一个运行中的进程使用同一 `SERVICE_INSTANCE_ID` 时，两个实例的 `instance_id` 依赖都不健康，不影响 `/health/ready`。旧实例或其他服务可以省略该字段。待写超过 150 秒会使 presence 依赖不健康，不能只凭数据库连接成功判定服务就绪。
 
-`GET /services/:service/status` 在实例状态外返回 `configuration_ready`、`required_configurations[]`、`start_command` 和 `restart_command`。`required_configurations[]` 列出未发布或无效的启动阻断项。命令仅用于管理员复制到部署服务器执行，Admin 不执行主机进程控制。
+`GET /v1/admin/services/:service/status` 在实例状态外返回 `configuration_ready`、`required_configurations[]`、`start_command` 和 `restart_command`。`required_configurations[]` 列出未发布或无效的启动阻断项。命令仅用于管理员复制到部署服务器执行，Admin 不执行主机进程控制。
 
 写操作由权限码控制。超级管理员默认拥有 [permissions.go](../../internal/admin/permissions.go) 中列出的全部权限，其他角色按后台配置授权。
 
-`GET /roles` 同时返回 `registered_permissions` 兼容权限码列表和 `permission_definitions` 元数据。元数据包含稳定的 `code`、面向管理员的中文 `name`、`group` 与 `description`；自定义后台可以直接按该元数据分组展示，不需要自行维护权限码文案。
+`GET /v1/admin/roles` 同时返回 `registered_permissions` 兼容权限码列表和 `permission_definitions` 元数据。元数据包含稳定的 `code`、面向管理员的中文 `name`、`group` 与 `description`；自定义后台可以直接按该元数据分组展示，不需要自行维护权限码文案。
 
-`GET /users` 和 `GET /users/:id` 的用户对象包含 `registration_ip`、`last_login_ip` 和可选的 `last_login_at`。注册 IP 只在创建账号时记录；最近登录字段只在成功登录时更新。已有账号的未知 IP 返回空字符串，未知时间省略。来源地址由 HTTP 可信代理配置决定，不接受请求体自报 IP。
+`GET /v1/admin/users` 和 `GET /v1/admin/users/:id` 的用户对象包含 `registration_ip`、`last_login_ip` 和可选的 `last_login_at`。注册 IP 只在创建账号时记录；最近登录字段只在成功登录时更新。已有账号的未知 IP 返回空字符串，未知时间省略。来源地址由 HTTP 可信代理配置决定，不接受请求体自报 IP。
 
-`GET /devices` 和 `GET /devices/:device_id` 的设备对象包含 `last_online_ip` 和可选的 `last_online_at`，表示最近观测到的正式 MQTT 连接来源和时间，来自 Broker 连接事件并异步持久化。未收到有效 IP 时返回空字符串，未知时间省略；离线后保留最近记录。这两个字段不表示当前在线状态，也不是心跳时间。
+`GET /v1/admin/devices` 和 `GET /v1/admin/devices/:device_id` 的设备对象包含 `last_online_ip` 和可选的 `last_online_at`，表示最近观测到的正式 MQTT 连接来源和时间，来自 Broker 连接事件并异步持久化。未收到有效 IP 时返回空字符串，未知时间省略；离线后保留最近记录。这两个字段不表示当前在线状态，也不是心跳时间。
 
 上述用户对象可带 `registration_ip_location`、`last_login_ip_location`，设备对象可带 `last_online_ip_location`（用户详情中的设备同样适用）。原始 IP 为空时省略对应归属地对象。归属地对象包含 `status`，以及可选的中文 `country`、`province`、`city`、`region`、`isp`；`region` 为优先展示的完整地区，缺失时组合国家、省、市。`isp` 表示运营商或网络所属机构，不保证是终端接入运营商。
 
 `status` 为 `found`（至少有一个中文归属字段）、`unknown`（无匹配）、`unavailable`（库不可用）、`loopback`、`private`、`reserved`、`invalid` 或 `empty`。部分地区或运营商未知时字段省略，客户端不得自行推断。查询使用服务器离线库，不修改原始 IP 或历史时间；归属地随库版本变化，不代表设备的精确物理位置。
 
 
-`GET /devices`、`GET /devices/:device_id` 和 `GET /users/:id` 中的设备对象包含在线状态字段：
+`GET /v1/admin/devices`、`GET /v1/admin/devices/:device_id` 和 `GET /v1/admin/users/:id` 中的设备对象包含在线状态字段：
 
 ```json
 {"online":true,"presence_known":true,"last_seen_at":"2026-08-20T12:30:45Z"}
@@ -146,28 +184,28 @@ Admin 按设备返回状态：
 
 设备心跳或 Broker 连接事件会刷新在线记录。无法确认连接代次的断开事件不直接删除记录，设备离线可能需要等待最后一次有效观测后的 150 秒 TTL 到期。在线设备的 `last_seen_at` 可能为空；设备产生下一次心跳后会写入最近观测时间。消费覆盖的排查步骤见[部署指南](../../deployment.md#设备在线状态消费与升级验收)。
 
-`GET /devices` 列表与设备详情可返回 `firmware_family`、`firmware_version` 和 `build_number`，来自最近的设备上报。
+`GET /v1/admin/devices` 列表与设备详情可返回 `firmware_family`、`firmware_version` 和 `build_number`，来自最近的设备上报。
 
-`GET /devices/:device_id` 还可返回设备上报的 `hardware.hw_rev`、`hardware.chip_model` 和 `hardware.board_model`。未上报这些字段的旧设备不返回对应字段。设备详情同时返回可选的 `profiles` 对象，包含已上报且通过校验的 `stream`（实时音视频）、`call`（设备通话）、`voip`（微信通话）能力字段；无可展示场景时省略。此字段沿用 `device.read` 权限，不依赖微信授权记录。敏感字段和未知场景不返回；VoIP 中的 `has_camera`、`has_screen`、`voip_room_type` 为根据上报值推导的能力。
+`GET /v1/admin/devices/:device_id` 还可返回设备上报的 `hardware.hw_rev`、`hardware.chip_model` 和 `hardware.board_model`。未上报这些字段的旧设备不返回对应字段。设备详情同时返回可选的 `profiles` 对象，包含已上报且通过校验的 `stream`（实时音视频）、`call`（设备通话）、`voip`（微信通话）能力字段；无可展示场景时省略。此字段沿用 `device.read` 权限，不依赖微信授权记录。敏感字段和未知场景不返回；VoIP 中的 `has_camera`、`has_screen`、`voip_room_type` 为根据上报值推导的能力。
 
 用户和设备列表的排序规则如下：
 
 | 接口 | 默认排序 | 可选排序 |
 |---|---|---|
-| `GET /users` | `created_at DESC, id DESC` | `sort_by=created_at`，`sort_order=asc|desc` |
-| `GET /devices` | 设备记录 ID 倒序 | `sort_by=active_time|bind_time`，`sort_order=asc|desc` |
+| `GET /v1/admin/users` | `created_at DESC, id DESC` | `sort_by=created_at`，`sort_order=asc\|desc` |
+| `GET /v1/admin/devices` | 设备记录 ID 倒序 | `sort_by=active_time\|bind_time`，`sort_order=asc\|desc` |
 
 所有排序都会追加同方向的 ID，保证结果稳定。注册时间、账号状态与注册时间组合、首次活跃时间和绑定时间均有对应索引。
 
-用户列表和详情需要 `user.read`，响应带有 `Cache-Control: no-store`。用户对象包含 `email` 和可选的脱敏 `phone`。纯手机号账号的 `email` 是空字符串。`GET /users` 的 `keyword` 接受完整手机号。`POST /users/:id/password-reset-email` 对启用但没有邮箱的账号返回 HTTP 400、业务码 `40000`，用户可自行通过手机号找回密码。
+用户列表和详情需要 `user.read`，响应带有 `Cache-Control: no-store`。用户对象包含 `email` 和可选的脱敏 `phone`。纯手机号账号的 `email` 是空字符串。`GET /v1/admin/users` 的 `keyword` 接受完整手机号。`POST /v1/admin/users/:id/password-reset-email` 对启用但没有邮箱的账号返回 HTTP 400、业务码 `40000`，用户可自行通过手机号找回密码。
 
-关联设备可通过 `GET /devices`、`GET /device-pool` 和 `GET /voip/apps/:app_id/devices` 按精确用户 ID 查询。设备的用户邮箱字段为空且绑定用户 ID 大于零时，Admin Web 显示用户 ID。
+关联设备可通过 `GET /v1/admin/devices`、`GET /v1/admin/device-pool` 和 `GET /v1/admin/voip/apps/:app_id/devices` 按精确用户 ID 查询。设备的用户邮箱字段为空且绑定用户 ID 大于零时，Admin Web 显示用户 ID。
 
 页码分页使用 `OFFSET`。数据量较大时应限制深翻页，不要通过连续遍历高页码完成大批量导出或无限滚动。
 
-`GET /device-pool` 只返回设备池元数据，不返回 `device_key`。`keyword` 可按设备 ID 或精确用户 ID 查询。支持 `state=available|allocated|released`：`available` 表示从未绑定且可分配，`allocated` 表示已分配，`released` 表示已解绑但按设备身份保留、不会重新分配。返回对象包含 `ever_bound`、当前归属、导入任务编号和导入文件名；初始化或外部写入的数据没有导入任务编号。
+`GET /v1/admin/device-pool` 只返回设备池元数据，不返回 `device_key`。`keyword` 可按设备 ID 或精确用户 ID 查询。支持 `state=available|allocated|released`：`available` 表示从未绑定且可分配，`allocated` 表示已分配，`released` 表示已解绑但按设备身份保留、不会重新分配。返回对象包含 `ever_bound`、当前归属、导入任务编号和导入文件名；初始化或外部写入的数据没有导入任务编号。
 
-`GET /voip/apps/:app_id/devices` 分页返回指定微信小程序的授权设备，支持以下可选查询参数：
+`GET /v1/admin/voip/apps/:app_id/devices` 分页返回指定微信小程序的授权设备，支持以下可选查询参数：
 
 - `keyword`：匹配设备 ID、授权设备名称、微信 OpenID、设备型号、所属用户邮箱或精确用户 ID。
 - `auth_status=active|invalid`：按有效或失效状态筛选。
@@ -175,9 +213,9 @@ Admin 按设备返回状态：
 
 列表默认按授权记录 ID 倒序排列。筛选条件同时作用于 `items` 和 `total`，Admin Web 使用 `page_size=20` 分页查询，不会一次加载全部授权记录。
 
-`GET /voip/devices/:device_id/profile` 通过 `profile` 和 `attributes` 返回 VoIP 属性，过滤旧固件上报的 `no_video`。设备已经上报时还可返回 `hardware`、`firmware_family`、`firmware_version` 与 `build_number`。
+`GET /v1/admin/voip/devices/:device_id/profile` 通过 `profile` 和 `attributes` 返回 VoIP 属性，过滤旧固件上报的 `no_video`。设备已经上报时还可返回 `hardware`、`firmware_family`、`firmware_version` 与 `build_number`。
 
-`GET /voip/shared-cancellations` 需要 `voip.app.read`。使用 `cause=revoked|guest_hangup` 筛选权限撤销或访客挂断，默认 `revoked`。使用 `page`、`page_size` 分页，返回 `items`、`total`、`page` 和 `page_size`。各行按开始等待时间倒序排列。
+`GET /v1/admin/voip/shared-cancellations` 需要 `voip.app.read`。使用 `cause=revoked|guest_hangup` 筛选权限撤销或访客挂断，默认 `revoked`。使用 `page`、`page_size` 分页，返回 `items`、`total`、`page` 和 `page_size`。各行按开始等待时间倒序排列。
 
 | 字段 | 含义 |
 |---|---|
@@ -190,7 +228,7 @@ Admin 按设备返回状态：
 
 时间字段使用 RFC 3339。可选时间没有对应证据时返回 `null`。
 
-登录日志和操作日志保留稳定的英文动作码用于筛选与二次开发。`GET /login-logs` 的每条记录包含登录时提交的 `email`；`GET /audit-logs` 的每条记录包含 `admin_user_id` 和当前可查询到的 `email`，账号不存在或已离线清理时 `email` 为空。
+登录日志和操作日志保留稳定的英文动作码用于筛选与二次开发。`GET /v1/admin/login-logs` 的每条记录包含登录时提交的 `email`；`GET /v1/admin/audit-logs` 的每条记录包含 `admin_user_id` 和当前可查询到的 `email`，账号不存在或已离线清理时 `email` 为空。
 
 `GET /v1/admin/sms-logs` 需要 `sms_log.read` 权限。传入 `date=YYYY-MM-DD` 选择北京时间的查询日期，缺省为当天。支持 `page`、`page_size`，结果按请求时间和记录 ID 从新到旧排列。响应的 `items` 包含 `id`、Unix 毫秒时间 `requested_at_ms`、脱敏号码 `phone_mask`、用途 `purpose`（`registration` 或 `password_reset`）、`status` 和原因码 `reason`。非法日期返回 HTTP 400 + `40000`。
 
@@ -222,16 +260,16 @@ Admin 按设备返回状态：
 
 开发板管理页面使用独立接口编辑官网 `/boards` 的目录内容。每条开发板资料单独存储和修改。读接口需要 `board.read` 权限，写接口需要 `board.write` 权限。所有接口均使用管理员访问令牌和 CSRF 请求头，完整路径带 `/v1/admin` 前缀。
 
-| 方法 | 路径 | 说明 |
-|---|---|---|
-| GET | `/boards` | 读取全部草稿、已上架和已下架条目 |
-| POST | `/boards/images` | 上传一张开发板产品图片 |
-| POST | `/boards` | 新增开发板；服务端生成 ID，初始状态固定为草稿 |
-| PUT | `/boards/:id` | 修改一条开发板资料，不改变上架状态 |
-| PUT | `/boards/:id/status` | 上架或下架一条开发板 |
-| DELETE | `/boards/:id` | 删除一条开发板资料 |
+| 方法 | 路径 | 权限码 | 说明 |
+|---|---|---|---|
+| GET | `/v1/admin/boards` | `board.read` | 读取全部草稿、已上架和已下架条目 |
+| POST | `/v1/admin/boards/images` | `board.write` | 上传一张开发板产品图片 |
+| POST | `/v1/admin/boards` | `board.write` | 新增开发板；服务端生成 ID，初始状态固定为草稿 |
+| PUT | `/v1/admin/boards/:id` | `board.write` | 修改一条开发板资料，不改变上架状态 |
+| PUT | `/v1/admin/boards/:id/status` | `board.write` | 上架或下架一条开发板 |
+| DELETE | `/v1/admin/boards/:id` | `board.write` | 删除一条开发板资料 |
 
-`GET /boards` 无请求参数。成功为 HTTP 200：
+`GET /v1/admin/boards` 无请求参数。成功为 HTTP 200：
 
 ```json
 {
@@ -243,7 +281,7 @@ Admin 按设备返回状态：
 }
 ```
 
-新增和编辑请求分别使用 `POST /boards` 和 `PUT /boards/:id`：
+新增和编辑请求分别使用 `POST /v1/admin/boards` 和 `PUT /v1/admin/boards/:id`：
 
 ```json
 {
@@ -277,7 +315,7 @@ Admin 按设备返回状态：
 
 上架或下架请求为 `{"status":"published","expected_revision":2,"reason":"资料验证完成"}`，`status` 只接受 `published` 或 `offline`。详情标识在首次发布后固定。下架保留最后公开的详情；重新上架使用同一地址。删除请求为 `{"expected_revision":2,"reason":"型号停止维护"}`。每次成功修改后 `revision` 加 1；旧版本请求返回冲突，客户端应刷新列表后重新操作。
 
-产品图片可以使用 HTTPS 地址，也可以先调用 `POST /boards/images` 上传。购买、仓库、固件、在线烧录、烧录指南和视频地址只接受 HTTPS。
+产品图片可以使用 HTTPS 地址，也可以先调用 `POST /v1/admin/boards/images` 上传。购买、仓库、固件、在线烧录、烧录指南和视频地址只接受 HTTPS。
 
 `web_flasher_url` 是该型号的在线烧录工具地址，`flashing_guide_url` 是该型号的操作指南。编辑时省略 `web_flasher_url` 会保留原值，传空字符串可移除在线烧录入口。
 
@@ -316,20 +354,25 @@ Content-Type: multipart/form-data; boundary=...
 
 成功响应返回更新后的单条开发板；删除成功为 `{"code":200,"msg":"ok"}`。参数错误返回 HTTP 400 + `40000`；记录不存在返回 HTTP 404 + `40400`；型号或详情地址重复、版本冲突、上架数量达到上限时返回 HTTP 409 + `40901`；无权限返回 HTTP 403 + `40300`；存储或官网生成失败返回 HTTP 500 + `50000`。提示资料已保存时，刷新后台查看记录，官网会自动重试生成。新增、编辑、上下架和删除与操作审计在同一数据库事务提交。
 
-| 方法 | 路径 | 说明 |
-|---|---|---|
-| GET | `/config-definitions` | 获取配置定义、类型、范围和密钥字段元数据 |
-| GET | `/configs` | 按命名空间和范围查询有效配置；未发布项返回注册表默认值 |
-| GET | `/configs/:namespace/:config_key` | 读取配置及修订号 |
-| POST | `/configs/:namespace/:config_key/validate` | 只验证，不发布 |
-| POST | `/configs/:namespace/:config_key/test` | 使用待发布值测试 MQTT 连接认证或发送 SMTP/模板测试邮件，不发布配置 |
-| PUT | `/configs/:namespace/:config_key` | 发布配置；需要提交当前修订号以避免并发覆盖，可测试配置会在写入前自动复检 |
+### 配置读写与在线测试
+
+读取 `voip-server` 命名空间需要 `voip.app.read`，其他读取使用 `config.read`。验证、测试和发布 `voip-server/wechat.apps` 需要 `voip.app.write`，其余写入使用 `config.write`。提交 `secrets` 还需 `config.secret.write`，但 `voip-server/wechat.apps` 使用 `voip.app.write`。发布 `system/mfa.policy` 还需 `security.mfa.write` 和当前密码 `current_password`。
+
+| 方法 | 路径 | 权限码 | 说明 |
+|---|---|---|---|
+| GET | `/v1/admin/config-definitions` | `config.read` / `voip.app.read` | 获取配置定义、类型、范围和密钥字段元数据 |
+| GET | `/v1/admin/configs` | `config.read` / `voip.app.read` | 按命名空间和范围查询有效配置；未发布项返回注册表默认值 |
+| GET | `/v1/admin/configs/:namespace/:config_key` | `config.read` / `voip.app.read` | 读取配置及修订号 |
+| POST | `/v1/admin/configs/:namespace/:config_key/validate` | `config.write` / `voip.app.write` | 只验证，不发布 |
+| POST | `/v1/admin/configs/:namespace/:config_key/test` | `config.write` / `voip.app.write` | 使用待发布值测试连接、存储或发送测试邮件，不发布配置 |
+| PUT | `/v1/admin/configs/:namespace/:config_key` | `config.write` / `voip.app.write` | 发布配置；需要提交当前修订号以避免并发覆盖，非空 `test_kind` 对应的检查在写入前自动执行 |
 
 配置定义中的 `name`、`group`、`description`、`default`、`required`、`blocking`、`test_kind`、`reload`、`secret_paths` 和 `fields` 用于生成管理表单。
 
 - `required` 表示必须发布可运行值。
 - `blocking` 表示缺失配置会阻塞定义中说明的业务能力。
-- 非空 `test_kind` 表示表单提供对应类型的在线测试，发布接口也会自动执行同一测试；目前注册的类型为 `mqtt`。
+- 非空 `test_kind` 表示表单提供对应类型的在线测试，发布接口也会自动执行同一测试；`mqtt` 检查网络、TLS 与账号认证，`ota_storage` 和 `recognition_storage` 分别测试固件和识别对象存储。
+- 测试时填写 `reason`。在 `user-server` 下测试 `smtp` 或 `email.template.*` 时另填收件地址 `test_recipient`。前者使用待发布的 SMTP 配置，后者通过生效的 SMTP 配置发送待发布模板的测试邮件。邮件测试独立于 `test_kind`，发布时不自动发送。
 - `reload=restart` 表示发布后需要重启目标服务，其他配置按服务实现热加载。
 
 `fields` 是后端注册表提供的字段事实源。每项包含字段路径 `path`、中文名称 `label`、控件类型 `kind`，还可以包含 `description`、`options`、`secret`、`providers`、`required`、`required_when_enabled`、`blocking` 和 `min`。
@@ -383,6 +426,7 @@ X-Internal-Key: <shared-internal-key>
 | GET | `/v1/admin/recognition/schemes` | `recognition.read` | 查询最近 200 个识别类型草稿、流水线、留存策略与发布状态 |
 | POST | `/v1/admin/recognition/schemes` | `recognition.write` | 按 `pipeline` 保存草稿、发布不可变版本或启停 |
 | GET | `/v1/admin/recognition/requests` | `recognition.read` | 服务端筛选与游标分页查询统一识别记录（每页 50 条）及 `recognition_call` 账本 |
+| POST | `/v1/admin/recognition/requests/:id/reprocess` | `recognition.write` | 重新识别指定记录 |
 | GET | `/v1/admin/recognition/requests/:id/media/:media_id/url` | `recognition.media.read` | 获取非 `owner_only` 识图记录的原图短期签名链接（`owner_only=true` 返回 `403/40300`；每次签发写入 `recognition.media.view` 审计日志，按管理员限流超限返回 `429`） |
 | GET | `/v1/admin/devices/:device_id/recognition` | `device.read` | 查询设备选择、协商能力、月次数、月录音秒数与月识图张数用量 |
 | PUT | `/v1/admin/devices/:device_id/recognition` | `device.recognition.write` | 调整设备许可、`monthly_limit`、`monthly_audio_seconds` 与 `monthly_image_limit` |
@@ -444,13 +488,13 @@ X-Internal-Key: <shared-internal-key>
 
 角色类型是用户新建或编辑 AI 角色时使用的默认模板，由名称、音色和提示词组成。接口路径统一带 `/v1/admin` 前缀，沿用管理员登录与 CSRF 校验。读取需要 `ai_role_type.read`，写入需要 `ai_role_type.write`。
 
-| 方法 | 路径 | 行为 |
-|---|---|---|
-| GET | `/ai-role-types` | 返回 `data.items`，包含草稿、启用和停用条目，按排序值、名称、ID 排序 |
-| GET | `/ai-role-types/voices` | 返回 `data.items`，每项包含 `id/name/model/languages/sample_url`；试听地址可省略 |
-| POST | `/ai-role-types` | 创建草稿，服务端分配 ID 与修订号 |
-| PUT | `/ai-role-types/:id` | 修改字段，保持当前启用状态 |
-| PUT | `/ai-role-types/:id/status` | 启用或停用，不修改内容 |
+| 方法 | 路径 | 权限码 | 行为 |
+|---|---|---|---|
+| GET | `/v1/admin/ai-role-types` | `ai_role_type.read` | 返回 `data.items`，包含草稿、启用和停用条目，按排序值、名称、ID 排序 |
+| GET | `/v1/admin/ai-role-types/voices` | `ai_role_type.read` | 返回 `data.items`，每项包含 `id/name/model/languages/sample_url`；试听地址可省略 |
+| POST | `/v1/admin/ai-role-types` | `ai_role_type.write` | 创建草稿，服务端分配 ID 与修订号 |
+| PUT | `/v1/admin/ai-role-types/:id` | `ai_role_type.write` | 修改字段，保持当前启用状态 |
+| PUT | `/v1/admin/ai-role-types/:id/status` | `ai_role_type.write` | 启用或停用，不修改内容 |
 
 创建和修改请求：
 
@@ -468,20 +512,20 @@ X-Internal-Key: <shared-internal-key>
 
 ## 固件升级
 
-以下路径以 `/v1/admin/ota` 为前缀，也可使用 `/admin/v1/ota`。请求沿用 Admin Bearer Token。所有写操作须填写 `reason`。修改已有发布须传入列表中的 `expected_revision`，冲突时返回 HTTP 409、业务码 40901，请刷新并核对最新数据。
+下表中的 `/v1/admin/ota` 前缀也可替换为 `/admin/v1/ota`。请求沿用 Admin Bearer Token。所有写操作须填写 `reason`。修改已有发布须传入列表中的 `expected_revision`，冲突时返回 HTTP 409、业务码 40901，请刷新并核对最新数据。
 
 | 方法及路径 | 权限 | 参数与结果 |
 |---|---|---|
-| GET `/releases` | ota.read | 支持 board_model、chip_model、publish_status 筛选，返回 items、total、page、page_size |
-| POST `/releases` | ota.write | 提交 `{release,reason}` 创建草稿，返回含 id、revision 的记录 |
-| PUT `/releases/:id` | ota.write | 提交 `{release,expected_revision,reason}` 编辑草稿 |
-| POST `/releases/:id/status` | ota.publish | 提交 `{status,expected_revision,reason}`，状态为 draft、canary、published 或 offline。灰度须有白名单。具名来源灰度或全量发布要求所有在线 device-server 实例心跳声明来源匹配能力；无法确认时返回 HTTP 409、业务码 40902 |
-| DELETE `/releases/:id` | ota.write | 提交 `{expected_revision,reason}`，只可删除草稿或已下架记录 |
-| GET `/upload-capability` | ota.read | 返回 enabled、max_file_bytes、当前存储配置 revision 和用户的 can_write、can_publish |
-| POST `/files/authorize` | ota.write | 提交 `{name,size,sha256,reason}`，返回 `{action,fields,download_url}`。10 分钟内向 action 提交 multipart POST，先附上全部 fields，最后附上 file。上传返回 2xx 后用 download_url、原始字节数及 SHA-256 保存版本。同秒同名时，S3 兼容存储的授权可返回 409/40901，阿里云 OSS 在上传时拒绝覆盖。重新申请授权再上传。 |
-| POST `/files` | ota.write | multipart 字段 file、reason，返回 url、size 和 sha256。支持 .bin、.rbl、.ota、.img |
-| GET `/devices` | ota.read | 可按 board_model、chip_model、status 筛选，返回设备 ID、固件来源 `firmware_family`、硬件修订 `hw_rev`、当前版本 `current_version`、目标版本 `target_version`、进度、错误详情与检查/上报时间。当前和目标构建号已知时分别返回 `build_number` 和 `target_build_number` |
-| POST `/devices/:device_id/notify-check` | ota.publish | 提交 `{reason}`，等待设备确认。未绑定、离线和确认超时的业务码分别为 6006、6002 和 5001 |
+| GET `/v1/admin/ota/releases` | ota.read | 支持 board_model、chip_model、publish_status 筛选，返回 items、total、page、page_size |
+| POST `/v1/admin/ota/releases` | ota.write | 提交 `{release,reason}` 创建草稿，返回含 id、revision 的记录 |
+| PUT `/v1/admin/ota/releases/:id` | ota.write | 提交 `{release,expected_revision,reason}` 编辑草稿 |
+| POST `/v1/admin/ota/releases/:id/status` | ota.publish | 提交 `{status,expected_revision,reason}`，状态为 draft、canary、published 或 offline。灰度须有白名单。具名来源灰度或全量发布要求所有在线 device-server 实例心跳声明来源匹配能力；无法确认时返回 HTTP 409、业务码 40902 |
+| DELETE `/v1/admin/ota/releases/:id` | ota.write | 提交 `{expected_revision,reason}`，只可删除草稿或已下架记录 |
+| GET `/v1/admin/ota/upload-capability` | ota.read | 返回 enabled、max_file_bytes、当前存储配置 revision 和用户的 can_write、can_publish |
+| POST `/v1/admin/ota/files/authorize` | ota.write | 提交 `{name,size,sha256,reason}`，返回 `{action,fields,download_url}`。10 分钟内向 action 提交 multipart POST，先附上全部 fields，最后附上 file。上传返回 2xx 后用 download_url、原始字节数及 SHA-256 保存版本。同秒同名时，S3 兼容存储的授权可返回 409/40901，阿里云 OSS 在上传时拒绝覆盖。重新申请授权再上传。 |
+| POST `/v1/admin/ota/files` | ota.write | multipart 字段 file、reason，返回 url、size 和 sha256。支持 .bin、.rbl、.ota、.img |
+| GET `/v1/admin/ota/devices` | ota.read | 可按 board_model、chip_model、status 筛选，返回设备 ID、固件来源 `firmware_family`、硬件修订 `hw_rev`、当前版本 `current_version`、目标版本 `target_version`、进度、错误详情与检查/上报时间。当前和目标构建号已知时分别返回 `build_number` 和 `target_build_number` |
+| POST `/v1/admin/ota/devices/:device_id/notify-check` | ota.publish | 提交 `{reason}`，等待设备确认。未绑定、离线和确认超时的业务码分别为 6006、6002 和 5001 |
 
 列表分页默认每页 20 条，可用 page、page_size 指定页码和数量（每页最多 100）。release 必填 board_model、chip_model、firmware_version、download_url、file_size、sha256。构建号 build_number 范围为 1–4294967295，省略时使用 1，显式传 0 返回 HTTP 400。同一来源、板型、芯片和硬件修订可发布同版本的不同构建。可选 firmware_family、board_id、hw_rev、min_from_version、signature、force_upgrade、changelog、allowlist_device_ids。firmware_family 最多 128 个字符，去除首尾空白后区分大小写。设备与发布的来源标识须一致，留空只匹配默认来源。同型号、同硬件修订的不同来源可使用相同版本号。下载地址使用完整 HTTP 或 HTTPS URL，最多 255 字节，SHA-256 使用 64 位十六进制。未配置存储时可手动录入外部文件元数据。
 

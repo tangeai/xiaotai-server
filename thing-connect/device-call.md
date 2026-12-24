@@ -4,13 +4,14 @@
 
 > 这里说明设备互呼链路。设备上线和 MQTT 规范见 [device-integration.md](device-integration.md)，HTTP 字段和错误码见 [api-reference.md#call-server](api-reference.md#call-server)。一台设备同时运行设备互呼、VoIP 和 AI 时，还需要遵守 [device-session-model.md](device-session-model.md) 中的状态切换规则。
 
-**文档导航：** [返回总览](README.md) | [返回设备入口](device-integration.md) | [H5 实时](device-h5-live.md) | [微信 VoIP](device-voip.md) | [AI 对讲](device-ai.md) | [统一状态机](device-session-model.md)
+**文档导航** [总览](README.md) | [设备上线](device-integration.md) | [H5 实时](device-h5-live.md) | [微信 VoIP](device-voip.md) | [AI 对讲](device-ai.md) | [多人对讲](device-room.md) | [AI 识别](device-recognition.md) | [统一状态机](device-session-model.md) | [二次开发](device-porting.md) | [API Reference](api-reference.md)
 
 ## 目录
 
 - [快速接入](#快速接入)
 - [前提与模型](#前提与模型)
 - [主叫流程](#主叫流程)
+- [同端点连接校验](#同端点连接校验)
 - [被叫流程](#被叫流程)
 - [房间通知与异常恢复](#房间通知与异常恢复)
 - [联系人与 VoIP 联系人的区别](#联系人与-voip-联系人的区别)
@@ -629,7 +630,7 @@ Authorization: Bearer <mqtt_token>
 | [`POST /v1/call/reject`](api-reference.md#post-v1callreject) | 被叫设备 | 拒接 | `{code:200,msg:"ok"}` |
 | [`POST /v1/call/hangup`](api-reference.md#post-v1callhangup) | 主叫/已接通方 | 挂断 | `{code:200,msg:"ok"}` |
 | [`POST /v1/call/cancel`](api-reference.md#post-v1callcancel) | 主叫设备 | 等待中取消 | `{code:200,msg:"ok"}` |
-| [`GET /v1/call/room`](api-reference.md#get-v1callroom) | 当前设备 | 崩溃恢复 | `{code:200,data:null|room}` |
+| [`GET /v1/call/room`](api-reference.md#get-v1callroom) | 当前设备 | 崩溃恢复 | `{code:200,data:null\|room}` |
 
 ### MQTT 下行通知
 

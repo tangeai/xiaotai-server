@@ -300,7 +300,7 @@ UI task ────┤
 timer task ──┘
 ```
 
-session task 是 owner、pending 和 generation 的唯一写者，大部分状态不再需要多把 mutex。SDK callback 只复制最小事件：
+session task 是 owner、pending 和 generation 的唯一写者，大部分状态无需多把 mutex 保护。SDK callback 只复制最小事件：
 
 ```c
 struct session_event {

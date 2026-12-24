@@ -666,7 +666,9 @@ npm --prefix thing-connect-client run check
 
 安装器为全部服务生成基础配置，首次安装只启动 Admin；管理员完成相应配置后按需启动业务服务。服务器准备、MySQL 权限、首次 Web 安装、Supervisor、Nginx、验收、更新和迁移见[部署指南](deployment.md)。
 
-Admin 功能和使用约束见 [Admin Server README](admin/admin-server/README.md)。
+### AI 识别服务
+
+`recognition-server` 承载环境声音检测（`audio_direct`）、AI 会议纪要（`audio_asr_llm`）与多图识别（`image_batch_llm`）：后台发布方案、模型与私有对象存储配置，用户按设备开启开关，设备上传音频或图片批次后异步获取结果与通知。设备默认关闭识别。设备协议与额度说明见 [设备 AI 识别接入](device-recognition.md)，AI 识图运维与方案配置见 [AI 识图运维与方案配置指南](image-recognition.md)，服务部署参数见 [服务说明](recognition-server/README.md)。
 
 ---
 
@@ -699,6 +701,11 @@ HTTP 接口的请求和返回字段、成功码、业务错误码及微信回调
 | [微信小程序开发](../thing-connect-client/README.md) | 做小程序 |
 | [Docker Compose 部署指南](../deploy/docker/README.md) | 快速体验 / 容器自建 |
 | [部署与运维](deployment.md) | 上生产 / 二次开发服务端 |
+| [管理后台](admin/admin-server/README.md) | 安装、权限与日常运维 |
+| [Admin API](admin/admin-server/API.md) | 管理接口与权限码 |
+| [用户 Web 架构](client-web-architecture.md) | 页面与平台适配 |
+| [本地部署](deployment-local.md) | 本机多实例联调 |
+| [AI 识别服务](recognition-server/README.md) | 服务配置与运行 |
 | [API Reference](api-reference.md) | 联调字段、排错 |
 | [API 错误响应规范](error-response-policy.md) | 错误码兼容、`msg` 使用和安全边界 |
 
@@ -710,6 +717,11 @@ thing-connect/
 ├── user-server/              # 用户、绑定、H5 静态页面与 RTC token
 ├── voip-server/              # 微信 IoT VoIP
 ├── ai-server/                # AI 对话和角色管理
+├── recognition-server/       # AI 识别与结果通知
+├── push-server/              # 微信订阅消息推送
+├── admin/                    # 管理服务与管理前端
+├── deploy/                   # 部署模板
+├── www/                      # 网站静态资源
 ├── call-server/              # 设备联系人和设备互呼
 ├── internal/                 # Go 服务共享能力
 ├── scripts/                  # 数据库与迁移脚本
@@ -719,7 +731,3 @@ thing-connect/
 ## License
 
 MIT © 探鸽智能
-
-### AI 识别服务
-
-`recognition-server` 承载环境声音检测（`audio_direct`）、AI 会议纪要（`audio_asr_llm`）与多图识别（`image_batch_llm`）：后台发布方案、模型与私有对象存储配置，用户按设备开启开关，设备上传音频或图片批次后异步获取结果与通知。设备默认关闭识别。设备协议与额度说明见 [设备 AI 识别接入](device-recognition.md)，AI 识图运维与方案配置见 [AI 识图运维与方案配置指南](image-recognition.md)，服务部署参数见 [服务说明](recognition-server/README.md)。

@@ -164,7 +164,7 @@ AI 识图复用 `recognition.storage` 私有读 Bucket，对象路径为 `<key_p
 |---|---|
 | `summary` | 一句话结论，用于记录列表预览与详情顶部主结论 |
 | `speech_text` | 面向设备本地播报的简短口语文本（服务端会剥离链接、长数字/电话样式串、控制字符与 Markdown 符号） |
-| `alarm` | `{ "level": "none|info|warning|critical", "type": "fire|smoke|fall|water|intrusion|other|...", "reason": "...", "confidence": 0.0-1.0 }` |
+| `alarm` | `{ "level": "none\|info\|warning\|critical", "type": "fire\|smoke\|fall\|water\|intrusion\|other\|...", "reason": "...", "confidence": 0.0-1.0 }` |
 | `labels` | 字符串标签数组，便于快速扫读 |
 | `details` | 方案专属结构化字段，由管理后台「`details` 输出模板（`FormatSpec` / `rich_doc` JSON）」定义 |
 

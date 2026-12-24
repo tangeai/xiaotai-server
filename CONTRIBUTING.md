@@ -72,7 +72,7 @@ THING_CONNECT_TEST_CONFIG=tests/testdata/config.yaml go test ./... -p 1 -count=1
 - 不提交真实密钥、用户数据、设备凭证、证书或生产配置。
 - 公共 API、配置项、数据库契约和接入流程变化必须同步对应文档与测试。
 - 内部重构不在 README 或 API Reference 中写变更记录；发布差异写入 release notes。
-- 数据库变化通过有序迁移实现，并同步全新安装用的 `scripts/schema.sql`。
+- 数据库变化通过[有序迁移](thing-connect/internal/store/mysql/migrate/migrations/README.md)实现，并同步全新安装用的 `scripts/schema.sql`。
 - 新的动态配置项使用现有通用配置结构，明确命名空间、范围、默认值、密钥字段和运行时生效方式。
 - 变更用户认证时验证历史令牌兼容策略，避免无必要的全体用户重新登录。
 

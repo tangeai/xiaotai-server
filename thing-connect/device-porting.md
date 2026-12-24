@@ -1,5 +1,7 @@
 # 从 Linux C 参考实现进行二次开发
 
+**文档导航** [总览](README.md) | [设备上线](device-integration.md) | [H5 实时](device-h5-live.md) | [微信 VoIP](device-voip.md) | [AI 对讲](device-ai.md) | [设备呼设备](device-call.md) | [多人对讲](device-room.md) | [AI 识别](device-recognition.md) | [统一状态机](device-session-model.md) | [API Reference](api-reference.md)
+
 这份指南说明如何使用 [Linux C 设备端参考实现](https://github.com/tangeai/xiaotai-sim/blob/main/device-sim-c/README.md) 验证真实 Linux 设备，并在此基础上进行产品开发。
 
 C 参考实现用于展示协议、TiRTC 调用顺序和会话处理，不是硬件固件。摄像头、麦克风、扬声器、显示屏和产品交互均由开发者实现。非 Linux 目标属于独立移植工程，应在自己的代码和文档中定义平台 API、构建和验收，不要混入 `device-sim-c` 的 Linux 运行说明。

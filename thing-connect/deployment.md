@@ -567,6 +567,7 @@ sudo /opt/thing-connect/service-local.sh start thing-connect:call-server
 | 用户 H5 | `http://127.0.0.1:9002/` |
 | Device API | `http://127.0.0.1:9001/v1/device`，按 API Reference 调用具体接口 |
 | VoIP、AI、Call API | 端口分别为 9003、9004、9005 |
+| Recognition、Push API | 端口分别为 9006、9007 |
 
 `service-local.sh` 显示的状态：
 
@@ -589,7 +590,7 @@ sudo /opt/thing-connect/service-local.sh start thing-connect:call-server
 - **配置**：每个进程使用安装器生成的 `config-current/<service>/config.yaml`，不要复制或手工拆分配置 revision。
 - **实例 ID**：每个进程设置稳定且唯一的 `SERVICE_INSTANCE_ID`；Username MQTT 模式依赖它生成不冲突的 ClientID。
 - **多实例**：除 Admin 外的业务服务可以运行多个实例，见[业务服务多实例](#multi-instance)。
-- **停止**：发送 `SIGTERM` 并留出优雅退出时间，不把强制终止作为正常重启方式。退出时间不得短于后台投递的收尾时间：User 至少 50 秒（排空 HTTP 后等待邮件和队列确认），Recognition 至少 100 秒。Supervisor 对应 `stopwaitsecs`，取值见 [Supervisor 模板](deploy/supervisor/thing-connect.supervisor.conf)；沿用旧模板的配置须同步这两项，否则超时后进程被强制终止，未完成的后台投递会被中断。
+- **停止**：发送 `SIGTERM` 并留出优雅退出时间，不把强制终止作为正常重启方式。退出时间不得短于后台投递的收尾时间：User 至少 50 秒（排空 HTTP 后等待邮件和队列确认），Recognition 至少 100 秒，Push 至少 30 秒。Supervisor 对应 `stopwaitsecs`，取值见 [Supervisor 模板](deploy/supervisor/thing-connect.supervisor.conf)；沿用旧模板的配置须同步这些等待时间，否则超时后进程被强制终止，未完成的后台投递会被中断。
 - **健康检查**：对全部业务服务执行 readiness 检查；`/health/live` 不能替代 `/health/ready`。
 - **运维职责**：部署环境负责异常重启、开机自启、日志收集和日志轮转。
 - **运行账号**：安装产物默认归 `root` 所有。改用非 `root` 账号时，只调整该账号必需的配置读取、日志和任务目录权限，并继续保护 `0600` 配置中的数据库与服务密钥。
@@ -598,7 +599,7 @@ sudo /opt/thing-connect/service-local.sh start thing-connect:call-server
 
 #### 业务服务多实例
 
-Device、User、VoIP、AI、Call 和 Recognition 可以各自运行多个实例分担请求并互为备份；Admin 只运行一个实例。`service-local.sh` 支持本机多实例，见[本机多实例联调](deployment-local.md#本机多实例联调)；生产也可使用 Supervisor 或其他进程管理器。
+Device、User、VoIP、AI、Call、Recognition 和 Push 七个业务服务可以各自运行多个实例分担请求并互为备份；Admin 只运行一个实例。`service-local.sh` 支持本机多实例，见[本机多实例联调](deployment-local.md#本机多实例联调)；生产也可使用 Supervisor 或其他进程管理器。
 
 | 条件 | 要求 |
 |---|---|
@@ -620,9 +621,9 @@ Device、User、VoIP、AI、Call 和 Recognition 可以各自运行多个实例�
 
 1. [Supervisor 模板](deploy/supervisor/thing-connect.supervisor.conf)中注释掉的 `device-server-2`、`user-server-2` 是第二个实例的写法。端口约定为主实例端口加 10：
 
-   | Device | User | VoIP | AI | Call | Recognition |
-   |---:|---:|---:|---:|---:|---:|
-   | 9011 | 9012 | 9013 | 9014 | 9015 | 9016 |
+   | Device | User | VoIP | AI | Call | Recognition | Push |
+   |---:|---:|---:|---:|---:|---:|---:|
+   | 9011 | 9012 | 9013 | 9014 | 9015 | 9016 | 9017 |
 
 2. 取消注释并修改程序名、目录、实例 ID 和端口，保留原程序的 `priority`，把新程序加入 `[group:thing-connect]` 的 `programs`。
 3. 执行 `sudo supervisorctl reread && sudo supervisorctl update`。
@@ -886,7 +887,10 @@ flowchart TD
 | core 20 | 小程序 alarm 提醒 | [小程序设备提醒服务](#小程序设备提醒服务) |
 | core 21、core 22 | 设备消息订阅 | [小程序设备提醒服务](#小程序设备提醒服务) |
 | core 25 | OTA 构建号 | [固件升级服务](#固件升级服务) |
+| core 30 | 设备分享外键要求迁移账号具有 `REFERENCES` 权限 | [准备 MySQL 账号](#23-准备-mysql-账号) |
+| core 36 | 共享 VoIP 通话撤销调度 | [调度与核实](#共享-voip-通话撤销调度) |
 | core 37、core 38 | 统一 AI 识别、AI 识图预置方案与 `owner_only` 回填 | [AI 识别服务](#ai-识别服务) · [AI 识图运维与方案配置指南](image-recognition.md#发布与运维手册) |
+| core 39 | 播放器硬件控制配置 | [硬件控制](device-h5-live.md#硬件控制) |
 
 #### 升级遇到新增必填配置
 
@@ -1253,20 +1257,20 @@ Device 的服务状态实例包含以下 `metrics`，通过 Admin 服务状态�
 |---|---|---:|---:|
 | `token` | 设备 MQTT token、AI token、用户 RTC token、创建实时查看会话（`POST /v1/user/device/watch`）、多人对讲 connect-token | 128 | 10 秒 |
 | `query` | 其余非 AI、非微信回调的 GET/HEAD JSON 请求 | 64 | 10 秒 |
-| `upload` | AI 知识库上传、识别音频提交 | 8 | 25 秒 |
+| `upload` | AI 知识库上传、识别音频和多图批次提交 | 8 | AI 25 秒，Recognition 通过 `EnableLongUpload` 将预算下限设为 300 秒 |
 | `upstream` | 其余 AI 请求、微信回调及其他写请求 | 32 | 25 秒 |
 
-- **取值**：格式见各服务的 `config.yaml.example`。并发范围 1–10000，总预算 1 毫秒至 3 分钟，0 表示默认值。
+- **取值**：格式见各服务的 `config.yaml.example`。并发范围 1–10000，配置值范围为 1 毫秒至 3 分钟，0 表示默认值。
 - **计时范围**：从进入应用开始，覆盖读取请求体、鉴权、数据库/Redis 连接池等待和下游调用；下游已有更短超时时取较短值。健康接口、页面及静态资源不占用名额。外部代理的超时须覆盖所选预算。
 - **下游等待**：MQTT 的 Broker 确认等待受调用方请求预算约束，Paho 客户端的入队等待由库管理，已发出的消息仍可能送达。Call 联系人变更、内部解绑和 VoIP 授权变更提交后的通知使用独立的 5 秒确认预算，同一次变更的多个目标共用这段时间。房间通知 outbox 随后台任务生命周期停止等待。微信 VoIP 回调代理及 AI、VoIP 云端客户端在未提供专用 HTTP 客户端时，单次请求最多等待 10 秒。调用方的较短预算仍优先。
 - **补偿操作**：已知资源的必要补偿可能使用独立的短超时，例如 MCP 创建后的失败删除最多 5 秒；不会重新发起创建或付费识别。
-- **上传**：生产 Nginx 模板使用默认的请求体缓冲，Nginx 先接收完整请求体再转给 AI，客户端上传时间主要消耗在代理侧。直连 AI 或关闭 `proxy_request_buffering` 时，读文件也计入 25 秒。按预期文件大小和最慢上传速率设置 AI 的 `server.request_limits.upload.timeout`，并给云端处理留出时间。用户 H5 的表单请求总时限为 60 秒。
+- **AI 知识库上传**：生产 Nginx 模板使用默认的请求体缓冲，Nginx 先接收完整请求体再转给 AI，客户端上传时间主要消耗在代理侧。直连 AI 或关闭 `proxy_request_buffering` 时，读文件也计入 25 秒。按预期文件大小和最慢上传速率设置 AI 的 `server.request_limits.upload.timeout`，并给云端处理留出时间。用户 H5 的表单请求总时限为 60 秒。
 
 过载响应沿用业务错误 `50000`，并带 `Retry-After: 1`：
 
 | 服务 | 过载响应 |
 |---|---|
-| Device、User、AI、Recognition | HTTP 500 |
+| Device、User、AI、Recognition、Push | HTTP 500 |
 | Call、VoIP | HTTP 200 |
 | 微信通知 | HTTP 200、`errcode=10` |
 
@@ -1408,6 +1412,8 @@ go run ./tests/presence-load -broker tcp://<测试Broker>:1883 -devices 10000 -c
 - 设备按[接入指南](device-integration.md#token-生命周期)的指数退避加随机抖动重连，正式 token 的到期时间也被打散，Broker 重启后不会在同一秒集中重连。
 
 ### Admin 离线 IP 库
+
+数据文件准备见 [IP 库说明](resources/ipdb/README.md)。
 
 中文 IP 归属地使用三个离线库。发布前把库放到源码的 `thing-connect/resources/ipdb/`，安装与更新脚本只复制指定库文件到私有的 `admin-server/ipdb/`。库文件独立于 Git 传输，目录、打包与重启步骤见 [Admin IP 中文归属地](admin/admin-server/README.md#ip-中文归属地)。
 
