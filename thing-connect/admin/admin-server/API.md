@@ -470,7 +470,7 @@ X-Internal-Key: <shared-internal-key>
 
 ## 用户页面语言配置
 
-`user-server`、`ai-server` 和 `call-server` 分别注册全局配置 `web.language`，通过现有 `/configs/:namespace/:config_key` 接口独立发布：
+`user-server`、`ai-server` 和 `call-server` 分别注册全局配置 `web.language`，通过 `PUT /v1/admin/configs/:namespace/:config_key` 接口独立发布：
 
 ```json
 {"value":{"default":"en","allow_switch":true},"status":1,"expected_revision":0,"reason":"海外站默认英文","confirm":true}

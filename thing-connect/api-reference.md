@@ -1744,7 +1744,6 @@ Authorization: Bearer <user_jwt>
 | 401 | 401 | 未登录或 token 无效 |
 | 4040 | 404 | 预烧 device_id 不在 device_pool 中（扫码预烧绑定路径） |
 | 5001 | 504 | MQTT 下发 auth_grant 超时 |
-| 6002 | 409 | [通知设备检查固件](#post-v1internalotanotifycheck)时设备离线 |
 | 6002 | 503 | 设备离线（上报与扫码间临时 MQTT 连接已断） |
 | 6004 | 409 | 设备已被其他用户绑定 |
 | 6010 | 400 | mac 为空 |
@@ -1836,7 +1835,6 @@ Authorization: Bearer <user_jwt>
 | 4003 | 422 | 设备配额已用完 |
 | 401 | 401 | 未登录或 token 无效 |
 | 4040 | 404 | device_id 不在 device_pool 中 |
-| 6002 | 409 | [通知设备检查固件](#post-v1internalotanotifycheck)时设备离线 |
 | 6002 | 503 | 设备无主且未通过在线证明 |
 | 6004 | 409 | 设备已被其他用户绑定 |
 | 6011 | 403 | MAC 不符，疑似克隆 |

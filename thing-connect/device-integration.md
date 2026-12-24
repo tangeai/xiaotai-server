@@ -228,6 +228,7 @@ Report 成功后，设备从 HTTP 响应中取得 `temp_client_id`（格式为 `
 | `ota_check` | `cmd` | 管理员触发[检查固件升级](#检查固件升级) |
 | `room_assignment_changed` | `cmd` | [多人对讲房间关系](device-room.md#5-设备接入流程)变化，重新查询分配 |
 | `room_cancel` | `notify` | [设备互呼房间结束](device-call.md#房间通知与异常恢复) |
+| `callee_answered` | `notify` | 被叫抢接成功后，主叫收到 `room_id` 和 `callee_id`。[媒体接通](device-call.md#2-等待结果)仍以 `0x2000` 确认为准 |
 | `call_reject` | `notify` | [设备互呼被叫拒接](device-call.md#主叫流程) |
 | `recognition_result` | `notify` | [识别任务状态](device-recognition.md#结果逐字稿与播放)更新 |
 | `recognition_config_changed` | `notify` | [识别配置](device-recognition.md#结果逐字稿与播放)变化 |
