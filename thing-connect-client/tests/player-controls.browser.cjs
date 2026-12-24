@@ -76,7 +76,17 @@ function measurePanel() {
     if (el.dataset.control && (r.width < 44 || r.height < 44 || parseFloat(getComputedStyle(el).fontSize) < 13))
       issues.push(id + ' too small');
   }
-  return { squares, issues, height: document.documentElement.scrollHeight };
+  const rect = id => document.querySelector(`[data-control="${id}"]`).getBoundingClientRect();
+  const size = r => [r.width, r.height];
+  const keys = Array.from({ length: 7 }, (_, i) => rect('k' + (i + 1)));
+  const columns = [3, 5].map(i => {
+    const a = keys[i], b = keys[i + 1];
+    const top = Math.min(a.top, b.top) - wheel.top;
+    const bottom = wheel.bottom - Math.max(a.bottom, b.bottom);
+    return { top, bottom, offset: (top - bottom) / 2, gap: b.top - a.bottom };
+  });
+  return { wheel: size(wheel), center: size(rect('center')), keys: keys.map(size), columns,
+    squares, issues, height: document.documentElement.scrollHeight };
 }
 
 async function loadFrame(page, mini) {
@@ -94,6 +104,55 @@ async function loadFrame(page, mini) {
   await page.locator('.player-placeholder').waitFor({ state: 'hidden' });
 }
 
+async function checkToggle(page, expanded, language = 'zh-CN') {
+  const name = language === 'en'
+    ? (expanded ? 'Hide buttons' : 'Show buttons')
+    : (expanded ? '隐藏按键' : '显示按键');
+  const toggle = page.getByRole('button', { name, exact: true });
+  assert.equal(await toggle.getAttribute('aria-expanded'), String(expanded));
+  assert.equal(await page.locator('aside.hardware').count(), Number(expanded));
+  assert.ok(await toggle.evaluate(el => {
+    const r = el.getBoundingClientRect();
+    return el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight &&
+      r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight &&
+      document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) === el;
+  }), name);
+  return toggle;
+}
+
+async function checkPanelHeader(page, guest, language = 'zh-CN') {
+  await checkToggle(page, true, language);
+  const name = language === 'en' ? 'Hardware controls' : '硬件控制';
+  const panel = page.getByRole('complementary', { name, exact: true });
+  assert.equal(await panel.count(), 1);
+  const title = panel.locator(':scope > .hardware-title');
+  assert.equal(await title.count(), guest ? 0 : 1);
+  const controls = page.locator('.player-controls');
+  const last = await controls.locator('button').last().boundingBox();
+  const { width, height } = page.viewportSize();
+  if (guest) {
+    const inset = await panel.evaluate(el => el.querySelector('.wheel-row').getBoundingClientRect().top
+      - el.getBoundingClientRect().top - parseFloat(getComputedStyle(el).paddingTop));
+    assert.equal(inset, 0);
+    if (width < height) {
+      const row = await controls.boundingBox();
+      assert.ok(Math.abs(row.x + row.width - last.x - last.width) <= 1);
+    }
+    return;
+  }
+  assert.equal(await title.locator('strong').count(), 0);
+  const edit = title.getByRole('button');
+  assert.equal(await edit.count(), 1);
+  if (language === 'zh-CN') assert.equal(await edit.textContent(), '⚙ 自定义');
+  const button = await edit.boundingBox();
+  const row = await title.boundingBox();
+  assert.ok(Math.abs(row.x + row.width - button.x - button.width) <= 1);
+  if (width < height && height <= 740) {
+    assert.ok(last.x + last.width <= button.x);
+    assert.ok(Math.abs(last.y + last.height / 2 - button.y - button.height / 2) <= 2);
+  }
+}
+
 async function initialCanvas(browser) {
   const failures = [];
   for (const [width, height, bottom = 0, language = 'zh-CN', mini = false] of [
@@ -109,6 +168,7 @@ async function initialCanvas(browser) {
       const view = { can_edit: true, has_override: false, effective: config, device_default: config };
       await routePlayer(page.context(), {}, { player_controls: view }, language);
       await loadFrame(page, mini);
+      await checkPanelHeader(page, false, language);
       assert.equal(await page.locator('#root').evaluate(el => getComputedStyle(el).paddingBottom), bottom + 'px');
       assert.equal(await page.locator('html').getAttribute('lang'), language);
       const name = ['initial', mini ? 'mini' : 'web', width, height, bottom, language].join('-');
@@ -130,6 +190,11 @@ async function initialCanvas(browser) {
       await page.locator('.player-layout').evaluate(el => { el.scrollTop = el.scrollHeight; });
       const last = await page.locator('[data-control=k3]').boundingBox();
       assert.ok(last.y + last.height <= height - bottom + 1, name);
+      if (language === 'en') {
+        await (await checkToggle(page, true, language)).click();
+        await (await checkToggle(page, false, language)).click();
+        await checkPanelHeader(page, false, language);
+      }
       console.log(name, JSON.stringify(sizes), { rendered, overflow });
       if (!rendered || sizes.length !== 2 || sizes.some(([w,h]) =>
         w <= 200 || h <= 100 || Math.abs(w/h - 16/9) >= 0.01)) failures.push(name);
@@ -170,7 +235,12 @@ async function run(browser, mini, guest, labels = '') {
   const edit = page.getByText('自定义', { exact: false });
   const cmds = () => page.evaluate(() => window.commands);
   if (guest) {
-    await page.getByText('展开控制').click();
+    await (await checkToggle(page, false)).click();
+    for (const [width, height] of [[390, 844], [390, 700], [320, 568], [568, 320]]) {
+      await page.setViewportSize({ width, height });
+      await checkPanelHeader(page, true);
+      await page.screenshot({ path: path.join(evidence, `guest-${width}x${height}.png`) });
+    }
     assert.equal(await edit.count(), 0);
     assert.equal(await key('dpad_up').count(), 0);
     await key('k3').click();
@@ -180,13 +250,14 @@ async function run(browser, mini, guest, labels = '') {
   }
   assert.equal(await page.locator('[data-control]').count(), 12);
   const sizes = [
-    [320, 568], [360, 640], [390, 840], [390, 700], [568, 320],
+    [320, 568], [360, 640], [390, 840], [390, 844], [390, 700], [568, 320],
     [667, 375], [740, 360], [840, 390], [1440, 900],
   ];
   for (const [width, height] of sizes) {
     await page.setViewportSize({ width, height });
     await page.evaluate(() => document.fonts.ready);
     const name = 'controls-' + (mini ? 'mini' : 'web') + width + 'x' + height + (labels ? '-' + labels : '');
+    await checkPanelHeader(page, false);
     const metrics = await page.evaluate(measurePanel);
     await page.screenshot({ path: path.join(evidence, name + '.png'), fullPage: true });
     const video = await page.locator('#canvas').boundingBox();
@@ -196,6 +267,16 @@ async function run(browser, mini, guest, labels = '') {
     assert.ok(video.width > 0 && video.height > 0 && Math.abs(video.width / video.height - 16 / 9) < 0.01);
     assert.deepEqual(metrics.issues, [], name);
     assert.ok(metrics.height <= height, name);
+    assert.deepEqual(metrics.wheel, [182, 182], name);
+    assert.deepEqual(metrics.center, [84, 84], name);
+    for (const { top, bottom, offset, gap } of metrics.columns) {
+      assert.ok(top > 0 && bottom > 0 && Math.abs(offset) <= 2 && gap > 0, name);
+    }
+    const minimum = width > 850 && height > 500 ? 48 : 44;
+    for (const [, h] of metrics.keys) {
+      assert.ok(h >= minimum && h <= 52, name + ' key height ' + h);
+      if (!labels) assert.ok(metrics.keys.slice(0, 3).every(([, base]) => Math.abs(h - base) <= 4), name);
+    }
     for (const id of ['center', 'dpad_up', 'dpad_down', 'dpad_left', 'dpad_right'])
       assert.ok(metrics.squares[id] >= 44, name + ' ' + id);
     for (const b of [effective.center, ...effective.keys])
@@ -208,9 +289,9 @@ async function run(browser, mini, guest, labels = '') {
     );
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     assert.ok(panel.y + panel.height <= height + 1, JSON.stringify({ panel, width, height }));
-    await page.getByText('收起控制').click();
+    await page.getByText('隐藏按键').click();
     assert.equal(await key('center').count(), 0);
-    await page.getByText('展开控制').click();
+    await (await checkToggle(page, false)).click();
     assert.equal(await page.locator('[data-control]').count(), 12);
   }
   if (labels) {
@@ -238,9 +319,9 @@ async function run(browser, mini, guest, labels = '') {
   assert.equal((await cmds()).length, 1);
   await page.getByText('确定', { exact: true }).click();
   assert.equal((await cmds()).at(-1).control, 'k2');
-  await page.getByText('收起控制').click();
+  await page.getByText('隐藏按键').click();
   assert.equal(await key('center').count(), 0);
-  await page.getByText('展开控制').click();
+  await page.getByText('显示按键').click();
   await edit.click();
   await page.locator('summary').filter({ hasText: '中心键' }).click();
   const centerName = page.locator('details[open]').getByLabel('名称');
@@ -323,7 +404,7 @@ async function run(browser, mini, guest, labels = '') {
       await page.keyboard.press('Escape');
       await page.locator('dialog').waitFor({ state: 'detached' });
     }
-    if (end === 'collapse') await page.getByText('收起控制').click();
+    if (end === 'collapse') await page.getByText('隐藏按键').click();
     if (end === 'talk') await page.getByText('按住说话').click();
     if (end === 'disconnect') await page.evaluate(() => window.remoteClose());
     assert.equal((await cmds()).at(-1).action, 'hold_stop', end);
@@ -332,7 +413,7 @@ async function run(browser, mini, guest, labels = '') {
     // Cross the next heartbeat deadline using the browser clock.
     await page.clock.fastForward(280);
     assert.equal((await cmds()).length, n);
-    if (end === 'collapse') await page.getByText('展开控制').click();
+    if (end === 'collapse') await page.getByText('显示按键').click();
   }
   await page.close();
 }

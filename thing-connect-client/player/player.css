@@ -34,19 +34,20 @@ canvas{position:absolute;left:50%;top:50%}
 .hardware{--diameter:182px;flex:0 0 364px;align-self:center;max-height:100%;overflow:auto;padding:16px;background:white;border-radius:14px;box-shadow:0 3px 16px #12382409}
 .hardware-title,.main-keys,.wheel-row{display:flex;align-items:center;gap:8px}
 .hardware-title{justify-content:space-between}
+.hardware>.hardware-title{justify-content:flex-end}
+.hardware>.wheel-row:first-child,.hardware>.wheel-row:first-child:empty+.main-keys{margin-top:0}
 .hardware-title button{font-size:14px;color:#09633e;min-height:44px}
 .hardware-title .primary{color:white}
 .wheel-row:not(:empty),.main-keys:not(:empty){margin-top:12px}
-.wheel-row>div:not(.wheel,.hub){flex:1;display:grid;gap:8px;min-width:0}
+.wheel-row>div:not(.wheel,.hub){flex:1;display:grid;align-content:center;gap:12px;min-width:0}
 [data-control]{flex:1;min-width:44px;min-height:44px;overflow-wrap:anywhere;line-break:anywhere;text-wrap:balance;font-size:14px;line-height:16px;padding:2px;touch-action:none;user-select:none;-webkit-touch-callout:none;background:#edf4ef;font-weight:600;color:#214935;box-shadow:inset 0 -2px #1238240d}
-.wheel-row>div:not(.wheel,.hub) button{height:calc(var(--diameter)/2 - 4px)}
 .wheel,.hub{display:grid;place-items:center;position:relative}
-.wheel{width:var(--diameter);height:var(--diameter);border-radius:50%;overflow:hidden;background:#fff}
+.wheel{width:var(--diameter);height:var(--diameter);outline:1px solid #dde7e2;outline-offset:-1px;box-shadow:0 4px 14px #12382412;border-radius:50%;overflow:hidden;background:#fff}
 .wheel button:not(.center){position:absolute;width:100%;height:50%;top:0;left:0;border-radius:0;clip-path:polygon(1% 0,99% 0,50% 98%);transform-origin:50% 100%;padding-bottom:21%;font-size:18px;box-shadow:none}
 .right{transform:rotate(90deg)}.down{transform:rotate(180deg)}.left{transform:rotate(270deg)}
 .center{width:84px;height:84px;padding:0 13px;position:relative;border-radius:50%;background:#d2ebdc;border:2px solid white;font-size:13px;line-height:14px}
 [data-control]:enabled:active,[data-control][aria-pressed=true]{background:#078547;color:white}
-.main-keys button{min-height:54px}
+.wheel-row>div:not(.wheel,.hub) button,.main-keys button{min-height:48px;height:auto}
 .hardware dialog{border:0;border-radius:16px;color:inherit;width:min(360px,92vw);overflow-wrap:anywhere}
 .hardware dialog::backdrop{background:#0d211a80}
 .hardware .drawer[open]{display:flex;flex-direction:column;gap:12px;margin:0 0 0 auto;height:100dvh;max-height:100dvh;width:min(430px,100vw);border-radius:16px 0 0 16px;padding-bottom:max(16px,env(safe-area-inset-bottom))}
@@ -64,7 +65,7 @@ canvas{position:absolute;left:50%;top:50%}
  .player-controls{width:100%}
  .player-controls button{flex:1;padding:4px}
  .wheel-row:not(:empty),.main-keys:not(:empty){margin-top:4px}
- .main-keys button{min-height:44px;font-size:13px;line-height:14px;padding:1px}
+ .wheel-row>div:not(.wheel,.hub) button,.main-keys button{min-height:44px;font-size:13px;line-height:14px;padding:1px}
  .hardware-title button{padding:4px 8px}
 }
 @media(orientation:portrait){
@@ -98,12 +99,14 @@ canvas{position:absolute;left:50%;top:50%}
  .player-controls{flex-direction:column;align-items:stretch}
  .player-controls button{flex:auto}
 }
+@media(max-height:670px), (max-width:359px){
+ .wheel-row>div:not(.wheel,.hub){gap:8px}
+}
 @media(orientation:portrait) and (max-height:670px), (max-width:359px){
  .player-layout{padding:2px;gap:2px}
  .hardware{padding:2px}
  .wheel-row,.main-keys{gap:4px}
  .wheel-row:not(:empty),.main-keys:not(:empty){margin-top:2px}
- .wheel-row button:not(.center,[data-control^=dpad]){font-size:13px;padding:1px}
 }
 @media(orientation:portrait) and (max-height:650px){
  header{padding-block:0}
@@ -121,6 +124,5 @@ canvas{position:absolute;left:50%;top:50%}
  .player-controls button{line-height:1.2;padding:2px}
  .hardware>.hardware-title{position:absolute;right:2px;bottom:calc(100% + 2px);width:80px}
  .hardware>.hardware-title button{width:100%;padding:2px;overflow-wrap:anywhere}
- .hardware>.hardware-title strong{display:none}
  .player-card:has(+ .hardware>.hardware-title button) .player-controls{padding-right:84px}
 }

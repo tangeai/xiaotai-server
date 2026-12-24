@@ -116,10 +116,9 @@ export function Panel({
   const keys = config.keys.map((k) => button(k.slot, k));
   const pad = config.dpad.visible || config.center.visible;
   return (
-    <aside className="hardware">
-      <div className="hardware-title">
-        <strong>{t('硬件控制')}</strong>
-        {state.controls?.can_edit && (
+    <aside className="hardware" aria-label={t('硬件控制')}>
+      {state.controls?.can_edit && (
+        <div className="hardware-title">
           <button
             onClick={() => {
               holds?.clear();
@@ -128,8 +127,8 @@ export function Panel({
           >
             ⚙ {t('自定义')}
           </button>
-        )}
-      </div>
+        </div>
+      )}
       <div className="wheel-row">
         {pad ? (
           <>
