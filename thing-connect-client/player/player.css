@@ -34,6 +34,8 @@ canvas{position:absolute;left:50%;top:50%}
 .hardware{--diameter:182px;flex:0 0 364px;align-self:center;max-height:100%;overflow:auto;padding:16px;background:white;border-radius:14px;box-shadow:0 3px 16px #12382409}
 .hardware-title,.main-keys,.wheel-row{display:flex;align-items:center;gap:8px}
 .hardware-title{justify-content:space-between}
+.hardware>.hardware-title{justify-content:flex-end}
+.hardware>.wheel-row:first-child,.hardware>.wheel-row:first-child:empty+.main-keys{margin-top:0}
 .hardware-title button{font-size:14px;color:#09633e;min-height:44px}
 .hardware-title .primary{color:white}
 .wheel-row:not(:empty),.main-keys:not(:empty){margin-top:12px}
@@ -122,6 +124,5 @@ canvas{position:absolute;left:50%;top:50%}
  .player-controls button{line-height:1.2;padding:2px}
  .hardware>.hardware-title{position:absolute;right:2px;bottom:calc(100% + 2px);width:80px}
  .hardware>.hardware-title button{width:100%;padding:2px;overflow-wrap:anywhere}
- .hardware>.hardware-title strong{display:none}
  .player-card:has(+ .hardware>.hardware-title button) .player-controls{padding-right:84px}
 }
