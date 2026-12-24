@@ -1,8 +1,9 @@
+import { defaults } from '../player/controls.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { MediaSession, streamIds, type MediaSDK, type PlayerState } from '../player/session.ts';
 
-function player(connect: () => Promise<void> = async () => {}, autoFrame = true, audioOnly = false) {
+function player(connect: () => Promise<void> = async () => {}, autoFrame = true, audioOnly = false, in_call = false) {
   const calls: string[] = [];
   let state: PlayerState;
   const signals: AbortSignal[] = [];
@@ -11,18 +12,46 @@ function player(connect: () => Promise<void> = async () => {}, autoFrame = true,
     for (const listener of listeners.get(name) ?? []) listener(event);
   };
   const frame = () => emit('videoChannelMessage-11', { data: new Uint8Array(24).buffer });
+  const sent: { action: string; req_id: string; control: string }[] = [];
+  let fail!: () => void;
+  let connection!: Connection;
   class Connection {
+    constructor() {
+      connection = this;
+    }
+    onCommand?: (command: { commandId: number; data: ArrayBuffer | null }) => void;
+    sendCommand({ data }: { data: Uint8Array }) {
+      const body = JSON.parse(new TextDecoder().decode(data));
+      sent.push(body);
+      calls.push(body.action);
+      return new Promise<void>((_, reject) => {
+        fail = () => reject(new Error('closed'));
+      });
+    }
     connect = connect;
-    disconnect() { calls.push('disconnect'); }
+    disconnect() {
+      calls.push('disconnect');
+    }
     on(name: string, fn: (event: any) => void) {
       if (!listeners.has(name)) listeners.set(name, new Set());
       listeners.get(name)!.add(fn);
     }
-    off(name: string, fn: (event: any) => void) { listeners.get(name)?.delete(fn); }
-    subscribeVideo() { calls.push('subscribe video'); if (autoFrame) frame(); }
-    unsubscribeVideo() { calls.push('unsubscribe video'); }
-    subscribeAudio() { calls.push('subscribe audio'); }
-    unsubscribeAudio() { calls.push('unsubscribe audio'); }
+    off(name: string, fn: (event: any) => void) {
+      listeners.get(name)?.delete(fn);
+    }
+    subscribeVideo() {
+      calls.push('subscribe video');
+      if (autoFrame) frame();
+    }
+    unsubscribeVideo() {
+      calls.push('unsubscribe video');
+    }
+    subscribeAudio() {
+      calls.push('subscribe audio');
+    }
+    unsubscribeAudio() {
+      calls.push('unsubscribe audio');
+    }
   }
   const output = (name: string) => ({
     attach() { calls.push('attach ' + name); },
@@ -44,9 +73,9 @@ function player(connect: () => Promise<void> = async () => {}, autoFrame = true,
   };
   const session = new MediaSession('device', async () => sdk, async signal => {
     signals.push(signal);
-    return { token: 'test', app_id: 'app', ...(audioOnly && { profiles: { stream: { up_video_mt: [] } } }) };
+    return { token: 'test', app_id: 'app', in_call, player_controls:{can_edit:true,has_override:false,effective:defaults}, ...(audioOnly && { profiles: { stream: { up_video_mt: [] } } }) };
   }, next => { state = next; });
-  return { session, calls, signals, emit, frame, state: () => state };
+  return { session, calls, sent, fail:()=>fail(), connection:()=>connection, signals, emit, frame, state: () => state };
 }
 
 test('disconnect releases subscriptions, stops talk and aborts the credential request', async () => {
@@ -133,5 +162,42 @@ test('an audio-only device uses the first audio frame and stays muted until requ
   assert.equal(p.state().connected, true);
   p.session.toggleMute();
   assert.deepEqual(p.calls, ['subscribe audio', 'attach audio']);
+  p.session.close();
+});
+
+test('holds stop before teardown and stale replies, writes and send failures cannot cross sessions', async () => {
+  const p = player();
+  const hold = { ...defaults.keys[0], mode: 'hold' as const };
+  await p.session.start();
+  const epoch = p.state().epoch!;
+  const reply = p.connection().onCommand!;
+  p.session.holds.press('k1', hold, 'p1');
+  p.session.close();
+  assert.equal(p.connection().onCommand, undefined);
+  assert.ok(p.calls.indexOf('hold_stop') < p.calls.indexOf('disconnect'));
+  p.fail();
+  await p.session.start();
+  p.session.updateControls(epoch, { can_edit: true, has_override: true, effective: defaults });
+  assert.equal(p.state().controls?.has_override, false);
+  p.session.holds.press('k1', hold, 'p1');
+  reply({
+    commandId: 0x18005,
+    data: new TextEncoder().encode(JSON.stringify({ ...p.sent.at(-1), active: true })).buffer,
+  });
+  assert.equal(p.state().active?.k1, undefined);
+  p.fail();
+  await Promise.resolve();
+  p.session.close();
+  assert.deepEqual(
+    p.sent.map((c) => c.action),
+    ['hold_start', 'hold_stop', 'hold_start', 'hold_stop'],
+  );
+});
+
+test('in-call watch suppresses hardware controls', async () => {
+  const p = player(undefined, true, false, true);
+  await p.session.start();
+  p.session.holds.press('k1', defaults.keys[0], 'click');
+  assert.equal(p.sent.length, 0);
   p.session.close();
 });

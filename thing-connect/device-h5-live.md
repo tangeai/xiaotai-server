@@ -609,3 +609,25 @@ H5 实时查看采用设备常驻监听、H5 主动连入的方式。它和 VoIP
 - H5 提示 `in_call=true`：是状态提示，不是服务端拒绝；是否允许继续预览要看前端和设备自己的策略
 
 > 二次开发验收与 Linux C 参考实现命令见 [device-porting.md](device-porting.md) 和 [xiaotai-sim/device-sim-c/README.md](https://github.com/tangeai/xiaotai-sim/blob/main/device-sim-c/README.md)。
+
+## 硬件控制
+
+播放器从[观看会话](api-reference.md#post-v1userdevicewatch)取得按键映射。主人与共享访客均可操作，仅主人可编辑。命令复用当前 TiRTC P2P 连接，采用 UTF-8 JSON。启用租约的设备只接受本连接已准入且租约有效的命令，租约失效立即停止。固件应独立校验允许的字段和值。
+
+播放器发送 `0x00018004`，例如
+
+```json
+{"req_id":"ctl-1-1735000000000","control":"dpad_up","action":"hold_start","field":"dpad","value":"up","seq":1,"ts":1735000000000}
+```
+
+- `control` 为 dpad_up、dpad_down、dpad_left、dpad_right、center 或 k1～k7。每条命令携带请求编号、递增序号和毫秒时间戳。按连接和控件过滤重复或迟到的序号。
+- 单击或二次确认后发送 click。按住发送 hold_start，每 250 ms 发送 hold_ping。松手、取消、失焦、收起、进入对讲或关闭连接前尽可能发送一次 hold_stop，值取方向盘 values.stop 或按钮 stop_value，空值使用 stop。断连后不重放。
+- 设备按连接、控件独立计时，仅对已启动动作续期。断连立即停机，600 ms 未收到续期也必须停机，迟到的 ping 不能重新启动动作。
+
+设备可按原 req_id 和 control 回送 `0x00018005`，例如
+
+```json
+{"req_id":"ctl-1-1735000000000","control":"dpad_up","ok":true,"code":0,"message":"正在上移","active":true}
+```
+
+ok 表示结果，code 是设备业务码，message 是短提示，active 是高亮状态。旧固件可忽略未知命令，播放器不等待回执，不因缺失回执报错或重试。

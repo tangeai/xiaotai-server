@@ -20,13 +20,28 @@ export function sessionToken(): string | null {
   return browserToken();
 }
 
-export async function openWatch<T>(deviceId: string, signal: AbortSignal): Promise<T> {
+export function openWatch<T>(deviceId: string, signal: AbortSignal): Promise<T> {
+  return playerRequest('watch', 'POST', { device_id: deviceId }, signal);
+}
+
+export async function playerRequest<T>(
+  path: 'watch' | 'player-controls',
+  method: 'POST' | 'PUT',
+  body: unknown,
+  signal: AbortSignal,
+): Promise<T> {
   const token = sessionToken();
   if (!token) {
     window.MiniProgramPage.requireLogin();
     throw new Error('请重新登录');
   }
-  const response = await fetch('/v1/user/device/watch', { method: 'POST', body: JSON.stringify({device_id: deviceId}), headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, cache: 'no-store', signal });
+  const response = await fetch('/v1/user/device/' + path, {
+    method,
+    body: JSON.stringify(body),
+    headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+    cache: 'no-store',
+    signal,
+  });
   const result = response.status === 401 ? { code: 401 } : await response.json();
   if (signal.aborted || sessionToken() !== token) throw new Error('会话已结束');
   if (result.code === 401) {

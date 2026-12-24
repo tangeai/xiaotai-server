@@ -512,6 +512,8 @@ int device_sign(const char *device_id, const char *device_key,
 
 **调用方**：设备。
 
+可选对象 `profiles.stream.controls` 仅适用于实时查看，字段和校验见[播放页控制配置](#put-v1userdeviceplayer-controls)。
+
 设备信息上报接口。请求体中的 `profiles` 提供媒体能力，供“我的设备 → 更多 → 设备信息”按场景展示。该接口不修改正在进行的通话或媒体协商参数。
 
 **鉴权**：正式设备 `mqtt_token`。设备身份仅取自 JWT，不接受请求体中的 `device_id`；用户 token、临时 token、缺少过期时间或已过期的 token 返回 HTTP 401 + `code=401`。
@@ -528,6 +530,7 @@ int device_sign(const char *device_id, const char *device_key,
   "firmware_version": "1.4.2", // 可选，当前运行的固件版本
   "profiles": { // 按场景保存的设备媒体能力
     "stream": { // 实时查看场景；仅声明本机实际支持的能力
+      "controls": {"dpad":{"visible":false},"keys":[{"slot":"k1","label":"开锁","mode":"confirm"}]},
       "up_audio_streamid": 10, // 可选，设备发送音频的流 ID
       "up_video_streamid": 11, // 可选，设备发送视频的流 ID
       "down_audio_streamid": 14, // 可选，设备接收对讲音频的流 ID
@@ -750,6 +753,7 @@ int device_sign(const char *device_id, const char *device_key,
 | [通过设备 ID 绑定](#post-v1userdevicebind-by-id) | Web、小程序 | POST | `/v1/user/device/bind-by-id` | 必需：用户 JWT（user_jwt） |
 | [解绑设备](#delete-v1userdevicereset) | Web、小程序 | DELETE | `/v1/user/device/reset` | 必需：用户 JWT（user_jwt） |
 | [获取实时音视频凭证](#get-v1userdevicertc-token) | Web、小程序 | GET | `/v1/user/device/rtc-token` | 必需：用户 JWT（user_jwt） |
+| [保存播放页控制配置](#put-v1userdeviceplayer-controls) | Web、小程序 | PUT | `/v1/user/device/player-controls` | 必需：用户 JWT（user_jwt） |
 | [创建实时查看会话](#post-v1userdevicewatch) | Web、小程序 | POST | `/v1/user/device/watch` | 必需：用户 JWT（user_jwt） |
 | [查询已上架开发板](#get-v1boards) | Web | GET | `/v1/boards` | 无需登录鉴权 |
 | [查询开发板详情](#get-v1boardsslug) | Web | GET | `/v1/boards/:slug` | 无需登录鉴权 |
@@ -1356,7 +1360,9 @@ Authorization: Bearer <user_jwt>
 
 **调用方**：Web、小程序。
 
-响应设备条目的 `firmware_family`、`build_number`、`hardware`、`firmware_version` 和 `profiles` 来自 device-server 的设备信息上报接口。`profiles` 按业务场景提供明确上报的媒体字段，包含可选的 `stream`、`call`、`voip` 对象。没有场景键时表示该场景能力未上报，不能从其他场景补值。媒体字段只出现在 `profiles` 中；设备未上报的硬件或固件字段省略。
+响应设备条目的 `firmware_family`、`build_number`、`hardware`、`firmware_version` 和 `profiles` 来自 device-server 的可选对象 `profiles.stream.controls` 仅适用于实时查看，字段和校验见[播放页控制配置](#put-v1userdeviceplayer-controls)。
+
+设备信息上报接口。`profiles` 按业务场景提供明确上报的媒体字段，包含可选的 `stream`、`call`、`voip` 对象。没有场景键时表示该场景能力未上报，不能从其他场景补值。媒体字段只出现在 `profiles` 中；设备未上报的硬件或固件字段省略。
 
 
 获取当前用户已绑定设备列表（含在线状态）。
@@ -2033,6 +2039,8 @@ Authorization: Bearer <user_jwt>
 }
 ```
 
+`data.player_controls` 包含布尔值 `can_edit`（仅主人）、`has_override`（有主人覆盖）及完整配置 `effective`。按系统、设备、主人顺序逐字段覆盖，keys 按 slot 合并并按 k1～k7 输出。主人另获未应用覆盖的 `device_default`。访客可操作。覆盖读取失败时使用设备默认。字段见[保存播放页控制配置](#put-v1userdeviceplayer-controls)，命令 `0x00018004` 和可选回执 `0x00018005` 见[硬件控制](device-h5-live.md#硬件控制)。
+
 声明 `profiles.stream.watch_lease_v1=true` 的设备，其播放器还必须在实际 TiRTC 命令通道交付 `watch_grant`，设备确认后才能订阅。凭证领取窗口为 60 秒，成功消费绑定到一个设备连接。旧设备的主人成功响应省略 `watch_grant`，沿用原有直连。访客不得使用旧的 `GET /v1/user/device/rtc-token` 接口取得设备直连票据。
 
 | code | HTTP | 含义 |
@@ -2040,6 +2048,48 @@ Authorization: Bearer <user_jwt>
 | 401 | 401 | 用户登录凭证无效 |
 | 40300 | 403 | 当前账号无有效设备权限，或目标设备暂不支持共享查看 |
 | 50000 | 500 | 暂时无法创建观看会话 |
+
+---
+
+<a id="put-v1userdeviceplayer-controls"></a>
+
+### 保存播放页控制配置
+
+**接口**：`PUT /v1/user/device/player-controls`
+
+**调用方**：Web、小程序。
+
+**鉴权**：`Authorization: Bearer <user_jwt>`，仅设备主人。
+
+**请求参数**（最多 16 KiB）
+
+```json
+{"device_id":"dev-001","controls":{"default_collapsed":false,"dpad":{"values":{"stop":"0"}},"keys":[{"slot":"k1","label":"开锁","field":"lock","value":"open","mode":"confirm","confirm_text":"确认开锁？"}]}}
+```
+
+`device_id` 必填。用 `controls` 替换当前绑定代次的主人覆盖，或用 `{"device_id":"dev-001","reset":true}` 删除覆盖。二者必须且只能指定一个。解绑后旧配置隔离。
+
+设备和主人均可局部配置，单段 JSON 最多 4096 字节，拒绝未知字段和 null。除键槽编号外均可省略。字符串不得含控制字符，长度按去除两端空白后的 Unicode 字符数计算。
+
+| 字段 | 约束与系统默认值 |
+|---|---|
+| default_collapsed | 布尔值，默认 false |
+| dpad | 对象，visible 默认 true，field 默认 dpad，mode 为 hold（默认）或 click。values 对象的 up、down、left、right、stop 默认取同名字符串，每项 1～64 字符 |
+| center | 按钮对象，默认显示，label 为重置，field 为 center，value 为 reset |
+| keys | 最多七个按钮的数组，必须提供唯一 slot（k1～k7），默认显示，label 为大写槽名，field 为槽名，value 为字符串 1 |
+| 按钮字段 | visible 为布尔值，label 为 1～16 字符，value 为 1～64 字符。mode 为 click（默认）、hold 或 confirm。stop_value 最多 64 字符，空时使用 stop。confirm_text 最多 80 字符，空时按名称询问 |
+| 所有 field | 1～32 位英文字母、数字、下划线、点或连字符 |
+
+**成功响应**（HTTP 200）
+
+`code=200`，`msg=ok`，`data` 与[创建实时查看会话](#post-v1userdevicewatch)的 `data.player_controls` 结构相同，恢复后 `has_override=false`。
+
+| code | HTTP | 含义 |
+|------|------|------|
+| 40000 | 400 | 请检查设备编号、配置字段和大小 |
+| 401 | 401 | 请重新登录 |
+| 40300 | 403 | 仅设备主人可修改播放页控制配置 |
+| 50000 | 500 | 暂时无法保存，请稍后重试 |
 
 ---
 

@@ -1,0 +1,109 @@
+package handler
+
+import (
+	"encoding/json"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/gin-gonic/gin"
+
+	"thing-connect/internal/deviceprofile"
+	"thing-connect/internal/devicewatch"
+	"thing-connect/internal/playercontrols"
+	"thing-connect/internal/service"
+	"thing-connect/internal/store/mysql"
+	"thing-connect/internal/store/mysql/migrate"
+	"thing-connect/internal/testenv"
+)
+
+func TestControlsRequireLogin(t *testing.T) {
+	r := gin.New()
+	RegisterPlayerControls(r, JWTAuth("fixture", nil, nil), nil)
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest("PUT", "/v1/user/device/player-controls", nil))
+	if w.Code != 401 {
+		t.Fatal(w.Code)
+	}
+}
+
+func TestPlayerControlsLifecycle(t *testing.T) {
+	cfg := testenv.LoadConfigOrSkip(t, "../../tests/testdata/config.yaml")
+	db := testenv.OpenDBOrSkip(t, cfg)
+	defer db.Close()
+	rdb := testenv.OpenRedisOrSkip(t, cfg)
+	defer rdb.Close()
+	if err := migrate.Migrate(db); err != nil {
+		t.Fatal(err)
+	}
+	add := func(email string) int64 {
+		res := db.MustExec("INSERT INTO users(email,password) VALUES(?,'fixture')", email)
+		id, _ := res.LastInsertId()
+		return id
+	}
+	owner, guest := add("owner125@fixture.test"), add("guest125@fixture.test")
+	defer db.Exec("DELETE FROM users WHERE id IN (?,?)", owner, guest)
+	for _, table := range []string{"device_pool", "device_bind", "device_profile", "device_player_controls", "device_watch_sessions", "device_shares"} {
+		defer db.Exec("DELETE FROM " + table + " WHERE device_id='controls125'")
+	}
+	db.MustExec("INSERT INTO device_pool(device_id,device_key,status) VALUES('controls125','fixture',1)")
+	db.MustExec("INSERT INTO device_bind(device_id,device_name,user_id,last_user_id,bind_time) VALUES('controls125','fixture',?,?,NOW())", owner, owner)
+	db.MustExec(`INSERT INTO device_profile(device_id,profile) VALUES('controls125','{"stream":{"watch_lease_v1":true,"controls":{"center":{"label":"启动"}}}}')`)
+	profile := deviceprofile.NewService(mysql.NewDeviceProfileStore(db))
+	controls := playercontrols.New(mysql.NewPlayerControls(db), profile)
+	r := gin.New()
+	user := owner
+	auth := func(c *gin.Context) { c.Set(ctxUserID, user) }
+	RegisterPlayerControls(r, auth, controls)
+	defer SetTirtcCredentials(tirtcAppID, tirtcAccessKeyID, tirtcSecretKeyID, tirtcEndpoint)
+	SetTirtcCredentials("app", "fixture", "fixture", "fixture")
+	RegisterDeviceWatch(r, auth, devicewatch.New(mysql.NewDeviceWatch(db)), service.NewBindService(mysql.NewBindStore(db), mysql.NewCacheStore(rdb), nil, struct{ service.BindAttempts }{}, service.ServiceConfig{}), profile, controls)
+	request := func(body string, status, code int) playercontrols.View {
+		t.Helper()
+		method, path := "PUT", "player-controls"
+		if body == "" {
+			method, path, body = "POST", "watch", `{"device_id":"controls125"}`
+		}
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(method, "/v1/user/device/"+path, strings.NewReader(body)))
+		var result struct {
+			Code int
+			Data struct {
+				playercontrols.View
+				Watch playercontrols.View `json:"player_controls"`
+			}
+		}
+		if json.Unmarshal(w.Body.Bytes(), &result) != nil || w.Code != status || result.Code != code || w.Header().Get("Cache-Control") != "no-store" {
+			t.Fatalf("status %d code %d", w.Code, result.Code)
+		}
+		if method == "POST" {
+			return result.Data.Watch
+		}
+		return result.Data.View
+	}
+	const save = `{"device_id":"controls125","controls":{"center":{"label":"开始"}}}`
+	const reset = `{"device_id":"controls125","reset":true}`
+	for _, bad := range []string{save + "{}", `{"device_id":"controls125","reset":true,"controls":{}}`, `{"device_id":"controls125","controls":null}`, reset + strings.Repeat(" ", 16384)} {
+		request(bad, 400, 40000)
+	}
+	request(save, 200, 200)
+	request(save, 200, 200)
+	if v := request("", 200, 200); !v.CanEdit || !v.HasOverride || v.Effective.Center.Label != "开始" || v.DeviceDefault.Center.Label != "启动" {
+		t.Fatal(v)
+	}
+	if v := request(reset, 200, 200); v.HasOverride || v.Effective.Center.Label != "启动" {
+		t.Fatal(v)
+	}
+	request(save, 200, 200)
+	user = guest
+	db.MustExec(`INSERT INTO device_shares(token_digest,binding_id,binding_revision,device_id,owner_id,expires_at,claimed_by) SELECT RANDOM_BYTES(32),id,binding_revision,device_id,user_id,UNIX_TIMESTAMP()+60,? FROM device_bind WHERE device_id="controls125"`, guest)
+	if v := request("", 200, 200); v.CanEdit || !v.HasOverride || v.Effective.Center.Label != "开始" || v.DeviceDefault != nil {
+		t.Fatal(v)
+	}
+	request(save, 403, 40300)
+	request(reset, 403, 40300)
+	db.MustExec("UPDATE device_bind SET user_id=?,binding_revision=binding_revision+1 WHERE device_id='controls125'", guest)
+	if v := request("", 200, 200); !v.CanEdit || v.HasOverride || v.Effective.Center.Label != "启动" {
+		t.Fatal(v)
+	}
+}
