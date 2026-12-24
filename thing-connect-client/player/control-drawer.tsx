@@ -54,16 +54,17 @@ export function Drawer({
       if ([config.dpad, config.center, ...config.keys].some((k) => !/^[a-zA-Z0-9_.-]{1,32}$/.test(k.field)))
         return setError(t('命令字段限 1～32 位字母、数字、点、下划线或连字符'));
       if (
+        !text(config.center.label, 1, 4) ||
+        config.keys.some((k) => !text(k.label, 1, 6)) ||
         Object.values(config.dpad.values).some((s) => !text(s, 1, 64)) ||
         [config.center, ...config.keys].some(
           (k) =>
-            !text(k.label, 1, 16) ||
             !text(k.value, 1, 64) ||
             !text(k.stop_value, 0, 64) ||
             !text(k.confirm_text, 0, 80),
         )
       )
-        return setError(t('名称限 1～16 字，命令值限 1～64 字，停止值最多 64 字，确认文案最多 80 字'));
+        return setError(t('中心键名称限 1～4 字，K 键名称限 1～6 字，命令值限 1～64 字，停止值最多 64 字，确认文案最多 80 字'));
       if (new TextEncoder().encode(JSON.stringify(controls)).length > 4096)
         return setError(t('配置超过 4096 字节，请精简内容'));
     }
@@ -125,8 +126,9 @@ export function Drawer({
           ([key, label]) =>
             key in b && (
               <label key={key}>
-                {t(label)}
+                {key === 'label' ? (b === config.center ? t('名称（1～4 字）') : t('名称（1～6 字）')) : t(label)}
                 <input
+                  maxLength={key === 'label' ? (b === config.center ? 4 : 6) : undefined}
                   value={Reflect.get(b, key)}
                   onChange={(e) => update((c) => Reflect.set(get(c), key, e.target.value))}
                 />

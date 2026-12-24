@@ -81,11 +81,15 @@ func boolean(v any) bool       { _, ok := v.(bool); return ok }
 func commandField(v any) bool  { s, _ := v.(string); return field.MatchString(s) }
 func directionMode(v any) bool { return v == "hold" || v == "click" }
 
-var buttonRules = object{
-	"visible": boolean, "field": commandField, "label": text(1, 16),
-	"mode":  func(v any) bool { return directionMode(v) || v == "confirm" },
-	"value": text(1, 64), "stop_value": text(0, 64), "confirm_text": text(0, 80),
+func buttonRules(limit int) object {
+	return object{
+		"visible": boolean, "field": commandField, "label": text(1, limit),
+		"mode":  func(v any) bool { return directionMode(v) || v == "confirm" },
+		"value": text(1, 64), "stop_value": text(0, 64), "confirm_text": text(0, 80),
+	}
 }
+
+var keyRules = buttonRules(6)
 
 func validKeys(value any) bool {
 	keys, ok := value.([]any)
@@ -101,7 +105,7 @@ func validKeys(value any) bool {
 		}
 		seen[id] = true
 		delete(b, "slot")
-		if !buttonRules.valid(b) {
+		if !keyRules.valid(b) {
 			return false
 		}
 	}
@@ -110,7 +114,7 @@ func validKeys(value any) bool {
 
 var configRules = object{
 	"default_collapsed": boolean,
-	"center":            buttonRules.valid,
+	"center":            buttonRules(4).valid,
 	"keys":              validKeys,
 	"dpad": object{
 		"visible": boolean, "mode": directionMode, "field": commandField,

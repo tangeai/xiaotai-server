@@ -21,3 +21,21 @@ func TestInvalid(t *testing.T) {
 		}
 	}
 }
+
+func TestLabelLengths(t *testing.T) {
+	for _, n := range []int{0, 1, 4, 5, 6, 7} {
+		label := strings.Repeat("🔔", n)
+		for raw, limit := range map[string]int{
+			`{"center":{"label":"` + label + `"}}`:             4,
+			`{"keys":[{"slot":"k7","label":"` + label + `"}]}`: 6,
+		} {
+			if (ValidatePatch([]byte(raw)) == nil) != (n > 0 && n <= limit) {
+				t.Error(raw)
+			}
+		}
+	}
+	c := Merge([]byte(`{"center":{"label":"一键回中"},"keys":[{"slot":"k2","label":"远程控制测试"}]}`), []byte(`{"center":{"visible":false},"keys":[{"slot":"k2","mode":"hold"}]}`))
+	if c.Center.Visible || c.Center.Label != "一键回中" || c.Keys[1].Label != "远程控制测试" || c.Keys[1].Mode != "hold" {
+		t.Fatal(c)
+	}
+}

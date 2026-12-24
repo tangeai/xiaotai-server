@@ -89,3 +89,36 @@ func TestMediaProfileHTTPIdentityAndErrors(t *testing.T) {
 		})
 	}
 }
+
+type controlsProfileStore struct{ deviceprofile.Store }
+
+func (controlsProfileStore) Replace(context.Context, string, deviceprofile.ReportInput) (bool, error) {
+	return true, nil
+}
+
+func TestDeviceProfileControlLabels(t *testing.T) {
+	const secret = "media-test-secret"
+	token, err := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{"device_id": "device-a", "exp": time.Now().Add(time.Hour).Unix()}).SignedString([]byte(secret))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := gin.New()
+	RegisterDeviceProfile(r, deviceprofile.NewService(controlsProfileStore{}), secret)
+	for _, tc := range []struct {
+		center, key  string
+		status, code int
+	}{
+		{"灯", "🔔", 200, 200}, {"一键回中", "远程控制测🔔", 200, 200},
+		{"", "灯", 400, 40000}, {"灯", "", 400, 40000}, {"一键回中🔔", "灯", 400, 40000}, {"灯", "远程控制测试🔔", 400, 40000},
+	} {
+		body := `{"profiles":{"stream":{"controls":{"center":{"label":"` + tc.center + `"},"keys":[{"slot":"k7","label":"` + tc.key + `"}]}}}}`
+		req := httptest.NewRequest("POST", "/v1/device/profile", strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+token)
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		var result struct{ Code int }
+		if json.Unmarshal(w.Body.Bytes(), &result) != nil || w.Code != tc.status || result.Code != tc.code {
+			t.Fatalf("%+v: %d %s", tc, w.Code, w.Body.String())
+		}
+	}
+}

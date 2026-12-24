@@ -612,6 +612,8 @@ H5 实时查看采用设备常驻监听、H5 主动连入的方式。它和 VoIP
 
 ## 硬件控制
 
+固件上报 `profiles.stream.controls` 时，中心键 `center.label` 限 1～4 个 Unicode 字符，K1～K7 的 `keys[].label` 限 1～6 个。设备上报或主人保存超长名称时，服务端拒绝请求并返回 HTTP 400、业务码 40000。窄屏或圆形按键仍有折行、截断风险，建议使用 2～4 字的简明名称，避免把关键区分信息放在末尾。完整字段见[播放页控制配置](api-reference.md#put-v1userdeviceplayer-controls)。
+
 播放器从[观看会话](api-reference.md#post-v1userdevicewatch)取得按键映射。主人与共享访客均可操作，仅主人可编辑。命令复用当前 TiRTC P2P 连接，采用 UTF-8 JSON。启用租约的设备只接受本连接已准入且租约有效的命令，租约失效立即停止。固件应独立校验允许的字段和值。
 
 播放器发送 `0x00018004`，例如

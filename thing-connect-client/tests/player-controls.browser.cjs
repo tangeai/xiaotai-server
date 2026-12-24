@@ -30,12 +30,126 @@ const config = {
 };
 config.keys[0].mode = 'hold';
 config.keys[1].mode = 'confirm';
-async function run(browser, mini, guest) {
+// Largest all-hit square ending at each pixel. A clipped sector's bounding
+// rectangle includes both neighbouring directions and the circular hub.
+function measurePanel() {
+  const wheel = document.querySelector('.wheel').getBoundingClientRect();
+  const squares = {};
+  let prev = [];
+  for (let y = Math.ceil(wheel.top); y < wheel.bottom; y++) {
+    const row = [];
+    for (let x = Math.ceil(wheel.left); x < wheel.right; x++) {
+      const id = document.elementFromPoint(x, y)?.closest('[data-control]')?.dataset.control;
+      if (!id) continue;
+      const size = (p) => p?.id === id ? p.side : 0;
+      const side = 1 + Math.min(size(prev[x]), size(prev[x - 1]), size(row[x - 1]));
+      row[x] = { id, side };
+      squares[id] = Math.max(squares[id] || 0, side);
+    }
+    prev = row;
+  }
+  const issues = [];
+  const panel = document.querySelector('.hardware');
+  const toolbar = document.querySelector('.player-toolbar');
+  const stage = document.querySelector('.player-stage').getBoundingClientRect();
+  const bar = toolbar.getBoundingClientRect();
+  if (innerWidth < innerHeight ? stage.bottom > bar.top || bar.bottom > panel.getBoundingClientRect().top
+    : bar.right > panel.getBoundingClientRect().left) issues.push('toolbar overlap');
+  for (const el of document.querySelectorAll('.hardware,.player-toolbar,.player-toolbar button,.hardware-title button,[data-control]')) {
+    const id = el.dataset.control || el.className || el.textContent;
+    const r = el.getBoundingClientRect();
+    if (r.bottom > innerHeight || r.right > innerWidth || r.left < 0 || r.top < 0 ||
+      !el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))) issues.push(id + ' obscured');
+    if (el.scrollHeight > el.clientHeight || el.scrollWidth > el.clientWidth)
+      issues.push(id + ' clipped ' + el.clientHeight + '/' + el.scrollHeight);
+    if (el.dataset.control && !id.startsWith('dpad_')) {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      for (const line of range.getClientRects()) {
+        for (const x of [line.left, line.right - 1]) {
+          for (const y of [line.top, line.bottom - 1]) {
+            if (document.elementFromPoint(x, y) !== el) issues.push(id + ' text outside button');
+          }
+        }
+      }
+    }
+    if (el.dataset.control && (r.width < 44 || r.height < 44 || parseFloat(getComputedStyle(el).fontSize) < 13))
+      issues.push(id + ' too small');
+  }
+  return { squares, issues, height: document.documentElement.scrollHeight };
+}
+
+async function loadFrame(page, mini) {
+  await page.goto(app + '/player?device_id=one' + (mini ? '&source=miniprogram#mini_token=fixture' : ''));
+  await page.waitForFunction(() => !!window.feed);
+  await page.evaluate(
+    (data) =>
+      window.feed(
+        11,
+        66,
+        Uint8Array.from(atob(data), (c) => c.charCodeAt(0)),
+      ),
+    frame,
+  );
+  await page.locator('.player-placeholder').waitFor({ state: 'hidden' });
+}
+
+async function initialCanvas(browser) {
+  const failures = [];
+  for (const [width, height, bottom = 0, language = 'zh-CN', mini = false] of [
+    [375, 560], [375, 560, 34], [320, 568, 34], [320, 568, 0, 'en'],
+    [320, 560], [390, 550], [375, 520, 34, 'zh-CN', true],
+  ]) {
+    const page = await browser.newPage({ viewport: { width, height }, hasTouch: true });
+    try {
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { bottom } });
+      await page.addInitScript(() => localStorage.setItem('token', 'fixture'));
+      await page.route('https://res.wx.qq.com/**', r => r.abort());
+      const view = { can_edit: true, has_override: false, effective: config, device_default: config };
+      await routePlayer(page.context(), {}, { player_controls: view }, language);
+      await loadFrame(page, mini);
+      assert.equal(await page.locator('#root').evaluate(el => getComputedStyle(el).paddingBottom), bottom + 'px');
+      assert.equal(await page.locator('html').getAttribute('lang'), language);
+      const name = ['initial', mini ? 'mini' : 'web', width, height, bottom, language].join('-');
+      const stage = page.locator('.player-stage');
+      const png = await stage.screenshot({ path: path.join(evidence, name + '.png') });
+      // The decoded H.264 fixture has a white disk in the centre, on a grey field.
+      const rendered = await page.evaluate(async data => {
+        const bmp = await createImageBitmap(new Blob([Uint8Array.from(atob(data), c => c.charCodeAt(0))]));
+        const ctx = new OffscreenCanvas(bmp.width, bmp.height).getContext('2d');
+        ctx.drawImage(bmp, 0, 0);
+        const sample = x => ctx.getImageData(x * bmp.width, bmp.height / 2, 1, 1).data[0];
+        return sample(0.5) > 180 && sample(0.25) > 60 && sample(0.25) < 130;
+      }, png.toString('base64'));
+      const sizes = await page.locator('.canvas-box,#canvas').evaluateAll(nodes =>
+        nodes.map(el => { const { width, height } = el.getBoundingClientRect(); return [width, height]; }));
+      await page.screenshot({ path: path.join(evidence, name + '-page.png') });
+      const overflow = await page.locator('.player-layout').evaluate(el => el.scrollHeight - el.clientHeight);
+      if (!bottom) assert.equal(overflow, 0, name);
+      await page.locator('.player-layout').evaluate(el => { el.scrollTop = el.scrollHeight; });
+      const last = await page.locator('[data-control=k3]').boundingBox();
+      assert.ok(last.y + last.height <= height - bottom + 1, name);
+      console.log(name, JSON.stringify(sizes), { rendered, overflow });
+      if (!rendered || sizes.length !== 2 || sizes.some(([w,h]) =>
+        w <= 200 || h <= 100 || Math.abs(w/h - 16/9) >= 0.01)) failures.push(name);
+    } finally {
+      await page.close();
+    }
+  }
+  assert.deepEqual(failures, []);
+}
+
+async function run(browser, mini, guest, labels = '') {
   const page = await browser.newPage({ viewport: { width: 390, height: 840 }, hasTouch: true });
   page.setDefaultTimeout(6000);
   await page.addInitScript(() => localStorage.setItem('token', 'fixture'));
   await page.route('https://res.wx.qq.com/**', (r) => r.abort());
   const effective = structuredClone(config);
+  if (labels) {
+    effective.center.label = labels === 'wide' ? 'W'.repeat(4) : '一键回中';
+    for (const b of effective.keys) b.label = labels === 'wide' ? 'W'.repeat(6) : '远程控制测试';
+  }
   if (guest) {
     effective.dpad.visible = false;
     effective.default_collapsed = true;
@@ -51,18 +165,7 @@ async function run(browser, mini, guest) {
     if (input.controls) effective.center.label = input.controls.center.label;
     return route.fulfill({ json: { code: 200, data: { ...view, effective } } });
   });
-  await page.goto(app + '/player?device_id=one' + (mini ? '&source=miniprogram#mini_token=fixture' : ''));
-  await page.waitForFunction(() => !!window.feed);
-  await page.evaluate(
-    (data) =>
-      window.feed(
-        11,
-        66,
-        Uint8Array.from(atob(data), (c) => c.charCodeAt(0)),
-      ),
-    frame,
-  );
-  await page.locator('.player-placeholder').waitFor({ state: 'hidden' });
+  await loadFrame(page, mini);
   const key = (id) => page.locator('[data-control="' + id + '"]');
   const edit = page.getByText('自定义', { exact: false });
   const cmds = () => page.evaluate(() => window.commands);
@@ -76,23 +179,27 @@ async function run(browser, mini, guest) {
     return;
   }
   assert.equal(await page.locator('[data-control]').count(), 12);
-  for (const [width, height] of mini
-    ? [
-        [390, 840],
-        [390, 700],
-      ]
-    : [
-        [390, 840],
-        [390, 700],
-        [840, 390],
-        [1440, 900],
-      ]) {
+  const sizes = [
+    [320, 568], [360, 640], [390, 840], [390, 700], [568, 320],
+    [667, 375], [740, 360], [840, 390], [1440, 900],
+  ];
+  for (const [width, height] of sizes) {
     await page.setViewportSize({ width, height });
-    await page.waitForTimeout(150);
+    await page.evaluate(() => document.fonts.ready);
+    const name = 'controls-' + (mini ? 'mini' : 'web') + width + 'x' + height + (labels ? '-' + labels : '');
+    const metrics = await page.evaluate(measurePanel);
+    await page.screenshot({ path: path.join(evidence, name + '.png'), fullPage: true });
     const video = await page.locator('#canvas').boundingBox();
-    assert.ok(video.width > 0 && video.height > 0 && Math.abs(video.width / video.height - 16 / 9) < 0.01);
     const stage = await page.locator('.player-stage').boundingBox();
     const panel = await page.locator('.hardware').boundingBox();
+    console.log(name, panel.y + panel.height, JSON.stringify(metrics));
+    assert.ok(video.width > 0 && video.height > 0 && Math.abs(video.width / video.height - 16 / 9) < 0.01);
+    assert.deepEqual(metrics.issues, [], name);
+    assert.ok(metrics.height <= height, name);
+    for (const id of ['center', 'dpad_up', 'dpad_down', 'dpad_left', 'dpad_right'])
+      assert.ok(metrics.squares[id] >= 44, name + ' ' + id);
+    for (const b of [effective.center, ...effective.keys])
+      assert.equal(await key(b.slot || 'center').textContent(), b.label);
     assert.ok(
       width < height
         ? stage.height >= height * 0.4 && stage.y + stage.height <= panel.y
@@ -101,11 +208,16 @@ async function run(browser, mini, guest) {
     );
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     assert.ok(panel.y + panel.height <= height + 1, JSON.stringify({ panel, width, height }));
-    await page.screenshot({
-      path: path.join(evidence, 'controls-' + (mini ? 'mini' : 'web') + width + 'x' + height + '.png'),
-      fullPage: true,
-    });
+    await page.getByText('收起控制').click();
+    assert.equal(await key('center').count(), 0);
+    await page.getByText('展开控制').click();
+    assert.equal(await page.locator('[data-control]').count(), 12);
   }
+  if (labels) {
+    await page.close();
+    return;
+  }
+  await page.evaluate(() => document.activeElement.blur());
   if (mini) {
     await page.keyboard.down('KeyW');
     await page.evaluate(() => window.dispatchEvent(new Event('pagehide')));
@@ -131,7 +243,21 @@ async function run(browser, mini, guest) {
   await page.getByText('展开控制').click();
   await edit.click();
   await page.locator('summary').filter({ hasText: '中心键' }).click();
-  await page.locator('details[open]').getByLabel('名称').fill('Test');
+  const centerName = page.locator('details[open]').getByLabel('名称');
+  assert.equal(await centerName.getAttribute('maxlength'), '4');
+  await centerName.fill('🔔🔔🔔');
+  assert.equal(await centerName.inputValue(), '🔔🔔');
+  await centerName.fill('    ');
+  await page.getByText('保存', { exact: true }).click();
+  assert.match(await page.getByRole('alert').textContent(), /中心键名称限 1～4 字，K 键名称限 1～6 字/);
+  assert.equal(writes.length, 0);
+  await centerName.fill('Test');
+  const k1 = page.locator('details').filter({ has: page.locator('summary', { hasText: 'K1' }) });
+  await k1.locator('summary').click();
+  const keyName = k1.getByLabel('名称');
+  assert.equal(await keyName.getAttribute('maxlength'), '6');
+  await keyName.fill('远程控制测试长');
+  assert.equal(await keyName.inputValue(), '远程控制测试');
   await page.getByText('保存', { exact: true }).click();
   await page.getByText('Test', { exact: true }).waitFor();
   await edit.click();
@@ -144,12 +270,14 @@ async function run(browser, mini, guest) {
     const r = await key(id).boundingBox();
     return { x: r.x + r.width / 2, y: r.y + r.height / 2, id: n };
   };
+  await page.setViewportSize({ width: 390, height: 700 });
   const up = await point('dpad_up', 1),
     skill = await point('k1', 2);
   const touch = (type, ...touchPoints) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints });
   await touch('touchStart', up);
   await touch('touchStart', up, skill);
-  await page.waitForTimeout(320);
+  await page.waitForFunction(() => ['dpad_up', 'k1'].every(id =>
+    window.commands.some(c => c.control === id && c.action === 'hold_ping')));
   await touch('touchEnd');
   for (const id of ['dpad_up', 'k1']) {
     const actions = (await cmds()).filter((c) => c.control === id).map((c) => c.action);
@@ -157,6 +285,17 @@ async function run(browser, mini, guest) {
     assert.ok(actions.includes('hold_ping'));
     assert.equal(actions.filter((a) => a === 'hold_stop').length, 1);
   }
+  // Releasing one source must leave the other heartbeat running.
+  await page.keyboard.down('ArrowLeft');
+  await touch('touchStart', skill);
+  await page.waitForFunction(() => window.commands.at(-1).control === 'k1');
+  await page.keyboard.up('ArrowLeft');
+  const stopped = (await cmds()).length;
+  await page.waitForFunction(n => window.commands.slice(n).some(c =>
+    c.control === 'k1' && c.action === 'hold_ping'), stopped);
+  await touch('touchEnd');
+  assert.equal((await cmds()).at(-1).action, 'hold_stop');
+  assert.ok((await cmds()).slice(stopped).every(c => c.control === 'k1'));
   await touch('touchStart', up);
   await touch('touchCancel');
   assert.equal((await cmds()).at(-1).action, 'hold_stop');
@@ -165,6 +304,8 @@ async function run(browser, mini, guest) {
   assert.equal((await cmds()).at(-1).control, 'center');
   await page.keyboard.press('w');
   assert.equal((await cmds()).at(-1).control, 'dpad_up');
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.clock.install();
   for (const end of ['blur', 'hidden', 'confirm', 'drawer', 'collapse', 'talk', 'disconnect']) {
     await page.keyboard.down('ArrowLeft');
     assert.equal((await cmds()).at(-1).action, 'hold_start');
@@ -188,7 +329,8 @@ async function run(browser, mini, guest) {
     assert.equal((await cmds()).at(-1).action, 'hold_stop', end);
     await page.keyboard.up('ArrowLeft');
     const n = (await cmds()).length;
-    await page.waitForTimeout(280);
+    // Cross the next heartbeat deadline using the browser clock.
+    await page.clock.fastForward(280);
     assert.equal((await cmds()).length, n);
     if (end === 'collapse') await page.getByText('展开控制').click();
   }
@@ -197,6 +339,11 @@ async function run(browser, mini, guest) {
 (async () => {
   const browser = await chromium.launch({ args: ['--no-sandbox'] });
   try {
+    await initialCanvas(browser);
+    for (const labels of ['long', 'wide']) {
+      await run(browser, false, false, labels);
+      await run(browser, true, false, labels);
+    }
     await run(browser, true, false);
     await run(browser, false, true);
     await run(browser, false, false);

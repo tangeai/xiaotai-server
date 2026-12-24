@@ -2,6 +2,8 @@ package handler
 
 import (
 	"encoding/json"
+	"io"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -16,6 +18,39 @@ import (
 	"thing-connect/internal/store/mysql/migrate"
 	"thing-connect/internal/testenv"
 )
+
+func TestControlsRequestDecode(t *testing.T) {
+	for _, body := range []string{
+		"", "null", "[]", "{}", "{1:2}", `{"reset":true}`, `{"device_id":"a"`,
+		`{"device_id":"a","controls":`, `{"device_id":"a","reset":true}{}`,
+		`{"device_id":"a","reset":false}`, `{"device_id":"a","reset":null}`,
+		`{"device_id":"a","reset":1}`, `{"device_id":"a","foo":true}`,
+		`{"device_id":"a","Reset":true}`, `{"device_id":"a","Controls":{}}`,
+		`{"Device_id":"a","reset":true}`, `{"device_id":"a","device_id":"b"}`,
+		`{"device_id":"a","reset":true,"r\u0065set":true}`,
+		`{"device_id":"a","controls":{},"controls":{}}`,
+		`{"device_id":1}`, `{"device_id":null}`, `{"device_id":"　 "}`,
+		`{"device_id":"` + strings.Repeat("a", 65) + `"}`,
+		`{"device_id":"a\nb"}`, `{"device_id":"\na"}`, `{"device_id":"a\n"}`,
+		`{"device_id":"\ta"}`, `{"device_id":"a\t"}`,
+		"{\"device_id\":\"a\xff\"}",
+	} {
+		if new(controlsRequest).decode(strings.NewReader(body)) {
+			t.Errorf("accepted %q", body)
+		}
+	}
+	if new(controlsRequest).decode(http.MaxBytesReader(nil, io.NopCloser(strings.NewReader(`{"device_id":"a","reset":true}`)), 8)) {
+		t.Fatal("accepted oversized request")
+	}
+	var reset, save controlsRequest
+	if !reset.decode(strings.NewReader(`{"device_id":"　 a 　","reset":true}`)) || reset.device != "a" || !reset.reset || reset.controls != nil {
+		t.Fatal(reset)
+	}
+	id := strings.Repeat("a", 64)
+	if !save.decode(strings.NewReader(`{"controls":{"center":{}},"device_id":" `+id+` "}`)) || save.device != id || save.reset || string(save.controls) != `{"center":{}}` {
+		t.Fatal(save)
+	}
+}
 
 func TestControlsRequireLogin(t *testing.T) {
 	r := gin.New()
@@ -81,12 +116,42 @@ func TestPlayerControlsLifecycle(t *testing.T) {
 		}
 		return result.Data.View
 	}
+	for _, tc := range []struct {
+		patch string
+		valid bool
+	}{
+		{`{"center":{"label":"灯"},"keys":[{"slot":"k1","label":"🔔"}]}`, true},
+		{`{"center":{"label":"一键回中"},"keys":[{"slot":"k7","label":"远程控制测🔔"}]}`, true},
+		{`{"center":{"label":""}}`, false},
+		{`{"keys":[{"slot":"k1","label":""}]}`, false},
+		{`{"center":{"label":"一键回中🔔"}}`, false},
+		{`{"keys":[{"slot":"k7","label":"远程控制测试🔔"}]}`, false},
+	} {
+		body := `{"device_id":"controls125","controls":` + tc.patch + `}`
+		if tc.valid {
+			request(body, 200, 200)
+		} else {
+			request(body, 400, 40000)
+		}
+	}
 	const save = `{"device_id":"controls125","controls":{"center":{"label":"开始"}}}`
 	const reset = `{"device_id":"controls125","reset":true}`
-	for _, bad := range []string{save + "{}", `{"device_id":"controls125","reset":true,"controls":{}}`, `{"device_id":"controls125","controls":null}`, reset + strings.Repeat(" ", 16384)} {
+	for _, bad := range []string{
+		`{"device_id":"controls125","device_id":"controls125","reset":true}`,
+		`{"device_id":"controls125","controls":{},"controls":{}}`,
+		`{"device_id":"controls125","reset":false,"reset":true}`,
+		`{"DEVICE_ID":"controls125","reset":true}`,
+		`{"device_id":"controls125","Controls":{}}`,
+		`{"device_id":"controls125","RESET":true}`,
+		`{"device_id":"controls125","other":true,"reset":true}`,
+		`{"device_id":"   ","reset":true}`,
+		`{"device_id":"a\nb","reset":true}`,
+		`{"device_id":"` + strings.Repeat("a", 65) + `","reset":true}`,
+		`{"device_id":"controls125","controls":{"center":{"label":"` + string([]byte{0xff}) + `"}}}`,
+		save + "{}", `{"device_id":"controls125","reset":true,"controls":{}}`, `{"device_id":"controls125","controls":null}`, reset + strings.Repeat(" ", 16384)} {
 		request(bad, 400, 40000)
 	}
-	request(save, 200, 200)
+	request(strings.Replace(save, "controls125", "  controls125  ", 1), 200, 200)
 	request(save, 200, 200)
 	if v := request("", 200, 200); !v.CanEdit || !v.HasOverride || v.Effective.Center.Label != "开始" || v.DeviceDefault.Center.Label != "启动" {
 		t.Fatal(v)

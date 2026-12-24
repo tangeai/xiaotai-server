@@ -43,12 +43,12 @@ const transportFixture = `
   }
 `;
 
-async function routePlayer(context, stream, extra = {}) {
+async function routePlayer(context, stream, extra = {}, language = "zh-CN") {
   await context.route(app + '/**', route => {
     const url = new URL(route.request().url());
     switch (url.pathname) {
       case '/v1/config/language.js': return route.fulfill({ contentType: 'text/javascript', body:
-        'window.WebLanguageConfig={default:"zh-CN"};' +
+        'window.WebLanguageConfig={default:' + JSON.stringify(language) + '};' +
         fs.readFileSync(path.join(root, '../thing-connect/internal/webui/runtime.js'), 'utf8') });
       case '/v1/user/device/watch': return route.fulfill({ json: { code: 200, data: { app_id: 'app', token: "rtc", profiles: { stream }, ...extra } } });
       case '/static/js/mini-program-page.js': return route.fulfill({ path: path.join(root, 'src/assets/web/js/mini-program-page.js') });
