@@ -532,6 +532,7 @@ int device_sign(const char *device_id, const char *device_key,
   "firmware_version": "1.4.2", // 可选，当前运行的固件版本
   "profiles": { // 按场景保存的设备媒体能力
     "stream": { // 实时查看场景；仅声明本机实际支持的能力
+      "watch_lease_v1": true, // 可选，按连接执行共享观看准入和租约校验
       "controls": {"dpad":{"visible":false},"keys":[{"slot":"k1","label":"开锁","mode":"confirm"}]},
       "up_audio_streamid": 10, // 可选，设备发送音频的流 ID
       "up_video_streamid": 11, // 可选，设备发送视频的流 ID
@@ -550,6 +551,7 @@ int device_sign(const char *device_id, const char *device_key,
       "object_fit": "contain" // 可选，画面缩放方式；voip 为 fill/contain，其他场景另支持 cover
     },
     "call": { // 设备通话场景；仅声明本机实际支持的能力
+      "connection_proof_v1": true, // 可选，校验同端点设备互呼的连接凭证
       "up_audio_mt": ["alaw"], // 可选，设备发送音频的编码列表，按首选顺序排列
       "up_video_mt": ["h264"], // 可选，设备发送视频的编码；stream/call 为数组，voip 为单个字符串
       "down_audio_mt": ["opus", "amr"], // 可选，设备接收音频的编码；stream/call 为数组，voip 为单个字符串
@@ -588,6 +590,8 @@ int device_sign(const char *device_id, const char *device_key,
 
 | 字段 | 类型 | 适用场景 | 必填 | 说明 |
 |---|---|---|:---:|---|
+| `watch_lease_v1` | boolean | `stream` | 否 | 是否支持共享实时查看的按连接准入和租约校验。见[共享观看设备准入](device-h5-live.md#共享观看设备准入) |
+| `connection_proof_v1` | boolean | `call` | 否 | 是否支持同端点设备互呼的连接凭证校验。见[同端点连接校验](device-call.md#同端点连接校验) |
 | `controls` | object | `stream` | 否 | 配置方向盘、中心键（名称 1～4 字）和 `k1`～`k7`（名称各 1～6 字）的操作模式与可见性。见[完整字段与约束](#put-v1userdeviceplayer-controls)和[硬件控制上报示例与指令协议](device-h5-live.md#硬件控制) |
 | `up_audio_mt` | string[] | `stream`、`call` | 否 | 设备发送音频的编码，最多 8 项，按首选顺序排列 |
 | `down_audio_mt` | string[] | `stream`、`call` | 否 | 设备接收音频的编码，最多 8 项，按首选顺序排列 |

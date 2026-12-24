@@ -10,7 +10,7 @@
 - [`core/001_call.sql`](core/001_call.sql)：设备联系人。
 - [`core/001_zzz_schema_comments.sql`](core/001_zzz_schema_comments.sql)：业务表和字段的完整中文元数据注释。
 - [`core/004_board_resources.sql`](core/004_board_resources.sql)：官网开发板资料目录。
-- [`admin/`](admin)：Admin Server 私有迁移，其中`001_installation_state.sql`
+- [`admin/`](admin)：Admin Server 私有迁移，其中 `001_installation_state.sql`
   是空库领取与中断恢复共用的唯一所有权标记定义。
 
 `core` 和 `admin` 分别从版本 1 的基线独立演进。当前迁移范围为
