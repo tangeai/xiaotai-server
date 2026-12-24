@@ -8,6 +8,7 @@ const app = 'https://player.test';
 const transportFixture = `
   import * as sdk from './shipping-tirtc.es.min.js';
   export * from './shipping-tirtc.es.min.js';
+  export class TiRtcAudioInput { setOptions() {} start() {} stop() {} attach() {} detach() {} }
   export function TiRtcConn() {
     const connection = new sdk.TiRtcConn();
     const channel = () => ({ readyState: 'open', send() {} });
