@@ -117,8 +117,9 @@ export function Panel({
         onContextMenu={(e) => e.preventDefault()}
         onPointerDown={(e) => {
           if (!hold || e.button !== 0) return;
-          if (starts.current.get(e.pointerId) !== e.currentTarget) return;
+          // Even a disabled hold must not move focus away from keyboard push-to-talk.
           e.preventDefault();
+          if (starts.current.get(e.pointerId) !== e.currentTarget) return;
           e.currentTarget.setPointerCapture(e.pointerId);
           invoke(id, b, 'p' + e.pointerId);
         }}
