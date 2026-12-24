@@ -6,11 +6,12 @@
 >
 > 这条链路不调用 `call-server /v1/call/device/info`。一台设备同时接入 VoIP、AI 和设备互呼时，状态切换见 [device-session-model.md](device-session-model.md)。
 
-**文档导航：** [返回总览](README.md) | [返回设备入口](device-integration.md) | [微信 VoIP](device-voip.md) | [AI 对讲](device-ai.md) | [设备呼设备](device-call.md) | [统一状态机](device-session-model.md)
+**文档导航** [总览](README.md) | [设备上线](device-integration.md) | [微信 VoIP](device-voip.md) | [AI 对讲](device-ai.md) | [设备呼设备](device-call.md) | [多人对讲](device-room.md) | [AI 识别](device-recognition.md) | [统一状态机](device-session-model.md) | [二次开发](device-porting.md) | [API Reference](api-reference.md)
 
 ## 目录
 
 - [快速接入](#快速接入)
+- [共享观看设备准入](#共享观看设备准入)
 - [媒体格式与默认约定](#媒体格式与默认约定)
 - [链路概览](#链路概览)
 - [HTTP 接口与返回](#http-接口与返回)
@@ -20,6 +21,7 @@
 - [H5 按住说话](#h5-按住说话)
 - [与其他业务的关系](#与其他业务的关系)
 - [问题排查](#问题排查)
+- [硬件控制](#硬件控制)
 
 ---
 

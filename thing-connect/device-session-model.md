@@ -6,7 +6,7 @@
 >
 > `generation` 是区分新旧会话的递增代次，`pending` 是最多保存一通来电的待接记录，`deadline` 是按单调时钟计算的超时截止时刻。迟到回调、锁顺序和产品移植细节见 [多业务会话并发控制与产品实现参考](device-session-arbiter.md)。
 
-**文档导航：** [返回总览](README.md) | [返回设备入口](device-integration.md) | [H5 实时](device-h5-live.md) | [微信 VoIP](device-voip.md) | [AI 对讲](device-ai.md) | [设备呼设备](device-call.md)
+**文档导航** [总览](README.md) | [设备上线](device-integration.md) | [H5 实时](device-h5-live.md) | [微信 VoIP](device-voip.md) | [AI 对讲](device-ai.md) | [设备呼设备](device-call.md) | [多人对讲](device-room.md) | [AI 识别](device-recognition.md) | [二次开发](device-porting.md) | [API Reference](api-reference.md)
 
 ## 目录
 

@@ -4,7 +4,7 @@
 
 XiaoTai is an end-to-end open-source example built on the [TiRTC real-time audio and video platform](https://docs.tange.ai/products/tirtc/). Reuse the example or integrate the TiRTC SDK into your own audio and video hardware.
 
-`xiaotai-server` (ThingConnect) is the backend and client suite for XiaoTai. It connects smart devices, the web console, the WeChat Mini Program, and the Admin panel, providing device binding, live audio and video, AI voice chat, WeChat calling, device-to-device calls, group intercom, idle sound recognition, and OTA firmware updates.
+`xiaotai-server` (ThingConnect) is the backend and client suite for XiaoTai. It connects smart devices, the web console, the WeChat Mini Program, and the Admin panel, providing device binding, QR code sharing, live audio and video with hardware controls, AI voice chat, WeChat calling, device-to-device calls, group intercom, idle sound recognition, AI meeting minutes, multi-image recognition, and OTA firmware updates.
 
 [Try XiaoTai](https://xiaotai.chat/) · [Open the console](https://xiaotai.chat/devices) · [Self-hosting](#self-hosting) · [Developer guide (Chinese)](thing-connect/README.md) · [HTTP API (Chinese)](thing-connect/api-reference.md) · [Latest release](https://github.com/tangeai/xiaotai-server/releases/latest)
 
@@ -19,7 +19,7 @@ The server consists of seven Go services, an Admin backend/web UI, and the user-
 | `call-server` | Device contacts, device-to-device call signaling, and group intercom rooms |
 | `voip-server` | WeChat IoT VoIP authorization, WeChat callbacks, and incoming call notifications |
 | `ai-server` | Issues TiRTC connection tokens for AI voice chat |
-| `recognition-server` | Sound recognition types, asynchronous analysis, notifications, and voice synthesis |
+| `recognition-server` | Manages device sound detection, AI meeting minutes and multi-image recognition, analyzes submissions asynchronously and sends result notifications |
 | `push-server` | Sends recognition alerts to device owners via WeChat subscription messages |
 | `admin-server` / `admin-web` | Initial web installer, user/device management, RBAC, dynamic configuration, OTA release publishing, and service status |
 | `thing-connect-client` | User H5 console and WeChat Mini Program |
@@ -114,6 +114,8 @@ For the full stack, use `./init-configs.sh --full` in step 2 and `docker compose
 ```text
 xiaotai-server/
 ├── thing-connect/          # 7 Go services, Admin server/web, public site, and protocol docs
+├── deploy/                 # Docker deployment
+├── tools/                  # Tange Cloud OpenAPI signing tools
 └── thing-connect-client/   # User H5 console and WeChat Mini Program
 ```
 
@@ -133,7 +135,7 @@ npm --prefix ../thing-connect-client run build:h5
 npm --prefix admin/admin-web run check
 ```
 
-See [Contributing (Chinese)](CONTRIBUTING.md) for MySQL/Redis integration tests, service builds, and browser checks.
+See [Contributing (Chinese)](CONTRIBUTING.md#验证) for MySQL/Redis integration tests, service builds, and browser checks.
 
 ### Documentation by task
 
@@ -144,6 +146,8 @@ See [Contributing (Chinese)](CONTRIBUTING.md) for MySQL/Redis integration tests,
 | Porting to real hardware products | [Device porting guide (Chinese)](thing-connect/device-porting.md) · [Session model (Chinese)](thing-connect/device-session-model.md) |
 | Customizing the user H5 or WeChat Mini Program | [Client guide (Chinese)](thing-connect-client/README.md) · [Web architecture (Chinese)](thing-connect/client-web-architecture.md) |
 | Extending Admin APIs and dynamic configuration | [Admin API (Chinese)](thing-connect/admin/admin-server/API.md) · [Admin guide (Chinese)](thing-connect/admin/admin-server/README.md) |
+| Configuring AI recognition and multi-image recognition | [Image recognition operations (Chinese)](thing-connect/image-recognition.md) · [Device integration (Chinese)](thing-connect/device-recognition.md) |
+| Integrating Tange Cloud OpenAPI | [Signing tools and examples (Chinese)](tools/README.md) |
 
 ## Related projects
 

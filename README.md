@@ -4,7 +4,7 @@
 
 探鸽小钛是基于 [TiRTC 实时音视频平台](https://docs.tange.ai/products/tirtc/) 的全链路开源示例。你可以直接复用小钛，也可以集成 TiRTC SDK 开发自己的音视频硬件产品。
 
-`xiaotai-server`（ThingConnect）包含小钛的服务端与客户端，连接智能硬件、Web 控制台、微信小程序与管理后台。它提供设备绑定、实时音视频、AI 语音对话、微信通话、设备互呼、多人对讲、空闲声音识别和 OTA 固件升级。
+`xiaotai-server`（ThingConnect）包含小钛的服务端与客户端，连接智能硬件、Web 控制台、微信小程序与管理后台。它提供设备绑定、二维码分享、实时音视频与播放页硬件控制、AI 语音对话、微信通话、设备互呼、多人对讲、空闲声音识别、AI 会议纪要、多图识别（AI 识图）和 OTA 固件升级。
 
 [官网快速体验](https://xiaotai.chat/) · [打开控制台](https://xiaotai.chat/devices) · [自建部署](#自建部署) · [开发者文档](thing-connect/README.md) · [HTTP API](thing-connect/api-reference.md) · [最新发布](https://github.com/tangeai/xiaotai-server/releases/latest)
 
@@ -114,6 +114,8 @@ docker compose up -d --wait
 ```text
 xiaotai-server/
 ├── thing-connect/          # 7 个 Go 业务服务、Admin Server/Web、官网与协议文档
+├── deploy/                 # Docker 部署
+├── tools/                  # 探鸽云 OpenAPI 签名工具
 └── thing-connect-client/   # 用户端 H5 控制台与微信小程序
 ```
 
@@ -145,6 +147,7 @@ npm --prefix admin/admin-web run check
 | 二次开发用户 H5 或微信小程序 | [客户端说明](thing-connect-client/README.md) · [Web 架构](thing-connect/client-web-architecture.md) |
 | 扩展 Admin 后台接口与动态配置 | [Admin API](thing-connect/admin/admin-server/API.md) · [Admin 说明](thing-connect/admin/admin-server/README.md) |
 | 配置与运维 AI 识别与多图识别（AI 识图） | [AI 识图运维与方案配置](thing-connect/image-recognition.md) · [设备 AI 识别接入](thing-connect/device-recognition.md) |
+| 接入探鸽云 OpenAPI | [签名工具与调用示例](tools/README.md) |
 
 ## 相关项目
 

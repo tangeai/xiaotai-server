@@ -4,7 +4,9 @@
 
 > 业务接入顺序和协议字段分别见 [设备接入总览](device-integration.md)、[H5 实时](device-h5-live.md)、[微信 VoIP](device-voip.md)、[AI 对讲](device-ai.md) 和 [设备互呼](device-call.md)。这里讨论的只是设备端并发控制，不改变任何 HTTP、MQTT 或 TiRTC 对外接口。
 
-**文档导航：** [返回总览](README.md) | [统一状态机](device-session-model.md) | [二次开发](device-porting.md) | [Linux C 参考实现](https://github.com/tangeai/xiaotai-sim/blob/main/device-sim-c/README.md) | [Python 模拟器](https://github.com/tangeai/xiaotai-sim/blob/main/device-sim-py/README.md)
+**文档导航** [总览](README.md) | [设备上线](device-integration.md) | [H5 实时](device-h5-live.md) | [微信 VoIP](device-voip.md) | [AI 对讲](device-ai.md) | [设备呼设备](device-call.md) | [多人对讲](device-room.md) | [AI 识别](device-recognition.md) | [统一状态机](device-session-model.md) | [二次开发](device-porting.md) | [API Reference](api-reference.md)
+
+**参考实现** [Linux C 参考实现](https://github.com/tangeai/xiaotai-sim/blob/main/device-sim-c/README.md) | [Python 模拟器](https://github.com/tangeai/xiaotai-sim/blob/main/device-sim-py/README.md)
 
 ## 1. 适用范围与结论
 
@@ -300,7 +302,7 @@ UI task ────┤
 timer task ──┘
 ```
 
-session task 是 owner、pending 和 generation 的唯一写者，大部分状态不再需要多把 mutex。SDK callback 只复制最小事件：
+session task 是 owner、pending 和 generation 的唯一写者，大部分状态无需多把 mutex 保护。SDK callback 只复制最小事件：
 
 ```c
 struct session_event {

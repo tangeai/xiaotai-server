@@ -2,7 +2,7 @@
 
 多台设备加入同一个房间后，按住说话，松开收听。call-server 管理房间，TiRTC 负责音频传输和混音。
 
-**文档导航：** [返回总览](README.md) | [设备上线](device-integration.md) | [HTTP API](api-reference.md#多人对讲call-server) | [设备状态机](device-session-model.md)
+**文档导航** [总览](README.md) | [设备上线](device-integration.md) | [H5 实时](device-h5-live.md) | [微信 VoIP](device-voip.md) | [AI 对讲](device-ai.md) | [设备呼设备](device-call.md) | [AI 识别](device-recognition.md) | [统一状态机](device-session-model.md) | [二次开发](device-porting.md) | [API Reference](api-reference.md)
 
 ## 1. 准备设备
 

@@ -1,5 +1,7 @@
 # 设备 AI 识别接入
 
+**文档导航** [总览](README.md) | [设备上线](device-integration.md) | [H5 实时](device-h5-live.md) | [微信 VoIP](device-voip.md) | [AI 对讲](device-ai.md) | [设备呼设备](device-call.md) | [多人对讲](device-room.md) | [统一状态机](device-session-model.md) | [二次开发](device-porting.md) | [API Reference](api-reference.md)
+
 AI 识别由独立的 `recognition-server` 提供，与 AI 通话、VoIP、设备通话服务分别部署。同一套 `/v1/recognition/*` 协议承载多条执行流水线：
 
 | 流水线（`pipeline`） | 场景 | 输入与执行流程 | 典型用途 |

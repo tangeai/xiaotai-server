@@ -4,7 +4,7 @@
 
 | 项目 | 用途 | 语言 | 入口 |
 |------|------|------|------|
-| **[tirtc-device-token](tirtc-device-token/)** | 设备端 v1 token 生成 + TGV1 签名库 | Go / Python / JS / TS / Java / PHP / C / Rust | 8 |
+| **[tirtc-device-token](tirtc-device-token/README.md)** | 设备端 v1 token 生成 + TGV1 签名库 | Go / Python / JS / TS / Java / PHP / C / Rust | 8 |
 | **[tirtc-api-client](tirtc-api-client/)** | 服务端调 OpenAPI 示例 + TGV1 签名库 | Go / Python / Node.js / PHP / Java / C# | 6 |
 
 ---
@@ -287,7 +287,7 @@ var headers = TirtcSigning.SignRequest(
 
 ### 响应解读
 
-```json
+```text
 {"code": 0, "msg": "ok", "data": {...}}     // ✅ 成功
 {"code": 40105, "message": "INVALID_..."}    // ❌ 签名失败
 {"code": 401, "msg": "AuthFailure..."}       // ❌ 鉴权失败

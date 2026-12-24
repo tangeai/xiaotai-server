@@ -5,7 +5,7 @@
 
 > 这里说明 VoIP 业务链路。设备上线和 MQTT 规范见 [device-integration.md](device-integration.md)，字段、错误码和微信回调格式见 [api-reference.md#voip-server](api-reference.md#voip-server)。一台设备同时运行 VoIP、AI 和设备互呼时，还需要遵守 [device-session-model.md](device-session-model.md) 中的状态切换规则。
 
-**文档导航：** [返回总览](README.md) | [返回设备入口](device-integration.md) | [H5 实时](device-h5-live.md) | [AI 对讲](device-ai.md) | [设备呼设备](device-call.md) | [统一状态机](device-session-model.md)
+**文档导航** [总览](README.md) | [设备上线](device-integration.md) | [H5 实时](device-h5-live.md) | [AI 对讲](device-ai.md) | [设备呼设备](device-call.md) | [多人对讲](device-room.md) | [AI 识别](device-recognition.md) | [统一状态机](device-session-model.md) | [二次开发](device-porting.md) | [API Reference](api-reference.md)
 
 ## 目录
 

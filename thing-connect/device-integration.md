@@ -4,7 +4,7 @@
 
 > 设备上线协议以这份文档为准。Linux 上可运行的控制流见 [device-sim-c](https://github.com/tangeai/xiaotai-sim/blob/main/device-sim-c/README.md)。它不是硬件固件，也不包含安全存储、硬件身份或量产机制。HTTP 字段定义见 [api-reference.md#device-server](api-reference.md#device-server)。
 
-**文档导航：** [返回总览](README.md) | [H5 实时](device-h5-live.md) | [微信 VoIP](device-voip.md) | [AI 对讲](device-ai.md) | [设备呼设备](device-call.md) | [统一状态机](device-session-model.md) | [API Reference](api-reference.md)
+**文档导航** [总览](README.md) | [H5 实时](device-h5-live.md) | [微信 VoIP](device-voip.md) | [AI 对讲](device-ai.md) | [设备呼设备](device-call.md) | [多人对讲](device-room.md) | [AI 识别](device-recognition.md) | [统一状态机](device-session-model.md) | [二次开发](device-porting.md) | [API Reference](api-reference.md)
 
 ## 目录
 
@@ -16,6 +16,8 @@
 - [上线后业务接入](#上线后业务接入)
 - [token 生命周期](#token-生命周期)
 - [错误码与问题排查](#错误码与问题排查)
+- [上报设备媒体能力](#上报设备媒体能力)
+- [检查固件升级](#检查固件升级)
 
 ---
 
@@ -216,13 +218,20 @@ Report 成功后，设备从 HTTP 响应中取得 `temp_client_id`（格式为 `
 | `auth_grant` | `{temp_client_id}/cmd` | — | `{"device_id":"...","device_key":"..."}` 或空 payload | 绑定成功，处理见 [临时 MQTT 连接](#临时-mqtt-连接) |
 | `unbind` | `sn_{device_id}/cmd` | — | — | 用户解绑设备时，通知设备清除本地状态 |
 
-正式连接（topic: `device/sn_{device_id}/cmd`、`device/sn_{device_id}/notify`）的常见下行消息如下（`channel=wx`，来自 voip-server）：
+正式连接（topic: `device/sn_{device_id}/cmd`、`device/sn_{device_id}/notify`）的常见下行消息如下（前三项为 `channel=wx` 的微信通话消息）：
 
 | type | topic | 触发时机 |
 |---|---|---|
 | `call_incoming` | `cmd` | 微信用户发起 VoIP 呼叫时 |
 | `call_cancel` | `notify` | 微信用户挂断或取消时 |
 | `callers_update` | `notify` | 授权列表变更时（用户 report-auth / delete-auth） |
+| `ota_check` | `cmd` | 管理员触发[检查固件升级](#检查固件升级) |
+| `room_assignment_changed` | `cmd` | [多人对讲房间关系](device-room.md#5-设备接入流程)变化，重新查询分配 |
+| `room_cancel` | `notify` | [设备互呼房间结束](device-call.md#房间通知与异常恢复) |
+| `callee_answered` | `notify` | 被叫抢接成功后，主叫收到 `room_id` 和 `callee_id`。[媒体接通](device-call.md#2-等待结果)仍以 `0x2000` 确认为准 |
+| `call_reject` | `notify` | [设备互呼被叫拒接](device-call.md#主叫流程) |
+| `recognition_result` | `notify` | [识别任务状态](device-recognition.md#结果逐字稿与播放)更新 |
+| `recognition_config_changed` | `notify` | [识别配置](device-recognition.md#结果逐字稿与播放)变化 |
 
 **`call_incoming`**：设备使用 `peer_id` 和 `token` 调用 <a href="https://docs.tange.ai/products/tirtc/api-reference/c.html#tirtcwhipconnect" target="_blank" rel="noopener">`TiRtcWhipConnect`</a> 接听：
 

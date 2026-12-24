@@ -9,7 +9,10 @@
 | 获取服务地址 | [服务发现](#服务发现) | [设备上线](device-integration.md) |
 | 设备上线、获取凭证、上报能力 | [device-server](#device-server) | [设备上线](device-integration.md) |
 | 注册登录、绑定设备、用户配置 | [user-server](#user-server) | [开发者文档](README.md) |
-| 查询官网开发板及固件资源 | Admin 匿名接口 | 官网 `/boards` 页面 |
+| 查询官网开发板及固件资源 | [开发板列表](#get-v1boards) | 官网 `/boards` 页面 |
+| 检查固件与上报 OTA 状态 | [设备固件升级](#设备固件升级ota) | [固件接入](device-integration.md#检查固件升级) |
+| 设备二维码分享 | [创建与领取邀请](#设备二维码分享) | [分享流程](../thing-connect-client/README.md#设备分享) |
+| 播放页硬件控制 | [观看会话](#post-v1userdevicewatch)、[保存配置](#put-v1userdeviceplayer-controls) | [控制协议](device-h5-live.md#硬件控制) |
 | 微信 VoIP 呼叫与授权 | [voip-server](#voip-server) | [微信 VoIP](device-voip.md) |
 | 统一 AI 识别（声音检测、AI 会议纪要与 AI 识图） | [recognition-server](#recognition-server统一-ai-识别) | [AI 识别接入](device-recognition.md) |
 | 订阅 AI 异常提醒、设置提醒间隔 | [小程序设备提醒](#小程序设备提醒) | [推送服务部署](deployment.md#小程序设备提醒服务) |
@@ -68,6 +71,7 @@ HTTPS 接入使用 HTTPS 入口，返回 HTTPS 业务服务地址和 MQTT TLS �
   "voip-srv": "http://srv-open.tangeopen.com", // voip-server 根地址
   "ai-srv": "http://srv-open.tangeopen.com", // ai-server 根地址
   "call-srv": "http://srv-open.tangeopen.com", // call-server 根地址
+  "recognition-srv": "http://srv-open.tangeopen.com", // 可选，recognition-server 根地址
   "mqtt-srv": "mqtt://mqtt-open.tangeopen.com:8884", // MQTT 地址，格式 mqtt://host:port 或 mqtts://host:port
   "tirtc-srv": "http://ep-tirtc.tange365.com" // TiRTC SDK 服务入口；用于 TIRTC_OPT_SERVICE_ENDPOINT
 }
@@ -82,6 +86,7 @@ HTTPS 接入使用 HTTPS 入口，返回 HTTPS 业务服务地址和 MQTT TLS �
   "voip-srv": "https://srv-open.tangeopen.com", // voip-server 根地址
   "ai-srv": "https://srv-open.tangeopen.com", // ai-server 根地址
   "call-srv": "https://srv-open.tangeopen.com", // call-server 根地址
+  "recognition-srv": "https://srv-open.tangeopen.com", // 可选，recognition-server 根地址
   "mqtt-srv": "mqtts://mqtt-open.tangeopen.com:8883", // MQTT 地址，格式 mqtt://host:port 或 mqtts://host:port
   "tirtc-srv": "https://ep-tirtc.tange365.com" // TiRTC SDK 服务入口；用于 TIRTC_OPT_SERVICE_ENDPOINT
 }
@@ -209,7 +214,7 @@ JWT 缺失、无效、过期或缺少必要 claim 时返回 HTTP 401 + `code=401
 **设备 JWT**: 正式 `mqtt_token` 的 `device_id` claim 是设备 ID；临时 `temp_token` 的 `device_id` claim 是 `temp_client_id`。两者都有 `exp`，由 device-server 签发；TTS 只接受与验证码记录匹配的临时 token。
 
 **用户 JWT**: 包含 `user_id`、`auth_revision`、`iat` 和 `exp`。由 user-server 签发，user-server、
-voip-server、ai-server 和 call-server 使用相同的 `jwt_secret` 验证。账号禁用、密码修改或认证版本递增后，只拒绝该用户的旧令牌；历史令牌缺少 `auth_revision` 时按版本 1 兼容。
+voip-server、ai-server、call-server、recognition-server 和 push-server 使用相同的 `jwt_secret` 验证。账号禁用、密码修改或认证版本递增后，只拒绝该用户的旧令牌；历史令牌缺少 `auth_revision` 时按版本 1 兼容。
 
 ### Content-Type
 
@@ -219,7 +224,7 @@ voip-server、ai-server 和 call-server 使用相同的 `jwt_secret` 验证。�
 
 ### 请求预算与过载
 
-业务服务对 token、查询、上传及其余上游/写请求设置独立的进程并发上限和总预算，配置见[部署指南](deployment.md#请求预算与队列观测)。达到并发上限时不继续排队，返回现有 `50000` 错误及 `Retry-After: 1`；Device/User/AI/Recognition 使用 HTTP 500，Call/VoIP 使用 HTTP 200。微信通知仍使用 HTTP 200、`errcode=10`。健康检查和静态资源不受此并发限制。
+业务服务对 token、查询、上传及其余上游/写请求设置独立的进程并发上限和总预算，配置见[部署指南](deployment.md#请求预算与队列观测)。达到并发上限时不继续排队，返回现有 `50000` 错误及 `Retry-After: 1`；Device/User/AI/Recognition/Push 使用 HTTP 500，Call/VoIP 使用 HTTP 200。微信通知仍使用 HTTP 200、`errcode=10`。健康检查和静态资源不受此并发限制。
 
 客户端重试应有次数上限并加入随机退避。写操作或上传超时后先查询原结果；识别请求保留原 `request_id`，不得通过更换编号重复占用额度。已有业务限频、鉴权、错误码及字段约定保持各接口所述含义。
 
@@ -1515,6 +1520,14 @@ Authorization: Bearer <user_jwt>
 | 409 / 409 | 当前账号已获此设备的共享访问 |
 | 503 / 503 | 无法确认收到设备的在线状态，稍后刷新 |
 
+**分享示例**（路径相对 `/v1/user/device/shares`，响应仅展示 `data`，凭证用占位符表示）
+
+| 请求 | 请求体 | 成功数据 |
+|---|---|---|
+| 主人 `POST /invites` | `{"device_id":"TIRZ00000001"}` | `{"id":"42","expires_at":1893456000,"token":"<分享凭证>"}` |
+| 访客 `POST /preview` | `{"token":"<分享凭证>"}` | `{"device_name":"客厅小钛","expires_at":1893456000}` |
+| 访客 `POST /claim` | `{"token":"<分享凭证>"}` | `{"share_id":"42"}` |
+
 <a id="get-shared-devices"></a>
 
 #### 查询收到的设备
@@ -1751,7 +1764,7 @@ Authorization: Bearer <user_jwt>
 - 本接口返回 `4002`；
 - 通过设备 ID 绑定时设备不存在（`4040`）、无主设备没有有效的签名上报或待绑定状态（`6002`）、设备已被其他用户绑定（`6004`）、MAC 不符（`6011`、`6013`）。
 
-无主设备的临时 MQTT 连接刚断开时同样返回 `6002`，但不计入。默认 10 分钟内累计 10 次失败时，该次请求返回 `429`，随后 1 小时内该用户的两个绑定接口都返回 `429`，不再执行绑定校验。`Retry-After` 为剩余冷却秒数，`msg` 给出需要等待的分钟数。绑定成功和其他错误码不计入，成功绑定也不会清零已有失败次数。统计周期、次数上限和冷却时间由 Admin 配置 `user-server/user.bind_attempt_policy` 调整；客户端按 `code=429` 停止重试并展示 `msg`。
+无主设备的临时 MQTT 连接刚断开时同样返回 `6002`，但不计入。默认 10 分钟内累计 10 次失败时，该次请求返回 `429`，随后 1 小时内该用户的两个绑定接口都返回 `429`，跳过绑定校验。`Retry-After` 为剩余冷却秒数，`msg` 给出需要等待的分钟数。绑定成功和其他错误码不计入，成功绑定也不会清零已有失败次数。统计周期、次数上限和冷却时间由 Admin 配置 `user-server/user.bind_attempt_policy` 调整；客户端按 `code=429` 停止重试并展示 `msg`。
 
 **返回字段说明**
 
@@ -2023,7 +2036,7 @@ Authorization: Bearer <user_jwt>
 
 请求体包含一个字符串字段 `device_id`。主人可查看现有设备。访客须持有效设备分享，且设备已启用按连接校验租约的能力。
 
-**成功响应**（HTTP 200）
+**访客成功响应**（HTTP 200）
 
 ```json
 {
@@ -2036,7 +2049,25 @@ Authorization: Bearer <user_jwt>
     "in_call":false,
     "device_name":"客厅小钛",
     "profiles":{"stream":{"watch_lease_v1":true}},
-    "watch_grant":"<一次性观看凭证>"
+    "watch_grant":"<一次性观看凭证>",
+    "player_controls":{
+      "can_edit":false,
+      "has_override":false,
+      "effective":{
+        "default_collapsed":false,
+        "dpad":{"visible":true,"field":"dpad","mode":"hold","values":{"up":"up","down":"down","left":"left","right":"right","stop":"stop"}},
+        "center":{"visible":true,"label":"重置","field":"center","value":"reset","stop_value":"","mode":"click","confirm_text":""},
+        "keys":[
+          {"slot":"k1","visible":true,"label":"K1","field":"k1","value":"1","stop_value":"","mode":"click","confirm_text":""},
+          {"slot":"k2","visible":true,"label":"K2","field":"k2","value":"1","stop_value":"","mode":"click","confirm_text":""},
+          {"slot":"k3","visible":true,"label":"K3","field":"k3","value":"1","stop_value":"","mode":"click","confirm_text":""},
+          {"slot":"k4","visible":true,"label":"K4","field":"k4","value":"1","stop_value":"","mode":"click","confirm_text":""},
+          {"slot":"k5","visible":true,"label":"K5","field":"k5","value":"1","stop_value":"","mode":"click","confirm_text":""},
+          {"slot":"k6","visible":true,"label":"K6","field":"k6","value":"1","stop_value":"","mode":"click","confirm_text":""},
+          {"slot":"k7","visible":true,"label":"K7","field":"k7","value":"1","stop_value":"","mode":"click","confirm_text":""}
+        ]
+      }
+    }
   }
 }
 ```
@@ -2047,6 +2078,7 @@ Authorization: Bearer <user_jwt>
 
 | code | HTTP | 含义 |
 |------|------|------|
+| 40000 | 400 | 请求体超过 1 KiB、JSON 无效或 `device_id` 为空或超过 64 字节 |
 | 401 | 401 | 用户登录凭证无效 |
 | 40300 | 403 | 当前账号无有效设备权限，或目标设备暂不支持共享查看 |
 | 50000 | 500 | 暂时无法创建观看会话 |
@@ -2487,7 +2519,7 @@ Authorization: Bearer <user_jwt>
 | 9 | 请求体为空、解析失败、AES 消息签名 msg_signature 无效或解密失败 |
 | 10 | 视频呼叫缺少可用视频编码、向设备推送 `call_incoming` 失败，或同一房间 10 分钟内重复回调仍在处理中 |
 
-> **去重 / 重试**：以 `voip:notify:{wx_app_id}:{room_id}` 为键做 10 分钟去重。微信重试时，若上一笔仍在处理中 → `errcode 10`；若已完成 → `errcode 0`（幂等返回成功，不再建立第二次 TiRTC 会话、不再向设备推第二次 `call_incoming`）。
+> **去重 / 重试**：以 `voip:notify:{wx_app_id}:{room_id}` 为键做 10 分钟去重。微信重试时，若上一笔仍在处理中 → `errcode 10`；若已完成 → `errcode 0`（幂等返回成功，避免重复建立 TiRTC 会话或向设备重复推送 `call_incoming`）。
 
 **推送设备消息格式** (topic: `device/sn_{id}/cmd`):
 
@@ -6088,7 +6120,7 @@ curl -X POST "$AI_SERVER/v1/ai/knowledge/files" \
 > - 业务失败时返回 HTTP 200 + 非 200 业务码。
 > - JWT 中间件鉴权失败返回 HTTP 401 + `code=401`。
 > - JWT 鉴权后的资源权限错误使用 `40300`，内部服务凭证错误使用 `40301`。
-> - 所有端点都可能返回 HTTP 200 + `code=50000`（服务器内部错误），下列端点不再重复列出该通用错误。
+> - 所有端点都可能返回 HTTP 200 + `code=50000`（服务器内部错误），下列端点省略该通用错误。
 >
 > **跨域**: call-server 不加 CORS。H5 联系人页面通过 nginx 反向代理跟 user-server 统一到同一个域名下（见 [`thing-connect.nginx.conf`](deploy/nginx/thing-connect.nginx.conf)：公开 `/v1/call/*` 接口转发到 call-server，页面由 user-server 提供；内部接口禁止公网访问），浏览器全程同源。
 
@@ -7618,6 +7650,16 @@ DELETE /v1/call/device/contacts?peer_id=TIRZ00000002
 不要只建立一张跨服务的全局映射。下表列出各服务实际使用的返回码；
 单个接口只会返回其接口章节列出的子集。
 
+### AI 识别与提醒专用错误
+
+| code | HTTP | 含义 |
+|---|---|---|
+| 41000 | 410 | [订阅会话、提醒或来源事件](#小程序设备提醒)已过期 |
+| 41500 | 415 | 识别服务不支持该媒体格式 |
+| 42200 | 422 | 媒体损坏或无法解码 |
+| 42921 | 429 | [登记来源事件](#push-post-internal-events)时通知队列已满，跳过投递 |
+| 50300 | 503 | [识别服务](#识别接口错误与恢复)未就绪、模型未配置、媒体处理暂不可用、所需私有对象存储未启用或历史媒体签名时存储范围不匹配。[小程序设备提醒](#小程序设备提醒)登记来源事件时初始策略尚未加载，或创建订阅会话时渠道未就绪、微信登录换取身份失败 |
+
 ### device-server / user-server / ai-server（HTTP 状态型响应）
 
 | code | HTTP | 说明 |
@@ -7646,6 +7688,7 @@ DELETE /v1/call/device/contacts?peer_id=TIRZ00000002
 | 5001 | 504 | MQTT 下发 auth_grant 超时 |
 | 50200 | 502 | AI 服务暂不可用（探鸽云 API 调用失败） |
 | 503 | 503 | 当前接口依赖暂不可用，例如图形验证码服务或设备在线状态。具体原因见 `msg`。 |
+| 6002 | 409 | [通知设备检查固件](#post-v1internalotanotifycheck)时设备离线 |
 | 6002 | 503 | 设备离线（bind-by-id 无主设备无临时 MQTT 连接） |
 | 6004 | 409 | 设备已被其他用户绑定 |
 | 6006 | 410 | 设备已解绑（user_id=0） |
@@ -8094,7 +8137,7 @@ curl "$RECOGNITION_SERVER/v1/recognition/requests" \
 | results[].result | 文字分析对象；未完成、失败或纯语音类型时为 null |
 | result.summary | 中文一句话摘要，用于列表预览 |
 | result.speech_text | 仅 `image_batch_llm` 返回；面向设备本地语音播报的简短口语文本（服务端剥离链接、电话号码样式数字串与 Markdown；图片任务 `speech.status=skipped`，服务端不合成 TTS，设备收到结果后自行播报） |
-| result.alarm | 音频流水线为布尔值；`image_batch_llm` 为对象 `{level, type, reason, confidence}`（`level` 取值 `none|info|warning|critical`，低于方案置信度门槛的 `critical` 自动降级为 `warning`；降级保留文本时为 `level=info, type=unverified` 以提示警告未判定；`alarm` 与 `speech_text` 为不可信模型输出，仅作提示用途） |
+| result.alarm | 音频流水线为布尔值；`image_batch_llm` 为对象 `{level, type, reason, confidence}`（`level` 取值 `none`、`info`、`warning`、`critical`，低于方案置信度门槛的 `critical` 自动降级为 `warning`；降级保留文本时为 `level=info, type=unverified` 以提示警告未判定；`alarm` 与 `speech_text` 为不可信模型输出，仅作提示用途） |
 | result.labels | 类别/标签数组；由模型生成，不是固定枚举 |
 | result.details | 扩展说明对象；`image_batch_llm` 严格按冻结的 `vision_stage.output_schema`（`FormatSpec` / `rich_doc`）校验并归一化 |
 | results[].schema_version / vision_stage | 仅 `image_batch_llm` 返回；记录冻结的 `schema_version`、`output_schema`、`batch_mode`、`repaired`（是否经 1 次纯文本纠错）、`alarm_downgraded` 与可选 `fallback_text`。服务端上下文注入收到时间、设备名称与设备型号（当前不含位置来源，模型禁止编造地点） |
@@ -8485,8 +8528,10 @@ speech.url 为识别服务相对路径，相对 recognition-srv 解析，并携�
 | 404 / 40400 | 任务不存在，或语音尚不可下载 | 检查编号及 speech.status |
 | 409 / 40901 | 未开启、类型不可用、配置或幂等内容冲突 | 先查询原任务和当前配置，不盲目更换编号 |
 | 429 / 429 | 月额度不足 | 等待额度恢复或由管理员调整 |
-| 503 / 50300 | 模型未配置 | 联系管理员配置 |
+| 503 / 50300 | 识别服务未就绪、模型未配置、媒体处理暂不可用、所需私有对象存储未启用或历史媒体签名时存储范围不匹配 | 请管理员检查服务就绪状态和对应模型的密钥。会议纪要、多图识别等依赖存储的请求还需确认私有对象存储已启用并测试读写。若上传中断，先查询原任务再重试 |
 | 500 / 50000 | 服务内部错误 | 已上传时优先查询原任务 |
+
+[获取历史媒体签名链接](#recognition-record-media-url)时，即使用户有权限、媒体未过期且当前存储探测成功，原存储范围与当前范围不匹配仍会返回 503/50300。请管理员核对媒体写入时和当前的 `Bucket`、`Endpoint`、`KeyPrefix`，确认差异及影响范围后再决定是否调整生产配置。
 
 错误响应示例（data 可能省略，不应强制读取）：
 
@@ -8503,7 +8548,12 @@ speech.url 为识别服务相对路径，相对 recognition-srv 解析，并携�
 
 小程序通过同源 `/v1/push/user` 调用通知服务。用户接口使用当前用户 JWT，成功响应沿用 code=200 的标准信封。识别服务使用共享的 `X-Internal-Key` 访问内网接口。小程序在用户点击时对当前模板请求微信授权，使用订阅会话确认接收身份后登记微信决定。结果对应的模板必须与会话返回的模板一致。
 
-同一接收身份和模板以较新会话提交的同意或拒绝为准。取消只登记本次会话，保留当前长期授权及其决定序号。较旧会话首次回报取消时，若较新会话已有同意或拒绝决定，返回 409/40901。在会话有效期内重报已经保存的相同决定返回成功。回报遇到 409/40901（身份或决定已变化）或 410/41000（会话已过期）时，重新发起订阅。临时网络错误可重试原会话回报。其他错误包括 400/40000 参数无效、401/401 登录无效、403/40300 无权访问设备、503/50300 微信订阅暂不可用。
+同一接收身份和模板以较新会话提交的同意或拒绝为准。取消只登记本次会话，保留当前长期授权及其决定序号。较旧会话首次回报取消时，若较新会话已有同意或拒绝决定，返回 409/40901。在会话有效期内重报已经保存的相同决定返回成功。回报遇到 409/40901（身份或决定已变化）或 410/41000（会话已过期）时，重新发起订阅。临时网络错误可重试原会话回报。其他错误包括 400/40000 参数无效、401/401 登录无效、403/40300 无权访问设备。
+
+以下操作可能返回 HTTP 503、业务码 50300。
+
+- [登记来源事件](#push-post-internal-events)时，Push 尚未加载初始通知策略。
+- [创建订阅会话](#push-post-user-subscriptions)或[创建设备订阅会话](#push-post-user-device-subscriptions)时，订阅渠道未就绪，或使用微信登录码换取接收身份失败。
 
 | 接口 | 调用方 | 方法 | 路径 | 鉴权 |
 |---|---|---|---|---|
@@ -8519,6 +8569,16 @@ speech.url 为识别服务相对路径，相对 recognition-srv 解析，并携�
 | [登记来源事件](#push-post-internal-events) | 内部服务 | POST | `/v1/push/internal/events` | X-Internal-Key |
 | [核对来源事件](#push-get-internal-events) | 内部服务 | GET | `/v1/push/internal/events` | X-Internal-Key |
 | [探测内部鉴权](#push-get-internal-auth) | 内部服务 | GET | `/v1/push/internal/auth` | X-Internal-Key |
+
+**设备提醒示例**（路径相对 `/v1/push/user`，响应展示 `data` 的关键字段）
+
+| 请求 | 请求体 | 成功结果 |
+|---|---|---|
+| `GET /capabilities?device_id=TIRZ00000001` | 无 | `{"alarm":true,"alarm_subscribed":false,"alarm_template_id":"<模板 ID>"}` |
+| `PUT /preferences/TIRZ00000001/alarm` | `{"interval_seconds":300}` | `{"interval_seconds":300,"enabled":true}` |
+| `POST /device-subscriptions` | `{"device_id":"TIRZ00000001","model_id":"<型号>","app_id":"<AppID>","code":"<登录码>","event_type":"alarm"}` | `{"session_id":"<会话 ID>","replace":false,"template_id":"<模板 ID>"}` |
+| `POST /subscriptions/:id/confirm` | `{"replace":false}` | `code=200` |
+| `POST /subscriptions/:id/result` | `{"decision":"accept"}` | `code=200` |
 
 <a id="push-get-user-capabilities"></a>
 
@@ -8792,9 +8852,34 @@ speech.url 为识别服务相对路径，相对 recognition-srv 解析，并携�
 
 **调用方**：设备。
 
-正文最多 4 KiB，包含 `board_model`、`chip_model`、`current_version`、`status`、`progress` 和可选的 `hw_rev`、`firmware_family`、`error_code`、`error_message`。可选整数 `build_number`、`target_build_number` 分别表示当前和目标构建号，范围均为 0–4294967295。所有非 `idle` 状态须同时传入发布 UUID（`release_id`）和目标版本（`target_version`）。成功返回 HTTP 200、业务码 200。
+使用正式设备 JWT。请求体为单个 JSON 对象，最多 4 KiB，拒绝未知字段。以下是最小合法请求体。
 
-空闲状态使用 `idle`。进度范围为 0–100，成功时记录 100。一次升级失败或回滚后，设备重新检查并下载其他发布包时，应上报新包的 `release_id`、`target_version` 和 `downloading` 状态。即使新目标与失败包版本相同且构建号更小，也可以开始新的下载记录。检查时间和上报时间采用服务端接收时间。
+```json
+{"board_model":"demo","chip_model":"esp32s3","current_version":"1.0.0","status":"idle"}
+```
+
+| 字段 | 必填条件 | 类型与限制 |
+|---|---|---|
+| `board_model`、`chip_model` | 必填 | 非空字符串，分别最多 120、80 个字符 |
+| `hw_rev`、`firmware_family` | 可选 | 字符串，分别最多 32、128 个字符。来源区分大小写，与检查请求保持一致 |
+| `current_version` | 必填 | 当前版本，最多 64 字节，使用不带 v 前缀的三段式 SemVer |
+| `status` | 必填 | 空闲 `idle`、下载 `downloading`、校验 `verifying`、重启 `rebooting`、成功 `succeeded`、失败 `failed`、回滚 `rolled_back` |
+| `release_id` | 非 `idle` 时必填 | 发布记录的 36 字符 UUID |
+| `target_version` | 非 `idle` 时必填 | 目标版本，格式和长度同 `current_version` |
+| `build_number`、`target_build_number` | 可选 | 当前和目标构建号，整数 0–4294967295 |
+| `progress` | 可选 | 进度百分比，整数 0–100，省略为 0，成功时记录 100 |
+| `error_code`、`error_message` | 可选 | 字符串，分别最多 64、255 个字符 |
+
+硬件字段和错误文本不得含控制字符。成功返回 HTTP 200、业务码 200。
+
+| HTTP | 业务码 | 设备如何处理 |
+|---|---|---|
+| 400 | 40000 | 检查正文大小、字段类型、状态及对应的发布和版本信息 |
+| 401 | 401 | 使用有效的正式设备令牌 |
+| 410 | 6006 | 设备已解绑，停止上报并重新绑定 |
+| 500 | 50000 | 服务暂不可用，退避后重试 |
+
+一次升级失败或回滚后，设备重新检查并下载其他发布包时，应上报新包的 `release_id`、`target_version` 和 `downloading` 状态。即使新目标与失败包版本相同且构建号更小，也可以开始新的下载记录。检查时间和上报时间采用服务端接收时间。
 
 <a id="post-v1internalotanotifycheck"></a>
 
