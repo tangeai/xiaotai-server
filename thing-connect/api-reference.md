@@ -532,6 +532,7 @@ int device_sign(const char *device_id, const char *device_key,
   "firmware_version": "1.4.2", // 可选，当前运行的固件版本
   "profiles": { // 按场景保存的设备媒体能力
     "stream": { // 实时查看场景；仅声明本机实际支持的能力
+      "watch_lease_v1": true, // 可选，按连接执行共享观看准入和租约校验
       "controls": {"dpad":{"visible":false},"keys":[{"slot":"k1","label":"开锁","mode":"confirm"}]},
       "up_audio_streamid": 10, // 可选，设备发送音频的流 ID
       "up_video_streamid": 11, // 可选，设备发送视频的流 ID
@@ -550,6 +551,7 @@ int device_sign(const char *device_id, const char *device_key,
       "object_fit": "contain" // 可选，画面缩放方式；voip 为 fill/contain，其他场景另支持 cover
     },
     "call": { // 设备通话场景；仅声明本机实际支持的能力
+      "connection_proof_v1": true, // 可选，校验同端点设备互呼的连接凭证
       "up_audio_mt": ["alaw"], // 可选，设备发送音频的编码列表，按首选顺序排列
       "up_video_mt": ["h264"], // 可选，设备发送视频的编码；stream/call 为数组，voip 为单个字符串
       "down_audio_mt": ["opus", "amr"], // 可选，设备接收音频的编码；stream/call 为数组，voip 为单个字符串
@@ -588,6 +590,8 @@ int device_sign(const char *device_id, const char *device_key,
 
 | 字段 | 类型 | 适用场景 | 必填 | 说明 |
 |---|---|---|:---:|---|
+| `watch_lease_v1` | boolean | `stream` | 否 | 是否支持共享实时查看的按连接准入和租约校验。见[共享观看设备准入](device-h5-live.md#共享观看设备准入) |
+| `connection_proof_v1` | boolean | `call` | 否 | 是否支持同端点设备互呼的连接凭证校验。见[同端点连接校验](device-call.md#同端点连接校验) |
 | `controls` | object | `stream` | 否 | 配置方向盘、中心键（名称 1～4 字）和 `k1`～`k7`（名称各 1～6 字）的操作模式与可见性。见[完整字段与约束](#put-v1userdeviceplayer-controls)和[硬件控制上报示例与指令协议](device-h5-live.md#硬件控制) |
 | `up_audio_mt` | string[] | `stream`、`call` | 否 | 设备发送音频的编码，最多 8 项，按首选顺序排列 |
 | `down_audio_mt` | string[] | `stream`、`call` | 否 | 设备接收音频的编码，最多 8 项，按首选顺序排列 |
@@ -669,6 +673,8 @@ int device_sign(const char *device_id, const char *device_key,
 
 设备通过实际连接的命令通道收到 `watch_grant` 后，用该原生连接独有的随机 128 位编号申请首租。租约有效时可续租，续租重查设备绑定代次、观看者账号和分享。设备把租约期限计算为发出成功请求时的本地单调时间加 `lease_ms`。没有有效租约时须禁止所有媒体和控制。
 
+请求体上限为 1 KiB。参数错误或 JSON 解析失败时返回 HTTP 400，业务码为 `40000`。
+
 | 字段 | 类型 | 必填 | 说明 |
 |------|------|:--:|------|
 | connection_id | string | 是 | 设备为原生连接生成的 32 位小写十六进制编号 |
@@ -678,7 +684,7 @@ int device_sign(const char *device_id, const char *device_key,
 **成功响应**（HTTP 200）
 
 ```json
-{"code":200,"msg":"ok","data":{"session_id":"429e5e24a06c4dc88d45ca473cee52c92","lease_ms":6000,"role":"guest","talkback":true}}
+{"code":200,"msg":"ok","data":{"session_id":"429e5e24a06c4dc88d45ca473cee52c9","lease_ms":6000,"role":"guest","talkback":true}}
 ```
 
 `role` 由服务端判定为 `owner` 或 `guest`。设备应每 2 秒续租，明确拒绝时立即封闭媒体并断开，临时故障时以现有租约截止时间为限。
@@ -702,6 +708,8 @@ int device_sign(const char *device_id, const char *device_key,
 **鉴权**：`Authorization: Bearer <mqtt_token>`
 
 仅在媒体已封闭且原生连接实际断开后上报。重复确认幂等。首租应答丢失时可省略 `session_id`。终止确认先到时，同一连接的后续首租也会拒绝。
+
+请求体上限为 1 KiB。参数错误或 JSON 解析失败时返回 HTTP 400，业务码为 `40000`。
 
 | 字段 | 类型 | 必填 | 说明 |
 |------|------|:--:|------|
@@ -1982,13 +1990,15 @@ Authorization: Bearer <user_jwt>
 }
 ```
 
-| 字段 | 说明 |
-|------|------|
-| token | TiRTC 连接 token，有效期 1 小时，scope=`connect:device://{device_id}` |
-| app_id | TiRTC App ID |
-| endpoint | TiRTC API 地址 |
-| in_call | 设备当前是否在对讲中（`true` 时仍正常签发 token，由 H5 自行决定是否提示用户） |
-| profiles | 设备能力快照，与 `GET /v1/user/device/list` 的 `profiles` 同构；设备未上报时省略该字段。H5 用 `profiles.stream` 自适应画布 |
+**返回字段说明**
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `data.token` | string | 连接设备所需的 TiRTC 凭证，有效期 1 小时，scope=`connect:device://{device_id}` |
+| `data.app_id` | string | TiRTC 应用 ID |
+| `data.endpoint` | string | TiRTC API 地址 |
+| `data.in_call` | boolean | 设备是否正在进行一对一通话（对讲）。`true` 时仍正常签发 token，H5 自行决定是否提示用户 |
+| `data.profiles` | object | 可选。按 `stream`、`call`、`voip` 场景组织的设备能力，与 `GET /v1/user/device/list` 的 `profiles` 同构，投影时丢弃无效字段；设备未上报或读取失败时省略该字段。H5 实时查看读取 `profiles.stream` 自适应画布。场景内字段类型与枚举见 [`POST /v1/device/profile`](#post-v1deviceprofile) |
 
 **错误码**
 
@@ -1998,16 +2008,6 @@ Authorization: Bearer <user_jwt>
 | 401 | 401 | 未登录或 token 无效 |
 | 40300 | 403 | device_id 不存在或不属于当前用户 |
 | 50000 | 500 | 服务器内部错误或 token 构建失败 |
-
-**返回字段说明**
-
-| 字段 | 类型 | 说明 |
-|---|---|---|
-| `data.token` | string | 连接设备所需的 TiRTC 凭证 |
-| `data.app_id` | string | TiRTC 应用 ID |
-| `data.endpoint` | string | TiRTC 服务入口 |
-| `data.in_call` | boolean | 设备是否正在一对一通话；不阻止本次发放凭证 |
-| `data.profiles` | object | 可选。按 `stream`、`call`、`voip` 场景组织的设备能力，投影规则与设备列表一致（无效字段被丢弃）；设备未上报或读取失败时省略该字段。H5 实时查看读取 `profiles.stream`。场景内字段类型与枚举见 [`POST /v1/device/profile`](#post-v1deviceprofile) |
 
 ---
 
@@ -7733,7 +7733,7 @@ DELETE /v1/call/device/contacts?peer_id=TIRZ00000002
 
 本节描述统一 AI 识别接口的请求、响应与 MQTT 通知协议。示例中的设备、类型和任务标识均为占位值。
 
-#### 接入约定
+### 接入约定
 
 - 执行流水线为 `audio_direct`（环境声音检测）、`audio_asr_llm`（AI 会议纪要）与 `image_batch_llm`（单请求多图识图），均不接受实时流式输入。
 - HTTP 根地址取服务发现的 `recognition-srv`，统一代理可使用站点根地址；不是 AI 通话服务地址。

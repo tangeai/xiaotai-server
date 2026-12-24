@@ -153,10 +153,10 @@ JSON 代码块保持可直接复制，因此不在其中写注释。示例里的
 具体取值和版本要求见
 [微信 VoIP 视频方向说明](https://docs.tange.ai/products/wxvoip/troubleshooting/diagnostics-and-logs.html)。
 
-**成功返回：**
+设备能力上报由 `device-server` 处理，成功业务码为 `200`。下文 `voip-server` 接口的成功业务码为 `0`。
 
 ```json
-{ "code": 0, "msg": "ok", "data": null }
+{"code":200,"msg":"ok"}
 ```
 
 ### 2. 监听 VoIP MQTT 消息

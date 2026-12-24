@@ -219,7 +219,7 @@ tar -czf /tmp/thing-connect-ipdb.tar.gz -C resources/ipdb qqwry.dat GeoLite2-Cit
 | `access_key_id` | 空 | 具有目标前缀写权限的访问密钥 ID，启用时必填。 |
 | `access_key_secret` | 空 | 与 ID 配对的密钥，启用时在密钥配置中填写。 |
 
-#### OSS 浏览器直传的跨域设置
+### OSS 浏览器直传的跨域设置
 
 在阿里云 OSS 控制台打开目标 Bucket，进入「数据安全 → 跨域设置 → 创建规则」。以管理后台部署在 `https://xiaotai.chat/admin/` 为例：
 
