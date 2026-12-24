@@ -11,6 +11,70 @@ const authFixture = process.env.PHONE_AUTH_FIXTURE_ORIGIN;
 const fixtureRun = Date.now().toString(36);
 const widths = [320, 390, 768, 1440, 1920];
 const device = { device_id: 'fixture', device_name: '客厅', status: 1, online: true };
+async function verifyDiscardLayout(page) {
+  const dialog = page.locator('dialog.discard-confirmation:modal');
+  await dialog.waitFor();
+  const layout = await dialog.evaluate(el => {
+    const rect = el.getBoundingClientRect();
+    const style = getComputedStyle(el);
+    const actions = getComputedStyle(el.querySelector('form[method="dialog"]'));
+    const buttons = Array.from(el.querySelectorAll('button'), button => {
+      const { x, width, height } = button.getBoundingClientRect();
+      const { borderTopWidth, backgroundColor, fontFamily, color } = getComputedStyle(button);
+      return { x, width, height, borderTopWidth, backgroundColor, fontFamily, color };
+    });
+    return {
+      x: rect.x, y: rect.y, width: rect.width, height: rect.height,
+      dx: rect.x + rect.width / 2 - innerWidth / 2, dy: rect.y + rect.height / 2 - innerHeight / 2,
+      marginTop: style.marginTop, borderRadius: style.borderRadius,
+      display: actions.display, columnGap: actions.columnGap, buttons,
+    };
+  });
+  assert.ok(layout.x > 0 && layout.y > 0 && Math.abs(layout.dx) <= 2 && Math.abs(layout.dy) <= 2, JSON.stringify(layout));
+  assert.notEqual(layout.marginTop, '0px');
+  assert.equal(layout.borderRadius, '12px');
+  assert.equal(layout.display, 'flex');
+  assert.equal(layout.columnGap, '12px');
+  assert.equal(layout.buttons.length, 2);
+  for (const button of layout.buttons) {
+    assert.equal(button.borderTopWidth, '0px');
+    assert.ok(button.height >= 44);
+    assert.notEqual(button.backgroundColor, 'rgb(239, 239, 239)');
+    assert.doesNotMatch(button.fontFamily, /^["']?Arial\b/i);
+  }
+  const [keep, discard] = layout.buttons;
+  assert.ok(Math.abs(keep.width - discard.width) <= 1);
+  assert.ok(discard.x - keep.x - keep.width >= 11);
+  assert.equal(discard.color, 'rgb(173, 56, 52)');
+  return dialog;
+}
+
+async function verifyContactDiscard(page) {
+  const sheet = page.getByRole('dialog', { name: '添加联系人', exact: true });
+  const input = sheet.locator('input');
+  const close = sheet.getByRole('button', { name: '关闭', exact: true });
+  for (const id of ['new-fixture', 'contact-fixture']) {
+    await page.getByRole('button', { name: '＋ 添加联系人', exact: true }).click();
+    await input.fill(id);
+    if (id === 'contact-fixture') {
+      await sheet.getByRole('button', { name: '发起申请' }).click();
+      await sheet.getByText('该设备已在联系人列表中', { exact: true }).waitFor();
+    }
+    await close.click();
+    const dialog = await verifyDiscardLayout(page);
+    await page.keyboard.press('Escape');
+    await dialog.waitFor({ state: 'hidden' });
+    assert.equal(await input.inputValue(), id);
+    await close.click();
+    await dialog.getByRole('button', { name: '继续编辑' }).click();
+    await dialog.waitFor({ state: 'hidden' });
+    assert.equal(await input.inputValue(), id);
+    await close.click();
+    await dialog.getByRole('button', { name: '放弃修改', exact: true }).click();
+    await sheet.waitFor({ state: 'hidden' });
+  }
+}
+
 async function waitForCloseFocus(page, dialog) {
   const close = dialog.getByRole('button', { name: '关闭', exact: true });
   await close.and(page.locator(':focus')).waitFor({ timeout: 5000 });
@@ -144,7 +208,7 @@ async function verifyLoginLoading(page) {
 }
 
 async function verify(browser, width) {
-  const page = await browser.newPage({ viewport: { width, height: 860 }, locale: 'zh-CN' });
+  const page = await browser.newPage({ viewport: { width, height: width === 1440 ? 900 : width === 390 ? 844 : 860 }, locale: 'zh-CN' });
   let unavailable = true;
   let deviceName = device.device_name;
   let deviceReads = 0, sharedReads = 0, contactReads = 0;
@@ -690,6 +754,7 @@ async function verify(browser, width) {
           data = { policy: { enabled: recognitionEnabled, revision: 1, monthly_limit: 100 }, usage: { used: 8 }, schemes: recognitionEnabled ? enabledSchemes : [] };
         }
         if (focusFixtures && pathname === '/v1/ai/knowledge/indexes') data = { items: [{ id: 'kb-fixture', name: '测试知识库' }] };
+        if (pathname === '/v1/ai/knowledge/indexes/kb-fixture/documents') data = { items: [], total: 0 };
         if (pathname === '/v1/ai/knowledge/indexes/kb-fixture') data = { name: '测试知识库' };
         if (focusFixtures && pathname === '/v1/ai/mcp/app-tools') data = { items: [{ id: 'tool-fixture', name: '测试自建工具' }] };
         if (pathname === '/v1/ai/mcp/app-tools/tool-fixture') data = { config: { name: '测试自建工具' } };
@@ -812,6 +877,7 @@ async function verify(browser, width) {
       await input.fill('未保存的设备名');
       await input.and(page.locator(':focus')).waitFor();
       await page.keyboard.press('Escape');
+      await verifyDiscardLayout(page);
       const confirmation = page.getByRole('dialog', {name:'放弃修改？'});
       await confirmation.getByRole('button', {name:'继续编辑'}).click();
       assert.equal(await input.inputValue(), '未保存的设备名');
@@ -1326,6 +1392,19 @@ async function verify(browser, width) {
             await row.getByRole('button', { name: '编辑', exact: true }).click();
           }
         }, { afterOpen: verifyResourceFieldStyles });
+        if (title === '知识库') {
+          const toggle = row.locator('taro-switch-core');
+          await toggle.click();
+          const files = page.locator('.knowledge-files');
+          const refresh = files.locator('button').filter({ hasText: '刷新文件列表' });
+          assert.deepEqual(await refresh.evaluate(el => {
+            const { padding, margin, borderTopWidth, borderRadius, backgroundColor, cursor, appearance, fontFamily } = getComputedStyle(el);
+            return [padding, margin, borderTopWidth, borderRadius, backgroundColor, cursor, appearance, fontFamily === getComputedStyle(el.parentElement).fontFamily];
+          }), ['6px 10px', '4px', '1px', '6px', 'rgb(255, 255, 255)', 'pointer', 'none', true]);
+          assert.equal(await files.locator('input[type=file]').evaluate(el => getComputedStyle(el).maxWidth), '100%');
+          await toggle.click();
+          await files.waitFor({ state: 'hidden' });
+        }
       }
     }
     const brand = await page.locator('.console-brand').boundingBox();
@@ -1341,6 +1420,7 @@ async function verify(browser, width) {
         assert.deepEqual(await page.locator('.device-page-heading .title').evaluate(typography), deviceTitleStyle, route);
       }
       if (route === '/contacts') {
+        if (width === 1440 || width === 390) await verifyContactDiscard(page);
         assert.equal((await page.locator('.web-search-input').evaluate(typography)).fontSize, '16px');
         if (width === 390) {
           await verifyCornerClose(page, '添加联系人', () => page.getByRole('button', { name: '＋ 添加联系人', exact: true }).click());
