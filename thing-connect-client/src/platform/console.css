@@ -6,8 +6,9 @@
 .console-nav details div { position:absolute; right:1rem; display:grid; padding:10PX; gap:8PX; background:white; border:1PX solid #ddd }
 .taro_page,.taro_page_show { box-sizing:border-box; padding-top:54PX }
 .knowledge-files {font:14PX/1.6 system-ui,sans-serif; overflow-wrap:anywhere}
-.knowledge-files input { max-width:100% }
-.knowledge-files button { padding:6PX 10PX; margin:4PX; border:1PX solid #dbe5df; border-radius:6PX; background:white }
+.knowledge-files-input,.knowledge-files-button {font-family:inherit;cursor:pointer;appearance:none;color:inherit}
+.knowledge-files-input { max-width:100% }
+.knowledge-files-button { padding:6PX 10PX; margin:4PX; border:1PX solid #dbe5df; border-radius:6PX; background:white }
 @media (min-width:768PX) {
   .page.devices-page { max-width:1280PX; padding:32PX }
   .device-list-grid { display:grid; gap:18PX; grid-template-columns:repeat(auto-fit,minmax(min(100%,330PX),1fr)); align-items:stretch }
@@ -215,10 +216,22 @@ body,.taro_page { background:#f4f6f5 }
   .page .plugin-doc {max-width:none}
 }
 
-.discard-confirmation {box-sizing:border-box;width:min(320PX,calc(100% - 32PX));padding:22PX;border:0;border-radius:12PX;color:#202824}
+.discard-confirmation {
+  box-sizing:border-box;width:min(320PX,calc(100% - 32PX));max-height:calc(100dvh - 32PX);overflow:auto;
+  margin:auto;padding:22PX;border:0;border-radius:12PX;color:#202824;background:#fff;box-shadow:0 18PX 60PX #10241c33
+}
 .discard-confirmation::backdrop {background:#13231b66}
-.discard-confirmation h2 {margin:0;font-size:18PX}
-.discard-confirmation p {margin:12PX 0 20PX;font-size:14PX}
-.discard-confirmation form {display:flex;gap:12PX}
-.page .discard-confirmation button {flex:1;min-height:44PX;border-radius:8PX;background:#eff3f1;font-size:14PX}
-.page .discard-confirmation button:last-child {color:#ad3834}
+.discard-confirmation-title {margin:0;font-size:18PX}
+.discard-confirmation-message {margin:12PX 0 20PX;font-size:14PX}
+.discard-confirmation-actions {display:flex;gap:12PX}
+.discard-confirmation-button {
+  box-sizing:border-box;display:flex;align-items:center;justify-content:center;flex:1;min-width:0;min-height:44PX;
+  padding:0 12PX;border:0;border-radius:8PX;background:#eff3f1;color:#202824;
+  font-family:inherit;font-size:14PX;font-weight:500;cursor:pointer;appearance:none
+}
+.discard-confirmation-button:focus-visible {outline:2PX solid #11784d;outline-offset:2PX}
+.discard-confirmation-discard {color:#ad3834;background:#fff0f0}
+@media (hover:hover) {
+  .discard-confirmation-button:hover {background:#e1ebe6}
+  .discard-confirmation-discard:hover {background:#fde3e3}
+}

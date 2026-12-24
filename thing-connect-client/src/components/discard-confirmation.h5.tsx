@@ -16,9 +16,11 @@ export function DiscardConfirmation({ decide }: { decide(discard: boolean): void
     };
   }, []);
   return <dialog ref={ref} className='discard-confirmation' aria-label={tr('放弃修改？')}>
-    <h2>{tr('放弃修改？')}</h2>
-    <p>{tr('关闭后将丢失未保存的修改。')}</p>
-    <form method='dialog'><button value='keep'>{tr('继续编辑')}</button>
-      <button value='discard'>{tr('放弃修改')}</button></form>
+    <h2 className='discard-confirmation-title'>{tr('放弃修改？')}</h2>
+    <p className='discard-confirmation-message'>{tr('关闭后将丢失未保存的修改。')}</p>
+    <form method='dialog' className='discard-confirmation-actions'>
+      <button className='discard-confirmation-button' value='keep'>{tr('继续编辑')}</button>
+      <button className='discard-confirmation-button discard-confirmation-discard' value='discard'>{tr('放弃修改')}</button>
+    </form>
   </dialog>;
 }
