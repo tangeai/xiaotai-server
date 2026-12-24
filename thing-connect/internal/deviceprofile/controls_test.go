@@ -16,3 +16,10 @@ func TestControls(t *testing.T) {
 		}
 	}
 }
+
+func TestPublicCompactsStoredControlsBeforeSizeCheck(t *testing.T) {
+	profile := `{"stream":{"controls":{` + strings.Repeat(" ", 4096) + `"center": {"label": "A B"}}}}`
+	if got := string(Public(&profile)["stream"]["controls"]); got != `{"center":{"label":"A B"}}` {
+		t.Fatalf("unexpected public controls %q", got)
+	}
+}

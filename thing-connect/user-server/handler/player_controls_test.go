@@ -83,10 +83,22 @@ func TestPlayerControlsLifecycle(t *testing.T) {
 	}
 	const save = `{"device_id":"controls125","controls":{"center":{"label":"开始"}}}`
 	const reset = `{"device_id":"controls125","reset":true}`
-	for _, bad := range []string{save + "{}", `{"device_id":"controls125","reset":true,"controls":{}}`, `{"device_id":"controls125","controls":null}`, reset + strings.Repeat(" ", 16384)} {
+	for _, bad := range []string{
+		`{"device_id":"controls125","device_id":"controls125","reset":true}`,
+		`{"device_id":"controls125","controls":{},"controls":{}}`,
+		`{"device_id":"controls125","reset":false,"reset":true}`,
+		`{"DEVICE_ID":"controls125","reset":true}`,
+		`{"device_id":"controls125","Controls":{}}`,
+		`{"device_id":"controls125","RESET":true}`,
+		`{"device_id":"controls125","other":true,"reset":true}`,
+		`{"device_id":"   ","reset":true}`,
+		`{"device_id":"a\nb","reset":true}`,
+		`{"device_id":"` + strings.Repeat("a", 65) + `","reset":true}`,
+		`{"device_id":"controls125","controls":{"center":{"label":"` + string([]byte{0xff}) + `"}}}`,
+		save + "{}", `{"device_id":"controls125","reset":true,"controls":{}}`, `{"device_id":"controls125","controls":null}`, reset + strings.Repeat(" ", 16384)} {
 		request(bad, 400, 40000)
 	}
-	request(save, 200, 200)
+	request(strings.Replace(save, "controls125", "  controls125  ", 1), 200, 200)
 	request(save, 200, 200)
 	if v := request("", 200, 200); !v.CanEdit || !v.HasOverride || v.Effective.Center.Label != "开始" || v.DeviceDefault.Center.Label != "启动" {
 		t.Fatal(v)

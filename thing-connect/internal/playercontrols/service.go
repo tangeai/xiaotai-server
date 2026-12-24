@@ -46,7 +46,11 @@ func resolve(owner bool, device, override json.RawMessage) View {
 func (s *Service) Watch(ctx context.Context, id string, revision int64, owner bool, device json.RawMessage) View {
 	raw, err := s.store.Override(ctx, id, revision)
 	if err != nil || len(raw) > 0 && ValidatePatch(raw) != nil {
-		slog.WarnContext(ctx, "player controls unavailable", "device_id", id)
+		reason := "invalid_override"
+		if err != nil {
+			reason = "override_read_failed"
+		}
+		slog.WarnContext(ctx, "player controls unavailable", "device_id", id, "reason", reason)
 		raw = nil
 	}
 	return resolve(owner, device, raw)

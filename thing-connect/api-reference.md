@@ -1360,10 +1360,9 @@ Authorization: Bearer <user_jwt>
 
 **调用方**：Web、小程序。
 
-响应设备条目的 `firmware_family`、`build_number`、`hardware`、`firmware_version` 和 `profiles` 来自 device-server 的可选对象 `profiles.stream.controls` 仅适用于实时查看，字段和校验见[播放页控制配置](#put-v1userdeviceplayer-controls)。
+响应设备条目的 `firmware_family`、`build_number`、`hardware`、`firmware_version` 和 `profiles` 来自 device-server 的设备信息上报接口。`profiles` 按业务场景提供明确上报的媒体字段，包含可选的 `stream`、`call`、`voip` 对象。没有场景键时表示该场景能力未上报，不能从其他场景补值。媒体字段只出现在 `profiles` 中；设备未上报的硬件或固件字段省略。
 
-设备信息上报接口。`profiles` 按业务场景提供明确上报的媒体字段，包含可选的 `stream`、`call`、`voip` 对象。没有场景键时表示该场景能力未上报，不能从其他场景补值。媒体字段只出现在 `profiles` 中；设备未上报的硬件或固件字段省略。
-
+可选对象 `profiles.stream.controls` 仅适用于实时查看，字段和校验见[播放页控制配置](#put-v1userdeviceplayer-controls)。
 
 获取当前用户已绑定设备列表（含在线状态）。
 
@@ -2067,7 +2066,7 @@ Authorization: Bearer <user_jwt>
 {"device_id":"dev-001","controls":{"default_collapsed":false,"dpad":{"values":{"stop":"0"}},"keys":[{"slot":"k1","label":"开锁","field":"lock","value":"open","mode":"confirm","confirm_text":"确认开锁？"}]}}
 ```
 
-`device_id` 必填。用 `controls` 替换当前绑定代次的主人覆盖，或用 `{"device_id":"dev-001","reset":true}` 删除覆盖。二者必须且只能指定一个。解绑后旧配置隔离。
+请求字段名区分大小写，不能重复。`device_id` 去除两端空白后不能为空，最多 64 字节。用 `controls` 替换当前绑定代次的主人覆盖，或用 `{"device_id":"dev-001","reset":true}` 删除覆盖。二者必须且只能指定一个。解绑后旧配置隔离。
 
 设备和主人均可局部配置，单段 JSON 最多 4096 字节，拒绝未知字段和 null。除键槽编号外均可省略。字符串不得含控制字符，长度按去除两端空白后的 Unicode 字符数计算。
 
