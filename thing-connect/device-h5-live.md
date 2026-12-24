@@ -651,6 +651,8 @@ Content-Type: application/json
 
 播放器从[观看会话](api-reference.md#post-v1userdevicewatch)取得按键映射。主人与共享访客均可操作，仅主人可编辑。命令复用当前 TiRTC P2P 连接，采用 UTF-8 JSON。启用租约的设备只接受本连接已准入且租约有效的命令，租约失效立即停止。固件应独立校验允许的字段和值。
 
+下例使用系统默认方向字段 `dpad`，若采用上文设备上报的配置且主人未覆盖，向上指令为 `field=move`、`value=up`。
+
 播放器发送 `0x00018004`，例如
 
 ```json

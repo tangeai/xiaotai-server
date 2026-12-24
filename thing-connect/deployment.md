@@ -137,7 +137,7 @@ Admin 初装需要 Linux 应用服务器、MySQL 8.0+、Redis 7+，以及首个�
 )
 ```
 
-使用企业软件源或已有工具链时可跳过 `snap install`，但须满足 Go 1.21+、Node.js 20.19+ 或 22.12+、npm 10+。验证：
+使用企业软件源或已有工具链时可跳过 `snap install`。构建需要 Go 1.21+、Node.js 20.19+ 或 22.12+、npm 10+。开发与全量测试推荐使用 Node.js 22.12+。验证：
 
 ```bash
 (
@@ -368,7 +368,7 @@ EMQX 5.8.9 用于本地两容器联调。项目未声明统一的 Broker 产品�
 | `RELEASE_TAG` | 安装的源码 | 适用场景 |
 |---|---|---|
 | 不设置（默认） | `main` 分支最新提交，包含待发布改动 | 开发、集成验证，或需要最新修复的生产环境 |
-| 设为 tag 名，如 `v1.5.1` | 该 tag 指向的提交 | 生产固定在稳定版本 |
+| 设为 tag 名，如 `v1.10.1` | 该 tag 指向的提交 | 生产固定在稳定版本 |
 
 只修改脚本下载 URL 不能固定源码版本，必须通过 `RELEASE_TAG` 指定。
 
@@ -383,7 +383,7 @@ EMQX 5.8.9 用于本地两容器联调。项目未声明统一的 Broker 产品�
 # 安装稳定版 tag
 sudo env \
   PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin \
-  RELEASE_TAG=v1.5.1 \
+  RELEASE_TAG=v1.10.1 \
   /tmp/thing-connect-install.sh
 
 # 私有仓库或自定义目录
@@ -726,7 +726,7 @@ sudo /opt/thing-connect/deploy-prod.sh update
 **固定 tag 发布**。先执行 `sudo /opt/thing-connect/deploy-prod.sh help`。帮助中有 `RELEASE_TAG` 时，可以直接运行：
 
 ```bash
-sudo env RELEASE_TAG=v1.5.1 /opt/thing-connect/deploy-prod.sh update
+sudo env RELEASE_TAG=v1.10.1 /opt/thing-connect/deploy-prod.sh update
 ```
 
 旧控制脚本会忽略 `RELEASE_TAG`。若帮助中没有该参数，先从部署仓库的受信任 `origin/main` 取出支持它的控制脚本。以下命令适用于已有安装；自定义或旧版安装请按实际路径填写部署目录和源码目录。
@@ -735,7 +735,7 @@ sudo env RELEASE_TAG=v1.5.1 /opt/thing-connect/deploy-prod.sh update
 sudo bash -eu -o pipefail <<'DEPLOY'
 export DEPLOY_ROOT=/opt/thing-connect
 repo="$DEPLOY_ROOT/xiaotai-server"
-export REPO_PATH="$repo" RELEASE_TAG=v1.5.1
+export REPO_PATH="$repo" RELEASE_TAG=v1.10.1
 controller=$(mktemp)
 trap 'rm -f -- "$controller"' EXIT
 git -C "$repo" fetch origin refs/heads/main:refs/remotes/origin/main
@@ -1314,7 +1314,6 @@ Device 的服务状态实例包含以下 `metrics`，通过 Admin 服务状态�
 | `cleanup_pending` | 待通知 AI、VoIP、呼叫服务清理的任务数 |
 | `cleanup_oldest_pending_age_ms` | 最老任务自首次入队起的等待时长；同一设备重新解绑不重置 |
 | `cleanup_unknown_target` | 目标服务不在当前 User 配置中（如移除了 `voip.server_url`）的任务数；不计入 `cleanup_pending` 和健康判定 |
-
 | `cleanup_backlog_measured_at_ms` | 积压的采样时间 |
 
 - 降级不影响 `/health/ready`，因为摘除 User 实例无法恢复下游清理。排查对应目标服务的内部接口、`internal.key` 和 `last_error` 列。

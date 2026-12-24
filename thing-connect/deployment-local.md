@@ -49,8 +49,8 @@ MySQL 运行账号必须拥有新库的 SELECT、INSERT、UPDATE、DELETE 权限
 账号准备步骤见部署指南的“MySQL 账号”一节。开发联调实例也应使用独立的 Redis DB。
 
 脚本显示一次性安装令牌后，打开 `http://127.0.0.1:9000/admin/`，完成 MySQL、Redis
-和管理员初始化。登录 Admin 后绑定 TOTP，先发布 `common/tirtc` 和
-`user-server/mqtt.connection`，即可启动基础服务。需要可选业务时，先发布该业务的必需配置，
+和管理员初始化。登录 Admin 后绑定 TOTP，先发布 `common/tirtc`、
+`device-server/mqtt.connection` 和 `user-server/mqtt.connection`，再启动基础服务。需要可选业务时，先发布该业务的必需配置，
 再启用，例如：
 
 ```bash
@@ -184,7 +184,7 @@ sudo ./deploy-local.sh update --branch feat/example
 
 ### 更新后验收
 
-通过本地同源网关打开 `/devices`，登录并点击在线设备的「实时」可验收独立播放器（`/player` 静态资源以 `/static/player/assets/` 开头，登录和设备页加载 `/static/console/`）。已有系统 Nginx 接管内网入口时，可运行 `sudo env GATEWAY_PUBLIC_ONLY=1 /opt/thing-connect/deploy-local.sh gateway` 单独启动本机 `http://localhost:18080` 用户入口。若使用独立 Nginx 且本次更新涉及代理路由，更新成功后执行：
+通过本地同源网关打开 `/devices`，登录并点击在线设备的「实时」可验收独立播放器（`/player` 静态资源以 `/static/player/assets/` 开头，登录和设备页加载 `/static/console/`）。已有系统 Nginx 接管内网入口时，可运行 `sudo env GATEWAY_PUBLIC_ONLY=1 /opt/thing-connect/deploy-local.sh gateway` 单独启动本机 `http://localhost:18080` 用户入口。若使用独立 Nginx 且升级涉及代理路由变化，更新成功后执行：
 
 ```bash
 sudo /opt/thing-connect/deploy-local.sh gateway-stop
