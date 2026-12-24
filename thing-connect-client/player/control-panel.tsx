@@ -30,8 +30,39 @@ export function Panel({
   const dialog = useRef<HTMLDialogElement>(null);
   const blocked = !state.connected || state.connecting || state.talking || !!state.inCall;
   const holds = media?.holds;
+  const unavailable = blocked || editing || !!pending;
+  const starts = useRef(new Map<number, HTMLButtonElement>());
+  const released = useRef<{ pointerId: number; button: HTMLButtonElement }>();
+  useEffect(() => {
+    const reset = () => {
+      starts.current.clear();
+      released.current = undefined;
+    };
+    // A release can land outside the panel. Only the ensuing click may consume it.
+    const finish = (e: PointerEvent) => {
+      const button = starts.current.get(e.pointerId);
+      starts.current.delete(e.pointerId);
+      released.current = button && e.type === 'pointerup' ? { pointerId: e.pointerId, button } : undefined;
+    };
+    window.addEventListener('pointerup', finish, true);
+    window.addEventListener('pointercancel', finish, true);
+    window.addEventListener('blur', reset);
+    document.addEventListener('visibilitychange', reset);
+    return () => {
+      window.removeEventListener('pointerup', finish, true);
+      window.removeEventListener('pointercancel', finish, true);
+      window.removeEventListener('blur', reset);
+      document.removeEventListener('visibilitychange', reset);
+    };
+  }, []);
+  useEffect(() => {
+    if (unavailable) {
+      starts.current.clear();
+      released.current = undefined;
+    }
+  }, [unavailable]);
   function invoke(id: string, b: ButtonConfig, source: string) {
-    if (blocked || editing || pending || document.hidden || !b.visible) return;
+    if (unavailable || document.hidden || !b.visible) return;
     if (b.mode === 'confirm') {
       holds?.clear();
       confirm({ id, b });
@@ -86,6 +117,7 @@ export function Panel({
         onContextMenu={(e) => e.preventDefault()}
         onPointerDown={(e) => {
           if (!hold || e.button !== 0) return;
+          if (starts.current.get(e.pointerId) !== e.currentTarget) return;
           e.preventDefault();
           e.currentTarget.setPointerCapture(e.pointerId);
           invoke(id, b, 'p' + e.pointerId);
@@ -105,8 +137,17 @@ export function Panel({
             holds?.release('Enter');
           }
         }}
-        onClick={() => {
-          if (!hold) invoke(id, b, 'click');
+        onClick={(e) => {
+          if (hold) return;
+          // Keyboard and assistive activation have no pointer sequence.
+          if (e.detail > 0) {
+            const gesture = released.current;
+            released.current = undefined;
+            const native = e.nativeEvent;
+            if (gesture?.button !== e.currentTarget ||
+              ('pointerId' in native && native.pointerId !== gesture.pointerId)) return;
+          }
+          invoke(id, b, 'click');
         }}
       >
         {label}
@@ -116,7 +157,19 @@ export function Panel({
   const keys = config.keys.map((k) => button(k.slot, k));
   const pad = config.dpad.visible || config.center.visible;
   return (
-    <aside className="hardware" aria-label={t('硬件控制')}>
+    <aside
+      className="hardware"
+      aria-label={t('硬件控制')}
+      onPointerDownCapture={(e) => {
+        // Capture before focus leaves push-to-talk and re-enables the target.
+        released.current = undefined;
+        starts.current.delete(e.pointerId);
+        const target = e.target;
+        if (e.button === 0 && !unavailable && !document.hidden &&
+          target instanceof HTMLButtonElement && target.dataset.control && !target.disabled)
+          starts.current.set(e.pointerId, target);
+      }}
+    >
       {state.controls?.can_edit && (
         <div className="hardware-title">
           <button

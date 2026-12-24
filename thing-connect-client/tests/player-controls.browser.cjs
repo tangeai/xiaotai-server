@@ -359,7 +359,14 @@ async function run(browser, mini, guest, labels = '') {
   await touch('touchStart', up, skill);
   await page.waitForFunction(() => ['dpad_up', 'k1'].every(id =>
     window.commands.some(c => c.control === id && c.action === 'hold_ping')));
+  await touch('touchEnd', up);
+  const released = (await cmds()).length;
+  assert.equal((await cmds()).at(-1).control, 'dpad_up');
+  assert.equal((await cmds()).at(-1).action, 'hold_stop');
+  await page.waitForFunction(n => window.commands.slice(n).some(c =>
+    c.control === 'k1' && c.action === 'hold_ping'), released);
   await touch('touchEnd');
+  assert.ok((await cmds()).slice(released).every(c => c.control === 'k1'));
   for (const id of ['dpad_up', 'k1']) {
     const actions = (await cmds()).filter((c) => c.control === id).map((c) => c.action);
     assert.equal(actions[0], 'hold_start', actions);
@@ -417,9 +424,94 @@ async function run(browser, mini, guest, labels = '') {
   }
   await page.close();
 }
+async function disabledGestures(browser, mini) {
+  const page = await browser.newPage({ viewport: { width: 390, height: 700 }, hasTouch: true });
+  page.setDefaultTimeout(5000);
+  await page.addInitScript(() => localStorage.setItem('token', 'fixture'));
+  await page.context().route('**/*', route => route.abort());
+  const view = { can_edit: true, has_override: false, effective: config, device_default: config };
+  await routePlayer(page.context(), {}, { player_controls: view });
+  await loadFrame(page, mini);
+  const key = id => page.locator('[data-control="' + id + '"]');
+  const talk = page.getByText('按住说话');
+  const commands = () => page.evaluate(() => window.commands);
+  const dialog = page.locator('dialog[open]');
+  await page.clock.install();
+  const failures = [];
+  for (const id of ['k4', 'k5', 'dpad_up', 'dpad_right', 'dpad_down', 'dpad_left',
+    'center', 'k6', 'k7', 'k1', 'k2', 'k3']) {
+    await talk.focus();
+    await page.keyboard.down('Space');
+    await page.getByText('说话中').waitFor();
+    assert.equal(await page.locator('[data-control]:disabled').count(), 12);
+    const r = await key(id).boundingBox();
+    await page.mouse.move(r.x + r.width / 2, r.y + r.height / 2);
+    const n = (await commands()).length;
+    await page.mouse.down();
+    if (!id.startsWith('dpad_') && id !== 'k1') {
+      await talk.waitFor();
+      assert.equal(await key(id).isEnabled(), true);
+    }
+    await page.clock.fastForward(280);
+    await page.mouse.up();
+    await page.keyboard.up('Space');
+    if (await dialog.count()) {
+      failures.push(id + ' dialog');
+      await page.keyboard.press('Escape');
+    }
+    for (const c of (await commands()).slice(n)) failures.push([id, c.control, c.action, c.value]);
+  }
+  await page.clock.fastForward(280);
+  assert.deepEqual(failures, []);
+  assert.deepEqual(await commands(), []);
+
+  const cdp = await page.context().newCDPSession(page);
+  const touch = (type, ...touchPoints) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints });
+  const point = async (button, id) => {
+    const r = await button.boundingBox();
+    return { x: r.x + r.width / 2, y: r.y + r.height / 2, id };
+  };
+  const mic = await point(talk, 1);
+  const skill = await point(key('k1'), 2);
+  await touch('touchStart', mic);
+  await page.getByText('说话中').waitFor();
+  await touch('touchStart', mic, skill);
+  await page.clock.fastForward(280);
+  assert.equal(await page.locator('[data-control]:disabled').count(), 12);
+  await touch('touchEnd');
+  await talk.waitFor();
+  await page.clock.fastForward(280);
+  assert.deepEqual(await commands(), []);
+
+  const k4 = await point(key('k4'), 1);
+  await touch('touchStart', k4);
+  await touch('touchCancel');
+  await page.mouse.click(k4.x, k4.y);
+  await page.touchscreen.tap(k4.x, k4.y);
+  await key('k3').press('Enter');
+  await key('k4').press('Space');
+  await key('center').evaluate(el => el.click());
+  await key('k2').press('Enter');
+  await dialog.getByText('确定', { exact: true }).click();
+  assert.deepEqual((await commands()).map(c => c.control), ['k4', 'k4', 'k3', 'k4', 'center', 'k2']);
+
+  await page.mouse.move(k4.x, k4.y);
+  await page.mouse.down();
+  await page.evaluate(() => window.remoteClose());
+  await page.getByRole('button', { name: '重新连接' }).waitFor();
+  await page.mouse.up();
+  await page.clock.fastForward(280);
+  assert.equal((await commands()).length, 6);
+  assert.equal(await dialog.count(), 0);
+  console.log('disabled gestures', mini ? 'mini' : 'web', '12 keys, touch, activation, disconnect passed');
+  await page.close();
+}
+
 (async () => {
   const browser = await chromium.launch({ args: ['--no-sandbox'] });
   try {
+    await disabledGestures(browser, false);
+    await disabledGestures(browser, true);
     await initialCanvas(browser);
     for (const labels of ['long', 'wide']) {
       await run(browser, false, false, labels);
