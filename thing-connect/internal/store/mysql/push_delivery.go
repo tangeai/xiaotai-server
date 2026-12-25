@@ -131,9 +131,6 @@ func (s *PushStore) MaintainPush(ctx context.Context) error {
 		{"", `UPDATE push_delivery SET status='pending',lease='' WHERE status='leased' AND next_at<=UTC_TIMESTAMP(6) LIMIT 1000`},
 		{"failed", `UPDATE push_delivery SET status='failed',finished_at=UTC_TIMESTAMP(6) WHERE status='pending' AND attempts>=max_attempts LIMIT 1000`},
 		{"unknown", `UPDATE push_delivery SET status='unknown',finished_at=UTC_TIMESTAMP(6) WHERE status='sending' AND next_at<=UTC_TIMESTAMP(6) LIMIT 1000`},
-		{"", `DELETE FROM push_event WHERE received_at<=UTC_TIMESTAMP(6)-INTERVAL 72 HOUR LIMIT 1000`},
-		{"", `DELETE FROM push_delivery WHERE finished_at<=UTC_TIMESTAMP(6)-INTERVAL 7 DAY LIMIT 1000`},
-		{"", `DELETE FROM push_session WHERE expires_at<=UTC_TIMESTAMP(6) LIMIT 1000`},
 	} {
 		count, err := cleanPushBatch(ctx, s.db, step.query)
 		if err != nil {
@@ -222,4 +219,16 @@ func (s *PushStore) ReserveSend(ctx context.Context, d push.Delivery) (bool, err
 		return false, err
 	}
 	return true, tx.Commit()
+}
+
+func (s *PushStore) PrunePushEvents(ctx context.Context) (int64, error) {
+	return cleanPushBatch(ctx, s.db, `DELETE FROM push_event WHERE received_at<=UTC_TIMESTAMP(6)-INTERVAL 72 HOUR LIMIT 1000`)
+}
+
+func (s *PushStore) PrunePushDeliveries(ctx context.Context) (int64, error) {
+	return cleanPushBatch(ctx, s.db, `DELETE FROM push_delivery WHERE finished_at<=UTC_TIMESTAMP(6)-INTERVAL 7 DAY LIMIT 1000`)
+}
+
+func (s *PushStore) PrunePushSessions(ctx context.Context) (int64, error) {
+	return cleanPushBatch(ctx, s.db, `DELETE FROM push_session WHERE expires_at<=UTC_TIMESTAMP(6) LIMIT 1000`)
 }

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"thing-connect/internal/push"
+	"thing-connect/internal/workpoll"
 )
 
 type UserEvent struct {
@@ -114,14 +115,27 @@ func (p Publisher) send(ctx context.Context, v UserEvent) string {
 	return retry
 }
 func (p Publisher) Run(ctx context.Context) {
-	nextProbe := time.Time{}
-	for ctx.Err() == nil {
-		if time.Now().After(nextProbe) {
+	// Probing must continue every second even when both consumers back off.
+	var probes sync.WaitGroup
+	probes.Add(1)
+	go func() {
+		defer probes.Done()
+		tick := time.NewTicker(time.Second)
+		defer tick.Stop()
+		for ctx.Err() == nil {
 			p.probe(ctx)
-			nextProbe = time.Now().Add(time.Second)
+			select {
+			case <-ctx.Done():
+				return
+			case <-tick.C:
+			}
 		}
+	}()
+	defer probes.Wait()
+	workpoll.Run(ctx, 2, 250*time.Millisecond, func(wake func()) (bool, error) {
 		batch, err := p.Queue.ClaimUserEvents(ctx, 16)
 		if err == nil && len(batch) > 0 {
+			wake()
 			var wg sync.WaitGroup
 			for i := range batch {
 				wg.Add(1)
@@ -147,14 +161,8 @@ func (p Publisher) Run(ctx context.Context) {
 		if err != nil && ctx.Err() == nil {
 			slog.Warn("识别通知队列暂不可用")
 		}
-		if err != nil || len(batch) == 0 {
-			select {
-			case <-ctx.Done():
-				return
-			case <-time.After(250 * time.Millisecond):
-			}
-		}
-	}
+		return len(batch) > 0, err
+	})
 }
 
 func (p Publisher) probe(ctx context.Context) {

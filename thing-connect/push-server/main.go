@@ -25,6 +25,7 @@ import (
 	"thing-connect/internal/store/mysql"
 	"thing-connect/internal/store/mysql/migrate"
 	"thing-connect/internal/userauth"
+	"thing-connect/internal/workpoll"
 	"thing-connect/push-server/handler"
 )
 
@@ -119,16 +120,17 @@ func main() {
 	start(reporter.Run)
 	start(backlog.Run)
 	start(func(ctx context.Context) { push.RunMaintenance(ctx, store) })
-	for i := 0; i < 8; i++ {
-		start(func(ctx context.Context) {
-			select {
-			case <-ctx.Done():
-				return
-			case <-live.loaded:
-				push.RunDelivery(ctx, store, live, metrics)
-			}
-		})
-	}
+	start(func(ctx context.Context) { workpoll.History(ctx, store.PrunePushEvents) })
+	start(func(ctx context.Context) { workpoll.History(ctx, store.PrunePushDeliveries) })
+	start(func(ctx context.Context) { workpoll.History(ctx, store.PrunePushSessions) })
+	start(func(ctx context.Context) {
+		select {
+		case <-ctx.Done():
+			return
+		case <-live.loaded:
+			push.RunDelivery(ctx, store, live, metrics)
+		}
+	})
 	server := http.Server{Addr: fmt.Sprintf(":%d", cfg.Server.HTTPPort), Handler: guard.Wrap(router), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: max(20*time.Second, guard.MaxTimeout()+5*time.Second)}
 	go func() {
 		if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {

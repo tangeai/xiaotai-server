@@ -101,13 +101,9 @@ func TestFirstTierCapacity(t *testing.T) {
 	var wg sync.WaitGroup
 	start := func(run func(context.Context)) { wg.Add(1); go func() { defer wg.Done(); run(ctx) }() }
 	defer func() { cancel(); wg.Wait() }()
-	for i := 0; i < 2; i++ {
-		start(publisher.Run)
-	}
+	start(publisher.Run)
 	metrics := new(push.DeliveryMetrics)
-	for i := 0; i < 8; i++ {
-		start(func(c context.Context) { push.RunDelivery(c, store, ch, metrics) })
-	}
+	start(func(c context.Context) { push.RunDelivery(c, store, ch, metrics) })
 	start(func(c context.Context) { push.RunMaintenance(c, store) })
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()

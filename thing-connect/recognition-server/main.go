@@ -30,6 +30,7 @@ import (
 	mysqlstore "thing-connect/internal/store/mysql"
 	mysqlmigrate "thing-connect/internal/store/mysql/migrate"
 	"thing-connect/internal/userauth"
+	"thing-connect/internal/workpoll"
 	"thing-connect/recognition-server/handler"
 )
 
@@ -213,9 +214,9 @@ func main() {
 	// 2 vision workers (slow multimodal calls never block sound detection),
 	// 1 maintenance/retention worker, 1 MQTT outbox worker.
 	runners := []func(context.Context){
-		service.RunFast, service.RunFast,
-		service.RunAsync, service.RunAsync,
-		service.RunVision, service.RunVision,
+		service.RunFast,
+		service.RunAsync,
+		service.RunVision,
 		service.RunMaintenance,
 		service.RunOutbox,
 		reporter.Run,
@@ -242,10 +243,9 @@ func main() {
 	})
 	if cfg.Push.ServerURL != "" {
 		publisher := recognition.Publisher{Queue: store, BaseURL: cfg.Push.ServerURL, InternalKey: cfg.Internal.Key}
-		for i := 0; i < 2; i++ {
-			runners = append(runners, publisher.Run)
-		}
+		runners = append(runners, publisher.Run)
 	}
+	runners = append(runners, func(ctx context.Context) { workpoll.History(ctx, store.PruneUserEvents) })
 	for _, run := range runners {
 		wg.Add(1)
 		go func(f func(context.Context)) { defer wg.Done(); f(ctx) }(run)

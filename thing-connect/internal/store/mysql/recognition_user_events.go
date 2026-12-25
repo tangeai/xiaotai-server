@@ -146,7 +146,6 @@ func (s *RecognitionStore) CleanUserEvents(ctx context.Context) error {
 		`UPDATE recognition_user_event_outbox SET status='checking',next_at=UTC_TIMESTAMP(6)+INTERVAL 30 SECOND WHERE status='pending' AND lease='' AND attempts>=max_attempts LIMIT 1000`,
 		`UPDATE recognition_user_event_outbox SET status=IF(attempts>0,'checking','cancelled'),next_at=UTC_TIMESTAMP(6)+INTERVAL 30 SECOND WHERE status='pending' AND lease='' AND generation<(SELECT generation FROM recognition_push_target WHERE target='push-server') LIMIT 1000`,
 		`UPDATE recognition_user_event_outbox SET status='confirmation_unknown',lease='' WHERE status='checking' AND next_at<=UTC_TIMESTAMP(6) AND (confirm_attempts>=3 OR registered_at<=UTC_TIMESTAMP(6)-INTERVAL 24 HOUR) LIMIT 1000`,
-		`DELETE FROM recognition_user_event_outbox WHERE status NOT IN ('pending','checking') AND registered_at<UTC_TIMESTAMP(6)-INTERVAL 72 HOUR ORDER BY registered_at,id LIMIT 1000`,
 	} {
 		if _, err := cleanPushBatch(ctx, s.db, q); err != nil {
 			return err
@@ -355,4 +354,8 @@ func (s *RecognitionStore) finishMissing(ctx context.Context, tx *sqlx.Tx, v r.U
 	}
 	_, err = tx.ExecContext(ctx, `UPDATE recognition_user_event_outbox SET status=?,lease='',reserved=FALSE,next_at=UTC_TIMESTAMP(6)+INTERVAL 1 SECOND WHERE id=? AND lease=? AND status='checking'`, status, v.ID, v.Lease)
 	return err
+}
+
+func (s *RecognitionStore) PruneUserEvents(ctx context.Context) (int64, error) {
+	return cleanPushBatch(ctx, s.db, `DELETE FROM recognition_user_event_outbox WHERE status NOT IN ('pending','checking') AND registered_at<UTC_TIMESTAMP(6)-INTERVAL 72 HOUR ORDER BY registered_at,id LIMIT 1000`)
 }
