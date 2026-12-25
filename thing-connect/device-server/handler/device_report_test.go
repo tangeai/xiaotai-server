@@ -103,6 +103,7 @@ func TestDeviceReportSignedUpgradeRetry(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			limits := service.DefaultServiceConfig()
 			limits.GlobalMaxPendingCodes = 2
+			limits.IPRateLimitMaxFingerprints = 2
 			router := gin.New()
 			NewServer(service.NewDeviceService(reportDeviceStore{}, cache, cfg.JWTSecret, limits)).Register(router)
 
@@ -179,6 +180,14 @@ func TestDeviceReportSignedUpgradeRetry(t *testing.T) {
 			}
 			anonymous, _ := report(mac, "", http.StatusOK, 200)
 			cleanVerification(mac, anonymous)
+			if tc.occupied == 2 {
+				// L2 precedes both replay and the global quota. Its retry
+				// interval must remain distinct from the code TTL.
+				_, retryAfter := report(mac+"-third", "", http.StatusTooManyRequests, apiresp.CodeRateLimit)
+				if retryAfter != strconv.Itoa(int(limits.IPRateLimitWindow.Seconds())) {
+					t.Fatalf("IP limit Retry-After = %q", retryAfter)
+				}
+			}
 			if replay, _ := report(mac, "", http.StatusOK, 200); replay != anonymous {
 				t.Fatal("anonymous replay returned different credentials")
 			}

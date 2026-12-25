@@ -550,8 +550,8 @@ func (f *fakeCache3) GetPendingBind(_ context.Context, _ string) (string, error)
 }
 func (f *fakeCache3) DelPendingBind(_ context.Context, _ string) error { return nil }
 
-func (f *fakeCache3) AddIPFingerprint(_ context.Context, _, _ string, _ time.Duration) (bool, int64, error) {
-	return true, 1, nil
+func (f *fakeCache3) AdmitIPFingerprint(context.Context, string, string, int, time.Duration) (bool, error) {
+	return true, nil
 }
 
 func (f *fakeCache3) GetReportFingerprint(_ context.Context, _ string) (string, error) {

@@ -608,23 +608,36 @@ func (s *cacheStore) DelPendingBind(ctx context.Context, deviceID string) error 
 	return nil
 }
 
-func (s *cacheStore) AddIPFingerprint(ctx context.Context, ip, physHash string, window time.Duration) (bool, int64, error) {
-	key := "rate_ip_fps:" + ip
-	added, err := s.rdb.SAdd(ctx, key, physHash).Result()
+// Legacy writers also store rejected fingerprints. An oversized set cannot
+// distinguish those from admitted members, so deny even repeats in that case.
+var admitIPFingerprint = redis.NewScript(`
+local key = KEYS[1]
+local count = redis.call('SCARD', key)
+local limit = tonumber(ARGV[2])
+if count > 0 then
+    if redis.call('PTTL', key) == -1 then
+        redis.call('EXPIRE', key, ARGV[3])
+    end
+    if count > limit then return 0 end
+    if redis.call('SISMEMBER', key, ARGV[1]) == 1 then return 1 end
+    if count == limit then return 0 end
+end
+redis.call('SADD', key, ARGV[1])
+if count == 0 then redis.call('EXPIRE', key, ARGV[3]) end
+return 1
+`)
+
+func (s *cacheStore) AdmitIPFingerprint(ctx context.Context, ip, physHash string, limit int, window time.Duration) (bool, error) {
+	if limit <= 0 || window <= 0 {
+		return false, errors.New("invalid IP fingerprint policy")
+	}
+	// Match go-redis Expire used by legacy writers, including subsecond windows.
+	seconds := max(int64(1), int64(window/time.Second))
+	allowed, err := admitIPFingerprint.Run(ctx, s.rdb, []string{"rate_ip_fps:" + ip}, physHash, limit, seconds).Bool()
 	if err != nil {
-		return false, 0, fmt.Errorf("cacheStore.AddIPFingerprint SAdd: %w", err)
+		return false, fmt.Errorf("cacheStore.AdmitIPFingerprint: %w", err)
 	}
-	// Set TTL on first add
-	if added == 1 {
-		if err := s.rdb.Expire(ctx, key, window).Err(); err != nil {
-			return false, 0, fmt.Errorf("cacheStore.AddIPFingerprint Expire: %w", err)
-		}
-	}
-	count, err := s.rdb.SCard(ctx, key).Result()
-	if err != nil {
-		return false, 0, fmt.Errorf("cacheStore.AddIPFingerprint SCard: %w", err)
-	}
-	return added > 0, count, nil
+	return allowed, nil
 }
 
 func (s *cacheStore) GetReportFingerprint(ctx context.Context, deviceID string) (string, error) {
