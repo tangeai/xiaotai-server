@@ -341,3 +341,95 @@ func TestIntercomSessionFencingAndUnbind(t *testing.T) {
 		t.Fatalf("outbox=%d %v", pending, err)
 	}
 }
+
+// Two readers can both discover an overdue room while a late heartbeat arrives.
+// Whichever gets the device lock first, only one close may produce events.
+func TestIntercomConcurrentCurrentAndExpiredReport(t *testing.T) {
+	db := openTestDB(t)
+	db.SetMaxOpenConns(4)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	svc, err := room.New(mysqlstore.NewRoomStore(db), roomTokenStub{}, roomSignalsStub{}, make([]byte, 32), room.DefaultPolicy())
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := uniqueDevID()
+	op := room.Operation{DeviceID: id, UserID: 1, Kind: "create"}
+	if _, err = db.Exec("INSERT INTO device_bind(device_id,user_id) VALUES(?,1)", id); err != nil {
+		t.Fatal(err)
+	}
+	a, err := svc.Change(ctx, op)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := room.Presence{RoomID: a.RoomID, SessionID: "session-0", Version: a.Version, State: "joined"}
+	if _, err = svc.Connect(ctx, id, p); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		if err = svc.Report(ctx, id, p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The other devices still desire this room, but have no live leases.
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	for i := 1; i < 100; i++ {
+		if _, err = tx.Exec("INSERT INTO call_assignments(device_id,owner_user_id,room_id,desired_state,assignment_version,state,session_id) VALUES(?,1,?,'joined',1,'joined',?)", fmt.Sprintf("%s-%d", id, i), a.RoomID, fmt.Sprintf("session-%d", i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err = tx.Exec("UPDATE call_leases SET expires_at=DATE_SUB(NOW(6),INTERVAL 25 HOUR) WHERE device_id=?", id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = tx.Exec("UPDATE call_rooms SET created_at=DATE_SUB(NOW(6),INTERVAL 26 HOUR) WHERE room_id=?", a.RoomID); err != nil {
+		t.Fatal(err)
+	}
+	if err = tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	start := make(chan struct{})
+	results := make(chan error, 3)
+	for i := 0; i < 2; i++ {
+		go func() {
+			<-start
+			got, e := svc.Current(ctx, id, 1)
+			if e == nil && (got.State != "room_closed" || got.Version != a.Version+1 || got.Desired != "left") {
+				e = fmt.Errorf("current=%+v", got)
+			}
+			results <- e
+		}()
+	}
+	go func() {
+		<-start
+		e := svc.Report(ctx, id, p)
+		switch {
+		case errors.Is(e, room.ErrStale):
+			results <- nil
+		case e == nil:
+			results <- errors.New("accepted late heartbeat")
+		default:
+			results <- fmt.Errorf("late heartbeat: %w", e)
+		}
+	}()
+	close(start)
+	for i := 0; i < 3; i++ {
+		if e := <-results; e != nil {
+			t.Error(e)
+		}
+	}
+	var devices, events int
+	err = db.QueryRow(`SELECT COUNT(DISTINCT a.device_id), COUNT(o.event_id)
+ FROM call_assignments a JOIN call_rooms r ON r.room_id=a.room_id
+ JOIN call_room_codes c ON c.room_id=r.room_id
+ JOIN call_outbox o ON o.device_id=a.device_id AND o.assignment_version=a.assignment_version
+ WHERE a.room_id=? AND a.state='room_closed' AND a.desired_state='left'
+ AND a.assignment_version=2 AND a.session_id='' AND r.status='closed'
+ AND c.reusable_at=DATE_ADD(r.closed_at,INTERVAL 24 HOUR)`, a.RoomID).Scan(&devices, &events)
+	if err != nil || devices != 100 || events != 100 {
+		t.Fatalf("devices=%d events=%d err=%v", devices, events, err)
+	}
+}
