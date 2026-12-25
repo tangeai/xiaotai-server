@@ -13,6 +13,7 @@ import (
 	"math"
 	"regexp"
 	"strings"
+	"sync/atomic"
 
 	"thing-connect/internal/ota"
 	"thing-connect/internal/playercontrols"
@@ -289,6 +290,17 @@ func Scene(profile json.RawMessage, name string) json.RawMessage {
 	return raw
 }
 
+// Count projection attempts, never device identifiers or report contents.
+// Log at powers of two to bound noise from repeatedly read legacy rows.
+var omittedScenes atomic.Uint64
+
+func recordOmittedScene() {
+	n := omittedScenes.Add(1)
+	if n&(n-1) == 0 {
+		slog.Warn("设备公开能力场景无有效字段", "omitted_total", n)
+	}
+}
+
 func Public(profile *string) map[string]map[string]json.RawMessage {
 	result := map[string]map[string]json.RawMessage{}
 	if profile == nil {
@@ -298,26 +310,40 @@ func Public(profile *string) map[string]map[string]json.RawMessage {
 	if json.Unmarshal([]byte(*profile), &scenes) != nil {
 		return result
 	}
-	for name, raw := range scenes {
+	for _, name := range []string{"stream", "call", "voip"} {
+		raw, ok := scenes[name]
+		if !ok {
+			continue
+		}
 		// MySQL JSON adds whitespace on read. Remove it before enforcing the
 		// controls size limit so a valid report still projects after storage.
 		if name == "stream" {
 			var compact bytes.Buffer
 			if json.Compact(&compact, raw) != nil {
+				recordOmittedScene()
 				continue
 			}
 			raw = compact.Bytes()
 		}
 		var fields map[string]json.RawMessage
 		if json.Unmarshal(raw, &fields) != nil || fields == nil {
+			recordOmittedScene()
 			continue
 		}
+		nonempty := len(fields) > 0
 		if name == "voip" {
 			fields = publicLegacyVoIP(fields)
-		} else if Validate(map[string]json.RawMessage{name: raw}) != nil {
+		} else {
+			for key, value := range fields {
+				if !validField(name, key, value) {
+					delete(fields, key)
+				}
+			}
+		}
+		if nonempty && len(fields) == 0 {
+			recordOmittedScene()
 			continue
 		}
-		delete(fields, "no_video")
 		result[name] = fields
 	}
 	if voip, ok := result["voip"]; ok {

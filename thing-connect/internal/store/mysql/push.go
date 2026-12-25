@@ -13,6 +13,7 @@ import (
 )
 
 type PushStore struct {
+	ready    chan struct{}
 	db       *sqlx.DB
 	policy   atomic.Pointer[push.DeliveryPolicy]
 	claims   atomic.Uint64
@@ -29,7 +30,9 @@ func (s *PushStore) Lookup(ctx context.Context, e push.Event) (string, error) {
 	return outcome, err
 }
 
-func NewPushStore(db *sqlx.DB) *PushStore { return &PushStore{db: db} }
+func NewPushStore(db *sqlx.DB) *PushStore { return &PushStore{db: db, ready: make(chan struct{}, 1)} }
+
+func (s *PushStore) DeliveryReady() <-chan struct{} { return s.ready }
 
 type pushBinding struct {
 	Bind  string
@@ -183,6 +186,13 @@ func (s *PushStore) Admit(ctx context.Context, e push.Event, app, template strin
 	}
 	if err = tx.Commit(); err != nil {
 		return "", err
+	}
+	// Hints coalesce. Remote replicas and retries still use the database poll.
+	if outcome == "queued" {
+		select {
+		case s.ready <- struct{}{}:
+		default:
+		}
 	}
 	s.outcomes.add(outcome, 1)
 	if outcome == "expired" {

@@ -86,3 +86,20 @@ func TestPublisherRetriesLocalAckWithoutAnotherPOST(t *testing.T) {
 		t.Fatal(calls, q.calls, err)
 	}
 }
+
+type probeCount struct {
+	UserEventQueue
+	calls atomic.Int32
+}
+
+func (q *probeCount) ClaimProbe(context.Context) (string, error)                { q.calls.Add(1); return "", nil }
+func (q *probeCount) ClaimUserEvents(context.Context, int) ([]UserEvent, error) { return nil, nil }
+func TestPublisherRetainsTwoProbeSlots(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 1800*time.Millisecond)
+	defer cancel()
+	q := new(probeCount)
+	Publisher{Queue: q}.Run(ctx)
+	if n := q.calls.Load(); n != 4 {
+		t.Fatalf("probe calls=%d, want 4", n)
+	}
+}

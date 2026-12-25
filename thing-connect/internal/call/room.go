@@ -26,6 +26,7 @@ const (
 )
 
 type Room struct {
+	ProofRequired   bool              `json:"proof_required,omitempty"`
 	RejectedTargets []string          `json:"rejected_targets,omitempty"`
 	CallerNames     map[string]string `json:"caller_names,omitempty"`
 	RoomID          string            `json:"room_id"`
@@ -58,7 +59,8 @@ type Rooms interface {
 	Current(context.Context, string) (*Room, error)
 	// Answer is idempotent for the winning device. It atomically releases any
 	// previous room and claims the new room, without recreating a cancelled room.
-	Answer(context.Context, string, string, string) (AnswerResult, error)
+	// The final argument pins required proof. A stale weaker answer must fail.
+	Answer(context.Context, string, string, string, bool) (AnswerResult, error)
 	// End checks actor permissions against live state. callerOnly is for cancel.
 	End(context.Context, string, string, bool, string) (*Room, error)
 	// EndCurrent ends the room the device holds at commit time, as End would for

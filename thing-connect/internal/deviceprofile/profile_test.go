@@ -282,3 +282,24 @@ func TestLegacyWatchFlagPreservesStream(t *testing.T) {
 		}
 	}
 }
+
+func TestProjectionFiltersStoredFieldsWithoutRelaxingReports(t *testing.T) {
+	for _, scene := range []string{"stream", "call", "voip"} {
+		for _, raw := range []string{`{"unknown":true}`, `{"audio_rate":null}`, `{"audio_rate":8000,"private":1}`, `{"up_video_streamid":16}`, `{"controls":{"center":{"label":"12345"}}}`} {
+			store := &storeStub{bound: true}
+			if err := NewService(store).Report(context.Background(), "device", map[string]json.RawMessage{scene: json.RawMessage(raw)}); !errors.Is(err, ErrInvalid) || store.written != nil {
+				t.Fatalf("invalid %s report reached persistence: %s", scene, raw)
+			}
+		}
+	}
+	raw := `{"stream":{"controls":{"keys":[{"slot":"k1"},{"slot":"k1"}]},"aspect_ratio":"4:3","up_audio_streamid":0,"up_video_streamid":7,"up_video_mt":["h264","bad"],"secret":1},"call":{"connection_proof_v1":true,"future":1},"private":{"audio_rate":8000}}`
+	got, _ := json.Marshal(Public(&raw))
+	if string(got) != `{"call":{"connection_proof_v1":true},"stream":{"aspect_ratio":"4:3","up_audio_streamid":0,"up_video_streamid":7}}` {
+		t.Fatal(string(got))
+	}
+	before := omittedScenes.Load()
+	raw = `{"stream":{"bad":1},"call":{},"voip":{"audio_rate":0}}`
+	if got := Public(&raw); len(got) != 1 || got["call"] == nil || omittedScenes.Load() != before+2 {
+		t.Fatal(got)
+	}
+}

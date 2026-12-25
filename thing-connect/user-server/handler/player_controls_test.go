@@ -91,7 +91,7 @@ func TestPlayerControlsLifecycle(t *testing.T) {
 	}
 	db.MustExec("INSERT INTO device_pool(device_id,device_key,status) VALUES('controls125','fixture',1)")
 	db.MustExec("INSERT INTO device_bind(device_id,device_name,user_id,last_user_id,bind_time) VALUES('controls125','fixture',?,?,NOW())", owner, owner)
-	db.MustExec(`INSERT INTO device_profile(device_id,profile) VALUES('controls125','{"stream":{"controls":{"center":{"label":"启动"}}}}')`)
+	db.MustExec(`INSERT INTO device_profile(device_id,profile) VALUES('controls125','{"call":{"connection_proof_v1":true,"future":1},"private":{"audio_rate":8000},"stream":{"future":1,"up_video_streamid":6,"controls":{"center":{"label":"启动"}}}}')`)
 	profile := deviceprofile.NewService(mysql.NewDeviceProfileStore(db))
 	controls := playercontrols.New(mysql.NewPlayerControls(db), profile)
 	r := gin.New()
@@ -120,7 +120,8 @@ func TestPlayerControlsLifecycle(t *testing.T) {
 			Code int
 			Data struct {
 				playercontrols.View
-				Watch playercontrols.View `json:"player_controls"`
+				Profiles map[string]map[string]json.RawMessage `json:"profiles"`
+				Watch    playercontrols.View                   `json:"player_controls"`
 			}
 		}
 		if json.Unmarshal(w.Body.Bytes(), &result) != nil || w.Code != status || result.Code != code || w.Header().Get("Cache-Control") != "no-store" {
@@ -129,6 +130,10 @@ func TestPlayerControlsLifecycle(t *testing.T) {
 		if method == "POST" {
 			if status == 200 {
 				checkWatchResponse(t, w.Body.Bytes())
+				profiles := result.Data.Profiles
+				if len(profiles) != 2 || string(profiles["call"]["connection_proof_v1"]) != "true" || string(profiles["stream"]["up_video_streamid"]) != "6" || profiles["stream"]["future"] != nil {
+					t.Fatal("invalid watch projection")
+				}
 			} else if status == 403 && !strings.Contains(w.Body.String(), "当前账号无权查看该设备") {
 				t.Fatal("wrong watch denial")
 			}

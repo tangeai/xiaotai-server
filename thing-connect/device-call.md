@@ -242,7 +242,7 @@ Content-Type: application/json
 
 ## 同端点连接校验
 
-支持安全区分共享观看的设备，在 `profiles.call` 上报 `connection_proof_v1=true`。主叫要求校验时，具备该能力的被叫接听请求同时传 `connection_proof:true`。服务端只向抢接成功的设备返回 `call_grant`。
+支持安全区分共享观看的设备，在 `profiles.call` 上报 `connection_proof_v1=true`。建房或成功接听时确定的校验要求在房间存续期间有效，重复接听也必须满足。未记录要求的房间在接听时检查主叫能力，读取失败时请重试。主叫要求校验时，具备该能力的被叫接听请求同时传 `connection_proof:true`。服务端只向抢接成功的设备返回 `call_grant`。
 
 1. 被叫通过原有 `TiRtcConnect` 获得实际连接句柄，在同一命令通道发送 `0x00018002` 与 UTF-8 JSON `{"call_grant":"…","room_id":"…"}`。被叫等待确认期间不订阅，也不发送媒体。
 2. 主叫收到入站连接后维持待验证状态，使用该原生句柄的随机连接编号调用[核验设备通话连接](api-reference.md#post-v1calldeviceconnectionclaim)。主叫核对成功响应中的房间和已接听对端，通过后才赋予 CALL 权限并回送 `0x00018003`，正文为 `{"ok":true}`。

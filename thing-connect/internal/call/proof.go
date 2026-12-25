@@ -37,13 +37,27 @@ func NewConnectionProofs(store ProofStore, profiles ProofProfiles) *ConnectionPr
 	return &ConnectionProofs{store: store, profiles: profiles}
 }
 
-func (s *ConnectionProofs) Required(ctx context.Context, caller string, offered bool) (bool, error) {
+func (s *ConnectionProofs) Declared(ctx context.Context, caller string) (bool, error) {
 	profiles, err := s.profiles.PublicSnapshot(ctx, caller)
 	if err != nil {
 		return false, err
 	}
 	var enabled bool
 	_ = json.Unmarshal(profiles["call"]["connection_proof_v1"], &enabled)
+	return enabled, nil
+}
+
+// Required preserves the creation-time requirement after profile replacement. Older rooms
+// have no flag, so retain the answer-time check for those and new opt-ins.
+func (s *ConnectionProofs) Required(ctx context.Context, room Room, offered bool) (bool, error) {
+	enabled := room.ProofRequired
+	if !enabled {
+		var err error
+		enabled, err = s.Declared(ctx, room.Caller)
+		if err != nil {
+			return false, err
+		}
+	}
 	if enabled && !offered {
 		return false, ErrProofUnsupported
 	}

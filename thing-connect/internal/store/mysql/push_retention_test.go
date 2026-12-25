@@ -83,7 +83,7 @@ func TestRetentionWithRecognitionCompletion(t *testing.T) {
 		if phase%2 == 1 {
 			go func() {
 				for {
-					if err := s.CleanUserEvents(ctx); err != nil {
+					if _, err := s.PruneUserEvents(ctx); err != nil {
 						cleaned <- err
 						return
 					}
@@ -128,5 +128,26 @@ func TestRetentionWithRecognitionCompletion(t *testing.T) {
 	var generated int
 	if err := db.Get(&generated, "SELECT COUNT(*) FROM recognition_user_event_outbox WHERE device_id=?", dev); err != nil || generated != 400 {
 		t.Fatal("registered", generated, err)
+	}
+}
+
+func TestHistoryBatchesStayOutsideUrgentMaintenance(t *testing.T) {
+	db := openTestDB(t)
+	ctx := context.Background()
+	s := m.NewRecognitionStore(db)
+	device := uniqueDevID()
+	defer db.Exec("DELETE FROM recognition_user_event_outbox WHERE device_id=?", device)
+	for i := 0; i < 2; i++ {
+		db.MustExec(`INSERT INTO recognition_user_event_outbox(device_id,bind_id,source_event_id,event_type,occurred_at,registered_at,next_at,status,expires_at)
+ WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM seq WHERE n<1000)
+ SELECT ?,'b',CONCAT(?,'-',n,':alarm'),'alarm',UTC_TIMESTAMP(6),UTC_TIMESTAMP(6)-INTERVAL 74 HOUR,UTC_TIMESTAMP(6),'accepted',UTC_TIMESTAMP(6) FROM seq`, device, i)
+	}
+	if err := s.CleanUserEvents(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []int64{1000, 1000, 0} {
+		if n, err := s.PruneUserEvents(ctx); err != nil || n != want {
+			t.Fatalf("history count=%d want=%d err=%v", n, want, err)
+		}
 	}
 }

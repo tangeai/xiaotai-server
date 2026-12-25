@@ -41,7 +41,7 @@ func TestAdminDeviceProfileDataKeepsVoIPContractAndAddsMetadata(t *testing.T) {
 }
 
 func TestManagedDeviceProjectsProfilesWithoutSecrets(t *testing.T) {
-	profile := `{"hardware":{"chip_model":"ESP32-S3"},"stream":{"audio_rate":16000,"up_video_mt":["h264","mjpeg"]},"call":{"audio_channels":1},"voip":{"audio_rate":8000,"device_key":"secret-value"},"credentials":{"token":"secret-value"}}`
+	profile := `{"hardware":{"chip_model":"ESP32-S3"},"stream":{"future":"secret-value","audio_rate":16000,"up_video_mt":["h264","mjpeg"]},"call":{"private":"secret-value","connection_proof_v1":true,"audio_channels":1},"voip":{"audio_rate":8000,"device_key":"secret-value"},"credentials":{"token":"secret-value"}}`
 	device := ManagedDevice{Profile: &profile}
 	device.projectProfileMetadata()
 	for _, scene := range []string{"stream", "call", "voip"} {
@@ -55,6 +55,9 @@ func TestManagedDeviceProjectsProfilesWithoutSecrets(t *testing.T) {
 	}
 	if strings.Contains(string(raw), "secret-value") || strings.Contains(string(raw), "credentials") {
 		t.Fatal("profile projection leaked private fields")
+	}
+	if string(device.Profiles["call"]["connection_proof_v1"]) != "true" {
+		t.Fatal("missing proof capability")
 	}
 	if string(device.Profiles["stream"]["up_video_mt"]) != `["h264","mjpeg"]` {
 		t.Fatal("codec list changed")

@@ -5,6 +5,8 @@ import (
 	"errors"
 	"log/slog"
 	"time"
+
+	"thing-connect/internal/workpoll"
 )
 
 var ErrQueueEmpty = errors.New("通知队列暂无可领取任务")
@@ -40,6 +42,7 @@ const (
 )
 
 type DeliveryQueue interface {
+	DeliveryReady() <-chan struct{}
 	ClaimPush(context.Context) (*Delivery, error)
 	FinishPush(context.Context, Delivery, Result) error
 	MaintainPush(context.Context) error
@@ -49,8 +52,15 @@ type Channel interface {
 }
 
 func RunDelivery(ctx context.Context, q DeliveryQueue, ch Channel, metrics *DeliveryMetrics) {
-	for ctx.Err() == nil {
+	workpoll.Run(ctx, 8, 250*time.Millisecond, q.DeliveryReady(), func(wake func()) (bool, error) {
 		d, err := q.ClaimPush(ctx)
+		if errors.Is(err, ErrQueueEmpty) {
+			return false, nil
+		}
+		// A nil delivery with no error means the claim cancelled stale access.
+		if err == nil {
+			wake()
+		}
 		if err == nil && d != nil {
 			send, cancel := context.WithTimeout(ctx, min(15*time.Second, time.Until(d.Expires)))
 			started := time.Now()
@@ -63,17 +73,11 @@ func RunDelivery(ctx context.Context, q DeliveryQueue, ch Channel, metrics *Deli
 			metrics.observeLatency(*d, result, time.Since(started))
 			err = finishDelivery(ctx, q, *d, result)
 		}
-		if err != nil && !errors.Is(err, ErrQueueEmpty) && ctx.Err() == nil {
+		if err != nil && ctx.Err() == nil {
 			slog.Warn("微信投递队列暂时不可用")
 		}
-		if err != nil || d == nil {
-			select {
-			case <-ctx.Done():
-				return
-			case <-time.After(250 * time.Millisecond):
-			}
-		}
-	}
+		return err == nil, err
+	})
 }
 
 // Retry the database acknowledgement under the original lease. The channel

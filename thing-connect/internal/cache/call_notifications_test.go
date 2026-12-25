@@ -72,7 +72,7 @@ func TestCallNotificationsLeaseSnapshotAndAppend(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatal(err)
 	}
-	if _, err := f.store.Answer(ctx, r.RoomID, r.Caller, r.Targets[0]); err != nil {
+	if _, err := f.store.Answer(ctx, r.RoomID, r.Caller, r.Targets[0], false); err != nil {
 		t.Fatal(err)
 	}
 	// Appending an answer cannot reset the lease or overtake the incoming event.
@@ -127,7 +127,7 @@ func TestCallNotificationsHangupFailureSurvivesRoomDeletion(t *testing.T) {
 	if err := s.Dispatch(ctx, 1); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Answer(ctx, r.RoomID, r.Caller, r.Targets[0]); err != nil {
+	if _, err := s.Answer(ctx, r.RoomID, r.Caller, r.Targets[0], false); err != nil {
 		t.Fatal(err)
 	}
 	sink.fail = true
@@ -172,7 +172,7 @@ func TestCallNotificationsAgePersistsThroughRetryAndNewMessages(t *testing.T) {
 	if err := f.store.RetryNotification(ctx, event, time.Minute); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.store.Answer(ctx, r.RoomID, r.Caller, r.Targets[0]); err != nil {
+	if _, err := f.store.Answer(ctx, r.RoomID, r.Caller, r.Targets[0], false); err != nil {
 		t.Fatal(err)
 	}
 	b, err := f.store.Backlog(ctx)
@@ -362,7 +362,7 @@ func TestCallNotificationsAppendReplacesEvictedLeasedList(t *testing.T) {
 	if err := f.rdb.Del(ctx, "call:outbox:room:"+r.RoomID).Err(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.store.Answer(ctx, r.RoomID, r.Caller, r.Targets[0]); err != nil {
+	if _, err := f.store.Answer(ctx, r.RoomID, r.Caller, r.Targets[0], false); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.store.CompleteNotification(ctx, old); err != nil {
@@ -399,12 +399,12 @@ func TestCallNotificationsRequestFlushOnlyDeliversChangedRoom(t *testing.T) {
 	}
 
 	// Auto-switch cancels the answering device's previous room in the same request.
-	if _, err := service.Answer(ctx, r.RoomID, r.Caller, r.Targets[0]); err != nil {
+	if _, err := service.Answer(ctx, r.RoomID, r.Caller, r.Targets[0], false); err != nil {
 		t.Fatal(err)
 	}
 	switched := f.create(t, "switched", "caller-c", "callee-b")
 	delivered = nil
-	result, err := service.Answer(ctx, switched.RoomID, switched.Caller, r.Targets[0])
+	result, err := service.Answer(ctx, switched.RoomID, switched.Caller, r.Targets[0], false)
 	if err != nil || result.Previous == nil || result.Previous.RoomID != r.RoomID {
 		t.Fatalf("auto-switch: %+v %v", result, err)
 	}

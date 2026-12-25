@@ -7,7 +7,7 @@ test('播放不依赖微信通话授权，不借用 voip profile', () => {
   for (const state of ['unknown', 'missing', 'disabled', 'authorized'] as const) {
     assert.deepEqual(decideMedia('playback', device, state, weapp), { action: 'playback', profile: device.profiles!.stream });
   }
-  assert.equal(decideMedia('playback', { ...device, profiles: { voip: { up_video_mt: 'h264' } } }, 'authorized', weapp).action, 'blocked');
+  assert.deepEqual(decideMedia('playback', { ...device, profiles: { voip: { up_video_mt: 'h264' }, call: { up_video_mt: 'none' } } }, 'authorized', weapp), { action: 'playback', profile: {} });
 });
 test('实时流有视频不代表微信通话有视频', () => {
   const result = decideMedia('wechat-voice', device, 'authorized', weapp);
@@ -53,11 +53,11 @@ test('浏览器不调用微信授权或通话，能力缺失不静默降级为�
   assert.equal(decideMedia('playback', device, 'authorized', { ...weapp, playback: false }).action, 'blocked');
 });
 
-test('分享设备无需上报播放能力，存在 stream 时沿用设备参数', () => {
+test('主人和访客无需上报播放能力，存在 stream 时沿用设备参数', () => {
   const web: PlatformCapabilities = { platform: 'h5', playback: true, authorization: false, wechatCall: false };
   for (const platform of [weapp, web]) {
-    for (const profiles of [undefined, { voip: device.profiles!.voip }, device.profiles]) {
-      const shared: Device = { ...device, share_id: '17', profiles };
+    for (const share_id of [undefined, '17']) for (const profiles of [undefined, { stream: {} }, { stream: { up_video_mt: 'none' } }, { voip: device.profiles!.voip }, device.profiles]) {
+      const shared: Device = { ...device, share_id, profiles };
       assert.deepEqual(decideMedia('playback', shared, 'unknown', platform), { action: 'playback', profile: shared.profiles?.stream ?? {} });
       assert.equal(decideMedia('playback', { ...shared, online: false }, 'authorized', platform).action, 'blocked');
     }

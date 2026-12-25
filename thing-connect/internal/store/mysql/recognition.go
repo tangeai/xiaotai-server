@@ -870,7 +870,7 @@ func (s *RecognitionStore) ClaimStagePool(c context.Context, pool string) (*r.Wo
 		if e = tx.Commit(); e != nil {
 			return nil, e
 		}
-		return nil, r.ErrNotFound
+		return nil, r.ErrClaimCancelled
 	}
 
 	for i := range v.Task.Results {
@@ -897,7 +897,7 @@ func (s *RecognitionStore) ClaimStagePool(c context.Context, pool string) (*r.Wo
 				if e = tx.Commit(); e != nil {
 					return nil, e
 				}
-				return nil, r.ErrNotFound
+				return nil, r.ErrClaimCancelled
 			}
 		}
 		lease := recID()

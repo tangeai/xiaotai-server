@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"thing-connect/internal/push"
+	"thing-connect/internal/workpoll"
 )
 
 type UserEvent struct {
@@ -114,14 +115,34 @@ func (p Publisher) send(ctx context.Context, v UserEvent) string {
 	return retry
 }
 func (p Publisher) Run(ctx context.Context) {
-	nextProbe := time.Time{}
-	for ctx.Err() == nil {
-		if time.Now().After(nextProbe) {
-			p.probe(ctx)
-			nextProbe = time.Now().Add(time.Second)
+	// Preserve the two publishers' probe budget, staggered by half a second.
+	// Start each delay after the acknowledgement: a fixed ticker can arrive
+	// just before the database deadline and cost another full interval.
+	ready := make(chan struct{}, 1)
+	var probes sync.WaitGroup
+	probes.Add(1)
+	go func() {
+		defer probes.Done()
+
+		for ctx.Err() == nil {
+			if p.probe(ctx) {
+				select {
+				case ready <- struct{}{}:
+				default:
+				}
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(500 * time.Millisecond):
+			}
 		}
+	}()
+	defer probes.Wait()
+	workpoll.Run(ctx, 2, 250*time.Millisecond, ready, func(wake func()) (bool, error) {
 		batch, err := p.Queue.ClaimUserEvents(ctx, 16)
 		if err == nil && len(batch) > 0 {
+			wake()
 			var wg sync.WaitGroup
 			for i := range batch {
 				wg.Add(1)
@@ -147,17 +168,11 @@ func (p Publisher) Run(ctx context.Context) {
 		if err != nil && ctx.Err() == nil {
 			slog.Warn("识别通知队列暂不可用")
 		}
-		if err != nil || len(batch) == 0 {
-			select {
-			case <-ctx.Done():
-				return
-			case <-time.After(250 * time.Millisecond):
-			}
-		}
-	}
+		return len(batch) > 0, err
+	})
 }
 
-func (p Publisher) probe(ctx context.Context) {
+func (p Publisher) probe(ctx context.Context) bool {
 	lease, err := p.Queue.ClaimProbe(ctx)
 	if err == nil && lease != "" {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(p.BaseURL, "/")+"/v1/push/internal/auth", nil)
@@ -173,8 +188,11 @@ func (p Publisher) probe(ctx context.Context) {
 		}
 		if err = p.Queue.FinishProbe(ctx, lease, ok); err != nil {
 			slog.Warn("鉴权探测回写失败")
+			return false
 		}
+		return ok
 	}
+	return false
 }
 
 // Retrying the fenced transaction is safe even after an ambiguous COMMIT.

@@ -429,6 +429,11 @@ func TestUnifiedAIRecognitionEndToEndIntegration(t *testing.T) {
 			t.Fatalf("Complete(%s) failed: %v", w.Stage, err)
 		}
 	}
+	for _, wrong := range []string{r.PoolVision, r.PoolAsync} {
+		if work, err := recStore.ClaimStagePool(ctx, wrong); work != nil || !errors.Is(err, r.ErrNotFound) {
+			t.Fatalf("wrong pool %s claimed fast work: %v", wrong, err)
+		}
+	}
 	runOneStage(r.PoolFast) // analysis
 	runOneStage(r.PoolFast) // tts (uploaded to OSS)
 	// Device downloads TTS transparently via legacy Audio() path from OSS!

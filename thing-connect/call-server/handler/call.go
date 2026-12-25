@@ -102,10 +102,18 @@ func (s *Server) postCallRequest(c *gin.Context) {
 	}
 
 	roomID := "d_roomid_" + strings.ReplaceAll(uuidv4(), "-", "")
-	existingRoomID, err := s.rooms.Create(ctx, call.Room{
+	room := call.Room{
 		RoomID: roomID, Caller: caller, Targets: body.Targets, CallType: body.CallType, CallerNames: callerNames,
 		CreatedAt: time.Now().UTC().Format(time.RFC3339),
-	}, offline, time.Duration(s.Config().Service.RoomTTLHours)*time.Hour)
+	}
+	if s.connectionProofs != nil {
+		room.ProofRequired, err = s.connectionProofs.Declared(ctx, caller)
+		if err != nil {
+			apiresp.Fail(c, apiresp.ErrInternal, "读取主叫设备通话能力失败")
+			return
+		}
+	}
+	existingRoomID, err := s.rooms.Create(ctx, room, offline, time.Duration(s.Config().Service.RoomTTLHours)*time.Hour)
 	if err != nil {
 		s.callError(c, err)
 		return
@@ -159,7 +167,7 @@ func (s *Server) postDeviceInfo(c *gin.Context) {
 
 	proofRequired := false
 	if s.connectionProofs != nil {
-		proofRequired, err = s.connectionProofs.Required(ctx, rm.Caller, body.ConnectionProof)
+		proofRequired, err = s.connectionProofs.Required(ctx, *rm, body.ConnectionProof)
 		if errors.Is(err, call.ErrProofUnsupported) {
 			apiresp.Fail(c, apiresp.ErrForbidden, "当前设备版本不支持该通话的连接校验")
 			return
@@ -181,7 +189,7 @@ func (s *Server) postDeviceInfo(c *gin.Context) {
 		s.callError(c, err)
 		return
 	}
-	_, err = s.rooms.Answer(ctx, body.RoomID, body.DeviceID, self)
+	_, err = s.rooms.Answer(ctx, body.RoomID, body.DeviceID, self, proofRequired)
 	if err != nil {
 		s.callError(c, err)
 		return

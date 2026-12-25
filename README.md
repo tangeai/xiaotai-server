@@ -76,6 +76,8 @@ curl -fL "https://github.com/tangeai/xiaotai-sim/releases/latest/download/XiaoTa
 2. 打开[小钛设备页](https://xiaotai.chat/devices)，用邮箱注册或登录，点击「添加设备」并输入绑定码。
 3. 设备显示「在线」后，点击「实时」查看摄像头画面，点击播放器声音按钮收听麦克风音频。
 
+设备主人与有效分享访客均可主动打开在线设备的实时画面。未上报 `stream` 时使用默认流参数。未收到媒体时可退出或手动重试。
+
 用微信扫描下方二维码可打开小程序体验微信通话。自建部署时，需在微信公众平台开通 IoT VoIP 并配置 `wmpf-voip` 插件，详见[小程序接入说明](thing-connect-client/README.md)。
 
 ![小钛微信小程序体验二维码](images/voip/tangexiaotai-wx.png)

@@ -11,7 +11,7 @@ const sdk = `
     on(name, listener){ this.listeners.set(name, listener); }
     off(name, listener){ if (this.listeners.get(name) === listener) this.listeners.delete(name); }
     async connect(options){window.connectedWith=options}
-    disconnect(){}
+    disconnect(){window.released=true}
     subscribeVideo(){
       window.sendVideo = () => this.listeners.get('videoChannelMessage-11')?.({data:new ArrayBuffer(24)});
       window.disconnectDevice = () => this.listeners.get('connectionStateChange')?.({state:'disconnected'});
@@ -49,7 +49,7 @@ async function check(browser, embedded, expiry, revokeOnRetry = false) {
         assert.equal(route.request().method(),'POST');
         assert.deepEqual(route.request().postDataJSON(),{device_id:'one'});
         if (revokeOnRetry && requests.length > 1) return route.fulfill({status:403,json:{code:40300,msg:"fixture"}});
-        const data={token:'rtc',app_id:'app',device_name:'客厅'};
+        const data={token:'rtc',app_id:'app',device_name:'客厅',profiles:{voip:{up_video_mt:'none',up_video_streamid:4}}};
         return route.fulfill({json:{code:200,data}});
       }
       if(url.pathname==='/static/js/tirtc.es.min.js')return route.fulfill({contentType:'text/javascript',body:sdk});
@@ -71,6 +71,8 @@ async function check(browser, embedded, expiry, revokeOnRetry = false) {
       assert.equal(await page.evaluate(()=>window.sentCommand),undefined);
       assert.equal(await talk.isDisabled(),true);
       assert.doesNotMatch(await page.getByRole('status').textContent(),/^已连接/);
+      assert.equal(requests.length,1);
+      assert.equal(await page.evaluate(()=>window.mic),undefined);
       if (revokeOnRetry) {
         await page.evaluate(()=>window.disconnectDevice());
         await page.evaluate(()=>{window.connectedWith=undefined});
@@ -96,6 +98,11 @@ async function check(browser, embedded, expiry, revokeOnRetry = false) {
       }else{
         assert.equal(await page.getByRole('button',{name:/返回设备列表/}).count(),1);
       }
+    }
+    if (!expiry) {
+      await page.evaluate(()=>window.dispatchEvent(new Event('pagehide')));
+      assert.equal(await page.evaluate(()=>window.released),true);
+      assert.equal(requests.length,1);
     }
     assert.equal(new URL(page.url()).hash,'');
     assert.equal(await page.evaluate(()=>localStorage.getItem('token')),embedded?'{"data":"browser"}':'browser');

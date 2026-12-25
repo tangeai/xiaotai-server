@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { MediaSession, streamIds, type MediaSDK, type PlayerState } from '../player/session.ts';
 
-function player(connect: () => Promise<void> = async () => {}, autoFrame = true, audioOnly = false, in_call = false) {
+function player(connect: () => Promise<void> = async () => {}, autoFrame = true, audioOnly: boolean | Record<string, unknown> = false, in_call = false) {
   const calls: string[] = [];
   let state: PlayerState;
   const signals: AbortSignal[] = [];
@@ -73,7 +73,7 @@ function player(connect: () => Promise<void> = async () => {}, autoFrame = true,
   };
   const session = new MediaSession('device', async () => sdk, async signal => {
     signals.push(signal);
-    return { token: 'test', app_id: 'app', in_call, player_controls:{can_edit:true,has_override:false,effective:defaults}, ...(audioOnly && { profiles: { stream: { up_video_mt: [] } } }) };
+    return { token: 'test', app_id: 'app', in_call, player_controls:{can_edit:true,has_override:false,effective:defaults}, ...(audioOnly && { profiles: { stream: audioOnly === true ? { up_video_mt: [] } : audioOnly } }) };
   }, next => { state = next; });
   return { session, calls, sent, fail:()=>fail(), connection:()=>connection, signals, emit, frame, state: () => state };
 }
@@ -199,5 +199,29 @@ test('in-call watch suppresses hardware controls', async () => {
   await p.session.start();
   p.session.holds.press('k1', defaults.keys[0], 'click');
   assert.equal(p.sent.length, 0);
+  p.session.close();
+});
+
+test('empty and custom streams use only the selected frame and one credential per attempt', async () => {
+  for (const stream of [{}, { up_video_streamid: 5 }]) {
+    const p = player(undefined, false, stream);
+    await Promise.all([p.session.start(), p.session.start()]);
+    assert.equal(p.signals.length, 1);
+    p.emit('videoChannelMessage-' + (stream.up_video_streamid ?? 11), { data: new ArrayBuffer(24) });
+    assert.equal(p.state().connected, true);
+    assert.ok(!p.calls.includes('start mic'));
+    p.session.close();
+    assert.ok(p.calls.includes('disconnect'));
+  }
+});
+
+test('explicit none allows a silent exit and manual retry without starting the microphone', async () => {
+  const p = player(undefined, false, { up_video_mt: 'none' });
+  await p.session.start();
+  assert.deepEqual(p.calls, ['subscribe audio']);
+  p.session.close();
+  await p.session.start();
+  assert.equal(p.signals.length, 2);
+  assert.ok(!p.calls.includes('start mic'));
   p.session.close();
 });

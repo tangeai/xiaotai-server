@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"thing-connect/internal/objstore"
+	"thing-connect/internal/workpoll"
 )
 
 var requestID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
@@ -703,6 +704,8 @@ func (s *Service) Run(ctx context.Context) {
 	}
 }
 
+var ErrClaimCancelled = errors.New("识别任务领取时已撤销")
+
 // RunFast executes fast stages (audio_direct analysis/tts and audio_asr_llm summary).
 func (s *Service) RunFast(ctx context.Context) {
 	s.runPool(ctx, PoolFast)
@@ -720,25 +723,13 @@ func (s *Service) RunVision(ctx context.Context) {
 }
 
 func (s *Service) runPool(ctx context.Context, pool string) {
-	tick := time.NewTicker(500 * time.Millisecond)
-	defer tick.Stop()
-	for {
-		if ctx.Err() != nil {
-			return
-		}
-		worked, err := s.stepPool(ctx, pool)
+	workpoll.Run(ctx, 2, 500*time.Millisecond, nil, func(wake func()) (bool, error) {
+		worked, err := s.stepPool(ctx, pool, wake)
 		if err != nil && !errors.Is(err, context.Canceled) {
 			slog.Error("recognition worker pool failed", "pool", pool)
 		}
-		if worked && err == nil {
-			continue
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-tick.C:
-		}
-	}
+		return worked, err
+	})
 }
 
 // RunOutbox delivers queued MQTT recognition notifications.
@@ -888,11 +879,11 @@ func (s *Service) step(ctx context.Context) error {
 			return e
 		}
 	}
-	_, err := s.stepPool(ctx, "")
+	_, err := s.stepPool(ctx, "", func() {})
 	return err
 }
 
-func (s *Service) stepPool(ctx context.Context, pool string) (bool, error) {
+func (s *Service) stepPool(ctx context.Context, pool string, wake func()) (bool, error) {
 	cfg := s.configCopy()
 	switch pool {
 	case PoolVision:
@@ -913,12 +904,17 @@ func (s *Service) stepPool(ctx context.Context, pool string) (bool, error) {
 	} else {
 		w, err = s.store.Claim(ctx)
 	}
+	if errors.Is(err, ErrClaimCancelled) {
+		wake()
+		return true, nil
+	}
 	if errors.Is(err, ErrNotFound) {
 		return false, nil
 	}
 	if err != nil || w == nil {
 		return false, err
 	}
+	wake()
 	timeout := modelCallTimeout
 	switch w.Stage {
 	case "summary":

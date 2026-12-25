@@ -27,6 +27,7 @@ import (
 	"thing-connect/internal/cache"
 	callservice "thing-connect/internal/call"
 	"thing-connect/internal/config"
+	"thing-connect/internal/deviceprofile"
 	"thing-connect/internal/mqttc"
 	mysqlstore "thing-connect/internal/store/mysql"
 	mysqlmigrate "thing-connect/internal/store/mysql/migrate"
@@ -135,6 +136,7 @@ func newCallSuiteWithRooms(t *testing.T, rooms func(*cache.CallRooms) callservic
 
 	r := gin.New()
 	contactHTTP := callhandler.NewServer(cfg, sqlDB, callservice.NewService(rooms(cache.NewCallRooms(rdb)), mqttc.NewCallNotifier(broker)), broker, devStore, mysqlstore.NewCallCleanupStore(sqlDB), mysqlstore.NewVoipAuthorizations(sqlDB))
+	contactHTTP.SetConnectionProofs(callservice.NewConnectionProofs(cache.NewCallRooms(rdb), deviceprofile.NewService(mysqlstore.NewDeviceProfileStore(sqlDB))))
 	contactHTTP.SetContactNames(mysqlstore.NewContactNamesStore(sqlDB))
 	contactHTTP.SetRemarks(voip.NewRemarks(mysqlstore.NewVoipRemarkStore(sqlDB), mqttc.NewRemarkNotifier(broker)))
 	contactHTTP.Register(r)
@@ -936,7 +938,7 @@ func TestCall_InternalUnbindEndsRoomAnsweredDuringUnbind(t *testing.T) {
 	var store *cache.CallRooms
 	race := &unbindRaceRooms{}
 	race.switchTo = func() {
-		if _, err := store.Answer(context.Background(), newRoom.RoomID, newCaller, device); err != nil {
+		if _, err := store.Answer(context.Background(), newRoom.RoomID, newCaller, device, false); err != nil {
 			t.Errorf("concurrent answer: %v", err)
 		}
 	}
@@ -963,7 +965,7 @@ func TestCall_InternalUnbindEndsRoomAnsweredDuringUnbind(t *testing.T) {
 			t.Fatalf("create %s: %q %v", r.RoomID, existing, err)
 		}
 	}
-	if _, err := store.Answer(ctx, oldRoom.RoomID, oldCaller, device); err != nil {
+	if _, err := store.Answer(ctx, oldRoom.RoomID, oldCaller, device, false); err != nil {
 		t.Fatal(err)
 	}
 
@@ -2053,5 +2055,36 @@ func TestCall_HangupPublishFailureRecoversAfterRestart(t *testing.T) {
 	}
 	if n, err := cs.rdb.LLen(context.Background(), "call:outbox:room:"+roomID).Result(); err != nil || n != 0 {
 		t.Fatalf("pending=%d err=%v", n, err)
+	}
+}
+
+func TestCallLateProofRequiredOnRetry(t *testing.T) {
+	cs := newCallSuite(t)
+	a, b := uniqueDeviceID(t), uniqueDeviceID(t)
+	cs.seedDevice(t, a, 1001)
+	cs.seedDevice(t, b, 1002)
+	cs.seedContact(t, a, b, 1001, 1002, 1)
+	cs.broker.SetOnline(b)
+	caller, callee := deviceJWT(t, cs.cfg.JWTSecret, a), deviceJWT(t, cs.cfg.JWTSecret, b)
+	id := dataString(t, cs.POST(t, "/v1/call/request", caller, map[string]any{"targets": []string{b}, "call_type": "audio"}), "room_id")
+	defer cs.POST(t, "/v1/call/hangup", caller, map[string]any{"room_id": id})
+	cs.sqlDB.MustExec(`INSERT INTO device_profile(device_id,profile) VALUES(?, '{"call":{"connection_proof_v1":true,"future":1}}')`, a)
+	defer cs.sqlDB.Exec("DELETE FROM device_profile WHERE device_id=?", a)
+	answer := func(offered bool) *apiResp {
+		return cs.POST(t, "/v1/call/device/info", callee, map[string]any{"device_id": a, "room_id": id, "purpose": "call", "connection_proof": offered})
+	}
+	grant := dataString(t, answer(true), "call_grant")
+	if grant == "" {
+		t.Fatal("missing grant")
+	}
+	cs.sqlDB.MustExec("DELETE FROM device_profile WHERE device_id=?", a)
+	if r := answer(false); r.Code != 40300 {
+		t.Fatalf("weaker retry: %d", r.Code)
+	}
+	claim := func(connection string) int {
+		return cs.POST(t, "/v1/call/device/connection/claim", caller, map[string]any{"room_id": id, "call_grant": grant, "connection_id": strings.Repeat(connection, 32)}).Code
+	}
+	if claim("a") != 200 || claim("a") != 200 || claim("b") != 40300 {
+		t.Fatal("connection fence changed")
 	}
 }

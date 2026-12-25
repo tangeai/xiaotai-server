@@ -30,6 +30,13 @@ local function room(id)
  local fields=redis.call('HGETALL',key)
  local r={room_id=id}
  for i=1,#fields,2 do r[fields[i]]=fields[i+1] end
+ -- A legacy grant can expire before its room. Preserve positive evidence
+ -- when first observed, even if this request is a rejected weak retry.
+ if not r.proof_required and r.status=='answered' and redis.call('EXISTS','call:connection-proof:'..id)==1 then
+  redis.call('HSET',key,'proof_required','1')
+  r.proof_required='1'
+ end
+ if r.proof_required then r.proof_required=true end
  r.targets=cjson.decode(r.targets or '[]')
  local rejected=redis.call('SMEMBERS',key..':rejected_by')
  if #rejected>0 then r.rejected_targets=rejected end
@@ -72,10 +79,14 @@ end
 local function insert_room(r,offline,ttl)
  local key='room:'..r.room_id
  redis.call('HSET',key,'caller',r.caller,'targets',cjson.encode(r.targets),'status','active','answered_by','','call_type',r.call_type,'created_at',r.created_at)
+ if r.proof_required then redis.call('HSET',key,'proof_required','1') end
  redis.call('PEXPIRE',key,ttl)
  redis.call('SET','room:lock:'..r.caller,r.room_id,'PX',ttl)
  for _,target in ipairs(offline) do redis.call('SADD',key..':rejected_by',target) end
  redis.call('PEXPIRE',key..':rejected_by',ttl)
+end
+local function require_proof(id)
+ redis.call('HSET','room:'..id,'proof_required','1')
 end
 local function save_answer(id,actor,ttl)
  redis.call('SET','room:lock:'..actor,id,'PX',ttl)
@@ -109,7 +120,7 @@ if not r then unlock(ARGV[1],id); return '' end
 return cjson.encode(r)
 `)
 var answerCallRoom = redis.NewScript(callRoomPrelude + call.RoomTransitions + `
-return answer_room(ARGV[1],ARGV[2],ARGV[3])
+return answer_room(ARGV[1],ARGV[2],ARGV[3],ARGV[4]=='1')
 `)
 var endCallRoom = redis.NewScript(callRoomPrelude + call.RoomTransitions + `
 return end_room(ARGV[1],ARGV[2],ARGV[3]=='1',ARGV[4])
@@ -177,9 +188,9 @@ func (s *CallRooms) transition(ctx context.Context, script *redis.Script, args [
 	}
 	return json.Unmarshal([]byte(raw), out)
 }
-func (s *CallRooms) Answer(ctx context.Context, id, caller, self string) (call.AnswerResult, error) {
+func (s *CallRooms) Answer(ctx context.Context, id, caller, self string, proofRequired bool) (call.AnswerResult, error) {
 	var out call.AnswerResult
-	err := s.transition(ctx, answerCallRoom, []interface{}{id, caller, self}, &out)
+	err := s.transition(ctx, answerCallRoom, []interface{}{id, caller, self, proofRequired}, &out)
 	return out, err
 }
 func (s *CallRooms) End(ctx context.Context, id, self string, callerOnly bool, reason string) (*call.Room, error) {
