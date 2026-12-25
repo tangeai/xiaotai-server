@@ -748,8 +748,8 @@ func TestUserService_UpdateDeviceName(t *testing.T) {
 func (f *fakeCacheStore) GetPendingBind(_ context.Context, _ string) (string, error) { return "", nil }
 func (f *fakeCacheStore) DelPendingBind(_ context.Context, _ string) error           { return nil }
 
-func (f *fakeCacheStore) AddIPFingerprint(_ context.Context, _, _ string, _ time.Duration) (bool, int64, error) {
-	return true, 1, nil
+func (f *fakeCacheStore) AdmitIPFingerprint(context.Context, string, string, int, time.Duration) (bool, error) {
+	return true, nil
 }
 
 func (f *fakeCacheStore) GetReportFingerprint(_ context.Context, _ string) (string, error) {

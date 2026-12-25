@@ -111,10 +111,10 @@ type CacheStore interface {
 	GetPendingBind(ctx context.Context, deviceID string) (string, error)
 	DelPendingBind(ctx context.Context, deviceID string) error
 
-	// AddIPFingerprint adds physHash to the IP's fingerprint set and returns
-	// (added=true, count) if the fingerprint is new, or (added=false, count)
-	// if it already existed. count is the total unique fingerprints from this IP.
-	AddIPFingerprint(ctx context.Context, ip, physHash string, window time.Duration) (added bool, count int64, err error)
+	// AdmitIPFingerprint atomically admits distinct fingerprints up to limit
+	// in a window starting at first admission. Repeats and denials never
+	// extend the window. An oversized legacy set blocks all admissions.
+	AdmitIPFingerprint(ctx context.Context, ip, physHash string, limit int, window time.Duration) (allowed bool, err error)
 
 	// GetReportFingerprint returns the stored baseline physHash for deviceID,
 	// or an empty string if no record exists.

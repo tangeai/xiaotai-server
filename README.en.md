@@ -109,6 +109,12 @@ Sign in at [Admin](http://127.0.0.1:8080/admin/) and check the [user login page]
 
 For the full stack, use `./init-configs.sh --full` in step 2 and `docker compose --profile full up -d --wait` in step 4. Follow the Docker guide before exposing services publicly.
 
+### Rolling upgrades for unsigned device reports
+
+Device instances share one Redis set per IP. With a consistent policy, each fixed window admits up to 50 distinct MACs in 60 seconds by default, starting at the first admission. Later admissions, repeats and denials leave the deadline unchanged. Traffic can cluster on both sides of a window boundary, so cumulative admissions can exceed those under the legacy policy.
+
+Roll Device instances forward or back in any order while reports continue. Keep the same Redis data and policy. Legacy writers can extend deadlines, record rejected members and allow repeats above the limit. Fixed-window instances reject all unsigned reports for an IP while its set exceeds the current limit. Mixed versions provide no fleet-wide cap. The fixed-window guarantee applies across the fleet after the last legacy write completes and all inherited windows expire. Rollback restores legacy behavior and keeps any unexpired sets. See the [rollout guide (Chinese)](thing-connect/deployment.md#device-ip-window).
+
 ## Secondary development
 
 ### Repository layout

@@ -46,9 +46,10 @@ type fakeCacheForDevice struct {
 	verifyOK      bool
 	nonceOK       bool
 	replay        []byte
-	fpAdded       bool
-	fpCount       int64
-	fpBlock       bool
+	fpDenied      bool
+	fpErr         error
+	fpLimit       int
+	fpWindow      time.Duration
 	globalPending int64
 	reportFP      string // GetReportFingerprint return value
 	pendingBind   string
@@ -114,11 +115,9 @@ func (f *fakeCacheForDevice) GetPendingBind(_ context.Context, _ string) (string
 }
 func (f *fakeCacheForDevice) DelPendingBind(_ context.Context, _ string) error { return nil }
 
-func (f *fakeCacheForDevice) AddIPFingerprint(_ context.Context, _, _ string, _ time.Duration) (bool, int64, error) {
-	if f.fpBlock {
-		return false, 0, errors.New("redis down")
-	}
-	return f.fpAdded, f.fpCount, nil
+func (f *fakeCacheForDevice) AdmitIPFingerprint(_ context.Context, _, _ string, limit int, window time.Duration) (bool, error) {
+	f.fpLimit, f.fpWindow = limit, window
+	return !f.fpDenied, f.fpErr
 }
 func (f *fakeCacheForDevice) GetReportFingerprint(_ context.Context, _ string) (string, error) {
 	return f.reportFP, nil
@@ -309,10 +308,16 @@ func TestDeviceService_Report_VerifyPending(t *testing.T) {
 
 func TestDeviceService_Report_IPFingerprint_WithinLimit(t *testing.T) {
 	cfg := DefaultServiceConfig()
-	svc := NewDeviceService(&fakeDeviceStore{}, &fakeCacheForDevice{verifyOK: true, fpAdded: true, fpCount: int64(cfg.IPRateLimitMaxFingerprints)}, "secret", cfg)
+	cache := &fakeCacheForDevice{verifyOK: true}
+	svc := NewDeviceService(&fakeDeviceStore{}, cache, "secret", cfg)
+	cfg.IPRateLimitMaxFingerprints, cfg.IPRateLimitWindow = 7, 23*time.Second
+	svc.UpdateConfig(cfg)
 	result, err := svc.Report(context.Background(), testIP, noHdr, "AA:BB:CC:DD:EE:01", "")
 	if err != nil {
 		t.Fatalf("want nil, got %v", err)
+	}
+	if cache.fpLimit != 7 || cache.fpWindow != 23*time.Second {
+		t.Fatalf("unexpected IP policy: %d, %v", cache.fpLimit, cache.fpWindow)
 	}
 	if result.Code == "" {
 		t.Error("want non-empty Code")
@@ -321,18 +326,27 @@ func TestDeviceService_Report_IPFingerprint_WithinLimit(t *testing.T) {
 
 func TestDeviceService_Report_IPFingerprint_ExceededLimit(t *testing.T) {
 	cfg := DefaultServiceConfig()
-	svc := NewDeviceService(&fakeDeviceStore{}, &fakeCacheForDevice{fpAdded: true, fpCount: int64(cfg.IPRateLimitMaxFingerprints) + 1}, "secret", cfg)
+	svc := NewDeviceService(&fakeDeviceStore{}, &fakeCacheForDevice{fpDenied: true}, "secret", cfg)
 	_, err := svc.Report(context.Background(), testIP, noHdr, "AA:BB:CC:DD:EE:02", "")
 	if !errors.Is(err, ErrIPFingerprintLimit) {
 		t.Errorf("want ErrIPFingerprintLimit, got %v", err)
 	}
 }
 
-func TestDeviceService_Report_IPFingerprint_ExistingOverLimit_StillReplays(t *testing.T) {
+func TestDeviceService_Report_IPFingerprint_StoreFailure(t *testing.T) {
+	failure := errors.New("cache unavailable")
+	svc := NewDeviceService(&fakeDeviceStore{}, &fakeCacheForDevice{fpErr: failure}, "secret", DefaultServiceConfig())
+	_, err := svc.Report(context.Background(), testIP, noHdr, "AA:BB:CC:DD:EE:02", "")
+	if !errors.Is(err, failure) || errors.Is(err, ErrIPFingerprintLimit) {
+		t.Fatalf("unexpected admission error: %v", err)
+	}
+}
+
+func TestDeviceService_Report_IPFingerprint_AdmittedMemberReplays(t *testing.T) {
 	cfg := DefaultServiceConfig()
 	cached := ReportResult{Code: "999999", TempToken: "tok", TempClientID: "tmp_old"}
 	raw, _ := json.Marshal(cached)
-	svc := NewDeviceService(&fakeDeviceStore{}, &fakeCacheForDevice{fpAdded: false, fpCount: 100, attempt: 2, replay: raw}, "secret", cfg)
+	svc := NewDeviceService(&fakeDeviceStore{}, &fakeCacheForDevice{attempt: 2, replay: raw}, "secret", cfg)
 	result, err := svc.Report(context.Background(), testIP, noHdr, "AA:BB:CC:DD:EE:01", "")
 	if err != nil {
 		t.Fatalf("existing fingerprint should be allowed: got %v", err)
