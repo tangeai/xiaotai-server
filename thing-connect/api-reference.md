@@ -3471,6 +3471,7 @@ H5 智能体管理页面由 user-server 的 `GET /agent?device_id=xxx` 提供。
 | [更新角色](#put-v1airolesid) | Web（含小程序内嵌页面） | PUT | `/v1/ai/roles/:id` | 必需：用户 JWT（user_jwt） |
 | [删除角色](#delete-v1airolesid) | Web（含小程序内嵌页面） | DELETE | `/v1/ai/roles/:id` | 必需：用户 JWT（user_jwt） |
 | [查询设备角色](#get-v1aidevicedevice_idrole) | Web（含小程序内嵌页面） | GET | `/v1/ai/device/:device_id/role` | 必需：用户 JWT（user_jwt） |
+| [批量读取设备角色名](#device-role-cards) | Web、小程序 | POST | `/v1/ai/device-roles/summaries` | 用户 JWT |
 | [读取设备当前角色名称](#get-device-role-summary) | Web、小程序 | GET | `/v1/ai/device/:device_id/role/summary` | 必需：用户 JWT（user_jwt） |
 | [查询共享设备的当前角色（旧版）](#get-device-role-choices) | Web、小程序 | GET | `/v1/ai/device/:device_id/role/choices` | 必需：用户 JWT（user_jwt） |
 | [共享设备旧版角色切换入口](#put-device-role-choices) | Web、小程序 | PUT | `/v1/ai/device/:device_id/role/choices` | 必需：用户 JWT（user_jwt） |
@@ -3778,7 +3779,7 @@ H5 智能体管理页面由 user-server 的 `GET /agent?device_id=xxx` 提供。
 
 **调用方**：Web（含小程序内嵌页面）。
 
-列出当前用户创建的角色。
+列出当前用户创建的非默认角色。云端详情按有界并发读取，按本地索引顺序返回，读取失败或超时的角色跳过。
 
 **鉴权**：`Authorization: Bearer <user_jwt>`（用户 JWT）
 
@@ -4439,6 +4440,32 @@ H5 智能体管理页面由 user-server 的 `GET /agent?device_id=xxx` 提供。
 | 参数 | 类型 | 必填 | 说明 |
 |---|---|---|---|
 | `device_id` | string | 是 | 当前用户绑定的设备 ID |
+
+<a id="device-role-cards"></a>
+
+##### 批量读取设备角色名 / Device role names
+
+**接口**：`POST /v1/ai/device-roles/summaries`
+
+**调用方**：Web、小程序。
+
+与[批量读取识别开关](#recognition-cards)共用以下约定。使用 `Authorization: Bearer <user_jwt>` 和 JSON 请求体，最多 32 KiB。每批 1–50 台，`device_id` 为不重复的 1–64 字符设备 ID。自有设备省略 `share_id`，分享设备传分享列表中的当前正整数十进制字符串。
+
+```json
+{"devices":[{"device_id":"a"},{"device_id":"b","share_id":"12"}]}
+```
+
+两接口只读，HTTP 200、`code=200` 时 `data` 为按请求顺序返回的数组。无权、找不到设备、绑定或分享失效、单项无法确认时省略该项，不返回失败原因，客户端按设备 ID 合并并将缺项显示为未知。参数错误为 HTTP 400 / 40000，缺少或无效用户凭证为 HTTP 401 / 401，整批读取失败为 HTTP 500 / 50000。各域独立降级，基本列表仍可用。
+
+角色名按当前绑定和运行时默认角色解析，同批相同角色只查询一次。云端返回后复核配置、绑定代次、分享编号及角色选择。只返回设备 ID 和当前角色名，无角色时名称为空字符串。云端失败或超时不等同于未设置。
+
+```json
+{"code":200,"msg":"ok","data":[{"device_id":"a","role_name":"助手"},{"device_id":"b","role_name":""}]}
+```
+
+Both read-only endpoints require a user bearer JWT. Send 1–50 distinct device IDs (1–64 characters) in a JSON body of at most 32 KiB. Omit `share_id` for owned devices and pass the current decimal grant ID as a string for shared devices. Successful responses (HTTP 200, code 200) preserve request order. Match by ID. Missing entries mean unknown, including denied access, changed grants, missing devices and failed lookups. Invalid input returns 400/40000, invalid credentials 401/401 and database errors 500/50000. Keep the list and other domain visible on failure.
+
+The role endpoint returns only `device_id` and `role_name`. An empty name means no selected or default role. It resolves each distinct role once per batch and rechecks runtime configuration, binding generation, grant and selection after cloud reads. See [client compatibility and rollout](../thing-connect-client/README.md#device-cards).
 
 <a id="get-device-role-summary"></a>
 
@@ -7701,6 +7728,7 @@ DELETE /v1/call/device/contacts?peer_id=TIRZ00000002
 | [设备分页拉取逐字稿](#recognition-device-segments) | 设备 | GET | `/v1/recognition/requests/:request_id/segments` | 正式设备 JWT |
 | [下载合成语音](#recognition-audio) | 设备 | GET | `/v1/recognition/requests/:request_id/audio/:item_id` | 正式设备 JWT |
 | [查询识别目录](#recognition-types) | 用户端 | GET | `/v1/recognition/types` | 用户 JWT |
+| [批量读取识别开关](#recognition-cards) | Web、小程序 | POST | `/v1/recognition/devices/summaries` | 用户 JWT |
 | [读取设备识别设置](#recognition-device-config) | 用户端 | GET | `/v1/recognition/devices/:device_id/config` | 用户 JWT |
 | [保存设备识别设置](#recognition-device-save) | 用户端 | PUT | `/v1/recognition/devices/:device_id/config` | 用户 JWT |
 | [查询统一识别记录列表](#recognition-records) | 用户端 | GET | `/v1/recognition/records` | 用户 JWT |
@@ -8185,6 +8213,22 @@ speech.url 为识别服务相对路径，相对 recognition-srv 解析，并携�
 **调用方**：用户端。
 
 无请求体，返回启用且已发布的类型列表；data 为数组，每项结构同配置响应的 schemes 条目。不含提示词和模型 Key，停用及未发布草稿不可选。类型名称由管理员定义，不在设备端写死“哭声检测”等名称。
+
+<a id="recognition-cards"></a>
+
+### 批量读取识别开关 / Recognition switches
+
+**接口**：`POST /v1/recognition/devices/summaries`
+
+**调用方**：Web、小程序。
+
+使用[设备摘要的用户 JWT、请求体、50 台上限及缺项规则](#device-role-cards)。设备凭证无权读取（HTTP 403 / 40300）。仅返回设备 ID 和当前绑定的 `policy.enabled`，无当前策略时使用默认策略。该值与配额、运行时可用性及 `effective_enabled` 无关。缺项不能按关闭处理。
+
+```json
+{"code":200,"msg":"ok","data":[{"device_id":"a","enabled":true},{"device_id":"b","enabled":false}]}
+```
+
+Use the [same user JWT, request format, 50-device limit and omission rules](#device-role-cards). Device tokens receive 403/40300. Each result contains only `device_id` and the current binding’s `policy.enabled`, using policy defaults if absent. Quotas and runtime availability do not affect this switch. A missing entry means unknown.
 
 <a id="recognition-device-config"></a>
 

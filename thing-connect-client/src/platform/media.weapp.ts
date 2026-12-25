@@ -157,7 +157,7 @@ async function wechatLogin(session: string) {
 export async function refreshAuthorizations(devices: Device[], session = token()): Promise<Record<string, DeviceAuthorization>> {
   requireSession(session);
   const result: Record<string, DeviceAuthorization> = Object.fromEntries(devices.map(d => [d.device_id, { state: 'unknown', serverSynced: false }]));
-  if (!mediaCapabilities().authorization) return result;
+  if (!devices.length || !mediaCapabilities().authorization) return result;
   try {
     const native = await withDeadline<{ list: { sn: string; status: number }[] }>((resolve, reject) => wx.getDeviceVoIPList({ success: resolve, fail: reject }), 10000, '微信授权状态读取超时，请重试');
     const list = new Map((native.list || []).map(item => [item.sn, item.status]));

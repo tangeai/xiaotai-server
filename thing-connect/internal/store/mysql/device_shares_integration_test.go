@@ -5,12 +5,14 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"errors"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 
 	"thing-connect/internal/ai"
 	"thing-connect/internal/ai/conversations"
+	"thing-connect/internal/devicecard"
 	"thing-connect/internal/deviceshare"
 	"thing-connect/internal/presence/redisview"
 	"thing-connect/internal/recognition"
@@ -253,6 +255,23 @@ func TestDeviceShareLifecycle(t *testing.T) {
 	exec(`INSERT INTO ai_device_role(device_id,user_id,role_id,binding_revision)
 		SELECT device_id,user_id,'role-fixture',binding_revision FROM device_bind WHERE device_id=?`, device)
 	summary := ai.NewDeviceRoleSummary(access)
+	exec(`INSERT INTO ai_user_role(user_id,role_id) VALUES(?, 'role-fixture')`, owner)
+	t.Cleanup(func() { exec(`DELETE FROM ai_user_role WHERE user_id=? AND role_id='role-fixture'`, owner) })
+	cards := []devicecard.Device{{ID: device, Share: strconv.FormatInt(first.ID, 10)}, {ID: "missing"}}
+	rec := recognition.New(recognitionStore, nil, recognition.DefaultConfig())
+	got, err := rec.Cards(ctx, actor, cards)
+	if err != nil || len(got) != 1 || got[0].Enabled != saved.Policy.Enabled {
+		t.Fatal(got, err)
+	}
+	names, err := summary.Cards(ctx, winner, cards, "", func(_ context.Context, ids []string) map[string]string {
+		if len(ids) != 1 || ids[0] != "role-fixture" {
+			t.Fatal(ids)
+		}
+		return map[string]string{"role-fixture": "visible"}
+	}, func() bool { return true })
+	if err != nil || len(names) != 1 || names[0].Name != "visible" {
+		t.Fatal(names, err)
+	}
 	readRoleName := func(_ context.Context, roleID string) (string, error) {
 		if roleID != "role-fixture" {
 			t.Fatalf("role ID = %q, want the current binding's role", roleID)
@@ -324,6 +343,9 @@ func TestDeviceShareLifecycle(t *testing.T) {
 	}); !errors.Is(err, ai.ErrRoleForbidden) {
 		t.Fatalf("role name was released after concurrent revoke: %v", err)
 	}
+	if got, err = rec.Cards(ctx, actor, cards); err != nil || len(got) != 0 {
+		t.Fatal(got, err)
+	}
 	if _, err := summary.Choices(ctx, device, winner, fallback, readRoleName); !errors.Is(err, ai.ErrRoleForbidden) {
 		t.Fatalf("revoked role names remain readable: %v", err)
 	}
@@ -354,6 +376,26 @@ func TestDeviceShareLifecycle(t *testing.T) {
 		t.Fatalf("zero quota account claim: %d %v", id, err)
 	}
 	checkManaged(fullInvite.ID, true, "")
+	// Replace the grant while the name lookup is in flight. The same account
+	// can still read this device, but the old card must not receive the name.
+	oldGrant := []devicecard.Device{{ID: device, Share: strconv.FormatInt(fullInvite.ID, 10)}}
+	previous := fullInvite
+	names, err = summary.Cards(ctx, full, oldGrant, fallback, func(ctx context.Context, ids []string) map[string]string {
+		if e := service.RevokeShare(ctx, owner, previous.ID); e != nil {
+			t.Fatal(e)
+		}
+		fullInvite = newInvite()
+		if _, e := service.ClaimInvite(ctx, full, fullInvite.Token); e != nil {
+			t.Fatal(e)
+		}
+		return map[string]string{ids[0]: "stale"}
+	}, func() bool { return true })
+	if err != nil || len(names) != 0 || previous.ID == fullInvite.ID {
+		t.Fatal(names, err)
+	}
+	if got, err = rec.Cards(ctx, recognition.Actor{UserID: full}, oldGrant); err != nil || len(got) != 0 {
+		t.Fatal(got, err)
+	}
 	checkQuota(full, 0)
 	if err := service.LeaveShare(ctx, unrelated, fullInvite.ID); !errors.Is(err, deviceshare.ErrUnavailable) {
 		t.Fatalf("other recipient removal: %v", err)

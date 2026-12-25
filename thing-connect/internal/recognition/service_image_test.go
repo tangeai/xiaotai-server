@@ -26,6 +26,7 @@ import (
 )
 
 type fakeImageUnifiedStore struct {
+	Store
 	mu            sync.Mutex
 	state         State
 	negotiateReq  NegotiateRequest

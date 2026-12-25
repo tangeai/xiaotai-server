@@ -17,8 +17,10 @@ import (
 
 	"thing-connect/internal/ai"
 	"thing-connect/internal/ai/rolefiles"
+	"thing-connect/internal/ai/rolereads"
 	"thing-connect/internal/ai/roletypes"
 	"thing-connect/internal/apiresp"
+	"thing-connect/internal/devicecard"
 	"thing-connect/internal/model"
 	"thing-connect/internal/store"
 	"thing-connect/internal/tirtcapi"
@@ -178,6 +180,7 @@ func (h *AgentHandler) Register(r *gin.Engine, jwtSecret string) {
 	// Device-role batch binding (proxy to tange cloud)
 	auth.POST("/device-roles", h.batchCreateDeviceRoles)
 	auth.POST("/device-roles/query", h.batchQueryDeviceRoles)
+	auth.POST("/device-roles/summaries", h.getRoleCards)
 	auth.DELETE("/device-roles", h.batchDeleteDeviceRoles)
 
 	// Voices
@@ -259,22 +262,7 @@ func (h *AgentHandler) listRoles(c *gin.Context) {
 		return
 	}
 
-	// Fetch details from cloud for each role
-	items := make([]*tirtcapi.Role, 0, len(ids))
-	for _, id := range ids {
-		// The default role has its own public detail endpoint.
-		if id == runtime.defaultRoleID {
-			continue
-		}
-		role, err := runtime.api.GetRole(c.Request.Context(), id)
-		if err != nil {
-			// Skip roles that fail to fetch (e.g. deleted on cloud)
-			continue
-		}
-		if role != nil {
-			items = append(items, role)
-		}
-	}
+	items := rolereads.List(c.Request.Context(), runtime.api, ids, runtime.defaultRoleID)
 
 	apiresp.OK(c, gin.H{"items": items, "total": len(items)})
 }
@@ -309,7 +297,7 @@ func (h *AgentHandler) createRole(c *gin.Context) {
 	}
 
 	// Fetch full details for the response
-	role, err := runtime.api.GetRole(c.Request.Context(), created.ID)
+	role, err := rolereads.Read(c.Request.Context(), runtime.api, created.ID)
 	if err != nil || role == nil {
 		// Return at least the ID
 		apiresp.OK(c, created)
@@ -333,7 +321,7 @@ func (h *AgentHandler) getRole(c *gin.Context) {
 		h.readDefaultRole(c, runtime)
 		return
 	}
-	role, err := runtime.api.GetRole(c.Request.Context(), roleID)
+	role, err := rolereads.Read(c.Request.Context(), runtime.api, roleID)
 	if err != nil {
 		failAIUpstream(c, "查询角色", err)
 		return
@@ -451,7 +439,7 @@ func (h *AgentHandler) readDefaultRole(c *gin.Context, runtime agentRuntime) {
 		return
 	}
 
-	role, err := runtime.api.GetRole(c.Request.Context(), runtime.defaultRoleID)
+	role, err := rolereads.Read(c.Request.Context(), runtime.api, runtime.defaultRoleID)
 	if err != nil {
 		failAIUpstream(c, "查询默认角色", err)
 		return
@@ -545,7 +533,7 @@ func (h *AgentHandler) getDeviceRoleSummary(c *gin.Context) {
 	}
 	runtime := h.active()
 	name, err := h.roleSummary.Name(c.Request.Context(), c.Param("device_id"), currentUserID(c), runtime.defaultRoleID, func(ctx context.Context, id string) (string, error) {
-		role, err := runtime.api.GetRole(ctx, id)
+		role, err := rolereads.Read(ctx, runtime.api, id)
 		if err != nil {
 			return "", fmt.Errorf("%w: %w", ai.ErrRoleUpstream, err)
 		}
@@ -1363,4 +1351,27 @@ func roleMutationError(c *gin.Context, err error) {
 	default:
 		apiresp.Internal(c, err.Error())
 	}
+}
+
+func (h *AgentHandler) getRoleCards(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	devices, ok := devicecard.Decode(c.Writer, c.Request)
+	if !ok {
+		apiresp.Fail(c, 400, 40000, "请提供 1 至 50 台不同设备及有效的分享编号")
+		return
+	}
+	if h.roleSummary == nil {
+		apiresp.Internal(c, "device role summary is unavailable")
+		return
+	}
+	version := h.runtime.Load()
+	runtime := h.active()
+	cards, err := h.roleSummary.Cards(c.Request.Context(), currentUserID(c), devices, runtime.defaultRoleID, func(ctx context.Context, ids []string) map[string]string {
+		return rolereads.Names(ctx, runtime.api, ids)
+	}, func() bool { return version == h.runtime.Load() })
+	if err != nil {
+		apiresp.Internal(c, err.Error())
+		return
+	}
+	apiresp.OK(c, cards)
 }

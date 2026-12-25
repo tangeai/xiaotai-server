@@ -92,3 +92,28 @@ for (const endpoint of ['bind', 'bind-by-id']) test(`${endpoint} 限流时保留
   assert.equal(h.redirects.length, 0);
   assert.equal(h.calls.length, 1);
 });
+
+for (const path of ['/v1/ai/device-roles/summaries', '/v1/recognition/devices/summaries']) {
+  test('小程序仅对 Gin 原始纯文本 404 降级 ' + path, async () => {
+    const h = harness();
+    const raw = '404 page not found';
+    const plain = { 'Content-Type': 'text/plain; charset=utf-8' };
+    const cases: [number, unknown, Record<string, string> | undefined, boolean][] = [
+      [404, raw, plain, true],
+      [404, raw, { 'cOnTent-TyPe': '  TeXt/PLain  ; charset=UTF-8; x=y' }, true],
+      [404, raw, { 'content-type': 'text/plain' }, true],
+      [404, raw, undefined, false], [404, raw, {}, false],
+      ...['text/html', 'application/json', 'text/plainx', 'text/plain, text/html'].map(
+        type => [404, raw, { 'Content-Type': type }, false] as [number, string, Record<string,string>, boolean]),
+      [404, JSON.stringify(raw), plain, false], [404, raw + '\n', plain, false],
+      [404, '{"code":40400}', plain, false], [404, { code: 40400 }, plain, false],
+      [403, raw, plain, false], [502, raw, plain, false], [401, raw, plain, false],
+    ];
+    for (const [statusCode, data, header, missing] of cases) {
+      const op = h.api.request(path, 'POST', {});
+      assert.equal(h.calls.at(-1).dataType, 'text');
+      h.pending.shift()!.resolve({ statusCode, data, header });
+      await assert.rejects(op, e => (e instanceof h.api.MissingRoute) === missing, JSON.stringify(header));
+    }
+  });
+}

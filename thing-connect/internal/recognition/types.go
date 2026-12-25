@@ -740,6 +740,7 @@ type PrepareLongUploadResult struct {
 // Store atomically checks ownership, versions and quota under the device lock.
 // A lease expires to unknown, never to queued: upstream calls must not be repeated blindly.
 type Store interface {
+	CardPolicies(context.Context, int64, []string) (map[string]CardPolicy, error)
 	State(context.Context, Actor, string) (State, error)
 	SetSelection(context.Context, Actor, string, bool, []Binding, int64) (State, error)
 	Types(context.Context) ([]Scheme, error)

@@ -14,6 +14,7 @@ import { Action, Field, Notice, RobotIcon, Sheet } from '../../components/ui';
 import { ApiError, request, token, errorText } from '../../services/api';
 import { shareApi, type SharedDevice } from '../../domain/device-sharing';
 import { scanDeviceShare } from '../../platform/share-scan';
+import { cardReader } from '../../services/device-card-states';
 import { readDevices } from '../../services/device-directory';
 import { deviceRevision, devicesChanged } from '../../services/device-events';
 import { canCallWithVideo, type Device, type MediaIntent } from '../../domain/devices';
@@ -59,12 +60,15 @@ export default function Devices() {
   async function load(first = false) {
     if (reading.current) return;
     reading.current = true; const rev = ++revision.current; const changed = deviceRevision();
+    const account = token();
+    const current = () => alive.current && rev === revision.current && changed === deviceRevision() && account === token();
+    authRevision.current++;
     loadedRevision.current = changed;
     setLoading(true); setError(''); setShareError(''); setShareNotice('');
     try {
       if (first && capabilities.platform === 'h5') {
         const saved = await dashboard.recover();
-        if (!alive.current || rev !== revision.current) return;
+        if (!current()) return;
         if (saved) {
           setDevices(saved.devices);
           received.current = saved.shared || [];
@@ -72,18 +76,26 @@ export default function Devices() {
           return;
         }
       }
-      const sharing = loadShares(rev);
-      const rows = [...await readDevices(true)].sort((a, b) => (b.bind_time || '').localeCompare(a.bind_time || ''));
-      if (!alive.current || rev !== revision.current) return;
+      dashboard.clear();
+      const sharing = loadShares(current);
+      const readCards = cardReader(current);
+      const rows = [...await readDevices(true).catch(error => {
+        if (current()) setError(errorText(error));
+        return [];
+      })].sort((a, b) => (b.bind_time || '').localeCompare(a.bind_time || ''));
+      if (!current()) return;
       setDevices(rows); dashboard.update(rows);
       void sharing.then(received => {
-        if (alive.current && rev === revision.current) {
+        if (current()) {
           const accessible = [...rows, ...received];
+          void readCards(accessible, dashboard.publish);
           cacheDeviceMedia(accessible);
           void loadAuthorizations(accessible);
         }
       });
-    } catch (e) { if (alive.current && rev === revision.current) setError(errorText(e)); }
+    } catch (e) {
+      if (current()) setError(errorText(e));
+    }
     finally { reading.current = false; if (alive.current) { Taro.stopPullDownRefresh(); if (rev === revision.current) { setLoading(false); setInitialized(true); } } }
   }
   function setReceived(rows: SharedDevice[], action?: 'refresh' | 'persist') {
@@ -91,14 +103,14 @@ export default function Devices() {
     setShared(rows);
     dashboard.updateSharing(rows, action);
   }
-  async function loadShares(rev: number) {
+  async function loadShares(current: () => boolean) {
     try {
       const rows = await request<SharedDevice[]>(shareApi);
       if (!Array.isArray(rows)) throw new Error(tr('无法读取共享设备，请刷新列表'));
-      if (alive.current && rev === revision.current) setReceived(rows, 'refresh');
+      if (current()) setReceived(rows, 'refresh');
       return rows;
     } catch (e) {
-      if (alive.current && rev === revision.current) { setReceived([]); setShareError(errorText(e)); }
+      if (current()) { setReceived([]); setShareError(errorText(e)); }
       return [];
     }
   }

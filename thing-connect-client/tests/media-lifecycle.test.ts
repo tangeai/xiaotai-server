@@ -376,3 +376,13 @@ test('主人点击实时查看时忽略通话能力，不请求授权或创建�
   assert.deepEqual(h.requests, []);
   assert.deepEqual(h.options, []);
 });
+
+test('空列表跳过微信读取，随后授权和呼叫各自登录', async () => {
+  const h = harness();
+  await h.api.refreshAuthorizations([]);
+  assert.equal(h.requests.length, 0);
+  await h.api.performMedia('authorize', device, { state: 'missing', serverSynced: false });
+  assert.equal(h.requests.filter(r => r.path.endsWith('/wechat-mini-login')).length, 1);
+  await h.api.performMedia('wechat-voice', device, auth);
+  assert.equal(h.requests.filter(r => r.path.endsWith('/wechat-mini-login')).length, 2);
+});

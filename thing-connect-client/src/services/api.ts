@@ -1,3 +1,4 @@
+import { devicesChanged } from './device-events';
 import { requireBrowserLogin } from '../platform/console-session';
 import { browserToken } from '../platform/browser-token';
 import Taro from '@tarojs/taro';
@@ -5,6 +6,17 @@ import { activeScannedShare } from '../platform/share-scan';
 import { shareApi } from '../domain/device-sharing';
 import { ApiError, decodeResponse } from '../domain/http';
 export { ApiError, errorText } from '../domain/http';
+
+// Gin returns a plain 404 for an unregistered route. JSON business errors
+// (including 40400), gateway failures and timeouts never select a fallback.
+export class MissingRoute extends ApiError {}
+
+function isPlainText(header?: Record<string, unknown>) {
+  const types = Object.entries(header ?? {}).filter(([name]) => name.toLowerCase() === 'content-type');
+  if (types.length !== 1) return false;
+  const value = types[0][1];
+  return typeof value === 'string' && value.split(';', 1)[0].trim().toLowerCase() === 'text/plain';
+}
 
 const publicPaths = new Set(['/v1/config/captcha', '/v1/config/navigation', ...['/v1/user', '/v1/user/phone'].flatMap(base =>
   ['/login', '/register', '/register/verify-code', '/send-code', '/password-reset', '/password-reset/send-code'].map(path => base + path))]);
@@ -34,6 +46,7 @@ function saveLoginHistory(account?: string) {
   } catch { /* Remembering login history must not prevent authentication. */ }
 }
 export function signIn(value: string, account?: string) {
+  devicesChanged();
   if (process.env.TARO_ENV !== 'h5') {
     Taro.setStorageSync('token', value);
     saveLoginHistory(account);
@@ -45,6 +58,7 @@ export function signIn(value: string, account?: string) {
   }
 }
 export function signOut() {
+  devicesChanged();
   if (process.env.TARO_ENV === 'h5') localStorage.removeItem('token');
   else {
     if (token()) saveLoginHistory();
@@ -72,14 +86,24 @@ export function request<T>(path: string, method: 'GET' | 'POST' | 'PUT' | 'DELET
 }
 async function send<T>(path: string, method: 'GET' | 'POST' | 'PUT' | 'DELETE' = 'GET', data?: object, headers?: Record<string, string>, timeout = 15000, binary?: 'pdf' | 'text' | 'audio'): Promise<T> {
   const requestToken = token();
+  const probe = path === '/v1/ai/device-roles/summaries' || path === '/v1/recognition/devices/summaries';
   const isPublic = publicPaths.has(path.split('?')[0]);
   try {
     const response = await Taro.request({
       url: API_ORIGIN.replace(/\/$/, '') + path, method, data, timeout,
+      // Taro H5's JSON decoder turns Gin's plain route miss into null.
+      ...(probe ? { dataType: 'text' } : {}),
       ...(binary ? { responseType: 'arraybuffer' as const, dataType: 'other' } : {}),
       header: { ...headers, 'content-type': 'application/json', ...(!isPublic && requestToken ? { Authorization: `Bearer ${requestToken}` } : {}) },
     });
-    const result = binary ? binaryResponse(response.statusCode, response.data, binary) as T : decodeResponse<T>(response.statusCode, response.data, path.startsWith('/v1/voip/') ? 0 : 200);
+    if (probe && response.statusCode === 404 && isPlainText(response.header) && response.data === '404 page not found') {
+      throw new MissingRoute(-1, '服务返回异常，请稍后重试');
+    }
+    let body = response.data;
+    if (probe && typeof body === 'string') {
+      try { body = JSON.parse(body); } catch { body = null; }
+    }
+    const result = binary ? binaryResponse(response.statusCode, response.data, binary) as T : decodeResponse<T>(response.statusCode, body, path.startsWith('/v1/voip/') ? 0 : 200);
     if (!isPublic && requestToken !== token()) throw new ApiError(-2, '账号已切换，请重新打开页面');
     return result;
   } catch (error) {
