@@ -31,25 +31,21 @@ export function Panel({
   const blocked = !state.connected || state.connecting || state.talking || !!state.inCall;
   const holds = media?.holds;
   const unavailable = blocked || editing || !!pending;
+  const spaceTarget = useRef<HTMLButtonElement>();
   const starts = useRef(new Map<number, HTMLButtonElement>());
-  const released = useRef<{ pointerId: number; button: HTMLButtonElement }>();
   useEffect(() => {
     const reset = () => {
       starts.current.clear();
-      released.current = undefined;
+      spaceTarget.current = undefined;
     };
-    // A release can land outside the panel. Only the ensuing click may consume it.
-    const finish = (e: PointerEvent) => {
-      const button = starts.current.get(e.pointerId);
-      starts.current.delete(e.pointerId);
-      released.current = button && e.type === 'pointerup' ? { pointerId: e.pointerId, button } : undefined;
-    };
-    window.addEventListener('pointerup', finish, true);
+    // Clean up outside releases after the button's pointerup handler.
+    const finish = (e: PointerEvent) => starts.current.delete(e.pointerId);
+    window.addEventListener('pointerup', finish);
     window.addEventListener('pointercancel', finish, true);
     window.addEventListener('blur', reset);
     document.addEventListener('visibilitychange', reset);
     return () => {
-      window.removeEventListener('pointerup', finish, true);
+      window.removeEventListener('pointerup', finish);
       window.removeEventListener('pointercancel', finish, true);
       window.removeEventListener('blur', reset);
       document.removeEventListener('visibilitychange', reset);
@@ -58,7 +54,7 @@ export function Panel({
   useEffect(() => {
     if (unavailable) {
       starts.current.clear();
-      released.current = undefined;
+      spaceTarget.current = undefined;
     }
   }, [unavailable]);
   function invoke(id: string, b: ButtonConfig, source: string) {
@@ -123,32 +119,44 @@ export function Panel({
           e.currentTarget.setPointerCapture(e.pointerId);
           invoke(id, b, 'p' + e.pointerId);
         }}
-        onPointerUp={release}
+        onPointerMove={(e) => {
+          if (hold && e.currentTarget.hasPointerCapture(e.pointerId) &&
+            document.elementFromPoint(e.clientX, e.clientY) !== e.currentTarget) release(e);
+        }}
+        onPointerUp={(e) => {
+          if (hold) return release(e);
+          // WebKit may synthesize a mouse click with a different pointer ID.
+          // Match the original pointer and hit-test through implicit touch capture.
+          if (e.button === 0 && starts.current.get(e.pointerId) === e.currentTarget &&
+            document.elementFromPoint(e.clientX, e.clientY) === e.currentTarget)
+            invoke(id, b, 'click');
+        }}
         onPointerCancel={release}
         onLostPointerCapture={release}
         onKeyDown={(e) => {
+          if (!e.repeat && !unavailable && e.code === 'Space') spaceTarget.current = e.currentTarget;
           if (hold && ['Space', 'Enter'].includes(e.code)) {
             e.preventDefault();
             if (!e.repeat) invoke(id, b, e.code);
           }
         }}
+        onKeyUp={(e) => {
+          // A disabled touch can move focus here before push-to-talk Space is released.
+          if (e.code === 'Space') {
+            if (spaceTarget.current !== e.currentTarget) e.preventDefault();
+            spaceTarget.current = undefined;
+          }
+        }}
         onBlur={() => {
+          spaceTarget.current = undefined;
           if (hold) {
             holds?.release('Space');
             holds?.release('Enter');
           }
         }}
         onClick={(e) => {
-          if (hold) return;
-          // Keyboard and assistive activation have no pointer sequence.
-          if (e.detail > 0) {
-            const gesture = released.current;
-            released.current = undefined;
-            const native = e.nativeEvent;
-            if (gesture?.button !== e.currentTarget ||
-              ('pointerId' in native && native.pointerId !== gesture.pointerId)) return;
-          }
-          invoke(id, b, 'click');
+          // Pointer activation already ran on release. Keep keyboard and assistive clicks.
+          if (!hold && e.detail === 0) invoke(id, b, 'click');
         }}
       >
         {label}
@@ -163,7 +171,6 @@ export function Panel({
       aria-label={t('硬件控制')}
       onPointerDownCapture={(e) => {
         // Capture before focus leaves push-to-talk and re-enables the target.
-        released.current = undefined;
         starts.current.delete(e.pointerId);
         const target = e.target;
         if (e.button === 0 && !unavailable && !document.hidden &&

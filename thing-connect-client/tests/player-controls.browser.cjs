@@ -1,4 +1,4 @@
-const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
+const { chromium, devices, webkit } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -683,7 +683,178 @@ async function disabledGestures(browser, mini) {
   await page.close();
 }
 
+async function hardwareInput(browser, mini, mode) {
+  const page = await browser.newPage({ ...devices['iPhone 13'], viewport: { width: 390, height: 664 } });
+  page.setDefaultTimeout(6000);
+  const engine = browser.browserType().name();
+  try {
+    await page.addInitScript(() => localStorage.setItem('token', 'fixture'));
+    await page.context().route('**/*', route => route.abort());
+    const effective = structuredClone(config);
+    effective.default_collapsed = false;
+    effective.dpad.mode = mode;
+    await routePlayer(page.context(), {}, {
+      player_controls: { can_edit: true, effective, device_default: config },
+    });
+    await loadFrame(page, mini);
+    const ids = await page.locator('[data-control]').evaluateAll(nodes => nodes.map(el => el.dataset.control));
+    assert.equal(ids.length, 12);
+    const key = id => page.locator('[data-control=' + id + ']');
+    const dialog = page.locator('dialog[open]');
+    const hold = id => id === 'k1' || (mode === 'hold' && id.startsWith('dpad_'));
+    const drain = () => page.evaluate(() => window.commands.splice(0).map(c => [c.control, c.action]));
+    const point = async (el, id) => {
+      const r = await el.boundingBox();
+      return { x: r.x + r.width / 2, y: r.y + r.height / 2, id };
+    };
+    for (const input of ['touch', 'mouse', 'Enter', 'Space']) {
+      const activate = async el => {
+        if (input === 'touch') return el.tap();
+        if (input === 'mouse') return el.click();
+        await el.press(input);
+      };
+      for (const id of ids) {
+        await activate(key(id));
+        if (id === 'k2') {
+          await dialog.waitFor();
+          assert.deepEqual(await drain(), []);
+          await activate(dialog.getByText('取消', { exact: true }));
+          await dialog.waitFor({ state: 'detached' });
+          assert.deepEqual(await drain(), []);
+          await activate(key(id));
+          await dialog.waitFor();
+          assert.deepEqual(await drain(), []);
+          await activate(dialog.locator('.primary'));
+          await dialog.waitFor({ state: 'detached' });
+        }
+        assert.deepEqual(await drain(), hold(id)
+          ? [[id, 'hold_start'], [id, 'hold_stop']] : [[id, 'click']], [engine, mini, mode, input, id].join('/'));
+      }
+    }
+
+    const k3 = await point(key('k3'), 2);
+    for (let i = 0; i < 3; i++) await page.touchscreen.tap(k3.x, k3.y);
+    await page.waitForTimeout(350);
+    // Inject delayed compatibility clicks independently of the browser's real taps.
+    await key('k3').evaluate(el => {
+      for (const pointerId of [1, 0, -1])
+        el.dispatchEvent(new PointerEvent('click', { bubbles: true, detail: 1, pointerType: 'mouse', pointerId }));
+      el.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+    });
+    assert.deepEqual(await drain(), Array(3).fill(['k3', 'click']));
+
+    const talk = page.locator('.player-controls button').first();
+    const startTalk = async () => {
+      await talk.focus();
+      await page.keyboard.down('Space');
+      await page.locator('.talking').waitFor();
+      assert.equal(await page.locator('[data-control]:disabled').count(), 12);
+    };
+    for (const id of ids) {
+      const p = await point(key(id), 1);
+      await startTalk();
+      await page.mouse.move(p.x, p.y);
+      await page.mouse.down();
+      if (hold(id)) assert.ok(await talk.evaluate(el => el === document.activeElement && el.matches('.talking')));
+      await page.keyboard.up('Space');
+      assert.ok(await key(id).isEnabled());
+      await page.mouse.up();
+      assert.equal(await dialog.count(), 0);
+      assert.deepEqual(await drain(), [], id);
+      await startTalk();
+      // WebKit exposes tap only. Simulate losing focus between real touch down and release.
+      await page.evaluate(() => window.addEventListener('pointerdown', () => {
+        document.activeElement.blur();
+      }, { once: true }));
+      await page.touchscreen.tap(p.x, p.y);
+      await page.keyboard.up('Space');
+      assert.ok(await key(id).isEnabled());
+      assert.equal(await dialog.count(), 0);
+      assert.deepEqual(await drain(), [], id);
+    }
+    // An unrelated pointer cannot consume a valid start, even on the same button.
+    await key('k3').evaluate(el => {
+      const r = el.getBoundingClientRect();
+      const send = (type, pointerId) => el.dispatchEvent(new PointerEvent(type, {
+        pointerType: 'touch', pointerId, bubbles: true, clientX: r.x + 10, clientY: r.y + 10,
+      }));
+      send('pointerdown', 45);
+      send('pointerup', 46);
+      send('pointercancel', 45);
+      send('pointerup', 45);
+    });
+    assert.deepEqual(await drain(), []);
+    if (engine === 'chromium') {
+      for (const selector of ['.player-body', '.hardware']) {
+        await startTalk();
+        await page.locator(selector).click({ position: { x: 20, y: 3 } });
+        await page.locator('.talking').waitFor({ state: 'detached' });
+        await page.keyboard.up('Space');
+        assert.deepEqual(await drain(), []);
+      }
+      const cdp = await page.context().newCDPSession(page);
+      const touch = (type, ...touchPoints) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints });
+      for (const id of ids) {
+        const p = await point(key(id), 1);
+        await startTalk();
+        await touch('touchStart', p);
+        if (hold(id)) assert.ok(await talk.evaluate(el => el === document.activeElement && el.matches('.talking')));
+        await page.keyboard.up('Space');
+        assert.ok(await key(id).isEnabled());
+        await touch('touchEnd');
+        assert.equal(await dialog.count(), 0);
+        assert.deepEqual(await drain(), [], id);
+      }
+      const mic = await point(talk, 1);
+      for (const id of ids) {
+        const p = await point(key(id), 2);
+        await touch('touchStart', mic);
+        await page.locator('.talking').waitFor();
+        assert.ok(await key(id).isDisabled());
+        await touch('touchStart', mic, p);
+        await touch('touchEnd', mic);
+        assert.ok(await key(id).isEnabled());
+        await touch('touchEnd');
+        assert.equal(await dialog.count(), 0);
+        assert.deepEqual(await drain(), [], id);
+      }
+      const k1 = await point(key('k1'), 1);
+      await touch('touchStart', k1);
+      await touch('touchStart', k1, k3);
+      await touch('touchEnd', k3);
+      await page.waitForFunction(() => window.commands.at(-1)?.action === 'hold_ping');
+      await touch('touchEnd');
+      const packets = await drain();
+      assert.deepEqual(packets.filter(([, a]) => a !== 'hold_ping'),
+        [['k1', 'hold_start'], ['k3', 'click'], ['k1', 'hold_stop']]);
+      for (const p of [k1, k3]) {
+        await touch('touchStart', p);
+        await touch('touchMove', { ...p, x: 10, y: 10 });
+        await page.waitForTimeout(300);
+        assert.deepEqual(await drain(), p === k1 ? [['k1', 'hold_start'], ['k1', 'hold_stop']] : []);
+        await touch('touchEnd');
+        assert.deepEqual(await drain(), []);
+      }
+    }
+    console.log(engine, mini ? 'mini' : 'web', mode, '12 controls, touch/mouse/keyboard, disabled gestures passed');
+  } finally {
+    await page.close();
+  }
+}
+
+async function hardwareMatrix(engine) {
+  const browser = await engine.launch();
+  try {
+    for (const mini of [false, true])
+      for (const mode of ['hold', 'click']) await hardwareInput(browser, mini, mode);
+  } finally {
+    await browser.close();
+  }
+}
+
 (async () => {
+  await hardwareMatrix(webkit);
+  await hardwareMatrix(chromium);
   const browser = await chromium.launch({ args: ['--no-sandbox'] });
   try {
     for (const mini of [false, true]) {
