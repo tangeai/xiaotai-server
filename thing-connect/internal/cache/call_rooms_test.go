@@ -411,3 +411,85 @@ func TestLegacyAnsweredRoomRetainsObservedGrant(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A weak request can be waiting for credentials while another request commits.
+// Hold the old decision across both the upgrade and a later room replacement.
+func TestCallRoomsDelayedWeakAnswerAcrossProofUpgradeAndHangup(t *testing.T) {
+	f := newRoomFixture(t)
+	ctx := context.Background()
+	r := f.create(t, "delayed", "caller", "peer")
+	peer := r.Targets[0]
+	answer := func(required bool) (call.AnswerResult, error) {
+		return f.store.Answer(ctx, r.RoomID, r.Caller, peer, required)
+	}
+	if first, err := answer(false); err != nil || !first.First || first.Room.ProofRequired {
+		t.Fatalf("legacy answer: %+v %v", first, err)
+	}
+	snapshot, err := f.store.Get(ctx, r.RoomID)
+	if err != nil || snapshot == nil || snapshot.ProofRequired {
+		t.Fatalf("before upgrade: %+v %v", snapshot, err)
+	}
+	keys := []string{"room:" + r.RoomID, "room:" + r.RoomID + ":answered", "room:lock:" + r.Caller, "room:lock:" + peer}
+	deadlines := func() []int64 {
+		t.Helper()
+		var values []int64
+		for _, key := range keys {
+			at, err := f.rdb.Do(ctx, "PEXPIRETIME", key).Int64()
+			if err != nil || at <= 0 {
+				t.Fatalf("missing expiry for %s: %d %v", key, at, err)
+			}
+			values = append(values, at)
+		}
+		return values
+	}
+	before := deadlines()
+	if res, err := answer(true); err != nil || res.First || !res.Room.ProofRequired {
+		t.Fatalf("upgrade: %+v %v", res, err)
+	}
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func(weak bool) {
+			defer wg.Done()
+			<-start
+			if weak {
+				if _, err := answer(snapshot.ProofRequired); !errors.Is(err, call.ErrForbidden) {
+					t.Errorf("stale retry: %v", err)
+				}
+			} else if res, err := answer(true); err != nil || res.First || !res.Room.ProofRequired || res.Room.AnsweredBy != peer {
+				t.Errorf("strong retry: %+v %v", res, err)
+			}
+		}(i%2 == 0)
+	}
+	close(start)
+	wg.Wait()
+	if after := deadlines(); !reflect.DeepEqual(before, after) {
+		t.Fatalf("deadlines changed: %v -> %v", before, after)
+	}
+	if n, err := f.rdb.LLen(ctx, "call:outbox:room:"+r.RoomID).Result(); err != nil || n != 2 {
+		t.Fatalf("want only incoming and answered notifications, got %d: %v", n, err)
+	}
+	ended, err := f.store.End(ctx, r.RoomID, peer, false, "hangup")
+	if err != nil || ended == nil || !ended.ProofRequired || ended.AnsweredBy != peer {
+		t.Fatalf("hangup: %+v %v", ended, err)
+	}
+	if n, err := f.rdb.Exists(ctx, keys...).Result(); err != nil || n != 0 {
+		t.Fatalf("room or ownership survived hangup: %d %v", n, err)
+	}
+	next := f.create(t, "replacement", "caller", "peer")
+	if res, err := f.store.Answer(ctx, next.RoomID, next.Caller, peer, false); err != nil || !res.First || res.Room.ProofRequired {
+		t.Fatalf("replacement: %+v %v", res, err)
+	}
+	for _, required := range []bool{snapshot.ProofRequired, true} {
+		if _, err := answer(required); !errors.Is(err, call.ErrNotFound) {
+			t.Fatalf("delayed answer after hangup: %v", err)
+		}
+	}
+	for _, id := range []string{next.Caller, peer} {
+		current, err := f.store.Current(ctx, id)
+		if err != nil || current == nil || current.RoomID != next.RoomID || current.ProofRequired || current.AnsweredBy != peer {
+			t.Fatalf("replacement ownership: %+v %v", current, err)
+		}
+	}
+}
