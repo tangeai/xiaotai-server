@@ -364,16 +364,17 @@ func TestUnifiedAIRecognitionEndToEndIntegration(t *testing.T) {
 	guestActor := r.Actor{UserID: guestID}
 	devActor := r.Actor{DeviceID: devID}
 
-	// 2. Shared guest CANNOT enable owner_only meeting scheme.
-	if _, err := svc.SetSelection(ctx, guestActor, devID, true, []r.Binding{{ID: meetingPub.ID, Version: meetingPub.Version}}, 0); !errors.Is(err, r.ErrForbidden) {
-		t.Fatalf("expected ErrForbidden when guest selects owner_only scheme, got %v", err)
+	// 2. Shared guest can enable meeting notes. Owner and guest edit the same policy.
+	initial, err := svc.SetSelection(ctx, guestActor, devID, true, []r.Binding{{ID: meetingPub.ID, Version: meetingPub.Version}}, 0)
+	if err != nil || initial.IsOwner || len(initial.Schemes) != 1 || initial.Schemes[0].OwnerOnly {
+		t.Fatalf("guest meeting selection: %+v, %v", initial, err)
 	}
 
 	// Owner enables BOTH audio_direct and audio_asr_llm.
 	state, err := svc.SetSelection(ctx, ownerActor, devID, true, []r.Binding{
 		{ID: directPub.ID, Version: directPub.Version},
 		{ID: meetingPub.ID, Version: meetingPub.Version},
-	}, 0)
+	}, initial.Policy.Revision)
 	if err != nil {
 		t.Fatalf("owner SetSelection failed: %v", err)
 	}
@@ -546,7 +547,46 @@ func TestUnifiedAIRecognitionEndToEndIntegration(t *testing.T) {
 		}
 	}
 
-	// 6. owner_only isolation: shared guest sees audio_direct record, MUST NOT see audio_asr_llm record!
+	// 6. Missing timestamps fail closed. Claiming at task creation opens all authorized media paths.
+	if _, err := svc.UserRecordDetail(ctx, guestActor, longTask.PublicID); !errors.Is(err, r.ErrNotFound) {
+		t.Fatalf("missing share start allowed detail: %v", err)
+	}
+	if _, err := db.Exec(`UPDATE device_shares SET claimed_at=(SELECT created_at FROM recognition_task WHERE public_id=?) WHERE token_digest=?`, longTask.PublicID, shareTokenDigest[:]); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := svc.UserRecords(ctx, guestActor, r.RecordFilter{DeviceID: devID, Pipeline: r.PipelineAudioASRLLM}); err != nil || len(got) != 1 || got[0].PublicID != longTask.PublicID {
+		t.Fatalf("guest records: %+v %v", got, err)
+	}
+	if _, err := svc.UserRecordDetail(ctx, guestActor, longTask.PublicID); err != nil {
+		t.Fatalf("guest detail: %v", err)
+	}
+	if got, err := svc.UserRecordSegments(ctx, guestActor, longTask.PublicID, 0); err != nil || len(got) != 2 {
+		t.Fatalf("guest transcript: %v", err)
+	}
+	if _, err := svc.UserRecordMediaURL(ctx, guestActor, longTask.PublicID, detail.Media[0].MediaID, "attachment"); err != nil {
+		t.Fatalf("guest download: %v", err)
+	}
+	if _, err := svc.UserRecordExport(ctx, guestActor, longTask.PublicID, "md"); err != nil {
+		t.Fatalf("guest export: %v", err)
+	}
+	if _, err := svc.Get(ctx, guestActor, devID, longTask.ID); err != nil {
+		t.Fatalf("legacy guest request: %v", err)
+	}
+
+	if got, err := svc.List(ctx, guestActor, devID, 0); err != nil || len(got) != 2 {
+		t.Fatalf("legacy list: %d %v", len(got), err)
+	}
+
+	// A later re-claim cannot retrieve earlier meetings, including through the old request path.
+	if _, err := db.Exec(`UPDATE device_shares SET claimed_at=claimed_at+INTERVAL 1 MICROSECOND WHERE token_digest=?`, shareTokenDigest[:]); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Get(ctx, guestActor, devID, longTask.ID); !errors.Is(err, r.ErrNotFound) {
+		t.Fatalf("legacy guest request after re-claim: %v", err)
+	}
+	if got, err := svc.List(ctx, guestActor, devID, 0); err != nil || len(got) != 1 || got[0].Pipeline != r.PipelineAudioDirect {
+		t.Fatalf("legacy list after re-claim: %d %v", len(got), err)
+	}
 	guestRecs, err := svc.UserRecords(ctx, guestActor, r.RecordFilter{DeviceID: devID})
 	if err != nil || len(guestRecs) != 1 || guestRecs[0].Pipeline != r.PipelineAudioDirect {
 		t.Fatalf("shared guest leaked owner_only records: recs=%+v err=%v", guestRecs, err)
@@ -613,6 +653,16 @@ func TestUnifiedAIRecognitionEndToEndIntegration(t *testing.T) {
 		t.Fatalf("expired media did not purge on matching storage_scope: unpurged=%d", unpurged)
 	}
 
+	if _, err := db.Exec(`UPDATE device_shares SET claimed_at=(SELECT created_at FROM recognition_task WHERE public_id=?) WHERE token_digest=?`, longTask.PublicID, shareTokenDigest[:]); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := svc.UserRecordDetail(ctx, guestActor, longTask.PublicID); err != nil || len(info.Media) != 1 || info.Media[0].Available {
+		t.Fatalf("purged media in guest detail: %v", err)
+	}
+	if _, err := svc.UserRecordMediaURL(ctx, guestActor, longTask.PublicID, detail.Media[0].MediaID, "attachment"); !errors.Is(err, r.ErrNotFound) {
+		t.Fatalf("guest downloaded purged media: %v", err)
+	}
+
 	// 9. Stale 'uploading' placeholder >90s is discarded and releases quota & request_id!
 	_, _ = oggFile.Seek(0, io.SeekStart)
 	prep, err := recStore.PrepareLongUpload(ctx, devActor, devID, r.LongUploadRequest{
@@ -677,6 +727,13 @@ func TestUnifiedAIRecognitionEndToEndIntegration(t *testing.T) {
 	afterRebindRecs, err := svc.UserRecords(ctx, ownerActor, r.RecordFilter{DeviceID: devID})
 	if err != nil || len(afterRebindRecs) != 0 {
 		t.Fatalf("old records leaked after rebind: %+v err=%v", afterRebindRecs, err)
+	}
+
+	if rows, err := svc.UserRecords(ctx, guestActor, r.RecordFilter{DeviceID: devID}); err != nil || len(rows) != 0 {
+		t.Fatalf("old guest records after rebind: %+v %v", rows, err)
+	}
+	if _, err := svc.State(ctx, guestActor, devID); !errors.Is(err, r.ErrForbidden) {
+		t.Fatalf("old guest config after rebind: %v", err)
 	}
 
 	// 12. Verify unified queuehealth task backlog probe runs cleanly.

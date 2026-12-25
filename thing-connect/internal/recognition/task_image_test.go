@@ -240,7 +240,7 @@ func TestImageSchemeValidationAndDefaults(t *testing.T) {
 	}
 }
 
-func TestMeetingSchemesAreAlwaysOwnerOnly(t *testing.T) {
+func TestRawMeetingSchemesKeepPrivacyMarker(t *testing.T) {
 	sc := DefaultMeetingScheme()
 	sc.OwnerOnly = false
 	if !sc.Normalize().OwnerOnly {
@@ -254,6 +254,25 @@ func TestMeetingSchemesAreAlwaysOwnerOnly(t *testing.T) {
 	img.OwnerOnly = false
 	if img.Normalize().OwnerOnly {
 		t.Fatal("administrators can switch owner_only off for image schemes")
+	}
+}
+
+func TestUserSchemeProjectsGuestPermissions(t *testing.T) {
+	for _, sc := range []Scheme{DefaultMeetingScheme(), DefaultImageScheme(), {Pipeline: PipelineAudioDirect}} {
+		public := UserScheme(sc)
+		if public.OwnerOnly || public.Prompt != "" || (public.Summary != nil && public.Summary.Prompt != "") {
+			t.Fatalf("unexpected metadata for %s", sc.Pipeline)
+		}
+		if sc.Pipeline != PipelineAudioDirect && !sc.OwnerOnly {
+			t.Fatalf("snapshot privacy changed for %s", sc.Pipeline)
+		}
+	}
+	if !UserScheme(Scheme{OwnerOnly: true}).OwnerOnly {
+		t.Fatal("private sound type is not shareable")
+	}
+	raw, err := json.Marshal(State{IsOwner: false})
+	if err != nil || !strings.Contains(string(raw), `"is_owner":false`) {
+		t.Fatalf("missing guest indicator: %s %v", raw, err)
 	}
 }
 

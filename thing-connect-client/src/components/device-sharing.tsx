@@ -163,6 +163,7 @@ function ShareInvitation({ device, onClose }: { device: Device; onClose(): void 
       <View className='share-code-details'>
         <Text className='share-code-expiry'>{tr('有效至 {time}').replace('{time}', () => expiryLabel(invite.expires_at))}</Text>
         <Text className='muted'>{tr('扫码并登录领取，仅一次有效')}</Text>
+        <Text className='muted'>{tr('对方可使用 AI 识别、查看新的会议纪要和识图记录，并订阅异常提醒。请只分享给信任的人。')}</Text>
       </View>
       <Notice error>{error}</Notice>
       <Action primary disabled={busy || process.env.TARO_ENV === 'weapp' && !ready} onClick={() => void saveQR()}>

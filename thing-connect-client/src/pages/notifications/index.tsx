@@ -5,6 +5,7 @@ import { useRef, useState } from 'react';
 import { Action, Notice } from '../../components/ui';
 import { ApiError, errorText, request, token } from '../../services/api';
 import { readDevices } from '../../services/device-directory';
+import { shareApi, type SharedDevice } from '../../domain/device-sharing';
 
 function openDevices() {
   if (process.env.TARO_ENV === 'h5') { location.assign('/devices'); return; }
@@ -26,10 +27,12 @@ export default function Notifications() {
       const data = await request<Alert>('/v1/push/user/references/' + encodeURIComponent(ref));
       setAlert(data);
       const owner = token();
-      void readDevices(false).then(devices => {
-        if (owner === token() && reference.current === ref) {
-          setDeviceName(devices.find(device => device.device_id === data.device_id)?.device_name || '');
-        }
+      const current = () => owner === token() && reference.current === ref;
+      void readDevices(false).then(async devices => {
+        if (!current()) return;
+        const device = devices.find(d => d.device_id === data.device_id)
+          ?? (await request<SharedDevice[]>(shareApi)).find(d => d.device_id === data.device_id && d.status === 1);
+        if (current()) setDeviceName(device?.device_name || '');
       }).catch(() => { /* The device ID remains available when the directory is offline. */ });
     } catch (e) {
       if (e instanceof ApiError && e.code === 41000) {

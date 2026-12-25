@@ -954,7 +954,7 @@ export function RecognitionPage({ mode = 'business' }: { mode?: 'business' | 'co
                           {s.owner_only && (
                             <>
                               {' '}
-                              <Tag color="gold">主绑可见</Tag>
+                              <Tag color="gold">隐私保护</Tag>
                             </>
                           )}
                           {s.description && (
@@ -1340,8 +1340,8 @@ export function RecognitionPage({ mode = 'business' }: { mode?: 'business' | 'co
                   </Space>
                 </Form>
                 <Typography.Paragraph type="secondary">
-                  服务端游标分页，每页 50 条。主绑隐私类型（如 AI 会议纪要与默认 AI
-                  识图）仅展示状态元信息与各阶段模型账本，不展示原声/原图与正文内容；关闭主绑隐私的识图方案可在详情中查看多图与结果。
+                  服务端游标分页，每页 50 条。隐私类型（如 AI 会议纪要与默认 AI
+                  识图）仅展示状态元信息与各阶段模型账本，不展示原声/原图与正文内容；关闭隐私的识图方案可在详情中查看多图与结果。
                 </Typography.Paragraph>
                 <Table
                   pagination={false}
@@ -1378,7 +1378,7 @@ export function RecognitionPage({ mode = 'business' }: { mode?: 'business' | 'co
                         return (
                           <>
                             <Tag color={meta.color}>{meta.label}</Tag>
-                            {v.owner_only && <Tag color="gold">主绑隐私</Tag>}
+                            {v.owner_only && <Tag color="gold">隐私</Tag>}
                             <br />
                             <Typography.Text type="secondary">
                               {names.join('、') || v.primary_scheme_id || '—'}
@@ -1725,13 +1725,13 @@ export function RecognitionPage({ mode = 'business' }: { mode?: 'business' | 'co
           </Form.Item>
           <Form.Item
             name="owner_only"
-            label="仅主绑账号可见（owner_only）"
+            label="隐私保护（owner_only）"
             valuePropName="checked"
             extra={
               watchedPipeline === 'audio_asr_llm'
-                ? 'AI 会议纪要始终仅主绑账号可见，不可关闭。'
+                ? '后台始终隐藏会议正文。设备主人和有效分享用户可用，分享用户只能查看本次领取后的会议。'
                 : watchedPipeline === 'image_batch_llm'
-                  ? '图片方案默认开启：仅主绑可见，后台严格脱敏不展示图片与结果；如为公共区域设备可按方案关闭（需二次确认）。'
+                  ? '开启后，后台隐藏图片与结果，分享用户仍可查看本次领取后的识图记录。'
                   : '开启后分享访客不可见该类型的记录与媒体，管理后台也不展示原声与正文。'
             }
           >
@@ -1741,9 +1741,9 @@ export function RecognitionPage({ mode = 'business' }: { mode?: 'business' | 'co
                 if (watchedPipeline === 'image_batch_llm' && !checked) {
                   form.setFieldValue('owner_only', true);
                   modal.confirm({
-                    title: '确认关闭「仅主绑账号可见」？',
+                    title: '确认关闭识图隐私保护？',
                     content:
-                      '关闭后，设备共享访客可查看该方案拍摄的原图、用户提问与识别结果；管理后台中持有 recognition.read 权限的人员可查看用户提问与识别结果，同时持有 recognition.media.read 权限的人员可查看原图（每次查看写入审计日志）。如涉及家庭隐私画面，请保持开启。',
+                      '关闭后，后续记录允许分享访客查看，包括其领取前生成的原图、用户提问与识别结果；管理后台中持有 recognition.read 权限的人员可查看用户提问与识别结果，同时持有 recognition.media.read 权限的人员可查看原图（每次查看写入审计日志）。如涉及家庭隐私画面，请保持开启。',
                     okText: '确认关闭',
                     okButtonProps: { danger: true },
                     cancelText: '保持开启',
@@ -1760,7 +1760,7 @@ export function RecognitionPage({ mode = 'business' }: { mode?: 'business' | 'co
               type="warning"
               showIcon
               style={{ marginBottom: 16 }}
-              message="已关闭主绑隐私保护：该方案对设备共享访客可见；管理后台持有 recognition.read 的人员可查看用户提问与识别结果，持有 recognition.media.read 的人员可查看原图（每次查看写入审计日志）。"
+              message="已关闭隐私保护：该方案对设备共享访客可见；管理后台持有 recognition.read 的人员可查看用户提问与识别结果，持有 recognition.media.read 的人员可查看原图（每次查看写入审计日志）。"
             />
           )}
 
@@ -2194,8 +2194,8 @@ export function RecognitionPage({ mode = 'business' }: { mode?: 'business' | 'co
                 type="info"
                 showIcon
                 style={{ marginBottom: 16 }}
-                message="主绑隐私保护已生效"
-                description="该记录属于主绑可见类型（owner_only），管理后台严格不展示原声/原图链接、用户提问、逐字稿原文与分析结果正文，仅保留任务元信息与模型调用账本供运维排障。"
+                message="隐私保护已生效"
+                description="该记录已启用隐私保护（owner_only），管理后台严格不展示原声/原图链接、用户提问、逐字稿原文与分析结果正文，仅保留任务元信息与模型调用账本供运维排障。"
               />
             )}
             <Descriptions
@@ -2584,7 +2584,7 @@ export function RecognitionPage({ mode = 'business' }: { mode?: 'business' | 'co
                         row.summary_stage?.error?.msg ||
                         row.vision_stage?.error?.msg;
                       if (err) parts.push(`错误：${err}`);
-                      return parts.join('；') || '正文已按主绑隐私策略脱敏';
+                      return parts.join('；') || '正文已按隐私策略脱敏';
                     }
                     return (
                       row.result?.summary ||
