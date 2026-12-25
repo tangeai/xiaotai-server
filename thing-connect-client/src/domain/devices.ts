@@ -48,11 +48,7 @@ export function decideMedia(intent: MediaIntent, device: Device, authorization: 
   if (intent === 'playback') {
     if (!device.online) return blocked('设备离线，请检查电源和网络');
     if (!platform.playback) return blocked('当前客户端暂不支持实时播放');
-    if (device.share_id) {
-      return { action: 'playback', profile: device.profiles?.stream ?? {} };
-    }
-    if (!device.profiles?.stream) return blocked('设备尚未上报实时播放能力，请刷新后重试');
-    return { action: 'playback', profile: device.profiles.stream };
+    return { action: 'playback', profile: device.profiles?.stream ?? {} };
   }
   if (platform.platform !== 'weapp' || !platform.authorization) return blocked('请在微信小程序中管理通话授权');
   if (intent !== 'authorize') {

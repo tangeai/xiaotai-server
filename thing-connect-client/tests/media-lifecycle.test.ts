@@ -368,3 +368,11 @@ test('小程序直接打开未上报媒体能力的分享设备播放器', async
   assert.deepEqual(h.navigations, ['/pages/playback/index?device_id=fixture-device']);
   assert.equal(h.requests.length, 0);
 });
+
+test('主人点击实时查看时忽略通话能力，不请求授权或创建通话', async () => {
+  const h = harness();
+  await h.api.performMedia('playback', { ...device, profiles: { voip: { up_video_mt: 'none' } } }, auth);
+  assert.deepEqual(h.navigations, ['/pages/playback/index?device_id=fixture-device']);
+  assert.deepEqual(h.requests, []);
+  assert.deepEqual(h.options, []);
+});
