@@ -269,11 +269,11 @@ func (s *DeviceService) reportUnsigned(ctx context.Context, clientIP, mac, devic
 
 	// ── L2: IP fingerprint diversity ──────────────────────────────────────
 	cfg := s.Config()
-	isNewFP, fpCount, err := s.cache.AddIPFingerprint(ctx, clientIP, physHash, cfg.IPRateLimitWindow)
+	allowed, err := s.cache.AdmitIPFingerprint(ctx, clientIP, physHash, cfg.IPRateLimitMaxFingerprints, cfg.IPRateLimitWindow)
 	if err != nil {
-		return nil, fmt.Errorf("service.reportUnsigned AddIPFingerprint: %w", err)
+		return nil, fmt.Errorf("service.reportUnsigned AdmitIPFingerprint: %w", err)
 	}
-	if isNewFP && fpCount > int64(cfg.IPRateLimitMaxFingerprints) {
+	if !allowed {
 		return nil, ErrIPFingerprintLimit
 	}
 

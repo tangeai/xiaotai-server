@@ -336,6 +336,12 @@ voip-server、ai-server、call-server、recognition-server 和 push-server 使�
 | 429 | 429 | L2 单 IP 新 MAC 过多 / L3 同 MAC 请求超限 / L4 全局待处理码超限，附 `Retry-After` 头 |
 | 50000 | 500 | 服务器内部错误（Redis/DB/系统异常） |
 
+**未签名上报的单 IP 限额（L2）**
+
+同一 IP 从首个通过 L2 的 MAC 开始计时，默认每个固定窗口 60 秒、最多 50 个不同 MAC。窗口内重复上报同一 MAC 不重复计数，后续准入和拒绝均不延长窗口。满额时新 MAC 返回 HTTP 429、业务码 `429`，`Retry-After` 取配置的 IP 窗口整秒数。窗口到期后重新计数，相邻窗口交界处可能集中通过两批请求。
+
+未签名请求通过 L2 后才执行下表的同 MAC 限频与重放判断。若当前集合因旧实例写入或调低上限而超额，固定窗口实例对已有 MAC 也返回限频错误。参见[滚动发布与回退](deployment.md#device-ip-window)。
+
 **重复上报同一 MAC 的行为**
 
 验证码按 MAC 加锁：锁存活时间 = `code_ttl`（默认 190s）；**绑定消费验证码后立即释放锁**，TTS 播报（`/v1/device/tts`）只读取、不释放锁。同一 MAC 在同一个 `rate_limit_window`（默认 190s）内重复上报，结果取决于第几次上报：
