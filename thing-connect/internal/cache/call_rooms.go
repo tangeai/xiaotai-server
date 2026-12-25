@@ -30,6 +30,7 @@ local function room(id)
  local fields=redis.call('HGETALL',key)
  local r={room_id=id}
  for i=1,#fields,2 do r[fields[i]]=fields[i+1] end
+ if r.proof_required then r.proof_required=true end
  r.targets=cjson.decode(r.targets or '[]')
  local rejected=redis.call('SMEMBERS',key..':rejected_by')
  if #rejected>0 then r.rejected_targets=rejected end
@@ -72,6 +73,7 @@ end
 local function insert_room(r,offline,ttl)
  local key='room:'..r.room_id
  redis.call('HSET',key,'caller',r.caller,'targets',cjson.encode(r.targets),'status','active','answered_by','','call_type',r.call_type,'created_at',r.created_at)
+ if r.proof_required then redis.call('HSET',key,'proof_required','1') end
  redis.call('PEXPIRE',key,ttl)
  redis.call('SET','room:lock:'..r.caller,r.room_id,'PX',ttl)
  for _,target in ipairs(offline) do redis.call('SADD',key..':rejected_by',target) end

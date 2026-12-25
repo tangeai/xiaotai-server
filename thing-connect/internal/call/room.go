@@ -26,6 +26,7 @@ const (
 )
 
 type Room struct {
+	ProofRequired   bool              `json:"proof_required,omitempty"`
 	RejectedTargets []string          `json:"rejected_targets,omitempty"`
 	CallerNames     map[string]string `json:"caller_names,omitempty"`
 	RoomID          string            `json:"room_id"`

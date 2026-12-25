@@ -323,3 +323,33 @@ func TestCallRoomsEndCurrentMatchesUnboundEnd(t *testing.T) {
 		t.Fatal("dangling lock retained")
 	}
 }
+
+type proofProfile struct{ err error }
+
+func (p *proofProfile) PublicSnapshot(context.Context, string) (map[string]map[string]json.RawMessage, error) {
+	return nil, p.err
+}
+func TestRoomProofSurvivesProfileReplacement(t *testing.T) {
+	f := newRoomFixture(t)
+	ctx := context.Background()
+	p := &proofProfile{}
+	proofs := call.NewConnectionProofs(f.store, p)
+	r := call.Room{RoomID: f.prefix + "proof", Caller: f.prefix + "caller", Targets: []string{f.prefix + "peer"}, CallType: "audio", ProofRequired: true}
+	if _, err := f.store.Create(ctx, r, nil, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := f.store.Get(ctx, r.RoomID)
+	if err != nil || stored == nil {
+		t.Fatal(err)
+	}
+	if _, err = proofs.Required(ctx, *stored, false); !errors.Is(err, call.ErrProofUnsupported) {
+		t.Fatal(err)
+	}
+	p.err = errors.New("profile unavailable")
+	if required, err := proofs.Required(ctx, *stored, true); err != nil || !required {
+		t.Fatal(required, err)
+	}
+	if _, err := proofs.Required(ctx, call.Room{Caller: r.Caller}, true); !errors.Is(err, p.err) {
+		t.Fatal(err)
+	}
+}
