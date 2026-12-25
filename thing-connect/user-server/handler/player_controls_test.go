@@ -116,6 +116,28 @@ func TestPlayerControlsLifecycle(t *testing.T) {
 		}
 		return result.Data.View
 	}
+	const reset = `{"device_id":"controls125","reset":true}`
+	checkCollapsed := func(body string, effective, device, overridden bool) {
+		t.Helper()
+		v := request(body, 200, 200)
+		if !v.CanEdit || v.HasOverride != overridden || v.DeviceDefault == nil ||
+			v.Effective.Collapsed != effective || v.DeviceDefault.Collapsed != device {
+			t.Fatalf("unexpected owner controls for %q: %+v", body, v)
+		}
+	}
+	checkCollapsed("", true, true, false)
+	checkCollapsed(reset, true, true, false)
+	setDeviceCollapsed := func(value string) {
+		db.MustExec(`UPDATE device_profile SET profile=JSON_SET(profile, '$.stream.controls.default_collapsed', CAST(? AS JSON)) WHERE device_id='controls125'`, value)
+	}
+	setDeviceCollapsed("false")
+	checkCollapsed("", false, false, false)
+	checkCollapsed(reset, false, false, false)
+	setDeviceCollapsed("true")
+	checkCollapsed(`{"device_id":"controls125","controls":{"default_collapsed":false}}`, false, true, true)
+	checkCollapsed("", false, true, true)
+	checkCollapsed(reset, true, true, false)
+	checkCollapsed("", true, true, false)
 	for _, tc := range []struct {
 		patch string
 		valid bool
@@ -135,7 +157,6 @@ func TestPlayerControlsLifecycle(t *testing.T) {
 		}
 	}
 	const save = `{"device_id":"controls125","controls":{"center":{"label":"开始"}}}`
-	const reset = `{"device_id":"controls125","reset":true}`
 	for _, bad := range []string{
 		`{"device_id":"controls125","device_id":"controls125","reset":true}`,
 		`{"device_id":"controls125","controls":{},"controls":{}}`,

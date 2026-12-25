@@ -40,7 +40,7 @@ type Button struct {
 }
 
 func SystemDefault() Config {
-	c := Config{DPad: DPad{true, "dpad", "hold", map[string]string{"up": "up", "down": "down", "left": "left", "right": "right", "stop": "stop"}}, Center: Button{Visible: true, Label: "重置", Field: "center", Value: "reset", Mode: "click"}}
+	c := Config{Collapsed: true, DPad: DPad{true, "dpad", "hold", map[string]string{"up": "up", "down": "down", "left": "left", "right": "right", "stop": "stop"}}, Center: Button{Visible: true, Label: "重置", Field: "center", Value: "reset", Mode: "click"}}
 	for i, k := range []string{"k1", "k2", "k3", "k4", "k5", "k6", "k7"} {
 		c.Keys[i] = Button{Slot: k, Visible: true, Label: strings.ToUpper(k), Field: k, Value: "1", Mode: "click"}
 	}

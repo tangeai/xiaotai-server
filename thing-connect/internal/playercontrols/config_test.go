@@ -39,3 +39,14 @@ func TestLabelLengths(t *testing.T) {
 		t.Fatal(c)
 	}
 }
+
+func TestDefaultCollapsed(t *testing.T) {
+	expanded := json.RawMessage(`{"default_collapsed":false}`)
+	collapsed := json.RawMessage(`{"default_collapsed":true}`)
+	if !SystemDefault().Collapsed || !Merge(nil, nil).Collapsed {
+		t.Fatal("unconfigured controls must start hidden")
+	}
+	if Merge(expanded, nil).Collapsed || Merge(collapsed, expanded).Collapsed || !Merge(expanded, collapsed).Collapsed {
+		t.Fatal("explicit owner and device settings must take precedence in that order")
+	}
+}

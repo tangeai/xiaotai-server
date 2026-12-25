@@ -614,6 +614,8 @@ H5 实时查看采用设备常驻监听、H5 主动连入的方式。它和 VoIP
 
 ## 硬件控制
 
+播放页默认隐藏硬件按键（`default_collapsed=true`），点击「显示按键」即可展开。设备可将 `profiles.stream.controls.default_collapsed` 设为 `false`，让播放页在进入时展开按键。主人可在「自定义」中取消勾选「默认收起」并保存，设置优先于设备。选择「恢复设备默认」后，再次进入时按设备配置显示，设备未指定时隐藏。
+
 固件使用正式设备令牌调用 [`POST /v1/device/profile`](api-reference.md#post-v1deviceprofile)，上报播放器默认按键。**上报会整份替换 `stream` 场景**，请同时提交要保留的媒体字段。以下示例启用按住移动、点击回中和开灯，关灯前要求确认，并隐藏 K3。
 
 ```http

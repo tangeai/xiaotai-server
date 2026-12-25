@@ -16,7 +16,7 @@ function Player() {
   const device = new URLSearchParams(location.search).get('device_id') ?? '';
 
   const [state, setState] = useState<PlayerState>({ connected: false, connecting: false, talking: false, muted: true, message: '正在连接设备…' });
-  const [collapsed, collapse] = useState(false);
+  const [collapsed, collapse] = useState(true);
   const session = useRef<MediaSession | undefined>(undefined);
   useEffect(() => {
     let alive = true, initialized = false;
@@ -31,7 +31,7 @@ function Player() {
         if (!alive) return;
         if (!initialized && value.epoch !== undefined) {
           initialized = true;
-          collapse(value.controls?.effective.default_collapsed ?? false);
+          collapse(value.controls?.effective.default_collapsed ?? true);
         }
         setState(value);
       },
