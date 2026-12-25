@@ -3,8 +3,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { MediaSession, streamIds, type MediaSDK, type PlayerState } from '../player/session.ts';
 
-function player(connect: () => Promise<void> = async () => {}, autoFrame = true, audioOnly: boolean | Record<string, unknown> = false, in_call = false) {
+function player(connect: () => Promise<void> = async () => {}, autoFrame = true, audioOnly: boolean | Record<string, unknown> = false, in_call = false, apple = false) {
   const calls: string[] = [];
+  const failures = new Set<string>();
+  function record(call: string) {
+    calls.push(call);
+    if (failures.delete(call)) throw new Error(call);
+  }
   let state: PlayerState;
   const signals: AbortSignal[] = [];
   const listeners = new Map<string, Set<(event: any) => void>>();
@@ -54,8 +59,8 @@ function player(connect: () => Promise<void> = async () => {}, autoFrame = true,
     }
   }
   const output = (name: string) => ({
-    attach() { calls.push('attach ' + name); },
-    detach() { calls.push('detach ' + name); },
+    attach() { record('attach ' + name); },
+    detach() { record('detach ' + name); },
   });
   const sdk: MediaSDK = {
     TiRtc: { initialize() {}, async videoOutputReady() {} },
@@ -65,7 +70,7 @@ function player(connect: () => Promise<void> = async () => {}, autoFrame = true,
     TiRtcVideoOutput: () => output('video'),
     TiRtcAudioInput: class {
       setOptions() {}
-      async start() { calls.push('start mic'); }
+      async start() { record('start mic'); }
       stop() { calls.push('stop mic'); }
       attach() { calls.push('attach mic'); }
       detach() { calls.push('detach mic'); }
@@ -74,8 +79,8 @@ function player(connect: () => Promise<void> = async () => {}, autoFrame = true,
   const session = new MediaSession('device', async () => sdk, async signal => {
     signals.push(signal);
     return { token: 'test', app_id: 'app', in_call, player_controls:{can_edit:true,has_override:false,effective:defaults}, ...(audioOnly && { profiles: { stream: audioOnly === true ? { up_video_mt: [] } : audioOnly } }) };
-  }, next => { state = next; });
-  return { session, calls, sent, fail:()=>fail(), connection:()=>connection, signals, emit, frame, state: () => state };
+  }, next => { state = next; }, () => apple);
+  return { session, calls, failures, sent, fail:()=>fail(), connection:()=>connection, signals, emit, frame, state: () => state };
 }
 
 test('disconnect releases subscriptions, stops talk and aborts the credential request', async () => {
@@ -132,6 +137,9 @@ test('transport alone does not report connected and a device close releases the 
   assert.equal(p.state().connected, false);
   assert.equal(p.state().connecting, false);
   assert.match(p.state().message, /已结束/);
+  p.session.toggleMute();
+  assert.match(p.state().message, /已结束/);
+  assert.equal(p.state().muted, true);
   p.frame();
   assert.equal(p.state().connected, false);
 });
@@ -223,5 +231,74 @@ test('explicit none allows a silent exit and manual retry without starting the m
   await p.session.start();
   assert.equal(p.signals.length, 2);
   assert.ok(!p.calls.includes('start mic'));
+  p.session.close();
+});
+
+test('only a connected muted Apple session prepares once per connection, synchronously', async () => {
+  const other = player();
+  await other.session.start();
+  other.session.prepareAudio();
+  assert.deepEqual(other.calls, ['attach video', 'subscribe video']);
+  other.session.close();
+
+  const p = player(undefined, false, false, false, true);
+  p.session.prepareAudio();
+  await p.session.start();
+  p.session.prepareAudio();
+  assert.deepEqual(p.calls, ['attach video', 'subscribe video']);
+  for (let i = 0; i < 2; i++) {
+    if (i) await p.session.start();
+    p.frame();
+    assert.equal(p.state().message, '');
+    p.calls.length = 0;
+    p.session.prepareAudio();
+    p.session.prepareAudio();
+    assert.deepEqual(p.calls, ['attach audio', 'detach audio']);
+    assert.equal(p.state().muted, true);
+    p.session.toggleMute();
+    p.session.prepareAudio();
+    assert.deepEqual(p.calls.slice(2), ['attach audio', 'subscribe audio']);
+    p.session.toggleMute();
+    p.session.prepareAudio();
+    assert.deepEqual(p.calls.slice(4), ['unsubscribe audio', 'detach audio']);
+    p.session.close();
+  }
+});
+
+test('preparation detaches after an exception and retries without changing an audio-only subscription', async () => {
+  const p = player(undefined, false, true, false, true);
+  await p.session.start();
+  p.emit('audioChannelMessage', { data: Uint8Array.of(10, ...new Uint8Array(20)).buffer });
+  p.failures.add('attach audio');
+  p.failures.add('detach audio');
+  p.session.prepareAudio();
+  assert.deepEqual(p.calls, ['subscribe audio', 'attach audio', 'detach audio']);
+  assert.equal(p.state().muted, true);
+  p.session.prepareAudio();
+  p.session.prepareAudio();
+  assert.deepEqual(p.calls.slice(3), ['attach audio', 'detach audio']);
+  p.session.close();
+});
+
+test('successful click without preparation and talk start clear transient errors', async () => {
+  const p = player(undefined, true, false, false, true);
+  await p.session.start();
+  p.failures.add('attach audio');
+  p.session.toggleMute();
+  assert.equal(p.state().message, '声音暂不可用，请重试');
+  assert.equal(p.state().muted, true);
+  p.session.toggleMute();
+  assert.equal(p.state().message, '');
+  p.session.toggleMute();
+  p.calls.length = 0;
+  p.session.prepareAudio();
+  assert.deepEqual(p.calls, []);
+  p.failures.add('start mic');
+  await p.session.startTalk();
+  assert.equal(p.state().message, '麦克风失败');
+  const talk = p.session.startTalk();
+  assert.equal(p.state().message, '');
+  await talk;
+  assert.equal(p.state().talking, true);
   p.session.close();
 });

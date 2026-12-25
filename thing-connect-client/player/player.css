@@ -2,15 +2,35 @@
 *{box-sizing:border-box}
 body{margin:0}
 header{display:flex;align-items:center;gap:1rem;background:white;border-bottom:1px solid #dce4de;padding:10px max(16px,calc((100vw - 1080px)/2))}
-header strong{flex:1}
+header button{flex:0 0 auto;white-space:nowrap}
+.header-title{flex:1 1 auto;min-width:0;margin:0;font-size:1rem;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@media(max-width:640px){
+ header{gap:8px}
+ header button{padding:4px 8px;font-size:14px}
+ .header-title{font-size:15px}
+}
 button{font:inherit;padding:.55rem 1rem;border:0;border-radius:.6rem;background:#e9efeb;color:inherit;cursor:pointer}
 button:disabled{opacity:.45;cursor:default}
 #root{display:flex;flex-direction:column;height:100dvh;padding-bottom:env(safe-area-inset-bottom)}
 .player-layout{margin:0 auto;width:100%;max-width:1100px;flex:1;min-height:0;padding:16px;display:flex;flex-direction:column;gap:10px}
-.mini-program .player-heading{display:flex;align-items:center;justify-content:space-between;gap:.5rem}
-.player-heading h1,.player-connection p{margin:0}
-.player-heading h1{font-size:1.2rem}
-.muted{font-size:.85rem;color:#59685e;overflow-wrap:anywhere}
+.player-heading{display:flex;justify-content:flex-end}
+.player-connection p{margin:0;color:#59685e}
+.player-connection .warning,.player-connection .speaking{color:#a13028}
+@keyframes fade-status{to{opacity:0}}
+.player-connection .fading{animation:fade-status 250ms 1800ms forwards}
+.player-connection .faded{opacity:0}
+@media(prefers-reduced-motion:reduce){
+ .player-connection .fading{animation:none;opacity:0}
+}
+@media(max-width:850px), (orientation:landscape) and (max-height:500px){
+ .player-connection:has(.faded){position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+ @media(prefers-reduced-motion:reduce){
+  .player-connection:has(.fading){position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+ }
+}
+.sound-toggle{display:inline-flex;align-items:center;justify-content:center;gap:5px;min-width:0}
+.sound-toggle svg{width:1em;height:1em;flex:0 0 auto}
+.sound-toggle.listening{background:#078547;color:white}
 .player-card{flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden;border-radius:12px;background:white}
 .player-stage{flex:1;min-height:0;position:relative;overflow:hidden;background:#101815;container-type:size}
 .canvas-box,.player-placeholder{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%)}
@@ -74,20 +94,16 @@ canvas{position:absolute;left:50%;top:50%}
  .player-card{flex:1 0 auto}
  /* A definite basis keeps 100cqh nonzero when the stage reaches its minimum. */
  .player-stage{flex:1 0 calc(40dvh + 1px);min-height:calc(40dvh + 1px)}
- .player-heading{display:flex;align-items:center;justify-content:space-between}
- .player-heading h1{font-size:16px}
 }
 @media(max-height:860px){
  header{padding:2px 8px}
  header button{padding:4px 8px}
  .player-layout{gap:4px;padding:4px}
- .player-heading h1,.player-heading .muted{display:inline;font-size:14px;margin-right:8px}
  .player-toolbar{padding:2px;gap:2px}
  .player-connection{font-size:12px}
 }
 @media(orientation:landscape) and (max-height:500px){
  .player-layout{gap:0;padding:2px}
- .player-heading,.mini-program .player-heading:not(:has(button)){display:none}
  .mini-program .player-heading button{font-size:14px;padding:2px 8px}
  .player-body{gap:4px}
  .hardware{padding:2px}
@@ -110,7 +126,6 @@ canvas{position:absolute;left:50%;top:50%}
 }
 @media(orientation:portrait) and (max-height:650px){
  header{padding-block:0}
- .player-heading,.mini-program .player-heading:not(:has(button)){display:none}
  .mini-program .player-heading button{font-size:14px;padding:2px 8px}
 }
 /* Share the action row with Customize on short screens. */
@@ -121,8 +136,13 @@ canvas{position:absolute;left:50%;top:50%}
  .player-toolbar{padding-block:0;gap:0}
  .player-connection{line-height:1.25}
  .player-controls{gap:3px}
+ .sound-toggle{gap:3px}
  .player-controls button{line-height:1.2;padding:2px}
  .hardware>.hardware-title{position:absolute;right:2px;bottom:calc(100% + 2px);width:80px}
  .hardware>.hardware-title button{width:100%;padding:2px;overflow-wrap:anywhere}
  .player-card:has(+ .hardware>.hardware-title button) .player-controls{padding-right:84px}
+}
+@media(max-width:359px){
+ .sound-toggle{gap:2px;font-size:12px}
+ .sound-toggle svg{width:13px;height:13px}
 }

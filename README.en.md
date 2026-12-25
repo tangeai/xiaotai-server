@@ -74,7 +74,7 @@ curl -fL "https://github.com/tangeai/xiaotai-sim/releases/latest/download/XiaoTa
 
 1. Start the simulator and allow camera and microphone access. Find the **six-digit binding code** in the window and leave it open.
 2. Open the [XiaoTai Devices page](https://xiaotai.chat/devices), register or sign in with your email, select **Add device**, and enter the code.
-3. Once the device shows **Online**, open its live view to see the camera feed and unmute the player to hear microphone audio.
+3. Once the device shows **Online**, open its live view to see the camera feed and tap **Muted** to hear the device microphone. Tap **Listening** to mute it again.
 
 Owners and guests with an active share can open live view for an online device. If the device omits `stream`, the player uses the default stream settings. If no media arrives, exit or retry manually.
 

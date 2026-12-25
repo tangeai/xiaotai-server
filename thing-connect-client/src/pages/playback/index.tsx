@@ -20,6 +20,8 @@ export default function Playback() {
         const device = owns || (await request<SharedDevice[]>(shareApi)).find(d => d.device_id === id && d.status === 1);
 
         if (!device) throw new ApiError(40300, '设备不属于当前账号');
+        if (!alive.current) return;
+        void Taro.setNavigationBarTitle({ title: device.device_name?.trim() || tr('实时查看') }).catch(() => {});
         if (!device.online) throw new ApiError(-1, '设备离线，请返回设备列表刷新');
         const origin = API_ORIGIN.replace(/\/$/, '');
         if (!/^https:\/\/[a-z0-9.-]+(?::\d+)?$/i.test(origin)) throw new ApiError(-1, '播放服务地址不可用');

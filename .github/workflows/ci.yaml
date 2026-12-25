@@ -146,6 +146,10 @@ jobs:
         run: |
           npm ci
           npx playwright install --with-deps chromium
+      - name: Install WebKit for player audio tests
+        if: matrix.suite == 'client'
+        working-directory: thing-connect-client
+        run: npx playwright install --with-deps webkit
       - name: Website browser acceptance
         if: matrix.suite == 'website'
         working-directory: thing-connect/www/tests

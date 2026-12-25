@@ -42,8 +42,14 @@ function hasUplinkVideo(profile?: StreamProfile) {
   return codecs !== 'none';
 }
 export interface PlayerState { controls?:ControlsView; inCall?:boolean; epoch?:number; active?:Record<string,boolean>; toast?:{message:string;warning:boolean}; connected: boolean; connecting: boolean; talking: boolean; muted: boolean; message: string; deviceName?: string; profile?: StreamProfile }
-interface Resources { connection: Connection; audio: Output; video?: Output; input: Input; ids: ReturnType<typeof streamIds>; audioSubscribed: boolean; videoSubscribed: boolean; removeListeners?: () => void }
+interface Resources { connection: Connection; audio: Output; video?: Output; input: Input; ids: ReturnType<typeof streamIds>; audioPrepared: boolean; audioSubscribed: boolean; videoSubscribed: boolean; removeListeners?: () => void }
 const safely = (action: () => unknown) => { try { Promise.resolve(action()).catch(() => {}); } catch { /* Release the remaining resources even if one SDK operation fails. */ } };
+
+export function isAppleTouchDevice() {
+  if (typeof navigator === 'undefined') return false;
+  return ['iPad Simulator', 'iPhone Simulator', 'iPod Simulator', 'iPad', 'iPhone', 'iPod'].includes(navigator.platform)
+    || (navigator.userAgent.includes('Mac') && typeof document !== 'undefined' && 'ontouchend' in document);
+}
 
 // Owns the complete SDK session and its asynchronous lifetime. React owns UI
 // state; the SDK owns only media resources and the canvas renderer.
@@ -64,16 +70,19 @@ export class MediaSession {
   private readonly loadSDK: () => Promise<MediaSDK>;
   private readonly credentials: (signal: AbortSignal) => Promise<Credential>;
   private readonly changed: (state: PlayerState) => void;
+  private readonly shouldPrepareAudio: () => boolean;
   constructor(
     device: string,
     loadSDK: () => Promise<MediaSDK>,
     credentials: (signal: AbortSignal) => Promise<Credential>,
     changed: (state: PlayerState) => void,
+    shouldPrepareAudio = isAppleTouchDevice,
   ) {
     this.device = device;
     this.loadSDK = loadSDK;
     this.credentials = credentials;
     this.changed = changed;
+    this.shouldPrepareAudio = shouldPrepareAudio;
   }
   readonly holds = new Holds((...args) => this.sendControl(...args));
   private sequence = 0;
@@ -179,6 +188,7 @@ export class MediaSession {
         video,
         input,
         ids,
+        audioPrepared: false,
         audioSubscribed: false,
         videoSubscribed: false,
       };
@@ -197,7 +207,7 @@ export class MediaSession {
         resources.connection.off(mediaEvent, onMedia);
         if (video) resources.video = selectVideoOutput(video, resources.connection, ids.upVideo, data);
         clearTimeout(this.timeout);
-        this.emit({ connected: true, connecting: false, message: '已连接 · 点击声音按钮开启或关闭声音' });
+        this.emit({ connected: true, connecting: false, message: '' });
       };
       const onState = ({ state }: ConnectionState) => {
         if (generation === this.generation && ['disconnected', 'failed', 'closed'].includes(state))
@@ -228,7 +238,10 @@ export class MediaSession {
         connection.subscribeVideo({ streamId: ids.upVideo });
         if (generation !== this.generation) return;
       }
-      if (!this.state.muted) audio.attach();
+      if (!this.state.muted) {
+        audio.attach();
+        resources.audioPrepared = true;
+      }
       if (!video || !this.state.muted) {
         resources.audioSubscribed = true;
         connection.subscribeAudio({ streamId: ids.upAudio });
@@ -251,30 +264,45 @@ export class MediaSession {
       });
     }
   }
+  prepareAudio() {
+    const r = this.resources;
+    if (!r || !this.state.connected || !this.state.muted || r.audioPrepared || !this.shouldPrepareAudio()) return;
+    // Install the SDK's capture listeners before touchend. Detach in this
+    // same turn because audio-only devices already have a subscription.
+    try {
+      r.audio.attach();
+      r.audioPrepared = true;
+    } catch {
+      // The normal click can retry and report a persistent failure.
+    } finally {
+      safely(() => r.audio.detach());
+    }
+  }
   toggleMute() {
     const muted = !this.state.muted,
       r = this.resources;
-    if (r && this.state.connected) {
-      try {
-        if (muted) {
-          if (r.audioSubscribed && r.video) {
-            r.connection.unsubscribeAudio({ streamId: r.ids.upAudio });
-            r.audioSubscribed = false;
-          }
-          r.audio.detach();
-        } else {
-          r.audio.attach();
-          if (!r.audioSubscribed) {
-            r.audioSubscribed = true;
-            r.connection.subscribeAudio({ streamId: r.ids.upAudio });
-          }
+    if (!r || !this.state.connected) return;
+    try {
+      if (muted) {
+        if (r.audioSubscribed && r.video) {
+          r.connection.unsubscribeAudio({ streamId: r.ids.upAudio });
+          r.audioSubscribed = false;
         }
-      } catch {
-        this.emit({ message: '声音暂不可用，请重试' });
-        return;
+        r.audio.detach();
+      } else {
+        r.audio.attach();
+        if (!r.audioSubscribed) {
+          r.connection.subscribeAudio({ streamId: r.ids.upAudio });
+          r.audioSubscribed = true;
+        }
+        r.audioPrepared = true;
       }
+    } catch {
+      if (!muted) safely(() => r.audio.detach());
+      if (this.resources === r) this.emit({ message: '声音暂不可用，请重试' });
+      return;
     }
-    this.emit({ muted });
+    if (this.resources === r) this.emit({ muted, message: '' });
   }
   async startTalk() {
     const r = this.resources,
@@ -282,7 +310,7 @@ export class MediaSession {
     if (!r || !this.state.connected || this.state.talking || this.talkPending) return;
     this.holds.clear();
     this.talkPending = true;
-    this.emit({ talking: true });
+    this.emit({ talking: true, message: '' });
     try {
       await r.input.start();
       if (generation !== this.generation || !this.state.talking) {
