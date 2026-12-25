@@ -573,6 +573,7 @@ async function verify(browser, width) {
         'WebI18n.addMessages(' + fs.readFileSync(path.join(root, 'thing-connect/user-server/user-i18n.json'), 'utf8') + ');' });
       if (pathname.startsWith('/static/')) return route.fulfill({ path: path.join(root, 'thing-connect-client/src/assets/web', pathname.slice('/static/'.length)) });
       if (pathname.startsWith('/v1/')) {
+        if (pathname.endsWith('/summaries')) return route.fulfill({ status: 404, contentType: 'text/plain', body: '404 page not found' });
         if (pathname === '/v1/user/device/list') {
           deviceReads++;
           const authorization = route.request().headers().authorization;

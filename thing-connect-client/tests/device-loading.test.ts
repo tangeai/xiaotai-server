@@ -34,7 +34,7 @@ function harness(deviceName = '测试', voip?: { up_video_mt: string }) {
     '../../components/ui': { Action: 'action', Field: 'field', Notice: 'notice', Sheet: 'sheet' },
     '../../services/api': { token: () => 'account', errorText: () => '读取失败', request: (path: string, method: string, body: any) => { if (path === "/v1/user/device/shares") return Promise.resolve([]); writes.push({ path, method, body }); return new Promise<void>(resolve => { resolveWrite = resolve; }); } },
     '../services/api': { token: () => 'account' },
-    './api': { request: async () => ({ role_id: '', contacts: [], policy: { enabled: false } }) },
+    './api': { MissingRoute: class extends Error {}, request: async () => [] },
     '../../services/device-events': { deviceRevision: () => changed, devicesChanged: () => { changed++; } },
     '../../services/device-directory': { readDevices: async () => [device] },
     '../../platform/media': {

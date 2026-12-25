@@ -92,3 +92,15 @@ for (const endpoint of ['bind', 'bind-by-id']) test(`${endpoint} 限流时保留
   assert.equal(h.redirects.length, 0);
   assert.equal(h.calls.length, 1);
 });
+
+test('只有旧服务无路由的普通 404 允许降级', async () => {
+  const h = harness();
+  for (const [statusCode, data, missing] of [
+    [404, '404 page not found', true], [404, { code: 40400 }, false],
+    [403, { code: 40300 }, false], [502, '404 page not found', false],
+  ]) {
+    const op = h.api.request('/v1/ai/device-roles/summaries', 'POST', {});
+    h.pending.shift()!.resolve({ statusCode, data });
+    await assert.rejects(op, e => (e instanceof h.api.MissingRoute) === missing);
+  }
+});

@@ -3,7 +3,7 @@ import type { SharedDevice } from '../domain/device-sharing';
 import type { Device } from '../domain/devices';
 import { token } from '../services/api';
 import { deviceRevision } from '../services/device-events';
-import { readCardStates, type CardState } from '../services/device-card-states';
+import type { CardState } from '../services/device-card-states';
 import { sha256 } from 'js-sha256';
 import { restoreSnapshot, markAway, saveSnapshot } from './browser/snapshot';
 
@@ -18,9 +18,8 @@ export function forgetDeviceDashboard() {
 export function useDeviceDashboard() {
   const [summaries, setSummaries] = useState<Record<string, CardState>>({});
   const [sharedSummaries, setSharedSummaries] = useState<Record<string, CardState>>({});
-  const sharedGeneration = useRef(0);
   const snapshot = useRef<Snapshot>({ devices: [], summaries: {} });
-  const key = useRef(''), generation = useRef(0), owner = useRef(''), changed = useRef(-1);
+  const key = useRef(''), owner = useRef(''), changed = useRef(-1);
   useEffect(() => {
     const away = () => {
       if (key.current && owner.current === token() && changed.current === deviceRevision()) {
@@ -28,7 +27,7 @@ export function useDeviceDashboard() {
       }
     };
     window.addEventListener('pagehide', away);
-    return () => { away(); generation.current++; sharedGeneration.current++; window.removeEventListener('pagehide', away); };
+    return () => { away(); window.removeEventListener('pagehide', away); };
   }, []);
   async function recover() {
     const account = token();
@@ -45,15 +44,21 @@ export function useDeviceDashboard() {
     } catch { /* Browser tab storage is optional. */ }
   }
   function update(rows: Device[]) {
-    const revision = ++generation.current, account = token();
+    const account = token();
     owner.current = account; changed.current = deviceRevision();
     const devices = rows.map(({ device_id, device_name, status, online, profiles, hardware, mac, firmware_family, firmware_version, build_number, bind_time }) =>
       ({ device_id, device_name, status, online, profiles, hardware, mac, firmware_family, firmware_version, build_number, bind_time }));
     snapshot.current = { ...snapshot.current, devices, summaries: {} }; setSummaries({});
-    void readCardStates(devices, () => revision === generation.current && account === token(), (id, value) => {
-      snapshot.current.summaries = { ...snapshot.current.summaries, [id]: value };
-      setSummaries(snapshot.current.summaries);
-    });
+  }
+  function clear() {
+    snapshot.current = { devices: [], summaries: {} };
+    setSummaries({}); setSharedSummaries({});
+  }
+  function publish(device: Device, value: CardState) {
+    const field = device.share_id ? 'sharedSummaries' : 'summaries';
+    const next = { ...snapshot.current[field], [device.device_id]: value };
+    snapshot.current[field] = next;
+    (device.share_id ? setSharedSummaries : setSummaries)(next);
   }
   function updateSharing(shared: SharedDevice[], action?: 'refresh' | 'persist') {
     snapshot.current.shared = shared;
@@ -65,13 +70,6 @@ export function useDeviceDashboard() {
       changed.current = deviceRevision();
       saveSnapshot(key.current, snapshot.current);
     }
-    if (action !== 'refresh') return;
-    const batch = ++sharedGeneration.current, account = token();
-    void readCardStates(shared, () => batch === sharedGeneration.current && account === token(), (id, value) => {
-      if (!snapshot.current.shared?.some(device => device.device_id === id)) return;
-      snapshot.current.sharedSummaries = { ...snapshot.current.sharedSummaries, [id]: value };
-      setSharedSummaries(snapshot.current.sharedSummaries);
-    });
   }
-  return { recover, update, updateSharing, summary: (id: string, shared = false) => (shared ? sharedSummaries : summaries)[id] };
+  return { recover, clear, publish, update, updateSharing, summary: (id: string, shared = false) => (shared ? sharedSummaries : summaries)[id] };
 }
