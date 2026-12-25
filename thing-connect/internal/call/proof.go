@@ -47,7 +47,7 @@ func (s *ConnectionProofs) Declared(ctx context.Context, caller string) (bool, e
 	return enabled, nil
 }
 
-// The creation-time requirement survives profile replacement. Older rooms
+// Required preserves the creation-time requirement after profile replacement. Older rooms
 // have no flag, so retain the answer-time check for those and new opt-ins.
 func (s *ConnectionProofs) Required(ctx context.Context, room Room, offered bool) (bool, error) {
 	enabled := room.ProofRequired
