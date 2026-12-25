@@ -12,28 +12,48 @@ async function viewer(page, ordinal) {
   const status = page.getByRole('status');
   assert.doesNotMatch(await status.textContent(), /^已连接/);
   for (let frame = 0; frame < 2; ++frame) {
-    await page.evaluate(({ ordinal, frame }) => {
+    await page.evaluate(async ({ ordinal, frame }) => {
       const canvas = document.createElement('canvas');
       canvas.width = 32; canvas.height = 24;
       const context = canvas.getContext('2d');
       context.fillStyle = `rgb(${ordinal * 45}, ${80 * (frame + 1)}, 100)`;
       context.fillRect(0, 0, 32, 24);
-      window.feed(11, 65, Uint8Array.from(atob(canvas.toDataURL('image/jpeg').split(',')[1]), c => c.charCodeAt(0)));
+      const jpeg = Uint8Array.from(atob(canvas.toDataURL('image/jpeg').split(',')[1]), c => c.charCodeAt(0));
+      // Feed a continuous stream through the SDK jitter buffer.
+      for (let i = 0; i < 10; i++) {
+        window.feed(11, 65, jpeg);
+        await new Promise(resolve => setTimeout(resolve, 40));
+      }
     }, { ordinal, frame });
-    await page.waitForFunction(expected => window.rendered >= expected, frame + 1);
+    // Check the displayed frame independently of the SDK's rendering backend.
+    const stage = page.locator('.canvas-box');
+    const deadline = Date.now() + 5000;
+    const expected = [ordinal * 45, 80 * (frame + 1), 100];
+    do {
+      const pixel = await page.evaluate(async png => {
+        const bitmap = await createImageBitmap(new Blob([Uint8Array.from(atob(png), c => c.charCodeAt(0))]));
+        const ctx = new OffscreenCanvas(1, 1).getContext('2d');
+        ctx.drawImage(bitmap, -(bitmap.width >> 1), -(bitmap.height >> 1));
+        bitmap.close();
+        return Array.from(ctx.getImageData(0, 0, 1, 1).data);
+      }, (await stage.screenshot()).toString('base64'));
+      if (expected.every((value, i) => Math.abs(pixel[i] - value) < 24)) break;
+      assert.ok(Date.now() < deadline, `viewer ${ordinal}: expected ${expected}, saw ${pixel}`);
+    } while (true);
   }
   assert.match(await status.textContent(), /^已连接/);
   await page.getByRole('button', { name: '开启声音' }).click();
+  // Each polarity must last longer than the playback buffer.
   for (const [encoded, polarity] of [[0x2a, -1], [0xaa, 1]]) {
     await page.evaluate(async value => {
-      for (let count = 0; count < 10; ++count) {
+      for (let count = 0; count < 50; ++count) {
         window.feed(10, 0x8a, new Uint8Array(160).fill(value));
         await new Promise(resolve => setTimeout(resolve, 20));
       }
     }, encoded);
-    await page.waitForFunction(sign => window.sound.some(block => block.sign === sign && block.state === 'running'), polarity);
+    await page.waitForFunction(sign => window.sound.has(sign), polarity);
   }
-  console.log(`viewer ${ordinal}: 2 rendered video frames and both decoded audio polarities on a running clock`);
+  console.log(`viewer ${ordinal}: 2 distinct rendered colours and both decoded audio polarities on a running clock`);
 }
 
 // Synthetic 32x32 baseline JPEG, 4:2:2, grey above red. A solid colour hides chroma row errors.
@@ -63,24 +83,22 @@ async function checkJpeg422(page, codec) {
     const context = await browser.newContext();
     await context.addInitScript(() => {
       localStorage.setItem('token', 'browser-fixture');
-      window.sound = [];
-      window.rendered = 0;
-      const Worker = window.Worker;
-      window.Worker = class extends Worker {
-        constructor(...args) {
-          super(...args);
-          this.addEventListener('message', event => {
-            if (event.data?.cmd === 'render-video-frame') ++window.rendered;
-          });
+      window.sound = new Set();
+      // Observe actual playback with either AudioWorklet or AudioBufferSourceNode.
+      const connect = AudioNode.prototype.connect;
+      AudioNode.prototype.connect = function (target, ...args) {
+        if (target === this.context.destination && this instanceof GainNode) {
+          const analyser = this.context.createAnalyser();
+          connect.call(this, analyser);
+          const samples = new Float32Array(analyser.fftSize);
+          const timer = setInterval(() => {
+            analyser.getFloatTimeDomainData(samples);
+            const mean = samples.reduce((sum, sample) => sum + sample, 0) / samples.length;
+            if (this.context.state === 'running' && Math.abs(mean) > 0.05) window.sound.add(Math.sign(mean));
+            if (window.sound.size === 2 || this.context.state === 'closed') clearInterval(timer);
+          }, 20);
         }
-      };
-      const start = AudioBufferSourceNode.prototype.start;
-      AudioBufferSourceNode.prototype.start = function (...args) {
-        if (this.buffer?.sampleRate === 8000) {
-          const audio = this.buffer.getChannelData(0);
-          window.sound.push({ sign: Math.sign(audio.reduce((sum, sample) => sum + sample, 0)), state: this.context.state });
-        }
-        return start.apply(this, args);
+        return connect.call(this, target, ...args);
       };
     });
     await routePlayer(context);

@@ -22,7 +22,7 @@ function Player() {
     let alive = true, initialized = false;
     if (!device) { setState(value => ({ ...value, message: '未找到设备，请返回设备列表重新打开' })); return; }
     const owner = sessionToken();
-    const loadSDK = async () => { const url = '/static/js/tirtc.es.min.js'; return await import(/* @vite-ignore */ url) as MediaSDK; };
+    const loadSDK = async () => { const url = '/static/js/tirtc.es.min.js?v=2.5.0-20'; return await import(/* @vite-ignore */ url) as MediaSDK; };
     const media = new MediaSession(
       device,
       loadSDK,
