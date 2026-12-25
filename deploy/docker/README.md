@@ -90,6 +90,11 @@ git checkout v1.10.1
 
 ## 升级
 
+> [!WARNING]
+> 启用 `call-server` 时，在支持与不支持房间固定校验要求的版本之间升级或回退必须按[设备互呼隔离切换](../../thing-connect/deployment.md#call-cutover)执行。先在所有入口阻止新呼叫，由原组排空并核实零在途，摘流后停完全部原实例，禁止新旧混跑。包括其他主机和 Compose 项目，逐一核对 `docker compose --profile full ps -a`、容器重启策略（模板为 `unless-stopped`）和实际镜像。维护规则须在容器重建后仍生效。只允许目标组通过受控验收后接流。回退时由新版排空，旧版不能持续固定校验要求。
+>
+> 仅 Call 窗口不要执行下列整站命令。排空摘流后可在各项目执行 `docker compose --profile full stop call-server`，确认原组全部停止且不会重启，再以固定目标镜像执行 `docker compose --profile full up -d --no-deps call-server`。确认依赖已就绪，按手册逐实例核验。无法证明隔离时停止切换。
+
 备份数据库、持久卷和配置，核对迁移与运行配置指向同一实例和库。更新仓库模板及 `APP_IMAGE` 后，在维护窗口执行以下步骤。核心模式升级也会运行完整 core 和 admin 迁移，不能按启用的服务裁剪 schema。
 
 ```sh

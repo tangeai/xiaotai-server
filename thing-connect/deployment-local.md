@@ -116,6 +116,8 @@ sudo /opt/thing-connect/service-local.sh stop user-server-2
 sudo /opt/thing-connect/service-local.sh instances user-server 1
 ```
 
+在支持与不支持房间固定校验要求的 Call 版本之间升级或回退时，先按[设备互呼隔离切换](deployment.md#call-cutover)停新呼叫、排空并整组切换，禁止滚动重启。
+
 多实例 `restart` 逐台停止、启动并等待 readiness；任一实例预检或就绪失败时立即停止
 后续重启，不停止其余实例。`start-all`、`stop-all`、`status-all`、可选服务停用和
 `deploy-local.sh update` 均覆盖配置的全部实例。更新涉及共享二进制或数据库迁移时仍按
@@ -156,7 +158,7 @@ sudo env \
   bash thing-connect/scripts/deploy-local.sh update
 ```
 
-不必提前停止业务服务或独立 Nginx。更新成功后，也可直接用 `/opt/thing-connect/deploy-local.sh` 执行后续更新。
+除上述 Call 隔离要求外，不必提前停止业务服务或独立 Nginx。更新成功后，也可直接用 `/opt/thing-connect/deploy-local.sh` 执行后续更新。
 
 ### 选择源码工作区或分支
 
