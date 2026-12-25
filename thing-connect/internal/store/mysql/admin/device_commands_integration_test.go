@@ -42,6 +42,11 @@ func TestForceUnbindCommitsCanonicalMutationAndAudit(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	guestResult := sqlDB.MustExec(`INSERT INTO users(email,password) VALUES (?, "unused")`, "guest-"+email)
+	guestID, _ := guestResult.LastInsertId()
+	t.Cleanup(func() { _, _ = sqlDB.Exec("DELETE FROM users WHERE id=?", guestID) })
+	sqlDB.MustExec(`INSERT INTO device_shares(token_digest,binding_id,binding_revision,device_id,owner_id,expires_at,claimed_by) SELECT RANDOM_BYTES(32),id,binding_revision,device_id,user_id,UNIX_TIMESTAMP()+60,? FROM device_bind WHERE device_id=?`, guestID, deviceID)
+
 	mutation := adminapp.ForceUnbindMutation{
 		DeviceID: deviceID, ExpectedUserID: userID, CleanupTargets: []string{"ai", "voip", "call"},
 		Audit: adminapp.AuditEvent{AdminUserID: 1, RequestID: "admin-unbind-test", Method: "POST", Path: "/test", HTTPStatus: 200, Action: "device.unbind", Resource: "device", ResourceID: deviceID, Reason: "integration test", Before: fmt.Sprintf(`{"user_id":%d}`, userID), After: `{"user_id":0}`, Success: true},
@@ -51,15 +56,17 @@ func TestForceUnbindCommitsCanonicalMutationAndAudit(t *testing.T) {
 	}
 
 	var state struct {
+		Revision   int64  `db:"binding_revision"`
+		Shares     int    `db:"shares"`
 		UserID     int64  `db:"user_id"`
 		DeviceName string `db:"device_name"`
 		PoolStatus int    `db:"pool_status"`
 		Quota      int    `db:"quota"`
 	}
-	if err := sqlDB.GetContext(ctx, &state, `SELECT b.user_id,b.device_name,p.status pool_status,u.bind_quota quota FROM device_bind b JOIN device_pool p ON p.device_id=b.device_id JOIN users u ON u.id=? WHERE b.device_id=?`, userID, deviceID); err != nil {
+	if err := sqlDB.GetContext(ctx, &state, `SELECT b.binding_revision,(SELECT COUNT(*) FROM device_shares WHERE device_id=b.device_id) shares,b.user_id,b.device_name,p.status pool_status,u.bind_quota quota FROM device_bind b JOIN device_pool p ON p.device_id=b.device_id JOIN users u ON u.id=? WHERE b.device_id=?`, userID, deviceID); err != nil {
 		t.Fatal(err)
 	}
-	if state.UserID != 0 || state.DeviceName != "" || state.PoolStatus != 0 || state.Quota != 2 {
+	if state.Revision != 2 || state.Shares != 0 || state.UserID != 0 || state.DeviceName != "" || state.PoolStatus != 0 || state.Quota != 2 {
 		t.Fatalf("unexpected unbind state: %+v", state)
 	}
 	var cleanupCount, auditCount int

@@ -1598,7 +1598,7 @@ async function verify(browser, width) {
     }
     assert.equal(submitted.email, 'fixture@example.test');
     if (width === 320 || width === 390) {
-      const guestDevice = { device_id: 'guest-device', device_name: '客厅共享设备', status: 1, share_id: 'guest-share' };
+      const guestDevice = { device_id: 'guest-device', device_name: '客厅共享设备', status: 1, online: true, share_id: 'guest-share' };
       const summaryPath = '/v1/ai/device/guest-device/role/summary';
       const ownerRequests = [];
       let roleName = '设备助手';
@@ -1612,6 +1612,11 @@ async function verify(browser, width) {
       await page.goto(site + '/devices');
       await page.locator('.device-list-tools').getByRole('button', {name: /^(刷新|Refresh)$/}).click();
       const sharedCard = page.locator('.device-share-card').filter({hasText: guestDevice.device_name});
+      await sharedCard.waitFor();
+      await page.route('**/player?device_id=guest-device', route => route.fulfill({contentType: 'text/html', body: '<main>Player</main>'}));
+      await sharedCard.getByRole('button', {name: /实时查看|Live view/i}).click();
+      await page.waitForURL(site + '/player?device_id=guest-device');
+      await page.goto(site + '/devices');
       await sharedCard.waitFor();
       page.on('request', req => {
         const pathname = new URL(req.url()).pathname;

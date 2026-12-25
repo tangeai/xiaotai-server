@@ -51,6 +51,9 @@ func TestBodyLogPreservesBodiesLargerThanLogLimit(t *testing.T) {
 }
 
 func TestBodyForLogSuppressesSensitiveRoutesAndInvalidJSON(t *testing.T) {
+	if got := bodyForLog("/v1/user/device/watch", `{"device_id":"fixture","token":"fixture"}`); got != "[REDACTED]" {
+		t.Fatal("watch body was not suppressed")
+	}
 	if got := bodyForLog("/v1/admin/auth/login", `{"email":"a","password":"b"}`); got != "[REDACTED]" {
 		t.Fatalf("login body was not suppressed: %s", got)
 	}

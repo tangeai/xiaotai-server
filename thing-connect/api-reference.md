@@ -246,8 +246,6 @@ voip-server、ai-server、call-server、recognition-server 和 push-server 使�
 | [获取验证码语音](#get-v1devicetts) | 设备 | GET | `/v1/device/tts` | 必需：临时设备 JWT（temp_token） |
 | [获取设备登录凭证](#post-v1devicetoken) | 设备 | POST | `/v1/device/token` | 必需：设备 HMAC 签名 |
 | [上报设备能力](#post-v1deviceprofile) | 设备 | POST | `/v1/device/profile` | 必需：正式设备 JWT（mqtt_token） |
-| [申请或续期观看租约](#post-v1devicewatchlease) | 设备 | POST | `/v1/device/watch/lease` | 必需：正式设备 JWT（mqtt_token） |
-| [确认观看连接已结束](#post-v1devicewatchended) | 设备 | POST | `/v1/device/watch/ended` | 必需：正式设备 JWT（mqtt_token） |
 | [检查固件版本](#post-v1deviceotacheck) | 设备 | POST | `/v1/device/ota/check` | 正式设备 JWT（mqtt_token） |
 | [上报升级状态](#post-v1deviceotastatus) | 设备 | POST | `/v1/device/ota/status` | 正式设备 JWT（mqtt_token） |
 | [通知设备检查固件](#post-v1internalotanotifycheck) | 内部服务 | POST | `/v1/internal/ota/notify-check` | X-Internal-Key |
@@ -537,7 +535,6 @@ int device_sign(const char *device_id, const char *device_key,
   "firmware_version": "1.4.2", // 可选，当前运行的固件版本
   "profiles": { // 按场景保存的设备媒体能力
     "stream": { // 实时查看场景；仅声明本机实际支持的能力
-      "watch_lease_v1": true, // 可选，按连接执行共享观看准入和租约校验
       "controls": {"dpad":{"visible":false},"keys":[{"slot":"k1","label":"开锁","mode":"confirm"}]},
       "up_audio_streamid": 10, // 可选，设备发送音频的流 ID
       "up_video_streamid": 11, // 可选，设备发送视频的流 ID
@@ -591,11 +588,10 @@ int device_sign(const char *device_id, const char *device_key,
 }
 ```
 
-`profiles` 必须包含至少一个场景：`stream`（实时查看）、`call`（设备通话）、`voip`（微信 VoIP）。正文最大 16 KiB。每个场景的字段均可省略，未知字段和 `null` 被拒绝。服务端接受旧设备上报的 `no_video`，并在保存与返回能力时忽略该字段。`hardware.hw_rev`、`hardware.chip_model`、`hardware.board_model` 都是可选的硬件标识字符串。固件版本使用三段十进制数字 `x.y.z`，每段除 0 本身外不能以 0 开头。构建号单独放在 `build_number`。
+`profiles` 必须包含至少一个场景：`stream`（实时查看）、`call`（设备通话）、`voip`（微信 VoIP）。正文最大 16 KiB。每个场景的字段均可省略，未知字段和 `null` 被拒绝。服务端接受旧设备上报的 `no_video`，并在保存与返回能力时忽略该字段。历史字段 `stream.watch_lease_v1` 接受布尔值 `true` 或 `false`，随公开能力保留，不参与观看授权。`hardware.hw_rev`、`hardware.chip_model`、`hardware.board_model` 都是可选的硬件标识字符串。固件版本使用三段十进制数字 `x.y.z`，每段除 0 本身外不能以 0 开头。构建号单独放在 `build_number`。
 
 | 字段 | 类型 | 适用场景 | 必填 | 说明 |
 |---|---|---|:---:|---|
-| `watch_lease_v1` | boolean | `stream` | 否 | 是否支持共享实时查看的按连接准入和租约校验。见[共享观看设备准入](device-h5-live.md#共享观看设备准入) |
 | `connection_proof_v1` | boolean | `call` | 否 | 是否支持同端点设备互呼的连接凭证校验。见[同端点连接校验](device-call.md#同端点连接校验) |
 | `controls` | object | `stream` | 否 | 配置方向盘、中心键（名称 1～4 字）和 `k1`～`k7`（名称各 1～6 字）的操作模式与可见性。见[完整字段与约束](#put-v1userdeviceplayer-controls)和[硬件控制上报示例与指令协议](device-h5-live.md#硬件控制) |
 | `up_audio_mt` | string[] | `stream`、`call` | 否 | 设备发送音频的编码，最多 8 项，按首选顺序排列 |
@@ -663,69 +659,6 @@ int device_sign(const char *device_id, const char *device_key,
 场景中 `up_*` 表示设备发送能力，`down_*` 表示设备接收能力。`audio_rate`、`audio_channels`、`camera_rotation`、`down_video_rotation` 为整数；`hor_mirror`、`vert_mirror` 为布尔值。`down_video_rotation` 缺省时按 `0` 处理。服务端只返回设备实际已报的 streamid，不补齐缺省字段；显式 `0` 保留。字段或整个场景缺失时，由客户端逐字段使用默认值：`stream` 上行音频/视频为 `10/11`、下行音频/视频为 `14/15`。四个 streamid 字段仅适用于 `stream` 场景。其他字段无隐式补全值。
 
 设备在建立实时查看连接前通过 `profiles.stream` 上报 streamid，并使实际发送、接收、订阅及关键帧处理使用相同值。同一连接的音频与视频不能共用流 ID。客户端订阅 `up_*_streamid`，向设备发送时使用 `down_*_streamid`；值为 `0` 时不能当成缺省。Web 实时查看读取 `profiles.stream` 的上行音视频和下行音频 ID；当前页面不发送视频。上报不会改写设备固件的媒体参数，也不会切换现有连接；修改后应重新建立连接。
-
----
-
-<a id="post-v1devicewatchlease"></a>
-
-### 申请或续期观看租约
-
-**接口**：`POST /v1/device/watch/lease`
-
-**调用方**：设备。
-
-**鉴权**：`Authorization: Bearer <mqtt_token>`
-
-设备通过实际连接的命令通道收到 `watch_grant` 后，用该原生连接独有的随机 128 位编号申请首租。租约有效时可续租，续租重查设备绑定代次、观看者账号和分享。设备把租约期限计算为发出成功请求时的本地单调时间加 `lease_ms`。没有有效租约时须禁止所有媒体和控制。
-
-请求体上限为 1 KiB。参数错误或 JSON 解析失败时返回 HTTP 400，业务码为 `40000`。
-
-| 字段 | 类型 | 必填 | 说明 |
-|------|------|:--:|------|
-| connection_id | string | 是 | 设备为原生连接生成的 32 位小写十六进制编号 |
-| watch_grant | string | 首租 | 播放器通过 TiRTC 应用命令通道传递的 43 字符 base64url 凭证 |
-| session_id | string | 续租 | 首租响应返回的会话编号，与 watch_grant 互斥 |
-
-**成功响应**（HTTP 200）
-
-```json
-{"code":200,"msg":"ok","data":{"session_id":"429e5e24a06c4dc88d45ca473cee52c9","lease_ms":6000,"role":"guest","talkback":true}}
-```
-
-`role` 由服务端判定为 `owner` 或 `guest`。设备应每 2 秒续租，明确拒绝时立即封闭媒体并断开，临时故障时以现有租约截止时间为限。
-
-| code | HTTP | 含义 |
-|------|------|------|
-| 401 | 401 | 设备登录凭证无效 |
-| 40300 | 403 | 分享、设备绑定、能力、会话或连接已失效 |
-| 50000 | 500 | 暂时无法核验观看权限 |
-
----
-
-<a id="post-v1devicewatchended"></a>
-
-### 确认观看连接已结束
-
-**接口**：`POST /v1/device/watch/ended`
-
-**调用方**：设备。
-
-**鉴权**：`Authorization: Bearer <mqtt_token>`
-
-仅在媒体已封闭且原生连接实际断开后上报。重复确认幂等。首租应答丢失时可省略 `session_id`。终止确认先到时，同一连接的后续首租也会拒绝。
-
-请求体上限为 1 KiB。参数错误或 JSON 解析失败时返回 HTTP 400，业务码为 `40000`。
-
-| 字段 | 类型 | 必填 | 说明 |
-|------|------|:--:|------|
-| connection_id | string | 是 | 同一原生连接编号 |
-| session_id | string | | 首租返回的会话编号，若设备已知则传入 |
-
-**成功响应**（HTTP 200）
-
-```json
-{"code":200,"msg":"ok"}
-```
 
 ---
 
@@ -1507,7 +1440,7 @@ Authorization: Bearer <user_jwt>
 
 ### 设备二维码分享
 
-默认领取窗口为 15 分钟，创建时确定截止时间。已领取的访问在撤销、退出、设备绑定失效或相关账号停用前有效。查看页面、预览或未登录扫码均保留邀请，领取由登录后的客户端发起。访客可查看设备当前使用的 AI 角色名称、修改设备名称、使用环境声音检测、AI 会议纪要及 AI 识图，独立订阅异常提醒，查看或删除该设备的 AI 对话记录，以及让设备创建、加入或退出多人对讲房间。访客使用本人微信授权发起和接听设备通话，实时查看要求设备上报按连接校验租约的能力。创建分享、管理分享和解绑设备由设备主人执行。
+默认领取窗口为 15 分钟，创建时确定截止时间。已领取的访问在撤销、退出、设备绑定失效或相关账号停用前有效。查看页面、预览或未登录扫码均保留邀请，领取由登录后的客户端发起。访客可查看设备当前使用的 AI 角色名称、修改设备名称、使用环境声音检测、AI 会议纪要及 AI 识图，独立订阅异常提醒，查看或删除该设备的 AI 对话记录，以及让设备创建、加入或退出多人对讲房间。访客使用本人微信授权发起和接听设备通话，也可[实时查看](#post-v1userdevicewatch)、按住说话和操作硬件。创建分享、管理分享和解绑设备由设备主人执行。
 
 下列分享接口均要求用户 JWT，成功返回 HTTP 200 和 `code=200`。常用错误如下。
 
@@ -1536,7 +1469,7 @@ Authorization: Bearer <user_jwt>
 
 **调用方**：Web、小程序。
 
-**请求参数**：无。成功返回 `data` 数组，每项包含字符串 `share_id`、`device_id`、`device_name`、布尔值 `online` 和整数 `status=1`。设备已上报的公开媒体能力放在 `profiles`，另可返回 `watch_lease_v1`、`hardware`、`firmware_family`、`firmware_version` 和 `build_number`。无有效共享时返回空数组。
+**请求参数**：无。成功返回 `data` 数组，每项包含字符串 `share_id`、`device_id`、`device_name`、布尔值 `online` 和整数 `status=1`。设备已上报的公开媒体能力放在 `profiles`，另可返回 `hardware`、`firmware_family`、`firmware_version` 和 `build_number`。每项固定返回 `watch_lease_v1: true`，供旧版小程序打开播放器。该字段不表示设备能力或观看权限。无有效共享时返回空数组。
 `GET /v1/user/device/list` 为绑定设备列表，收到的分享在本接口读取。接收分享保留账号的原有绑定额度。
 
 <a id="get-device-share-management"></a>
@@ -1923,7 +1856,7 @@ Authorization: Bearer <user_jwt>
 
 **调用方**：Web、小程序。
 
-获取 TiRTC token（H5 直连 TiRTC 用）。
+仅设备主人可通过此接口获取 TiRTC 连接票据。共享访客须使用[创建实时查看会话](#post-v1userdevicewatch)。
 
 **鉴权**： ✅
 
@@ -2034,7 +1967,9 @@ Authorization: Bearer <user_jwt>
 
 **鉴权**：`Authorization: Bearer <user_jwt>`
 
-请求体包含一个字符串字段 `device_id`。主人可查看现有设备。访客须持有效设备分享，且设备已启用按连接校验租约的能力。
+请求体包含必填字符串 `device_id`，例如 `{"device_id":"TIRZ00000001"}`。每次申请都校验当前绑定和账号状态。仅账号正常的当前主人或持有效分享的访客可领取票据。访客与主人账号均须为 `status=1`，分享须匹配设备、当前主人、绑定记录和绑定代次。设备无需上报 `profiles`。
+
+TiRTC 连接票据有效期为 1 小时。播放器连接后直接订阅媒体。主人撤销分享、访客退出分享、设备解绑或任一方账号停用后，失去权限的账号无法领取新票据。已签发的票据在有效期内仍可能用于连接，服务端不会强制断开已建立的连接。
 
 **访客成功响应**（HTTP 200）
 
@@ -2043,13 +1978,12 @@ Authorization: Bearer <user_jwt>
   "code":200,
   "msg":"ok",
   "data":{
-    "token":"<短效 TiRTC 连接票据>",
+    "token":"<有效期 1 小时的 TiRTC 连接票据>",
     "app_id":"<TiRTC app ID>",
     "endpoint":"<TiRTC 地址>",
     "in_call":false,
     "device_name":"客厅小钛",
-    "profiles":{"stream":{"watch_lease_v1":true}},
-    "watch_grant":"<一次性观看凭证>",
+    "profiles":{"stream":{"up_video_streamid":11}},
     "player_controls":{
       "can_edit":false,
       "has_override":false,
@@ -2076,13 +2010,13 @@ Authorization: Bearer <user_jwt>
 
 `data.player_controls` 包含布尔值 `can_edit`（仅主人）、`has_override`（有主人覆盖）及完整配置 `effective`。按系统、设备、主人顺序逐字段覆盖，keys 按 slot 合并并按 k1～k7 输出。主人另获未应用覆盖的 `device_default`。访客可操作。覆盖读取失败时使用设备默认。字段见[保存播放页控制配置](#put-v1userdeviceplayer-controls)，命令 `0x00018004` 和可选回执 `0x00018005` 见[硬件控制](device-h5-live.md#硬件控制)。
 
-声明 `profiles.stream.watch_lease_v1=true` 的设备，其播放器还必须在实际 TiRTC 命令通道交付 `watch_grant`，设备确认后才能订阅。凭证领取窗口为 60 秒，成功消费绑定到一个设备连接。旧设备的主人成功响应省略 `watch_grant`，沿用原有直连。访客不得使用旧的 `GET /v1/user/device/rtc-token` 接口取得设备直连票据。
+`data.profiles` 为可选的公开能力快照。设备未上报或读取失败时省略，播放器使用默认媒体参数。访客不得使用旧的 `GET /v1/user/device/rtc-token` 接口。
 
 | code | HTTP | 含义 |
 |------|------|------|
 | 40000 | 400 | 请求体超过 1 KiB、JSON 无效或 `device_id` 为空或超过 64 字节 |
 | 401 | 401 | 用户登录凭证无效 |
-| 40300 | 403 | 当前账号无有效设备权限，或目标设备暂不支持共享查看 |
+| 40300 | 403 | 当前账号无权查看该设备 |
 | 50000 | 500 | 暂时无法创建观看会话 |
 
 ---

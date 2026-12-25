@@ -10,29 +10,20 @@ const sdk = `
     listeners=new Map();
     on(name, listener){ this.listeners.set(name, listener); }
     off(name, listener){ if (this.listeners.get(name) === listener) this.listeners.delete(name); }
-    async connect(){}
+    async connect(options){window.connectedWith=options}
     disconnect(){}
     subscribeVideo(){
-      window.subscribeAfterAdmission = window.watchAdmitted === true;
       window.sendVideo = () => this.listeners.get('videoChannelMessage-11')?.({data:new ArrayBuffer(24)});
       window.disconnectDevice = () => this.listeners.get('connectionStateChange')?.({state:'disconnected'});
     }
     unsubscribeVideo(){}
-    sendCommand({commandId,data}){
-      window.watchCommand={commandId,body:JSON.parse(new TextDecoder().decode(data))};
-      return new Promise(() => {
-        window.ackWatch = () => {
-          window.watchAdmitted = true;
-          this.onCommand({commandId:0x18001,data:new TextEncoder().encode('{"ok":true}').buffer});
-        };
-      });
-    }
+    async sendCommand(){window.sentCommand=true}
   }
   export const TiRtcVideoOutput=()=>({attach(){},detach(){}});
   export const TiRtcAudioOutput=TiRtcVideoOutput;
   export class TiRtcAudioInput{setOptions(){} start(){window.mic=true} stop(){window.mic=false} attach(){} detach(){}}
 `;
-async function check(browser, embedded, expiry, denied = false) {
+async function check(browser, embedded, expiry, revokeOnRetry = false) {
   const page = await browser.newPage({viewport:{width:embedded?390:1440,height:840}});
   try {
     const requests = [], errors = [];
@@ -57,7 +48,8 @@ async function check(browser, embedded, expiry, denied = false) {
         assert.equal(url.pathname,'/v1/user/device/watch');
         assert.equal(route.request().method(),'POST');
         assert.deepEqual(route.request().postDataJSON(),{device_id:'one'});
-        const data={token:'rtc',app_id:'app',device_name:'客厅',...(embedded?{watch_grant:'fixture-grant'}:{})};
+        if (revokeOnRetry && requests.length > 1) return route.fulfill({status:403,json:{code:40300,msg:"fixture"}});
+        const data={token:'rtc',app_id:'app',device_name:'客厅'};
         return route.fulfill({json:{code:200,data}});
       }
       if(url.pathname==='/static/js/tirtc.es.min.js')return route.fulfill({contentType:'text/javascript',body:sdk});
@@ -74,26 +66,26 @@ async function check(browser, embedded, expiry, denied = false) {
       assert.deepEqual(await page.evaluate(()=>window.logins),['/pages/login/index?expired=1']);
     } else {
       const talk=page.getByRole('button',{name:'按住说话'});
-      if (embedded) {
-        await page.waitForFunction(()=>window.ackWatch);
-        assert.deepEqual(await page.evaluate(()=>window.watchCommand),{commandId:0x18000,body:{watch_grant:'fixture-grant'}});
-        assert.equal(await talk.isDisabled(),true);
-        await page.evaluate(()=>window.ackWatch());
-      }
       await page.waitForFunction(()=>window.sendVideo);
+      assert.deepEqual(await page.evaluate(()=>window.connectedWith),{deviceId:"one",token:"rtc"});
+      assert.equal(await page.evaluate(()=>window.sentCommand),undefined);
       assert.equal(await talk.isDisabled(),true);
       assert.doesNotMatch(await page.getByRole('status').textContent(),/^已连接/);
-      if (denied) {
+      if (revokeOnRetry) {
         await page.evaluate(()=>window.disconnectDevice());
+        await page.evaluate(()=>{window.connectedWith=undefined});
         await page.getByRole('button',{name:'重新连接'}).waitFor();
         await page.evaluate(()=>window.sendVideo());
         assert.equal(await talk.isDisabled(),true);
+        await page.getByRole("button",{name:"重新连接"}).click();
+        await page.getByText("当前账号无权查看该设备",{exact:true}).waitFor();
+        assert.equal(requests.length,2);
+        assert.equal(await page.evaluate(()=>window.connectedWith),undefined);
         return;
       }
       await page.evaluate(()=>window.sendVideo());
       await talk.focus();
       await page.waitForFunction(()=>document.querySelector('.player-controls button')?.disabled===false);
-      if (embedded) assert.equal(await page.evaluate(()=>window.subscribeAfterAdmission),true);
       await talk.press('Space',{delay:100});
       assert.equal(await page.evaluate(()=>window.mic),false);
       if(embedded){

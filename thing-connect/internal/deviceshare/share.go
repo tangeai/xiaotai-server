@@ -64,7 +64,7 @@ type Device struct {
 	DeviceName      string                                `json:"device_name" db:"device_name"`
 	Online          bool                                  `json:"online"`
 	Status          int                                   `json:"status"`
-	WatchLease      bool                                  `json:"watch_lease_v1,omitempty" db:"watch_lease_v1"`
+	WatchLease      bool                                  `json:"watch_lease_v1" db:"-"`
 	RawProfile      *string                               `json:"-" db:"raw_profile"`
 	Profiles        map[string]map[string]json.RawMessage `json:"profiles"`
 	Hardware        *deviceprofile.Hardware               `json:"hardware,omitempty"`
@@ -170,6 +170,7 @@ func (s *Service) ReceivedDevices(ctx context.Context, user int64) ([]Device, er
 	for i := range rows {
 		rows[i].Online = online[rows[i].DeviceID]
 		rows[i].Status = 1
+		rows[i].WatchLease = true // Older mini programs require this field to open the player.
 		rows[i].Profiles = deviceprofile.Public(rows[i].RawProfile)
 		metadata := deviceprofile.PublicMetadata(rows[i].RawProfile)
 		rows[i].Hardware = metadata.Hardware

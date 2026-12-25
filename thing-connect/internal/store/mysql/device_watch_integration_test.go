@@ -2,23 +2,21 @@ package mysql_test
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"strings"
-	"sync"
 	"testing"
 
 	"thing-connect/internal/deviceprofile"
 	"thing-connect/internal/deviceshare"
 	"thing-connect/internal/devicewatch"
+	"thing-connect/internal/model"
 	"thing-connect/internal/presence/redisview"
 	mysqlstore "thing-connect/internal/store/mysql"
 	"thing-connect/internal/store/mysql/migrate"
 	"thing-connect/internal/testenv"
 )
 
-func TestDeviceWatchLeaseIsBoundToOneDeviceConnectionAndShare(t *testing.T) {
+func TestDeviceWatchChecksCurrentAccessOnEveryOpen(t *testing.T) {
 	ctx := context.Background()
 	cfg := testenv.LoadConfigOrSkip(t, "../../../tests/testdata/config.yaml")
 	db := testenv.OpenDBOrSkip(t, cfg)
@@ -43,8 +41,7 @@ func TestDeviceWatchLeaseIsBoundToOneDeviceConnectionAndShare(t *testing.T) {
 	exec(`INSERT INTO device_pool(device_id,device_key,status) VALUES(?,'fixture',1)`, deviceID)
 	exec(`INSERT INTO device_bind(device_id,device_name,user_id,last_user_id,bind_time) VALUES(?,'查看测试',?,?,NOW())`, deviceID, owner, owner)
 	defer func() {
-		exec(`DELETE FROM device_watch_connections WHERE device_id=?`, deviceID)
-		exec(`DELETE FROM device_watch_sessions WHERE device_id=?`, deviceID)
+		exec(`DELETE FROM device_bind_log WHERE device_id=?`, deviceID)
 		exec(`DELETE FROM device_profile WHERE device_id=?`, deviceID)
 		exec(`DELETE FROM device_bind WHERE device_id=?`, deviceID)
 		exec(`DELETE FROM device_pool WHERE device_id=?`, deviceID)
@@ -68,106 +65,73 @@ func TestDeviceWatchLeaseIsBoundToOneDeviceConnectionAndShare(t *testing.T) {
 	}
 	share := claim()
 	watching := devicewatch.New(mysqlstore.NewDeviceWatch(db))
-	if legacy, err := watching.Open(ctx, deviceID, owner); err != nil || legacy.Gated || legacy.Grant != "" {
-		t.Fatalf("legacy owner: %+v, %v", legacy, err)
-	}
-	if _, err := watching.Open(ctx, deviceID, guest); !errors.Is(err, devicewatch.ErrDenied) {
-		t.Fatalf("legacy guest: %v", err)
-	}
-	profile := deviceprofile.NewService(mysqlstore.NewDeviceProfileStore(db))
-	if err := profile.Report(ctx, deviceID, map[string]json.RawMessage{"stream": json.RawMessage(`{"watch_lease_v1":true,"up_video_mt":"h264","down_audio_mt":"alaw"}`)}); err != nil {
-		t.Fatal(err)
-	}
-	open := func(user int64) string {
+	allow := func(user int64) {
 		t.Helper()
 		c, err := watching.Open(ctx, deviceID, user)
-		if err != nil || !c.Gated || len(c.Grant) != base64.RawURLEncoding.EncodedLen(32) {
-			t.Fatalf("missing protected credential, error=%v", err)
+		if err != nil || c.IsOwner != (user == owner) || c.BindingRevision != 1 || c.DeviceName != "查看测试" || c.DeviceKey != "fixture" {
+			t.Fatalf("wrong credential for viewer %d: %v", user, err)
 		}
-		return c.Grant
 	}
-	lease := func(connection, session, grant string, valid bool) devicewatch.Lease {
+	deny := func(user int64) {
 		t.Helper()
-		result, err := watching.Lease(ctx, deviceID, connection, session, grant)
-		if valid && (err != nil || result.SessionID == "" || result.LeaseMs != 6000 || !result.Talkback) ||
-			!valid && !errors.Is(err, devicewatch.ErrDenied) {
-			t.Fatalf("lease validity=%v got %+v, %v", valid, result, err)
-		}
-		return result
-	}
-	conn := func(v string) string { return strings.Repeat(v, 32) }
-	ownerLease := lease(conn("1"), "", open(owner), true)
-	if ownerLease.Role != "owner" {
-		t.Fatalf("owner role=%s", ownerLease.Role)
-	}
-
-	var wg sync.WaitGroup
-	guestGrant := open(guest)
-	type result struct {
-		Connection string
-		Lease      devicewatch.Lease
-		Err        error
-	}
-	results := make(chan result, 2)
-	for _, connection := range []string{conn("2"), conn("3")} {
-		connection := connection
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			data, err := watching.Lease(ctx, deviceID, connection, "", guestGrant)
-			results <- result{connection, data, err}
-		}()
-	}
-	wg.Wait()
-	close(results)
-	var winner result
-	for res := range results {
-		if res.Err == nil {
-			if winner.Connection != "" || res.Lease.Role != "guest" || !res.Lease.Talkback {
-				t.Fatalf("one approved guest expected, got %+v", res)
-			}
-			winner = res
-		} else if !errors.Is(res.Err, devicewatch.ErrDenied) {
-			t.Fatal(res.Err)
+		if _, err := watching.Open(ctx, deviceID, user); !errors.Is(err, devicewatch.ErrDenied) {
+			t.Fatalf("expected denial for viewer %d, got %v", user, err)
 		}
 	}
-	if winner.Connection == "" {
-		t.Fatal("neither connection acquired the one-time grant")
+	allow(owner)
+	allow(guest)
+	profile := deviceprofile.NewService(mysqlstore.NewDeviceProfileStore(db))
+	for _, raw := range []string{`{"up_video_mt":"h264"}`, `{"watch_lease_v1":false}`, `{"watch_lease_v1":true}`} {
+		if err := profile.Report(ctx, deviceID, map[string]json.RawMessage{"stream": json.RawMessage(raw)}); err != nil {
+			t.Fatal(err)
+		}
+		allow(owner)
+		allow(guest)
 	}
-	retry := lease(winner.Connection, "", guestGrant, true)
-	if retry.SessionID != winner.Lease.SessionID {
-		t.Fatal("connection retry changed session ID")
+	var count int
+	if err := db.Get(&count, `SELECT COUNT(*) FROM device_watch_sessions WHERE device_id=?`, deviceID); err != nil || count != 0 {
+		t.Fatalf("watch sessions=%d: %v", count, err)
 	}
-	lease(winner.Connection, "", open(guest), false)
-	lease(conn("4"), winner.Lease.SessionID, "", false)
-	if _, err := watching.Lease(ctx, "another-device", winner.Connection, winner.Lease.SessionID, ""); !errors.Is(err, devicewatch.ErrDenied) {
-		t.Fatalf("cross-device lease renewed: %v", err)
+	for _, id := range []int64{guest, owner} {
+		exec(`UPDATE users SET status=0 WHERE id=?`, id)
+		deny(guest)
+		if id == owner {
+			deny(owner)
+		} else {
+			allow(owner)
+		}
+		exec(`UPDATE users SET status=1 WHERE id=?`, id)
 	}
-	pending := open(guest)
+	exec(`UPDATE device_shares SET binding_revision=0 WHERE id=?`, share)
+	deny(guest)
+	exec(`UPDATE device_shares SET binding_revision=1 WHERE id=?`, share)
+	allow(guest)
 	if err := sharing.RevokeShare(ctx, owner, share); err != nil {
 		t.Fatal(err)
 	}
-	lease(winner.Connection, winner.Lease.SessionID, "", false)
-	lease(conn("5"), "", pending, false)
-	lease(conn("1"), ownerLease.SessionID, "", true)
+	deny(guest)
+	share = claim()
+	allow(guest)
+	if err := sharing.LeaveShare(ctx, guest, share); err != nil {
+		t.Fatal(err)
+	}
+	deny(guest)
 	claim()
-	lease(winner.Connection, winner.Lease.SessionID, "", false)
-	if err := watching.Finish(ctx, deviceID, winner.Connection, ""); err != nil {
+	allow(guest)
+	bindings := mysqlstore.NewBindStore(db)
+	if err := bindings.CommitUnbind(ctx, deviceID, owner); err != nil {
 		t.Fatal(err)
 	}
-	var confirmed bool
-	if err := db.Get(&confirmed, `SELECT ended_at IS NOT NULL FROM device_watch_sessions WHERE session_id=?`, winner.Lease.SessionID); err != nil || !confirmed {
-		t.Fatalf("lost initial response did not get device confirmation: %v", err)
+	deny(guest)
+	deny(owner)
+	if err := db.Get(&count, `SELECT COUNT(*) FROM device_shares WHERE device_id=?`, deviceID); err != nil || count != 0 {
+		t.Fatalf("remaining shares=%d: %v", count, err)
 	}
-	late := open(guest)
-	if err := watching.Finish(ctx, deviceID, conn("6"), ""); err != nil {
+	if err := bindings.CommitClaim(ctx, deviceID, model.Fingerprint{}, owner); err != nil {
 		t.Fatal(err)
 	}
-	lease(conn("6"), "", late, false)
-	newLease := lease(conn("7"), "", late, true)
-	exec(`UPDATE device_watch_sessions SET lease_until=CURRENT_TIMESTAMP(6) WHERE session_id=?`, newLease.SessionID)
-	lease(conn("7"), newLease.SessionID, "", false)
-	lease(conn("7"), "", late, false)
-	exec(`UPDATE device_bind SET binding_revision=binding_revision+1 WHERE device_id=?`, deviceID)
-	lease(conn("1"), ownerLease.SessionID, "", false)
+	if c, err := watching.Open(ctx, deviceID, owner); err != nil || !c.IsOwner || c.BindingRevision != 2 {
+		t.Fatalf("rebound revision=%d: %v", c.BindingRevision, err)
+	}
+	deny(guest)
 }

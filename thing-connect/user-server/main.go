@@ -249,7 +249,7 @@ func main() {
 	watch := devicewatch.New(mysqlstore.NewDeviceWatch(sqlDB))
 	workerCtx, stopWorkers := context.WithCancel(context.Background())
 	var workers sync.WaitGroup
-	for _, run := range []func(context.Context){outbox.Run, watch.RunRetention, passwordResetMailQueue.Run, phoneAuth.Run, commands.run, mailWorker.Run, commandBacklog.Run, reporter.Run, func(ctx context.Context) { dynamicClient.Run(ctx, dynamicRefs) }} {
+	for _, run := range []func(context.Context){outbox.Run, passwordResetMailQueue.Run, phoneAuth.Run, commands.run, mailWorker.Run, commandBacklog.Run, reporter.Run, func(ctx context.Context) { dynamicClient.Run(ctx, dynamicRefs) }} {
 		workers.Add(1)
 		go func(work func(context.Context)) {
 			defer workers.Done()

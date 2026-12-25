@@ -13,7 +13,6 @@ export interface MediaProfile {
 export interface Device {
   device_id: string;
   share_id?: string;
-  watch_lease_v1?: boolean;
   device_name: string;
   status: number;
   online: boolean;
@@ -50,7 +49,7 @@ export function decideMedia(intent: MediaIntent, device: Device, authorization: 
     if (!device.online) return blocked('设备离线，请检查电源和网络');
     if (!platform.playback) return blocked('当前客户端暂不支持实时播放');
     if (device.share_id) {
-      return device.watch_lease_v1 ? { action: 'playback', profile: {} } : blocked('该设备暂不支持共享实时查看');
+      return { action: 'playback', profile: device.profiles?.stream ?? {} };
     }
     if (!device.profiles?.stream) return blocked('设备尚未上报实时播放能力，请刷新后重试');
     return { action: 'playback', profile: device.profiles.stream };

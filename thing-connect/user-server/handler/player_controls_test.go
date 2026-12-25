@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -11,6 +12,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"thing-connect/internal/deviceprofile"
+	"thing-connect/internal/deviceshare"
 	"thing-connect/internal/devicewatch"
 	"thing-connect/internal/playercontrols"
 	"thing-connect/internal/service"
@@ -62,6 +64,12 @@ func TestControlsRequireLogin(t *testing.T) {
 	}
 }
 
+type watchPresence struct{}
+
+func (watchPresence) DeviceOnline(context.Context, []string) (map[string]bool, error) {
+	return map[string]bool{"controls125": true}, nil
+}
+
 func TestPlayerControlsLifecycle(t *testing.T) {
 	cfg := testenv.LoadConfigOrSkip(t, "../../tests/testdata/config.yaml")
 	db := testenv.OpenDBOrSkip(t, cfg)
@@ -78,12 +86,12 @@ func TestPlayerControlsLifecycle(t *testing.T) {
 	}
 	owner, guest := add("owner125@fixture.test"), add("guest125@fixture.test")
 	defer db.Exec("DELETE FROM users WHERE id IN (?,?)", owner, guest)
-	for _, table := range []string{"device_pool", "device_bind", "device_profile", "device_player_controls", "device_watch_sessions", "device_shares"} {
+	for _, table := range []string{"device_pool", "device_bind", "device_profile", "device_player_controls", "device_shares"} {
 		defer db.Exec("DELETE FROM " + table + " WHERE device_id='controls125'")
 	}
 	db.MustExec("INSERT INTO device_pool(device_id,device_key,status) VALUES('controls125','fixture',1)")
 	db.MustExec("INSERT INTO device_bind(device_id,device_name,user_id,last_user_id,bind_time) VALUES('controls125','fixture',?,?,NOW())", owner, owner)
-	db.MustExec(`INSERT INTO device_profile(device_id,profile) VALUES('controls125','{"stream":{"watch_lease_v1":true,"controls":{"center":{"label":"启动"}}}}')`)
+	db.MustExec(`INSERT INTO device_profile(device_id,profile) VALUES('controls125','{"stream":{"controls":{"center":{"label":"启动"}}}}')`)
 	profile := deviceprofile.NewService(mysql.NewDeviceProfileStore(db))
 	controls := playercontrols.New(mysql.NewPlayerControls(db), profile)
 	r := gin.New()
@@ -92,7 +100,14 @@ func TestPlayerControlsLifecycle(t *testing.T) {
 	RegisterPlayerControls(r, auth, controls)
 	defer SetTirtcCredentials(tirtcAppID, tirtcAccessKeyID, tirtcSecretKeyID, tirtcEndpoint)
 	SetTirtcCredentials("app", "fixture", "fixture", "fixture")
-	RegisterDeviceWatch(r, auth, devicewatch.New(mysql.NewDeviceWatch(db)), service.NewBindService(mysql.NewBindStore(db), mysql.NewCacheStore(rdb), nil, struct{ service.BindAttempts }{}, service.ServiceConfig{}), profile, controls)
+	bind := service.NewBindService(mysql.NewBindStore(db), mysql.NewCacheStore(rdb), nil, struct{ service.BindAttempts }{}, service.ServiceConfig{})
+	RegisterDeviceWatch(r, auth, devicewatch.New(mysql.NewDeviceWatch(db)), bind, profile, controls)
+	r.GET("/v1/user/device/rtc-token", auth, (&Server{bindSvc: bind}).getRtcToken)
+	shares, err := deviceshare.New(mysql.NewDeviceShares(db), watchPresence{}, deviceshare.Policy{InviteTTLMinutes: 15})
+	if err != nil {
+		t.Fatal(err)
+	}
+	RegisterDeviceShares(r, auth, shares)
 	request := func(body string, status, code int) playercontrols.View {
 		t.Helper()
 		method, path := "PUT", "player-controls"
@@ -112,6 +127,11 @@ func TestPlayerControlsLifecycle(t *testing.T) {
 			t.Fatalf("status %d code %d", w.Code, result.Code)
 		}
 		if method == "POST" {
+			if status == 200 {
+				checkWatchResponse(t, w.Body.Bytes())
+			} else if status == 403 && !strings.Contains(w.Body.String(), "当前账号无权查看该设备") {
+				t.Fatal("wrong watch denial")
+			}
 			return result.Data.Watch
 		}
 		return result.Data.View
@@ -182,9 +202,25 @@ func TestPlayerControlsLifecycle(t *testing.T) {
 	}
 	request(save, 200, 200)
 	user = guest
+	request("", 403, 40300)
 	db.MustExec(`INSERT INTO device_shares(token_digest,binding_id,binding_revision,device_id,owner_id,expires_at,claimed_by) SELECT RANDOM_BYTES(32),id,binding_revision,device_id,user_id,UNIX_TIMESTAMP()+60,? FROM device_bind WHERE device_id="controls125"`, guest)
 	if v := request("", 200, 200); v.CanEdit || !v.HasOverride || v.Effective.Center.Label != "开始" || v.DeviceDefault != nil {
 		t.Fatal(v)
+	}
+	legacy := httptest.NewRecorder()
+	r.ServeHTTP(legacy, httptest.NewRequest("GET", "/v1/user/device/rtc-token?device_id=controls125", nil))
+	if legacy.Code != 403 || !strings.Contains(legacy.Body.String(), `"code":40300`) {
+		t.Fatal("guest allowed legacy device token")
+	}
+	list := httptest.NewRecorder()
+	r.ServeHTTP(list, httptest.NewRequest("GET", "/v1/user/device/shares", nil))
+	var received struct {
+		Data []struct {
+			WatchLease bool `json:"watch_lease_v1"`
+		}
+	}
+	if list.Code != 200 || json.Unmarshal(list.Body.Bytes(), &received) != nil || len(received.Data) != 1 || !received.Data[0].WatchLease {
+		t.Fatal("missing legacy playback compatibility flag")
 	}
 	request(save, 403, 40300)
 	request(reset, 403, 40300)

@@ -268,3 +268,17 @@ func TestReportedFirmwareVersion(t *testing.T) {
 		}
 	}
 }
+
+func TestLegacyWatchFlagPreservesStream(t *testing.T) {
+	for _, v := range []string{"true", "false"} {
+		stream := `{"watch_lease_v1":` + v + `,"up_video_streamid":11}`
+		if err := Validate(map[string]json.RawMessage{"stream": json.RawMessage(stream)}); err != nil {
+			t.Fatal(err)
+		}
+		raw := `{"stream":` + stream + `}`
+		got := Public(&raw)["stream"]
+		if string(got["watch_lease_v1"]) != v || string(got["up_video_streamid"]) != "11" {
+			t.Fatalf("lost legacy stream: %v", got)
+		}
+	}
+}
