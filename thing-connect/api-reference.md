@@ -2054,7 +2054,7 @@ Authorization: Bearer <user_jwt>
       "can_edit":false,
       "has_override":false,
       "effective":{
-        "default_collapsed":false,
+        "default_collapsed":true,
         "dpad":{"visible":true,"field":"dpad","mode":"hold","values":{"up":"up","down":"down","left":"left","right":"right","stop":"stop"}},
         "center":{"visible":true,"label":"重置","field":"center","value":"reset","stop_value":"","mode":"click","confirm_text":""},
         "keys":[
@@ -2071,6 +2071,8 @@ Authorization: Bearer <user_jwt>
   }
 }
 ```
+
+示例中设备和主人均未设置 `default_collapsed`，播放页按系统默认值 `true` 隐藏硬件按键。点击「显示按键」即可展开。
 
 `data.player_controls` 包含布尔值 `can_edit`（仅主人）、`has_override`（有主人覆盖）及完整配置 `effective`。按系统、设备、主人顺序逐字段覆盖，keys 按 slot 合并并按 k1～k7 输出。主人另获未应用覆盖的 `device_default`。访客可操作。覆盖读取失败时使用设备默认。字段见[保存播放页控制配置](#put-v1userdeviceplayer-controls)，命令 `0x00018004` 和可选回执 `0x00018005` 见[硬件控制](device-h5-live.md#硬件控制)。
 
@@ -2107,7 +2109,7 @@ Authorization: Bearer <user_jwt>
 
 | 字段 | 约束与系统默认值 |
 |---|---|
-| default_collapsed | 布尔值，默认 false |
+| default_collapsed | 布尔值，系统默认 `true`（进入播放页时隐藏按键）。设备或主人可显式设为 `false`（进入时展开） |
 | dpad | 对象，visible 默认 true，field 默认 dpad，mode 为 hold（默认）或 click。values 对象的 up、down、left、right、stop 默认取同名字符串，每项 1～64 字符 |
 | center | 按钮对象，默认显示，label 为 1～4 个字符，默认「重置」，field 为 center，value 为 reset |
 | keys | 最多七个按钮的数组，必须提供唯一 slot（k1～k7），默认显示，label 为 1～6 个字符，默认使用大写槽名，field 为槽名，value 为字符串 1 |

@@ -15,7 +15,7 @@ const button = (label, field, value) => ({
   confirm_text: '',
 });
 const config = {
-  default_collapsed: false,
+  default_collapsed: true,
   dpad: {
     visible: true,
     field: 'dpad',
@@ -89,8 +89,9 @@ function measurePanel() {
     squares, issues, height: document.documentElement.scrollHeight };
 }
 
-async function loadFrame(page, mini) {
+async function loadFrame(page, mini, beforeWatch) {
   await page.goto(app + '/player?device_id=one' + (mini ? '&source=miniprogram#mini_token=fixture' : ''));
+  await beforeWatch?.();
   await page.waitForFunction(() => !!window.feed);
   await page.evaluate(
     (data) =>
@@ -153,6 +154,117 @@ async function checkPanelHeader(page, guest, language = 'zh-CN') {
   }
 }
 
+async function hiddenOnEntry(browser, mini, width, height, bottom, legacy) {
+  const language = legacy ? 'en' : 'zh-CN';
+  const page = await browser.newPage({ viewport: { width, height }, hasTouch: true });
+  page.setDefaultTimeout(6000);
+  try {
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { bottom } });
+    await page.addInitScript(() => {
+      localStorage.setItem('token', 'fixture');
+      window.panelMounted = false;
+      new MutationObserver(records => {
+        for (const record of records) {
+          for (const node of record.addedNodes) {
+            if (node.matches?.('.hardware') || node.querySelector?.('.hardware')) window.panelMounted = true;
+          }
+        }
+      }).observe(document, { childList: true, subtree: true });
+    });
+    await page.route('https://res.wx.qq.com/**', route => route.abort());
+    const view = { can_edit: true, has_override: false, effective: config, device_default: config };
+    await routePlayer(page.context(), {}, legacy ? {} : { player_controls: view }, language);
+    let releaseWatch;
+    const gate = new Promise(resolve => { releaseWatch = resolve; });
+    await page.route('**/v1/user/device/watch', async route => {
+      await gate;
+      await route.fallback();
+    });
+    const requested = page.waitForRequest('**/v1/user/device/watch');
+    await loadFrame(page, mini, async () => {
+      try {
+        await requested;
+        await page.locator('.player-toolbar').waitFor();
+        assert.equal(await page.locator('[aria-expanded]').getAttribute('aria-expanded'), 'false');
+        await checkToggle(page, false, language);
+      } finally {
+        releaseWatch();
+      }
+    });
+    const toggle = await checkToggle(page, false, language);
+    assert.equal(await page.evaluate(() => window.panelMounted), false);
+    assert.equal(await page.locator('#root').evaluate(el => getComputedStyle(el).paddingBottom), bottom + 'px');
+    const body = await page.locator('.player-body').boundingBox();
+    const stage = await page.locator('.player-stage').boundingBox();
+    const bar = await page.locator('.player-toolbar').boundingBox();
+    assert.ok(Math.abs(body.width - stage.width) < 1 && Math.abs(body.height - stage.height - bar.height) < 1);
+    assert.ok(bar.y + bar.height <= height - bottom + 1);
+    assert.ok(await page.locator('.player-toolbar, .player-controls, .player-toolbar button').evaluateAll(nodes =>
+      nodes.every(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight &&
+        el.getBoundingClientRect().left >= 0 && el.getBoundingClientRect().right <= innerWidth)));
+    const fitWidth = Math.min(stage.width, stage.height * 16 / 9);
+    for (const selector of ['.canvas-box', '#canvas']) {
+      const box = await page.locator(selector).boundingBox();
+      assert.ok(box.width > 0 && box.height > 0 && Math.abs(box.width - fitWidth) < 1 &&
+        Math.abs(box.width / box.height - 16 / 9) < 0.01, JSON.stringify(box));
+    }
+    await page.screenshot({ path: path.join(evidence, ['hidden', mini ? 'mini' : 'web', width, height, language].join('-') + '.png') });
+    console.log('hidden', mini ? 'mini' : 'web', width, height, language, stage, fitWidth);
+    await toggle.click();
+    await checkToggle(page, true, language);
+    await page.locator('[data-control=k3]').click();
+    await page.waitForFunction(() => window.commands.some(c => c.control === 'k3'));
+  } finally {
+    await page.close();
+  }
+}
+
+async function ownerPreference(browser, mini) {
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  try {
+    await page.addInitScript(() => localStorage.setItem('token', 'fixture'));
+    await page.route('https://res.wx.qq.com/**', route => route.abort());
+    const view = { can_edit: true, has_override: false, effective: config, device_default: config };
+    await routePlayer(page.context(), {}, { player_controls: view });
+    const reenter = async () => {
+      // A fragment-only navigation would keep the current mini player mounted.
+      await page.goto('about:blank');
+      await loadFrame(page, mini);
+    };
+    const writes = [];
+    await page.route('**/v1/user/device/player-controls', route => {
+      const input = route.request().postDataJSON();
+      writes.push(input);
+      view.has_override = !input.reset;
+      view.effective = input.reset ? config : { ...config, default_collapsed: input.controls.default_collapsed };
+      return route.fulfill({ json: { code: 200, data: view } });
+    });
+    await loadFrame(page, mini);
+    await (await checkToggle(page, false)).click();
+    const edit = page.getByText('自定义', { exact: false });
+    const checkbox = page.getByLabel('默认收起');
+    await edit.click();
+    assert.ok(await checkbox.isChecked());
+    await checkbox.uncheck();
+    await page.getByText('保存', { exact: true }).click();
+    await checkbox.waitFor({ state: 'hidden' });
+    assert.equal(writes[0].controls.default_collapsed, false);
+    await reenter();
+    await checkToggle(page, true);
+    await edit.click();
+    assert.equal(await checkbox.isChecked(), false);
+    page.once('dialog', dialog => dialog.accept());
+    await page.getByText('恢复设备默认').click();
+    await checkbox.waitFor({ state: 'hidden' });
+    assert.deepEqual(writes[1], { device_id: 'one', reset: true });
+    await reenter();
+    await checkToggle(page, false);
+  } finally {
+    await page.close();
+  }
+}
+
 async function initialCanvas(browser) {
   const failures = [];
   for (const [width, height, bottom = 0, language = 'zh-CN', mini = false] of [
@@ -165,7 +277,8 @@ async function initialCanvas(browser) {
       await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { bottom } });
       await page.addInitScript(() => localStorage.setItem('token', 'fixture'));
       await page.route('https://res.wx.qq.com/**', r => r.abort());
-      const view = { can_edit: true, has_override: false, effective: config, device_default: config };
+      const expanded = { ...config, default_collapsed: false };
+      const view = { can_edit: true, has_override: false, effective: expanded, device_default: expanded };
       await routePlayer(page.context(), {}, { player_controls: view }, language);
       await loadFrame(page, mini);
       await checkPanelHeader(page, false, language);
@@ -217,7 +330,6 @@ async function run(browser, mini, guest, labels = '') {
   }
   if (guest) {
     effective.dpad.visible = false;
-    effective.default_collapsed = true;
   }
   const view = { can_edit: !guest, has_override: false, effective, device_default: config };
   await routePlayer(page.context(), {}, { player_controls: view });
@@ -231,11 +343,11 @@ async function run(browser, mini, guest, labels = '') {
     return route.fulfill({ json: { code: 200, data: { ...view, effective } } });
   });
   await loadFrame(page, mini);
+  await (await checkToggle(page, false)).click();
   const key = (id) => page.locator('[data-control="' + id + '"]');
   const edit = page.getByText('自定义', { exact: false });
   const cmds = () => page.evaluate(() => window.commands);
   if (guest) {
-    await (await checkToggle(page, false)).click();
     for (const [width, height] of [[390, 844], [390, 700], [320, 568], [568, 320]]) {
       await page.setViewportSize({ width, height });
       await checkPanelHeader(page, true);
@@ -432,6 +544,7 @@ async function disabledGestures(browser, mini) {
   const view = { can_edit: true, has_override: false, effective: config, device_default: config };
   await routePlayer(page.context(), {}, { player_controls: view });
   await loadFrame(page, mini);
+  await (await checkToggle(page, false)).click();
   const key = id => page.locator('[data-control="' + id + '"]');
   const talk = page.getByText('按住说话');
   const commands = () => page.evaluate(() => window.commands);
@@ -555,6 +668,12 @@ async function disabledGestures(browser, mini) {
 (async () => {
   const browser = await chromium.launch({ args: ['--no-sandbox'] });
   try {
+    for (const mini of [false, true]) {
+      for (const [width, height, bottom = 0] of [[390, 844], [390, 700], [320, 568, 34], [568, 320], [1440, 900]]) {
+        for (const legacy of [false, true]) await hiddenOnEntry(browser, mini, width, height, bottom, legacy);
+      }
+      await ownerPreference(browser, mini);
+    }
     await disabledGestures(browser, false);
     await disabledGestures(browser, true);
     await initialCanvas(browser);

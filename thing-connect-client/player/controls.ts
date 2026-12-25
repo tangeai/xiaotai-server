@@ -37,7 +37,7 @@ const button = (label: string, field: string, value: string): ButtonConfig => ({
   confirm_text: '',
 });
 export const defaults: Config = {
-  default_collapsed: false,
+  default_collapsed: true,
   dpad: {
     visible: true,
     field: 'dpad',
