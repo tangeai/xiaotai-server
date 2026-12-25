@@ -90,6 +90,16 @@ async function check(browser, apple, audioOnly, cancel = false) {
   page.on('pageerror', error => errors.push(error.message));
   try {
     await page.addInitScript(observe, apple);
+    // The shipping SDK fetches its reporting configuration even with a
+    // simulated transport. Keep WebKit's pageerror check independent of DNS.
+    await page.route(url => /^https?:$/.test(url.protocol) && url.origin !== app, route => {
+      const request = route.request();
+      if (request.method() === 'GET' && request.url() === 'https://stats-sdk.tange365.com/v2/stats/report/config') {
+        return route.fulfill({ json: {}, headers: { 'Access-Control-Allow-Origin': app } });
+      }
+      errors.push(`Unexpected external request: ${request.method()} ${new URL(request.url()).origin}`);
+      return route.abort();
+    });
     await routePlayer(page.context(), audioOnly ? { up_video_mt: [] } : {});
     await page.goto(app + '/player?device_id=one');
     const button = page.locator('.sound-toggle');
