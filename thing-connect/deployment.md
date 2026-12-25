@@ -1330,7 +1330,7 @@ Device 的服务状态实例包含以下 `metrics`，通过 Admin 服务状态�
 
 撤销分享立即阻止访客发起新通话。对已经登记的房间，VoIP 通过 MQTT 通知设备停止通话。访客主动挂断使用同一调度，但在后台单独显示。
 
-1. 先在维护窗口执行增量迁移，再升级 Admin 和全部 VoIP 实例。部署期间保持新版调度关闭。既有进程可以继续使用旧列。迁移后只启动与当前 schema 兼容的二进制。
+1. 先在维护窗口执行增量迁移，确认 `036_voip_cancel_schedule.sql` 已应用。用 `SHOW INDEX FROM voip_shared_rooms` 核对 `idx_voip_cancel_` 前缀的 `due`、`open`、`expiry`、`list`、`device_receipt` 五个索引，再升级 Admin 和全部 VoIP 实例。部署期间保持新版调度关闭。既有进程可以继续使用旧列。迁移后只启动与当前 schema 兼容的二进制。
 2. 在「服务配置 → VoIP 服务 → 共享通话撤销调度」发布 `voip-server/share.cancel`，设置 `enabled: true`、`command_devices: []`，再重启 VoIP 实例。检查服务状态中每个实例的 `share.cancel` revision 与 `voip_share_cancel_v2=1`。没有发布配置时使用 VoIP YAML 中的 `voip.share_cancel`，省略时默认关闭。动态配置为全局配置，启用窗口内完成 VoIP 实例重启。
 3. 默认使用 `/notify`。只有实验环境验证固件能通过 `/cmd` 正确处理取消消息，并验证迟到的取消不会中止其他房间后，才将完全匹配的 `board_model` 和 `firmware_version` 加入 `command_devices`。重新发布并重启生效。
 4. 回退时发布 `enabled: false` 并重启全部 VoIP 实例。旧调度接手尚未关闭的房间，原有退避及告警口径恢复，无需回填 SQL。已结束跟踪的历史行保留关闭状态，撤销过的权限保持失效。
