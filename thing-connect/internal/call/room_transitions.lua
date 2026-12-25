@@ -56,17 +56,24 @@ local function create_room(r, offline, ttl)
     return ''
 end
 
-local function answer_room(id, caller, actor)
+local function answer_room(id, caller, actor, proof_required)
     local r = room(id)
     if not r then return 'not_found' end
     if r.caller ~= caller or not contains(r.targets, actor) then return 'forbidden' end
     local winner = room_winner(id) or r.answered_by
     if winner and winner ~= '' and winner ~= actor then return 'answered' end
+    -- Recheck at commit, including idempotent retries which may have read
+    -- the room before another answer made proof mandatory.
+    if r.proof_required and not proof_required then return 'forbidden' end
+    local ttl = room_ttl(id)
+    if ttl <= 0 then return 'not_found' end
+    if proof_required then
+        require_proof(id)
+        r.proof_required = true
+    end
     if r.status == 'answered' and r.answered_by == actor then
         return cjson.encode({room=r, first=false})
     end
-    local ttl = room_ttl(id)
-    if ttl <= 0 then return 'not_found' end
     local previous_id = owned_room(actor)
     local previous
     if previous_id and previous_id ~= id then

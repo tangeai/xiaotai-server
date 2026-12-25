@@ -189,7 +189,7 @@ func (s *Server) postDeviceInfo(c *gin.Context) {
 		s.callError(c, err)
 		return
 	}
-	_, err = s.rooms.Answer(ctx, body.RoomID, body.DeviceID, self)
+	_, err = s.rooms.Answer(ctx, body.RoomID, body.DeviceID, self, proofRequired)
 	if err != nil {
 		s.callError(c, err)
 		return

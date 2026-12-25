@@ -71,8 +71,8 @@ func (s *Service) Get(ctx context.Context, id string) (*Room, error) { return s.
 func (s *Service) Current(ctx context.Context, id string) (*Room, error) {
 	return s.store.Current(ctx, id)
 }
-func (s *Service) Answer(ctx context.Context, id, caller, self string) (AnswerResult, error) {
-	result, err := s.store.Answer(ctx, id, caller, self)
+func (s *Service) Answer(ctx context.Context, id, caller, self string, proofRequired bool) (AnswerResult, error) {
+	result, err := s.store.Answer(ctx, id, caller, self, proofRequired)
 	if err == nil {
 		if result.Previous != nil {
 			s.flush(ctx, id, result.Previous.RoomID)
