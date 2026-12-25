@@ -9,6 +9,14 @@ const transportFixture = `
   import * as sdk from './shipping-tirtc.es.min.js';
   export * from './shipping-tirtc.es.min.js';
   export class TiRtcAudioInput { setOptions() {} start() {} stop() {} attach() {} detach() {} }
+  export function TiRtcAudioOutput(options) {
+    const output = sdk.TiRtcAudioOutput(options);
+    if (!window.observeOutput) return output;
+    return {
+      attach() { window.observeOutput('attach'); return output.attach(); },
+      detach() { window.observeOutput('detach'); return output.detach(); },
+    };
+  }
   export function TiRtcConn() {
     const connection = new sdk.TiRtcConn();
     const channel = () => ({ readyState: 'open', send() {} });

@@ -284,6 +284,24 @@ async function initialCanvas(browser) {
       await checkPanelHeader(page, false, language);
       assert.equal(await page.locator('#root').evaluate(el => getComputedStyle(el).paddingBottom), bottom + 'px');
       assert.equal(await page.locator('html').getAttribute('lang'), language);
+      if (width === 320 && language === 'en') {
+        const sound = page.locator('.sound-toggle');
+        await sound.click();
+        await page.locator('.sound-toggle.listening').waitFor();
+        assert.equal(await sound.innerText(), 'Listening');
+        const size = await sound.evaluate(el => {
+          const box = el.getBoundingClientRect();
+          const icon = el.querySelector('svg').getBoundingClientRect();
+          const label = el.querySelector('span').getBoundingClientRect();
+          return { width: box.width, height: box.height, icon: icon.width, label: label.width,
+            fits: icon.left >= box.left && label.right <= box.right && icon.right <= label.left &&
+              el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight };
+        });
+        console.log('Listening', size);
+        assert.ok(size.height >= 44 && size.icon > 0 && size.fits);
+        await page.screenshot({ path: path.join(evidence, 'listening-320-568-en.png') });
+        await sound.click();
+      }
       const name = ['initial', mini ? 'mini' : 'web', width, height, bottom, language].join('-');
       const stage = page.locator('.player-stage');
       const png = await stage.screenshot({ path: path.join(evidence, name + '.png') });
@@ -617,7 +635,7 @@ async function disabledGestures(browser, mini) {
   await page.getByText('说话中').waitFor();
   await page.keyboard.press('Tab');
   await talk.waitFor();
-  assert.equal(await page.getByText('开启声音').evaluate(el => el === document.activeElement), true);
+  assert.equal(await page.getByRole('button', { name: /静音中/ }).evaluate(el => el === document.activeElement), true);
   await page.keyboard.up('Space');
   assert.equal(await page.locator('[data-control]:enabled').count(), 12);
 

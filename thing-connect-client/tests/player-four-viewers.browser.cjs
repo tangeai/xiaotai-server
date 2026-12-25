@@ -42,7 +42,8 @@ async function viewer(page, ordinal) {
     } while (true);
   }
   assert.match(await status.textContent(), /^已连接/);
-  await page.getByRole('button', { name: '开启声音' }).click();
+  await page.getByRole('button', { name: /静音中/ }).click();
+  await page.getByRole('button', { name: /收听中/, pressed: true }).waitFor();
   // Each polarity must last longer than the playback buffer.
   for (const [encoded, polarity] of [[0x2a, -1], [0xaa, 1]]) {
     await page.evaluate(async value => {
@@ -57,10 +58,11 @@ async function viewer(page, ordinal) {
 }
 
 // Synthetic 32x32 baseline JPEG, 4:2:2, grey above red. A solid colour hides chroma row errors.
-async function checkJpeg422(page, codec) {
+async function checkJpeg422(page, codec, expectedStatus) {
   const jpeg = '/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAQCAwMDAgQDAwMEBAQEBQkGBQUFBQsICAYJDQsNDQ0LDAwOEBQRDg8TDwwMEhgSExUWFxcXDhEZGxkWGhQWFxb/2wBDAQQEBAUFBQoGBgoWDwwPFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhb/wAARCAAgACADASEAAhEBAxEB/8QAFgABAQEAAAAAAAAAAAAAAAAAAAMH/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/EABYBAQEBAAAAAAAAAAAAAAAAAAAHCP/EABQRAQAAAAAAAAAAAAAAAAAAAAD/2gAMAwEAAhEDEQA/AJgAAAAMpE7a8AAAAf/Z';
   await page.evaluate(({ data, codec }) => window.feed(11, codec, Uint8Array.from(atob(data), c => c.charCodeAt(0))), { data: jpeg, codec });
-  await page.waitForFunction(() => document.querySelector('[role=status]').textContent.startsWith('已连接'));
+  await page.waitForFunction(expected => document.querySelector('[role=status]').textContent === expected &&
+    !document.querySelector('.sound-toggle').disabled, expectedStatus);
   const stage = page.locator('.canvas-box');
   const deadline = Date.now() + 5000;
   do {
@@ -108,7 +110,7 @@ async function checkJpeg422(page, codec) {
     // Check both a first-frame JPEG and a 4:2:0 to 4:2:2 transition.
     await viewers[3].reload();
     await viewers[3].waitForFunction(() => !!window.feed);
-    await Promise.all([checkJpeg422(viewers[3], 65), checkJpeg422(viewers[2], 79)]);
+    await Promise.all([checkJpeg422(viewers[3], 65, '已连接 · 静音'), checkJpeg422(viewers[2], 79, '收听中')]);
     await Promise.all(viewers.map(page => page.evaluate(() => window.remoteClose())));
     await Promise.all(viewers.map(page => page.getByRole('button', { name: '重新连接' }).waitFor()));
   } finally { await browser.close(); }

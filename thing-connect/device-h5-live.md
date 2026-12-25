@@ -53,7 +53,7 @@ H5 和小程序内相同的网页播放器调用 [创建实时查看会话](api-
 联调时检查以下结果：
 
 - **设备侧**：每个 H5/App 使用独立 TiRTC 连接；连接建立后设备分别订阅该连接的 stream 14/15，某一路订阅失败不影响其他媒体和实时查看。只有该连接订阅 stream 10/11 后，设备才向该连接发送对应音频/视频。按住说话时，设备仅在本端对该连接的 stream 14 订阅有效时接收 G.711 A-law（`alaw`）。
-- **对端（H5）**：页面 video/audio 元素有画面和声音，浏览器控制台无 stream 10/11 的 subscribe 错误。
+- **对端（H5）**：画面正常，点击「静音中」后能听到设备声音，点击「收听中」后恢复静音，浏览器控制台无 stream 10/11 的 subscribe 错误。
 
 ---
 
@@ -95,7 +95,7 @@ sequenceDiagram
     H5->>DEV: TiRTC connect(device_id, token)
 
     DEV->>H5: subscribe stream 14/15
-    H5->>DEV: subscribe stream 10/11
+    H5->>DEV: 按需订阅 stream 10/11
     DEV-->>H5: 已订阅的 stream 10 音频 / stream 11 视频
     H5->>DEV: 已订阅的 stream 14 talkback 音频（按住说话）
 ```
@@ -200,9 +200,13 @@ H5 先调用：
 5. 创建 talkback 输入 `TiRtcAudioInput({ streamId: 14 })`
 6. 对 talkback 输入设置采样率，当前默认 `8000`
 7. 调 `connection.connect({ deviceId, token })`
-8. 连接成功后 `attach()` 音频/视频输出，并订阅 `stream 10/11`
+8. 按设备类型订阅媒体。
+   - 视频设备先挂载并订阅视频，点击「静音中」时挂载并订阅音频，恢复静音时退订并分离音频输出。
+   - 纯音频设备从连接开始就订阅音频，用首包确认连接。静音时保持订阅并分离输出。
 
-以下示例使用已验证的 profile 字段，省略时保留默认值：
+在 Apple 触控设备上，首次按下声音按钮时，播放器同步调用音频输出的 `attach()` 和 `detach()`，让 SDK 在抬手前注册解锁监听。实际收听仍由点击触发，滑出取消时保持静音。
+
+以下示例展示视频设备的连接与首次收听，使用已验证的 profile 字段，省略时保留默认值：
 
 ```js
 const { rtcToken, appId, streamProfile } = await fetchRtcToken(); // 本项目接口返回的短期 token 和应用 ID
@@ -221,10 +225,14 @@ const audioInput  = new TiRtcAudioInput({ connection, streamId: downAudio }); //
 audioInput.setOptions({ sampleRate: 8000 });
 
 await connection.connect({ deviceId, token: rtcToken });
-videoOutput.attach();
-audioOutput.attach();
+await videoOutput.attach();
 connection.subscribeVideo({ streamId: upVideo });
-connection.subscribeAudio({ streamId: upAudio });
+
+// 首次点击「静音中」时调用
+function listen() {
+  audioOutput.attach();
+  connection.subscribeAudio({ streamId: upAudio });
+}
 ```
 
 ### 4. 关闭页面时释放资源
@@ -374,7 +382,7 @@ H5 播放页支持“按住说话”，可以把浏览器音频发送给设备�
 
 - 按下按钮后：开始持续收到 `stream_id = 14` 的音频帧
 - 松开按钮后：`stream_id = 14` 停止送帧
-- 浏览器静音、页面离开或连接断开：同样停止送帧
+- 页面失焦、离开或连接断开时停止送帧。声音按钮只控制收听，对讲需按住说话按钮
 
 Linux C 参考实现的 `tirtc_stream.c::_on_audio()` 会校验当前连接，并调用 `DeviceMediaSinkOps.submit`。Linux 默认适配没有 sink，只记录限频日志后丢弃数据，不包含扬声器播放。
 
