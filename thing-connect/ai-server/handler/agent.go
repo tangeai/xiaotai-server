@@ -20,6 +20,7 @@ import (
 	"thing-connect/internal/ai/rolereads"
 	"thing-connect/internal/ai/roletypes"
 	"thing-connect/internal/apiresp"
+	"thing-connect/internal/devicecard"
 	"thing-connect/internal/model"
 	"thing-connect/internal/store"
 	"thing-connect/internal/tirtcapi"
@@ -179,6 +180,7 @@ func (h *AgentHandler) Register(r *gin.Engine, jwtSecret string) {
 	// Device-role batch binding (proxy to tange cloud)
 	auth.POST("/device-roles", h.batchCreateDeviceRoles)
 	auth.POST("/device-roles/query", h.batchQueryDeviceRoles)
+	auth.POST("/device-roles/summaries", h.getRoleCards)
 	auth.DELETE("/device-roles", h.batchDeleteDeviceRoles)
 
 	// Voices
@@ -1349,4 +1351,27 @@ func roleMutationError(c *gin.Context, err error) {
 	default:
 		apiresp.Internal(c, err.Error())
 	}
+}
+
+func (h *AgentHandler) getRoleCards(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	devices, ok := devicecard.Decode(c.Writer, c.Request)
+	if !ok {
+		apiresp.Fail(c, 400, 40000, "请提供 1 至 50 台不同设备及有效的分享编号")
+		return
+	}
+	if h.roleSummary == nil {
+		apiresp.Internal(c, "device role summary is unavailable")
+		return
+	}
+	version := h.runtime.Load()
+	runtime := h.active()
+	cards, err := h.roleSummary.Cards(c.Request.Context(), currentUserID(c), devices, runtime.defaultRoleID, func(ctx context.Context, ids []string) map[string]string {
+		return rolereads.Names(ctx, runtime.api, ids)
+	}, func() bool { return version == h.runtime.Load() })
+	if err != nil {
+		apiresp.Internal(c, err.Error())
+		return
+	}
+	apiresp.OK(c, cards)
 }

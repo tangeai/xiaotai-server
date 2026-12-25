@@ -13,6 +13,7 @@ type DeviceRoleSelection struct {
 }
 
 type DeviceRoleSummaryStore interface {
+	DeviceRolesForViewer(context.Context, int64, []string) (map[string]DeviceRoleSelection, error)
 	DeviceRoleForViewer(context.Context, string, int64) (DeviceRoleSelection, error)
 }
 

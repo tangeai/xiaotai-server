@@ -5,9 +5,11 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"errors"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
+	"thing-connect/internal/devicecard"
 
 	"thing-connect/internal/ai"
 	"thing-connect/internal/ai/conversations"
@@ -253,6 +255,23 @@ func TestDeviceShareLifecycle(t *testing.T) {
 	exec(`INSERT INTO ai_device_role(device_id,user_id,role_id,binding_revision)
 		SELECT device_id,user_id,'role-fixture',binding_revision FROM device_bind WHERE device_id=?`, device)
 	summary := ai.NewDeviceRoleSummary(access)
+	exec(`INSERT INTO ai_user_role(user_id,role_id) VALUES(?, 'role-fixture')`, owner)
+	t.Cleanup(func() { exec(`DELETE FROM ai_user_role WHERE user_id=? AND role_id='role-fixture'`, owner) })
+	cards := []devicecard.Device{{ID: device, Share: strconv.FormatInt(first.ID, 10)}, {ID: "missing"}}
+	rec := recognition.New(recognitionStore, nil, recognition.DefaultConfig())
+	got, err := rec.Cards(ctx, actor, cards)
+	if err != nil || len(got) != 1 || got[0].Enabled != saved.Policy.Enabled {
+		t.Fatal(got, err)
+	}
+	names, err := summary.Cards(ctx, winner, cards, "", func(_ context.Context, ids []string) map[string]string {
+		if len(ids) != 1 || ids[0] != "role-fixture" {
+			t.Fatal(ids)
+		}
+		return map[string]string{"role-fixture": "visible"}
+	}, func() bool { return true })
+	if err != nil || len(names) != 1 || names[0].Name != "visible" {
+		t.Fatal(names, err)
+	}
 	readRoleName := func(_ context.Context, roleID string) (string, error) {
 		if roleID != "role-fixture" {
 			t.Fatalf("role ID = %q, want the current binding's role", roleID)
@@ -323,6 +342,9 @@ func TestDeviceShareLifecycle(t *testing.T) {
 		return readRoleName(ctx, role)
 	}); !errors.Is(err, ai.ErrRoleForbidden) {
 		t.Fatalf("role name was released after concurrent revoke: %v", err)
+	}
+	if got, err = rec.Cards(ctx, actor, cards); err != nil || len(got) != 0 {
+		t.Fatal(got, err)
 	}
 	if _, err := summary.Choices(ctx, device, winner, fallback, readRoleName); !errors.Is(err, ai.ErrRoleForbidden) {
 		t.Fatalf("revoked role names remain readable: %v", err)

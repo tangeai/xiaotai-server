@@ -39,7 +39,7 @@ func Read(ctx context.Context, cloud RoleReader, id string) (*tirtcapi.Role, err
 
 // Store results by input position. Each worker owns its slot until the
 // upstream call actually returns, including on cancellation.
-func Batch(ctx context.Context, cloud RoleReader, ids []string) []*tirtcapi.Role {
+func batch(ctx context.Context, cloud RoleReader, ids []string) []*tirtcapi.Role {
 	results := make([]*tirtcapi.Role, len(ids))
 	jobs := make(chan int)
 	var workers sync.WaitGroup
@@ -80,10 +80,23 @@ func List(ctx context.Context, cloud RoleReader, ids []string, fallback string) 
 		}
 	}
 	items := make([]*tirtcapi.Role, 0, len(custom))
-	for _, role := range Batch(ctx, cloud, custom) {
+	for _, role := range batch(ctx, cloud, custom) {
 		if role != nil {
 			items = append(items, role)
 		}
 	}
 	return items
+}
+
+// Names reserves time for the final access check before the client deadline.
+func Names(ctx context.Context, cloud RoleReader, ids []string) map[string]string {
+	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	defer cancel()
+	names := map[string]string{}
+	for i, role := range batch(ctx, cloud, ids) {
+		if role != nil && (role.ID == "" || role.ID == ids[i]) {
+			names[ids[i]] = role.Name
+		}
+	}
+	return names
 }

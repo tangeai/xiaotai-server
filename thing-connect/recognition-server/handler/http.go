@@ -18,11 +18,13 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 
 	"thing-connect/internal/apiresp"
+	"thing-connect/internal/devicecard"
 	"thing-connect/internal/objstore"
 	r "thing-connect/internal/recognition"
 )
 
 type Service interface {
+	Cards(context.Context, r.Actor, []devicecard.Device) ([]r.Card, error)
 	State(context.Context, r.Actor, string) (r.State, error)
 	Types(context.Context) ([]r.Scheme, error)
 	SetSelection(context.Context, r.Actor, string, bool, []r.Binding, int64) (r.State, error)
@@ -73,6 +75,15 @@ func Register(engine *gin.Engine, secret string, s Service) {
 	})
 	actor := func(c *gin.Context) r.Actor { return c.MustGet("actor").(r.Actor) }
 
+	g.POST("/devices/summaries", func(c *gin.Context) {
+		devices, ok := devicecard.Decode(c.Writer, c.Request)
+		if !ok {
+			apiresp.Fail(c, 400, 40000, "请提供 1 至 50 台不同设备及有效的分享编号")
+			return
+		}
+		v, e := s.Cards(c.Request.Context(), actor(c), devices)
+		write(c, v, e)
+	})
 	// Device config & capability negotiation
 	g.GET("/config", func(c *gin.Context) {
 		a := actor(c)
