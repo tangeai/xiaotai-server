@@ -1021,12 +1021,25 @@ user-server 启动时检查 `static/console/index.html` 和 `static/player/index
 
 发布脚本在控制台和播放器的静态资源目录中保留上一版带哈希的 JS 和 CSS，供已打开的页面继续加载。同一构建重复部署会保留这些文件。反向代理和 CDN 应遵循页面入口的 `Cache-Control: no-cache`；验收时保持旧标签页打开，进入此前未访问的功能，再普通刷新并确认新版入口和登录状态。
 
-**播放器验收**：
+**播放器发布与验收**
 
-- 客户端工程的 `npm run build:player` 校验固定 SDK 与两个 WASM 的 SHA-256 并生成独立播放器。
-- 预发在部署目录执行 `(cd user-server/static/js && sha256sum -c /绝对路径/sdk.sha256)`，清单位于源码 `thing-connect-client/player/sdk.sha256`。
-- 核对外部实际地址 `/static/js/tirtc.es.min.js`、`/librender.wasm` 和 `/plugin.wasm`。
-- 用已发布的小程序打开在线测试设备，验证返回、收听、按住说话及令牌失效后跳回登录；浏览器会话单独验证。
+播放器使用 TiRTC Web SDK 2.5.0（build 20）。在 `thing-connect-client/` 执行 `npm run build:player` 时，Vite 按 [SDK 校验清单](../thing-connect-client/player/sdk.sha256) 校验以下三个文件。部署时将 `player/sdk/` 的内容与播放器页面一起发布到对应目录。
+
+| `user-server/static/js/` 中的文件 | 浏览器默认请求地址 |
+|---|---|
+| `tirtc.es.min.js` | `/static/js/tirtc.es.min.js?v=2.5.0-20` |
+| `librender.wasm` | `/static/js/librender.wasm?v2` |
+| `plugin.wasm` | `/static/js/plugin.wasm?v2` |
+
+1. 预发时使用同一发布版本的 `thing-connect-client/player/sdk.sha256`。在包含 `user-server/` 的部署根目录执行以下命令，将清单路径替换为实际绝对路径。三个文件均须显示 `OK`。
+
+   ```bash
+   (cd user-server/static/js && sha256sum -c /绝对路径/sdk.sha256)
+   ```
+
+2. 保持 `/player` 的 `Cache-Control: no-cache`。代理和 CDN 的缓存键须包含查询串。刷新入口、表中三个地址、三个文件的无参数地址以及根路径别名 `/librender.wasm` 和 `/plugin.wasm` 的缓存，覆盖所有查询串变体。忽略查询串可能导致脚本与 WASM 版本不匹配，播放器会提示连接失败。
+3. 在浏览器网络面板中分别禁用和启用缓存访问播放器，核对响应内容与清单、控制台版本及构建号。若版本不符，清除浏览器或小程序 WebView 的资源缓存并重新打开页面。用已发布的小程序和浏览器分别连接在线测试设备，验证画面、收听、按住说话、断线重连、返回及令牌失效后跳回登录。
+4. 需要回退时，成套恢复上一版播放器页面、脚本和两个 WASM，使用对应版本的清单重复校验、刷新缓存和验收。不要混用不同版本的 JS 和 WASM。
 
 ### 设备二维码分享
 
