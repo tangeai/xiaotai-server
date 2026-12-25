@@ -9,10 +9,10 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"thing-connect/internal/devicecard"
 
 	"thing-connect/internal/ai"
 	"thing-connect/internal/ai/conversations"
+	"thing-connect/internal/devicecard"
 	"thing-connect/internal/deviceshare"
 	"thing-connect/internal/presence/redisview"
 	"thing-connect/internal/recognition"
@@ -376,6 +376,26 @@ func TestDeviceShareLifecycle(t *testing.T) {
 		t.Fatalf("zero quota account claim: %d %v", id, err)
 	}
 	checkManaged(fullInvite.ID, true, "")
+	// Replace the grant while the name lookup is in flight. The same account
+	// can still read this device, but the old card must not receive the name.
+	oldGrant := []devicecard.Device{{ID: device, Share: strconv.FormatInt(fullInvite.ID, 10)}}
+	previous := fullInvite
+	names, err = summary.Cards(ctx, full, oldGrant, fallback, func(ctx context.Context, ids []string) map[string]string {
+		if e := service.RevokeShare(ctx, owner, previous.ID); e != nil {
+			t.Fatal(e)
+		}
+		fullInvite = newInvite()
+		if _, e := service.ClaimInvite(ctx, full, fullInvite.Token); e != nil {
+			t.Fatal(e)
+		}
+		return map[string]string{ids[0]: "stale"}
+	}, func() bool { return true })
+	if err != nil || len(names) != 0 || previous.ID == fullInvite.ID {
+		t.Fatal(names, err)
+	}
+	if got, err = rec.Cards(ctx, recognition.Actor{UserID: full}, oldGrant); err != nil || len(got) != 0 {
+		t.Fatal(got, err)
+	}
 	checkQuota(full, 0)
 	if err := service.LeaveShare(ctx, unrelated, fullInvite.ID); !errors.Is(err, deviceshare.ErrUnavailable) {
 		t.Fatalf("other recipient removal: %v", err)

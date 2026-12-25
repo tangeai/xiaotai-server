@@ -2,6 +2,7 @@ package ai
 
 import (
 	"context"
+
 	"thing-connect/internal/devicecard"
 )
 

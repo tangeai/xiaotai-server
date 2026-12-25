@@ -2,6 +2,7 @@ package recognition
 
 import (
 	"context"
+
 	"thing-connect/internal/devicecard"
 )
 

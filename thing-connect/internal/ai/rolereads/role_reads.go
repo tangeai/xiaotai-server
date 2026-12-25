@@ -1,3 +1,4 @@
+// Package rolereads bounds cloud role lookups across dashboard and detail requests.
 package rolereads
 
 import (
