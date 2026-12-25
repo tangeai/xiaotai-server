@@ -56,7 +56,7 @@ export function Panel({
       starts.current.clear();
       spaceTarget.current = undefined;
     }
-  }, [unavailable]);
+  }, [unavailable, blocked, pending]);
   function invoke(id: string, b: ButtonConfig, source: string) {
     if (unavailable || document.hidden || !b.visible) return;
     if (b.mode === 'confirm') {
@@ -65,7 +65,15 @@ export function Panel({
     } else holds?.press(id, b, source);
   }
   useEffect(() => {
-    if (pending) dialog.current?.showModal();
+    const modal = dialog.current;
+    if (!pending || !modal) return;
+    modal.showModal();
+    // Closing on pointerup must not retarget a compatibility click to the panel below.
+    const suppressMouse = (e: TouchEvent) => {
+      if (e.target instanceof HTMLButtonElement) e.preventDefault();
+    };
+    modal.addEventListener('touchstart', suppressMouse, { passive: false });
+    return () => modal.removeEventListener('touchstart', suppressMouse);
   }, [pending]);
   useEffect(() => () => holds?.clear(), [holds]);
   useEffect(() => {
@@ -97,6 +105,42 @@ export function Panel({
       window.removeEventListener('keyup', up);
     };
   });
+  function validRelease(e: React.PointerEvent<HTMLButtonElement>) {
+    const start = starts.current.get(e.pointerId);
+    starts.current.delete(e.pointerId);
+    return e.button === 0 && start === e.currentTarget && !start.disabled && !document.hidden &&
+      document.elementFromPoint(e.clientX, e.clientY) === start;
+  }
+  function answerButton(command?: Command) {
+    const answer = () => {
+      if (!dialog.current?.open || document.hidden || (command && blocked)) return;
+      starts.current.clear();
+      confirm(undefined);
+      if (command) holds?.press(command.id, command.b, 'confirm');
+    };
+    return (
+      <button
+        type="button"
+        className={command && 'primary'}
+        disabled={!!command && blocked}
+        onPointerDown={(e) => {
+          // The opening tap can generate a click here, but never a new pointerdown.
+          if (e.button === 0 && dialog.current?.open && !e.currentTarget.disabled && !document.hidden)
+            starts.current.set(e.pointerId, e.currentTarget);
+        }}
+        onPointerMove={(e) => {
+          if (starts.current.get(e.pointerId) === e.currentTarget &&
+            document.elementFromPoint(e.clientX, e.clientY) !== e.currentTarget)
+            starts.current.delete(e.pointerId);
+        }}
+        onPointerLeave={(e) => starts.current.delete(e.pointerId)}
+        onPointerUp={(e) => { if (validRelease(e)) answer(); }}
+        onClick={(e) => { if (e.detail === 0) answer(); }}
+      >
+        {command ? t('确定') : t('取消')}
+      </button>
+    );
+  }
   function button(id: string, b: ButtonConfig, label = t(b.label), className = '') {
     if (!b.visible) return null;
     const hold = b.mode === 'hold';
@@ -127,9 +171,7 @@ export function Panel({
           if (hold) return release(e);
           // WebKit may synthesize a mouse click with a different pointer ID.
           // Match the original pointer and hit-test through implicit touch capture.
-          if (e.button === 0 && starts.current.get(e.pointerId) === e.currentTarget &&
-            document.elementFromPoint(e.clientX, e.clientY) === e.currentTarget)
-            invoke(id, b, 'click');
+          if (validRelease(e)) invoke(id, b, 'click');
         }}
         onPointerCancel={release}
         onLostPointerCapture={release}
@@ -219,17 +261,8 @@ export function Panel({
             {pending.b.confirm_text || t('确定执行「{p0}」吗？').replace('{p0}', t(pending.b.label))}
           </p>
           <div className="hardware-title">
-            <button onClick={() => confirm(undefined)}>{t('取消')}</button>
-            <button
-              className="primary"
-              disabled={blocked}
-              onClick={() => {
-                confirm(undefined);
-                holds?.press(pending.id, pending.b, 'confirm');
-              }}
-            >
-              {t('确定')}
-            </button>
+            {answerButton()}
+            {answerButton(pending)}
           </div>
         </dialog>
       )}

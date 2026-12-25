@@ -763,10 +763,15 @@ async function hardwareInput(browser, mini, mode) {
       assert.deepEqual(await drain(), [], id);
       await startTalk();
       // WebKit exposes tap only. Simulate losing focus between real touch down and release.
-      await page.evaluate(() => window.addEventListener('pointerdown', () => {
-        document.activeElement.blur();
-      }, { once: true }));
+      await page.evaluate(() => {
+        window.enabledOnRelease = false;
+        window.addEventListener('pointerdown', () => document.activeElement.blur(), { once: true });
+        window.addEventListener('pointerup', e => {
+          window.enabledOnRelease = e.target.matches('[data-control]:enabled');
+        }, { once: true, capture: true });
+      });
       await page.touchscreen.tap(p.x, p.y);
+      assert.ok(await page.evaluate(() => window.enabledOnRelease), id);
       await page.keyboard.up('Space');
       assert.ok(await key(id).isEnabled());
       assert.equal(await dialog.count(), 0);
@@ -842,11 +847,115 @@ async function hardwareInput(browser, mini, mode) {
   }
 }
 
+async function overlappingConfirm(browser, mini, width, height, id) {
+  const page = await browser.newPage({ ...devices['iPhone 13'], deviceScaleFactor: 1, viewport: { width, height } });
+  page.setDefaultTimeout(5000);
+  try {
+    const effective = structuredClone(config);
+    effective.default_collapsed = false;
+    effective.dpad.visible = id !== 'k2';
+    if (width === 640) {
+      effective.center.visible = false;
+      for (const k of effective.keys.slice(3)) k.visible = false;
+    }
+    (id === 'center' ? effective.center : effective.keys.find(k => k.slot === id)).mode = 'confirm';
+    await page.addInitScript(() => localStorage.setItem('token', 'fixture'));
+    await page.context().route('**/*', route => route.abort());
+    await routePlayer(page.context(), {}, {
+      player_controls: { can_edit: width !== 568 || id !== 'k2', effective, device_default: config },
+    });
+    if (width === 640 || (mini && id === 'k4')) await page.route('**/v1/config/language.js', route => route.fulfill({
+      contentType: 'text/javascript',
+      body: 'window.WebLanguageConfig={default:"zh-CN",allow_switch:true};' +
+        fs.readFileSync(path.join(__dirname, '../../thing-connect/internal/webui/runtime.js'), 'utf8'),
+    }));
+    await loadFrame(page, mini);
+    const key = page.locator('[data-control=' + id + ']');
+    const dialog = page.locator('dialog[open]');
+    const ok = dialog.locator('.primary');
+    const cancel = dialog.getByText('取消', { exact: true });
+    const commands = () => page.evaluate(() => window.commands.map(c => [c.control, c.action]));
+    const r = await key.boundingBox();
+    const checkOpen = async () => {
+      await page.waitForTimeout(350);
+      assert.deepEqual(await commands(), []);
+      assert.equal(await dialog.count(), 1);
+    };
+    if (width === 640) {
+      await page.touchscreen.tap(472, mini ? 215 : 220);
+      await checkOpen();
+    } else {
+      await key.click();
+    }
+    // On narrow landscape displays K4 covers Cancel instead of Confirm.
+    const overlapping = width === 400 ? cancel : ok;
+    const b = await overlapping.boundingBox();
+    const x = Math.round((Math.max(r.x, b.x) + Math.min(r.x + r.width, b.x + b.width)) / 2);
+    const y = Math.round((Math.max(r.y, b.y) + Math.min(r.y + r.height, b.y + b.height)) / 2);
+    const hit = (el, x, y) => el.evaluate((node, [x, y]) => document.elementFromPoint(x, y) === node, [x, y]);
+    console.log('overlap', browser.browserType().name(), mini, width, id, x, y);
+    assert.ok(await hit(overlapping, x, y));
+    await cancel.tap();
+    await dialog.waitFor({ state: 'detached' });
+    if (width === 640) {
+      await page.touchscreen.tap(x, y);
+      await checkOpen();
+      const pointer = (el, type, pointerId, outside = false) => el.evaluate((node, args) => {
+        const box = node.getBoundingClientRect();
+        node.dispatchEvent(new PointerEvent(args.type, {
+          bubbles: true, pointerId: args.pointerId, pointerType: 'touch',
+          clientX: args.outside ? 0 : box.x + 15, clientY: box.y + 15,
+        }));
+      }, { type, pointerId, outside });
+      for (const [a, b] of [[ok, cancel], [cancel, ok]]) {
+        await pointer(a, 'pointerdown', 31);
+        await pointer(b, 'pointerup', 31);
+        await pointer(a, 'pointerdown', 32);
+        await pointer(a, 'pointermove', 32, true);
+        await pointer(a, 'pointerup', 32);
+        await pointer(a, 'pointerdown', 33);
+        await pointer(a, 'pointerup', 34);
+        await pointer(a, 'pointercancel', 33);
+        await pointer(a, 'pointerup', 33);
+      }
+      await pointer(ok, 'pointerdown', 35);
+      await cancel.press('Space');
+      await dialog.waitFor({ state: 'detached' });
+      await page.mouse.click(x, y);
+      await pointer(ok, 'pointerup', 35);
+      await checkOpen();
+      await cancel.evaluate(node => node.click());
+      await dialog.waitFor({ state: 'detached' });
+    }
+    for (const accept of [false, true]) {
+      assert.ok(await hit(key, x, y));
+      await page.touchscreen.tap(x, y);
+      await checkOpen();
+      for (const el of [ok, cancel]) await el.evaluate(node => {
+        node.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+        for (const pointerId of [1, 2, 0, -1])
+          node.dispatchEvent(new PointerEvent('click', { bubbles: true, detail: 1, pointerId }));
+      });
+      assert.deepEqual(await commands(), []);
+      assert.equal(await dialog.count(), 1);
+      await (accept ? ok : cancel).tap();
+      await dialog.waitFor({ state: 'detached' });
+      assert.deepEqual(await commands(), accept ? [[id, 'click']] : []);
+    }
+  } finally {
+    await page.close();
+  }
+}
+
 async function hardwareMatrix(engine) {
   const browser = await engine.launch();
   try {
-    for (const mini of [false, true])
+    for (const mini of [false, true]) {
+      for (const [width, height, id] of [
+        [640, 360, 'k2'], [568, 320, 'k2'], [568, 320, 'center'], [844, 390, 'k4'], [400, 320, 'k4'],
+      ]) await overlappingConfirm(browser, mini, width, height, id);
       for (const mode of ['hold', 'click']) await hardwareInput(browser, mini, mode);
+    }
   } finally {
     await browser.close();
   }
