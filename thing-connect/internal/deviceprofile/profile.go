@@ -289,14 +289,6 @@ func Scene(profile json.RawMessage, name string) json.RawMessage {
 	return raw
 }
 
-// HasWatchLease reports whether the device declares per-connection media admission.
-func HasWatchLease(profile json.RawMessage) bool {
-	var stream struct {
-		WatchLease bool `json:"watch_lease_v1"`
-	}
-	return json.Unmarshal(Scene(profile, "stream"), &stream) == nil && stream.WatchLease
-}
-
 func Public(profile *string) map[string]map[string]json.RawMessage {
 	result := map[string]map[string]json.RawMessage{}
 	if profile == nil {

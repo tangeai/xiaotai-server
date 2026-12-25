@@ -361,3 +361,10 @@ for (const failure of ['none', 'plugin', 'server']) {
     assert.equal(h.options.length, 2);
   });
 }
+
+test('小程序直接打开未上报媒体能力的分享设备播放器', async () => {
+  const h = harness();
+  await h.api.performMedia('playback', { ...device, share_id: '17', profiles: undefined }, auth);
+  assert.deepEqual(h.navigations, ['/pages/playback/index?device_id=fixture-device']);
+  assert.equal(h.requests.length, 0);
+});

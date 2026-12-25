@@ -5,7 +5,6 @@ import (
 	"errors"
 	"net/http"
 	"sync"
-	"time"
 
 	"thing-connect/internal/apiresp"
 	"thing-connect/internal/deviceprofile"
@@ -112,7 +111,7 @@ func RegisterDeviceWatch(r *gin.Engine, auth gin.HandlerFunc, watch *devicewatch
 		ctx := c.Request.Context()
 		access, err := watch.Open(ctx, input.Device, currentUserID(c))
 		if errors.Is(err, devicewatch.ErrDenied) {
-			apiresp.Fail(c, http.StatusForbidden, 40300, "当前账号或设备暂不支持实时查看")
+			apiresp.Fail(c, http.StatusForbidden, 40300, "当前账号无权查看该设备")
 			return
 		}
 		if err != nil {
@@ -123,11 +122,7 @@ func RegisterDeviceWatch(r *gin.Engine, auth gin.HandlerFunc, watch *devicewatch
 		appID, accessKeyID, secretKeyID, endpoint := tirtcAppID, tirtcAccessKeyID, tirtcSecretKeyID, tirtcEndpoint
 		tirtcMu.RUnlock()
 
-		lifetime := time.Hour
-		if access.Gated {
-			lifetime = devicewatch.GrantTTL
-		}
-		token, err := tirtcapi.BuildDeviceTokenFor(accessKeyID, secretKeyID, access.DeviceKey, input.Device, lifetime)
+		token, err := tirtcapi.BuildDeviceToken(accessKeyID, secretKeyID, access.DeviceKey, input.Device)
 		if err != nil {
 			apiresp.Internal(c, "暂时无法生成实时查看票据")
 			return
@@ -141,9 +136,6 @@ func RegisterDeviceWatch(r *gin.Engine, auth gin.HandlerFunc, watch *devicewatch
 		data := buildRtcTokenData(token, appID, endpoint, inCall, snapshot)
 		data["player_controls"] = controls.Watch(ctx, input.Device, access.BindingRevision, access.IsOwner, snapshot["stream"]["controls"])
 		data["device_name"] = access.DeviceName
-		if access.Gated {
-			data["watch_grant"] = access.Grant
-		}
 		apiresp.OK(c, data)
 	})
 }

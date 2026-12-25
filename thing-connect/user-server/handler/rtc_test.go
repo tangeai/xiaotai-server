@@ -2,8 +2,10 @@ package handler
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 
 	"thing-connect/internal/deviceprofile"
@@ -81,5 +83,33 @@ func TestBuildRtcTokenData(t *testing.T) {
 	}
 	if noProfiles["in_call"] != true {
 		t.Fatalf("in_call = %v, want true", noProfiles["in_call"])
+	}
+}
+
+func checkWatchResponse(t *testing.T, body []byte) {
+	t.Helper()
+	var envelope struct{ Data map[string]json.RawMessage }
+	if err := json.Unmarshal(body, &envelope); err != nil {
+		t.Fatal(err)
+	}
+	data := envelope.Data
+	if data["watch_grant"] != nil || data["profiles"] == nil || string(data["device_name"]) != `"fixture"` || data["player_controls"] == nil {
+		t.Fatal("unexpected watch response fields")
+	}
+	var token string
+	if err := json.Unmarshal(data["token"], &token); err != nil {
+		t.Fatal(err)
+	}
+	parts := strings.Split(token, ".")
+	if len(parts) != 3 {
+		t.Fatal("invalid device token")
+	}
+	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
+	var claims struct {
+		Iat, Exp int64
+		Scope    string
+	}
+	if err != nil || json.Unmarshal(payload, &claims) != nil || claims.Exp-claims.Iat != 3600 || claims.Scope != "connect:device://controls125" {
+		t.Fatal("wrong device token lifetime or scope")
 	}
 }

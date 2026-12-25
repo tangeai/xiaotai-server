@@ -52,3 +52,14 @@ test('浏览器不调用微信授权或通话，能力缺失不静默降级为�
   assert.equal(decideMedia('playback', device, 'missing', web).action, 'playback');
   assert.equal(decideMedia('playback', device, 'authorized', { ...weapp, playback: false }).action, 'blocked');
 });
+
+test('分享设备无需上报播放能力，存在 stream 时沿用设备参数', () => {
+  const web: PlatformCapabilities = { platform: 'h5', playback: true, authorization: false, wechatCall: false };
+  for (const platform of [weapp, web]) {
+    for (const profiles of [undefined, { voip: device.profiles!.voip }, device.profiles]) {
+      const shared: Device = { ...device, share_id: '17', profiles };
+      assert.deepEqual(decideMedia('playback', shared, 'unknown', platform), { action: 'playback', profile: shared.profiles?.stream ?? {} });
+      assert.equal(decideMedia('playback', { ...shared, online: false }, 'authorized', platform).action, 'blocked');
+    }
+  }
+});

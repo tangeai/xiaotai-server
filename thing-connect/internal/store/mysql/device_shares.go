@@ -241,8 +241,7 @@ func requireDeletedShare(result sql.Result) error {
 
 func (s *deviceShares) ReceivedDevices(ctx context.Context, recipient int64) ([]deviceshare.Device, error) {
 	result := make([]deviceshare.Device, 0)
-	err := s.db.SelectContext(ctx, &result, `SELECT s.id,d.device_id,d.device_name,p.profile AS raw_profile,
- COALESCE(JSON_EXTRACT(p.profile,'$.stream.watch_lease_v1')=CAST('true' AS JSON),FALSE) AS watch_lease_v1 FROM device_shares s
+	err := s.db.SelectContext(ctx, &result, `SELECT s.id,d.device_id,d.device_name,p.profile AS raw_profile FROM device_shares s
 		JOIN device_bind d ON `+currentShareBinding+`
 		JOIN users owner ON owner.id=s.owner_id AND owner.status=1
 		JOIN users recipient ON recipient.id=s.claimed_by AND recipient.status=1

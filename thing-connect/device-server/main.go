@@ -24,7 +24,6 @@ import (
 	"thing-connect/internal/config"
 	"thing-connect/internal/db"
 	"thing-connect/internal/deviceprofile"
-	"thing-connect/internal/devicewatch"
 	"thing-connect/internal/logging"
 	"thing-connect/internal/requestguard"
 	"thing-connect/internal/service"
@@ -164,7 +163,6 @@ func main() {
 	devhandler.NewServer(devSvc).Register(r)
 	devhandler.RegisterOTA(r, ota.New(mysqlstore.NewOTAStore(sqlDB), presenceBroker), cfg.JWTSecret, cfg.Internal.Key)
 	devhandler.RegisterDeviceProfile(r, deviceprofile.NewService(mysqlstore.NewDeviceProfileStore(sqlDB)), cfg.JWTSecret)
-	devhandler.RegisterDeviceWatch(r, devicewatch.New(mysqlstore.NewDeviceWatch(sqlDB)), cfg.JWTSecret)
 	statusCtx, statusCancel := context.WithCancel(context.Background())
 	guard, guardErr := requestguard.New(cfg.Server.RequestLimits)
 	if guardErr != nil {

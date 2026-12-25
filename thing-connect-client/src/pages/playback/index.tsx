@@ -17,7 +17,7 @@ export default function Playback() {
       try {
         const id = options.device_id || '';
         const owns = (await request<Device[]>('/v1/user/device/list')).find(d => d.device_id === id && d.status === 1);
-        const device = owns || (await request<SharedDevice[]>(shareApi)).find(d => d.device_id === id && d.status === 1 && d.watch_lease_v1);
+        const device = owns || (await request<SharedDevice[]>(shareApi)).find(d => d.device_id === id && d.status === 1);
 
         if (!device) throw new ApiError(40300, '设备不属于当前账号');
         if (!device.online) throw new ApiError(-1, '设备离线，请返回设备列表刷新');

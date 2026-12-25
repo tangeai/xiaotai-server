@@ -4,7 +4,7 @@ import { selectVideoOutput } from './mjpeg422.ts';
 export class WatchPermissionError extends Error {}
 
 export interface StreamProfile { [key: string]: unknown }
-export interface Credential { player_controls?:ControlsView; in_call?:boolean; token: string; app_id: string; device_name?: string; watch_grant?: string; profiles?: { stream?: StreamProfile } }
+export interface Credential { player_controls?:ControlsView; in_call?:boolean; token: string; app_id: string; device_name?: string; profiles?: { stream?: StreamProfile } }
 type ConnectionState = { state: string };
 type MediaEvent = 'audioChannelMessage' | `videoChannelMessage-${number}`;
 
@@ -44,38 +44,6 @@ function hasUplinkVideo(profile?: StreamProfile) {
 export interface PlayerState { controls?:ControlsView; inCall?:boolean; epoch?:number; active?:Record<string,boolean>; toast?:{message:string;warning:boolean}; connected: boolean; connecting: boolean; talking: boolean; muted: boolean; message: string; deviceName?: string; profile?: StreamProfile }
 interface Resources { connection: Connection; audio: Output; video?: Output; input: Input; ids: ReturnType<typeof streamIds>; audioSubscribed: boolean; videoSubscribed: boolean; removeListeners?: () => void }
 const safely = (action: () => unknown) => { try { Promise.resolve(action()).catch(() => {}); } catch { /* Release the remaining resources even if one SDK operation fails. */ } };
-
-function waitForWatchAdmission(connection: Connection, grant: string, signal: AbortSignal) {
-  const send = connection.sendCommand?.bind(connection);
-  if (!send) throw new Error('当前播放器无法建立受保护的连接');
-  return new Promise<void>((resolve, reject) => {
-    const previous = connection.onCommand;
-    let waiting = true;
-    const clear = () => {
-      if (!waiting) return;
-      waiting = false;
-      signal.removeEventListener('abort', cancel);
-      connection.onCommand = previous;
-    };
-    const cancel = () => { clear(); reject(new Error('连接已取消')); };
-    connection.onCommand = command => {
-      if (command.commandId !== 0x18001) {
-        previous?.call(connection, command);
-        return;
-      }
-      clear();
-      try {
-        const response = command.data && JSON.parse(new TextDecoder().decode(command.data));
-        if (response?.ok === true) resolve();
-        else reject(new WatchPermissionError('设备拒绝了观看权限'));
-      } catch (error) { reject(error); }
-    };
-    signal.addEventListener('abort', cancel, { once: true });
-    if (signal.aborted) { cancel(); return; }
-    void send({ commandId: 0x18000, data: new TextEncoder().encode(JSON.stringify({ watch_grant: grant })) })
-      .catch(error => { clear(); reject(error); });
-  });
-}
 
 // Owns the complete SDK session and its asynchronous lifetime. React owns UI
 // state; the SDK owns only media resources and the canvas renderer.
@@ -247,10 +215,6 @@ export class MediaSession {
         safely(() => connection?.disconnect());
         return;
       }
-      if (credential.watch_grant) {
-        await waitForWatchAdmission(connection, credential.watch_grant, controller.signal);
-        if (generation !== this.generation) return;
-      }
       connection.onCommand = ({ commandId, data }) => {
         if (generation === this.generation && commandId === 0x18005 && data) this.receipt(data);
       };
@@ -282,7 +246,7 @@ export class MediaSession {
       this.emit({
         message:
           error instanceof WatchPermissionError
-            ? '当前账号或设备暂不支持实时查看'
+            ? '当前账号无权查看该设备'
             : '暂时无法连接，请确认设备在线后重试',
       });
     }

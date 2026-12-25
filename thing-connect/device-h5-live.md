@@ -11,7 +11,6 @@
 ## 目录
 
 - [快速接入](#快速接入)
-- [共享观看设备准入](#共享观看设备准入)
 - [媒体格式与默认约定](#媒体格式与默认约定)
 - [链路概览](#链路概览)
 - [HTTP 接口与返回](#http-接口与返回)
@@ -41,7 +40,7 @@ H5 页面默认使用以下 stream（下文表格和设备示例均按默认值�
 | H5 → 设备 talkback | `14` | H5 “按住说话”上行音频 |
 | H5/App → 设备视频 | `15` | 支持视频上行的客户端发送视频；当前 H5 不发送 |
 
-设备可通过 `POST /v1/device/profile` 的 `profiles.stream` 上报 `up_audio_streamid`、`up_video_streamid`、`down_audio_streamid`、`down_video_streamid`，默认分别为 `10`、`11`、`14`、`15`，范围 `0–15`。方向以设备为准；H5 从 rtc-token 响应读取前三者用于订阅和音频发送。当前 H5 不发送视频，下行视频 ID 供其他支持视频发送的客户端使用。设备实际收发和订阅回调必须与上报值一致，修改后重新建立连接。
+设备可通过 `POST /v1/device/profile` 的 `profiles.stream` 上报 `up_audio_streamid`、`up_video_streamid`、`down_audio_streamid`、`down_video_streamid`，默认分别为 `10`、`11`、`14`、`15`，范围 `0–15`。方向以设备为准；H5 从 观看会话响应读取前三者用于订阅和音频发送。当前 H5 不发送视频，下行视频 ID 供其他支持视频发送的客户端使用。设备实际收发和订阅回调必须与上报值一致，修改后重新建立连接。
 
 H5 talkback 约定：
 
@@ -49,7 +48,7 @@ H5 talkback 约定：
 - 采样率支持 `8000` 或 `16000`
 - 默认采样率为 `8000`
 
-H5 和小程序内相同的网页播放器调用 [创建实时查看会话](api-reference.md#post-v1userdevicewatch)，以 `connect({ deviceId, token })` 接入设备。仅旧设备的主人保留已有直连入口。支持共享查看的设备在连接建立后还须验证该条连接的观看租约。
+H5 和小程序内相同的网页播放器调用 [创建实时查看会话](api-reference.md#post-v1userdevicewatch)，以 `connect({ deviceId, token })` 接入设备。设备主人和持有效分享的访客均可直接订阅媒体、按住说话和操作硬件，仅主人可编辑按键配置。同端点的设备互呼须遵循[同端点连接校验](device-call.md#同端点连接校验)。
 
 联调时检查以下结果：
 
@@ -57,15 +56,6 @@ H5 和小程序内相同的网页播放器调用 [创建实时查看会话](api-
 - **对端（H5）**：页面 video/audio 元素有画面和声音，浏览器控制台无 stream 10/11 的 subscribe 错误。
 
 ---
-
-## 共享观看设备准入
-
-设备仅在能对实时端点的每个原生句柄关闭未经准入的媒体时上报 `profiles.stream.watch_lease_v1=true`。同端点的设备互呼使用[通话连接凭证](device-call.md#同端点连接校验)识别合法对端。混合固件环境须先验收原有互呼，不能用绕过准入的方法兼容旧客户端。
-
-1. 播放器收到 `watch_grant` 后，在已连接的命令通道发送命令字 `0x00018000`，正文为 UTF-8 JSON `{"watch_grant":"…"}`。
-2. 设备生成该原生句柄的随机连接编号，并用正式设备凭证调用[观看租约接口](api-reference.md#post-v1devicewatchlease)。设备需要等待成功响应，再在该句柄发送 `0x00018001`，正文为 `{"ok":true}`。随后才开放订阅、上下行音视频和适用控制。播放器收到回包才订阅。
-3. 设备以约 2 秒间隔续租。明确拒绝时立即封闭媒体并断开该句柄。网络故障时，当前租约的单调时钟截止时间为最晚关闭点。默认 6 秒。SDK 如果使用缓存重连，新句柄仍须重新取得并消费观看凭证。
-4. 该句柄实际断开后，用[结束确认接口](api-reference.md#post-v1devicewatchended)上报。首租应答丢失时，设备只提交连接编号也可确认结束。任何时候都不能通过 TCP、ACK 或 MQTT 发送成功来推定设备已结束媒体。
 
 ## 媒体格式与默认约定
 
@@ -85,7 +75,7 @@ H5 实时预览链路**不做运行时能力协商**。设备接入该页面时�
 - 一个连接内不得无协商切换编码。要更换 profile，先结束当前连接并让设备端和 H5 配置使用同一合同
 - H5 talkback 的默认采样率在前端代码中固定为 `8000`；切换到 `16000` 时，需要同时确认设备解码链路和浏览器端配置
 
-编码与封装保持固定契约；streamid 按设备声明选择，画面自适应发生在**画布呈现**层。H5 从 rtc-token 响应的 `profiles.stream` 读取画面比例（`aspect_ratio`，正数或 `宽:高`）、缩放方式（`object_fit`，fill/contain/cover）、旋转（`camera_rotation`，0/90/180/270，90/270 时画布宽高比取倒数）和镜像（`hor_mirror`/`vert_mirror`），调整 canvas 的盒子比例与 CSS transform。设备未上报时回退为 16:9 + contain + 无变换；这些字段不会改变编码流，也不参与协商。
+编码与封装保持固定契约；streamid 按设备声明选择，画面自适应发生在**画布呈现**层。H5 从 观看会话响应的 `profiles.stream` 读取画面比例（`aspect_ratio`，正数或 `宽:高`）、缩放方式（`object_fit`，fill/contain/cover）、旋转（`camera_rotation`，0/90/180/270，90/270 时画布宽高比取倒数）和镜像（`hor_mirror`/`vert_mirror`），调整 canvas 的盒子比例与 CSS transform。设备未上报时回退为 16:9 + contain + 无变换；这些字段不会改变编码流，也不参与协商。
 
 ---
 
@@ -100,7 +90,7 @@ sequenceDiagram
     DEV->>DEV: TiRtcStart(device_id)
     DEV->>DEV: 等待 on_conn_accepted
 
-    H5->>US: GET /v1/user/device/rtc-token?device_id=...
+    H5->>US: POST /v1/user/device/watch
     US-->>H5: token + app_id + endpoint + in_call（+ profiles 可选）
     H5->>DEV: TiRTC connect(device_id, token)
 
@@ -110,9 +100,9 @@ sequenceDiagram
     H5->>DEV: 已订阅的 stream 14 talkback 音频（按住说话）
 ```
 
-[`GET /v1/user/device/rtc-token`](api-reference.md#get-v1userdevicertc-token) 的职责只有两件：
+[`POST /v1/user/device/watch`](api-reference.md#post-v1userdevicewatch) 的职责只有两件：
 
-- 校验这台设备是否属于当前登录用户
+- 校验当前登录用户的设备绑定或分享权限及相关账号状态
 - 用该设备的 `device_key` 构造 TiRTC connect token
 
 响应还会 best-effort 携带设备上线时上报的能力快照 `profiles`（与设备列表同构）。它在同一次响应中下发，H5 不单独拉取；设备未上报或读取失败时省略该字段，不影响 H5 建连。
@@ -123,53 +113,20 @@ sequenceDiagram
 
 ## HTTP 接口与返回
 
-H5 实时预览链路里，设备侧只涉及一个 HTTP 接口，但**调用方是 H5，不是设备**：
-
-### `GET /v1/user/device/rtc-token`
-
-**请求方：** H5 页面  
-**设备是否主动调用：** 否
-
-**完整字段说明、返回字段与错误码见：** [api-reference.md#get-v1userdevicertc-token](api-reference.md#get-v1userdevicertc-token)
-
-**请求：**
+播放器调用 [`POST /v1/user/device/watch`](api-reference.md#post-v1userdevicewatch) 申请有效期为 1 小时的票据。每次申请都校验权限。权限失效后无法申请新票据，已签票据不会立即作废，已建立的连接不会被强制断开。
 
 ```http
-GET /v1/user/device/rtc-token?device_id=TIRZ00000001
+POST /v1/user/device/watch
 Authorization: Bearer <user_jwt>
-```
+Content-Type: application/json
 
-**成功返回：**
-
-```json
-{
-  "code": 200,
-  "data": {
-    "token": "v1.eyJ...",
-    "app_id": "2818153",
-    "endpoint": "https://api-tirtc.tange365.com",
-    "in_call": false,
-    "profiles": {
-      "stream": {
-        "up_audio_mt": ["alaw"],
-        "up_video_mt": ["h264"],
-        "down_audio_mt": ["alaw"],
-        "down_video_mt": [],
-        "audio_rate": 8000,
-        "audio_channels": 1,
-        "aspect_ratio": "4:3",
-        "object_fit": "contain",
-        "camera_rotation": 90,
-        "hor_mirror": true,
-        "vert_mirror": false
-      }
-    }
-  }
-}
+{"device_id":"TIRZ00000001"}
 ```
 
 | 字段 | 说明 |
 |------|------|
+| `device_name` | 设备名称 |
+| `player_controls` | [硬件控制](#硬件控制)配置与编辑权限 |
 | `token` | H5 直连设备使用的 TiRTC connect token |
 | `app_id` | TiRTC App ID |
 | `endpoint` | TiRTC API 地址 |
@@ -201,14 +158,14 @@ Authorization: Bearer <user_jwt>
 H5 页面开始拉流前，至少要满足：
 
 1. 用户已通过 `user-server` 登录，拿到 `user_jwt`
-2. 当前 `device_id` 已绑定在这个登录用户名下
+2. 当前用户已绑定目标设备或持有该设备的有效分享
 3. 设备已完成 TiRTC 常驻监听，能够接受 H5 连接
 
-### 2. 拉取 rtc-token
+### 2. 申请观看票据
 
 H5 先调用：
 
-- [`GET /v1/user/device/rtc-token?device_id=...`](api-reference.md#get-v1userdevicertc-token)
+- [`POST /v1/user/device/watch`](api-reference.md#post-v1userdevicewatch)
 
 请求头带：
 
@@ -581,7 +538,7 @@ H5 实时查看采用设备常驻监听、H5 主动连入的方式。它和 VoIP
 
 服务端约束：
 
-- [`GET /v1/user/device/rtc-token`](api-reference.md#get-v1userdevicertc-token) 不会因为设备正在通话而拒绝签发 token
+- [`POST /v1/user/device/watch`](api-reference.md#post-v1userdevicewatch) 不会因为设备正在通话而拒绝签发 token
 - H5 侧只收到 `in_call` 提示，由前端决定是否继续连接
 
 设备侧必须明确业务优先级。Linux C 参考实现采用以下策略：
@@ -607,7 +564,7 @@ H5 实时查看采用设备常驻监听、H5 主动连入的方式。它和 VoIP
 - 文件媒体恢复后音画错位：确认跳到下一个视频 IDR 时，音频文件读取位置也跳到相同媒体时间，音视频输出时间戳仍保持单调递增
 - H5 有画面没声音：确认设备上行音频确实走 `stream 10`，H5 已订阅音频
 - 按住说话设备没收到：确认设备对 stream 14 的 `TiRtcSubscribeAudio` 已成功，且 `on_audio` 同时校验当前 H5 连接、本端订阅状态和 `stream_id == 14`，再按 `alaw`、`8000/16000Hz` 解码
-- `rtc-token` 返回 `40300`：说明这台设备不属于当前 H5 登录用户
+- 观看请求返回 `40300` 时，检查设备绑定、分享权限和双方账号状态
 - H5 提示 `in_call=true`：是状态提示，不是服务端拒绝；是否允许继续预览要看前端和设备自己的策略
 
 > 二次开发验收与 Linux C 参考实现命令见 [device-porting.md](device-porting.md) 和 [xiaotai-sim/device-sim-c/README.md](https://github.com/tangeai/xiaotai-sim/blob/main/device-sim-c/README.md)。
@@ -653,7 +610,7 @@ Content-Type: application/json
 
 固件上报 `profiles.stream.controls` 时，中心键 `center.label` 限 1～4 个 Unicode 字符，K1～K7 的 `keys[].label` 限 1～6 个。设备上报或主人保存超长名称时，服务端拒绝请求并返回 HTTP 400、业务码 40000。窄屏或圆形按键仍有折行、截断风险，建议使用 2～4 字的简明名称，避免把关键区分信息放在末尾。完整字段见[播放页控制配置](api-reference.md#put-v1userdeviceplayer-controls)。
 
-播放器从[观看会话](api-reference.md#post-v1userdevicewatch)取得按键映射。主人与共享访客均可操作，仅主人可编辑。命令复用当前 TiRTC P2P 连接，采用 UTF-8 JSON。启用租约的设备只接受本连接已准入且租约有效的命令，租约失效立即停止。固件应独立校验允许的字段和值。
+播放器从[观看会话](api-reference.md#post-v1userdevicewatch)取得按键映射。主人与共享访客均可操作，仅主人可编辑。命令复用当前 TiRTC P2P 连接，采用 UTF-8 JSON。固件应独立校验允许的字段和值。
 
 下例使用系统默认方向字段 `dpad`，若采用上文设备上报的配置且主人未覆盖，向上指令为 `field=move`、`value=up`。
 
