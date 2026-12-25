@@ -655,18 +655,8 @@ func (s *Service) Report(ctx context.Context, device string, p Presence) error {
 			return ErrStale
 		}
 		if p.State == "joined" {
-			policy := s.policy.Load()
-			remaining := l.Expires.Sub(now)
-			// A steady renewal under the room lock proves the room stays active.
-			// Reconcile transitions, near-expiry and unexpected lease times in full.
-			if r.ID == p.RoomID && r.Status == "active" && r.EmptyDeadline == nil && r.ClosedAt == nil &&
-				a.DeviceID == device && a.State == "joined" && a.SessionID == p.SessionID &&
-				l.DeviceID == device && l.State == "joined" && remaining > policy.Heartbeat && remaining <= policy.Lease {
-				l.Expires = now.Add(policy.Lease)
-				return tx.SaveLease(l)
-			}
 			l.State = "joined"
-			l.Expires = now.Add(policy.Lease)
+			l.Expires = now.Add(s.policy.Load().Lease)
 		} else if p.State != "connecting" {
 			l.State = "ended"
 			l.Expires = now
