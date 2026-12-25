@@ -11,6 +11,13 @@ export { ApiError, errorText } from '../domain/http';
 // (including 40400), gateway failures and timeouts never select a fallback.
 export class MissingRoute extends ApiError {}
 
+function isPlainText(header?: Record<string, unknown>) {
+  const types = Object.entries(header ?? {}).filter(([name]) => name.toLowerCase() === 'content-type');
+  if (types.length !== 1) return false;
+  const value = types[0][1];
+  return typeof value === 'string' && value.split(';', 1)[0].trim().toLowerCase() === 'text/plain';
+}
+
 const publicPaths = new Set(['/v1/config/captcha', '/v1/config/navigation', ...['/v1/user', '/v1/user/phone'].flatMap(base =>
   ['/login', '/register', '/register/verify-code', '/send-code', '/password-reset', '/password-reset/send-code'].map(path => base + path))]);
 let redirecting = false;
@@ -89,7 +96,7 @@ async function send<T>(path: string, method: 'GET' | 'POST' | 'PUT' | 'DELETE' =
       ...(binary ? { responseType: 'arraybuffer' as const, dataType: 'other' } : {}),
       header: { ...headers, 'content-type': 'application/json', ...(!isPublic && requestToken ? { Authorization: `Bearer ${requestToken}` } : {}) },
     });
-    if (probe && response.statusCode === 404 && response.data === '404 page not found') {
+    if (probe && response.statusCode === 404 && isPlainText(response.header) && response.data === '404 page not found') {
       throw new MissingRoute(-1, '服务返回异常，请稍后重试');
     }
     let body = response.data;

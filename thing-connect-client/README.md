@@ -43,11 +43,11 @@ H5 登录和注册页使用「更多」菜单选择的站点语言。小程序�
 首次加载和手动刷新先显示自有与分享列表，再按每批最多 50 台分别读取[角色名](../thing-connect/api-reference.md#device-role-cards)和[识别开关](../thing-connect/api-reference.md#recognition-cards)。缺项显示为待更新。H5 不轮询，返回或切回前台不触发刷新。支持微信通话授权且原生列表读取成功时，小程序对非空列表执行微信登录和授权列表查询。授权和发起呼叫各自验证当前身份。
 
 1. 先部署 ai-server 和 recognition-server，再发布 H5 和小程序。回退时先回退客户端，再回退服务。无需修改数据库结构。
-2. 旧客户端可继续使用单设备接口。仅当某个域返回 Gin 未注册路由的纯文本 HTTP 404 时，该域回退到原读取路径。AI 自有设备读取角色绑定和详情，访客只读当前角色名称。识别读取单设备配置。鉴权失败、业务错误、超时和网关错误均不触发逐台重试。
+2. 旧客户端可继续使用单设备接口。仅当某个域返回 HTTP 404、媒体类型为 `text/plain`（可带字符集等参数）且原始正文精确为 `404 page not found`（无引号或换行）时，该域回退到原读取路径。AI 自有设备读取角色绑定和详情，访客只读当前角色名称。识别读取单设备配置。鉴权失败、业务错误、超时和网关错误均不触发逐台重试。
 
 The list renders before the two independent summary reads, in groups of up to 50. Missing entries stay unknown. H5 refreshes on demand without polling or automatic refresh on return. The mini program skips list-only WeChat login and authorization reads for empty lists. Authorization and calls obtain the current identity independently.
 
-Deploy both services before clients and roll back clients first. No schema change is needed. Existing clients retain the single-device APIs. Only a plain Gin route-missing HTTP 404 triggers fallback for that domain. Owners read the binding and role details, guests read the current name, and recognition falls back to device configuration. Authentication, business, timeout and gateway errors never trigger per-device retries.
+Deploy both services before clients and roll back clients first. No schema change is needed. Existing clients retain the single-device APIs. Fallback applies only to the affected domain when HTTP 404 has media type `text/plain` (parameters such as charset are allowed) and the raw body is exactly `404 page not found` without quotes or a newline. Owners read the binding and role details, guests read the current name, and recognition falls back to device configuration. Authentication, business, timeout and gateway errors never trigger per-device retries.
 
 
 ## 设备分享

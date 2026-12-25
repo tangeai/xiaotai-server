@@ -1836,9 +1836,52 @@ async function verifyShareEntry(browser) {
   } finally { await page.close(); server.close(); }
 }
 
+async function verifySummaryFallback(browser) {
+  const devices = Array.from({ length: 51 }, (_, i) => ({ ...device, device_id: 'dev' + i, device_name: '设备' + i }));
+  for (const domain of ['recognition', 'ai']) {
+    for (const contentType of ['text/html', 'application/json', 'text/plain; charset=utf-8']) {
+      const page = await browser.newPage();
+      const calls = [];
+      const legacy = contentType.startsWith('text/plain');
+      try {
+        await page.addInitScript(() => localStorage.setItem('token', 'fixture'));
+        await page.route('**/*', async route => {
+          const url = new URL(route.request().url()), p = url.pathname;
+          if (url.origin !== site) return route.abort();
+          if (p.startsWith('/static/console/')) return route.fulfill({ path: path.join(build, p.slice('/static/console/'.length)) });
+          if (p === '/v1/config/language.js') return route.fulfill({ contentType: 'text/javascript', body:
+            'window.WebLanguageConfig={default:"zh-CN",allow_switch:true};' + fs.readFileSync(path.join(root, 'thing-connect/internal/webui/runtime.js'), 'utf8') });
+          if (!p.startsWith('/v1/')) return route.fulfill({ path: path.join(build, 'index.html') });
+          if (!p.startsWith('/v1/config/')) calls.push(p);
+          let data = { links: [] };
+          if (p === '/v1/user/device/list') data = devices;
+          if (p === '/v1/user/device/shares') data = [];
+          if (p.endsWith('/summaries')) {
+            if (p.startsWith('/v1/' + domain + '/')) return route.fulfill({ status: 404, contentType, body: '404 page not found' });
+            data = route.request().postDataJSON().devices.map(({ device_id }) =>
+              p.includes('/ai/') ? { device_id, role_name: '角色' } : { device_id, enabled: true });
+          } else if (p.endsWith('/config')) data = { policy: { enabled: true } };
+          else if (p.endsWith('/role')) data = { role_id: '', default_role_id: '' };
+          return route.fulfill({ json: { code: 200, data } });
+        });
+        await page.goto(site + '/devices');
+        await page.waitForLoadState('networkidle');
+        const single = calls.filter(p => p.endsWith('/config') || p.endsWith('/role'));
+        console.log(domain, contentType, calls.length, single.length);
+        assert.equal(await page.locator('.device-name').count(), 51);
+        assert.equal(single.length, legacy ? 51 : 0);
+        assert.equal(calls.length, legacy ? 56 : 6);
+        assert.equal(await page.locator('.device-status-dot.unknown').count(), legacy ? 0 : 51);
+        assert.equal(await page.locator('.device-status-dot.on').count(), legacy && domain === 'recognition' ? 153 : 102);
+      } finally { await page.close(); }
+    }
+  }
+}
+
 (async () => {
   const browser = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_CHROMIUM || undefined, args: ['--no-sandbox'] });
   try {
+    if (!process.env.SHARE_ONLY && !process.env.AUTH_ONLY) await verifySummaryFallback(browser);
     if (process.env.SHARE_ONLY !== '1') for (const width of widths) await verify(browser, width);
     if (process.env.AUTH_ONLY !== '1') await verifyShareEntry(browser);
     if (process.env.AUTH_ONLY === '1') console.log('H5 auth: email registration and login, phone code and registration, password login, SMS reset, old password rejected, new password accepted');

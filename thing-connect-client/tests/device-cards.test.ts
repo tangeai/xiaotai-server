@@ -72,3 +72,48 @@ test('独立分块，识别失败后重试，单路失败不影响角色', async
   assert.equal(seen.size, 51);
   assert.deepEqual(sizes, [50, 50, 1, 1, 50, 50, 1, 1]);
 });
+
+test('小程序 51 台设备遇到非路由错误时按域保留未知，不发起单读', async () => {
+  const devices = Array.from({ length: 51 }, (_, i) => ({ device_id: String(i) }));
+  const raw = '404 page not found';
+  const plain = { 'Content-Type': 'text/plain' };
+  const failures = [
+    { data: raw }, { data: raw, header: { 'Content-Type': 'text/html' } },
+    { data: raw, header: { 'Content-Type': 'application/json' } },
+    { data: raw, header: { 'content-type': 'text/plain-invalid' } },
+    { data: JSON.stringify(raw), header: plain }, { data: raw + '\n', header: plain },
+    { data: '{"code":40400}', header: plain }, { statusCode: 403, data: raw, header: plain },
+    new Error('timeout'),
+  ];
+  for (const domain of ['ai', 'recognition']) {
+    for (const failure of failures) {
+      const calls: string[] = [];
+      const taro = {
+        getStorageSync: () => 'fixture',
+        async request({ url, data, dataType }: any) {
+          calls.push(url);
+          assert.equal(dataType, 'text');
+          if (url.includes('/' + domain + '/')) {
+            if (failure instanceof Error) throw failure;
+            return { statusCode: 404, ...failure };
+          }
+          const rows = data.devices.map(({ device_id }: any) =>
+            domain === 'ai' ? { device_id, enabled: true } : { device_id, role_name: 'R' });
+          return { statusCode: 200, data: JSON.stringify({ code: 200, data: rows }) };
+        },
+      };
+      const { cardReader } = loadSource(fileURLToPath(new URL('../src/services/device-card-states.ts', import.meta.url)), {
+        '@tarojs/taro': { __esModule: true, default: taro },
+      }, { API_ORIGIN: 'https://fixture.invalid' });
+      const states = new Map();
+      await cardReader(() => true)(devices, (d: any, state: any) => states.set(d.device_id, state));
+      assert.equal(calls.length, 4);
+      assert.ok(calls.every(path => path.endsWith('/summaries')));
+      assert.equal(states.size, 51);
+      for (const state of states.values()) {
+        assert.equal(state.hasRole, domain === 'ai' ? undefined : true);
+        assert.equal(state.recognition, domain === 'recognition' ? undefined : true);
+      }
+    }
+  }
+});
