@@ -243,7 +243,7 @@ func (s *Service) Change(ctx context.Context, o Operation) (Assignment, error) {
 				if e != nil {
 					return e
 				}
-				if e = s.refresh(tx, &current, now); e != nil {
+				if e = s.refresh(tx, &current, now, nil); e != nil {
 					return e
 				}
 				if current.Status == "closed" {
@@ -297,7 +297,7 @@ func (s *Service) Change(ctx context.Context, o Operation) (Assignment, error) {
 				if e != nil {
 					return e
 				}
-				if e = s.refresh(tx, &target, now); e != nil {
+				if e = s.refresh(tx, &target, now, nil); e != nil {
 					return e
 				}
 				if target.Status == "closed" {
@@ -350,7 +350,7 @@ func (s *Service) Change(ctx context.Context, o Operation) (Assignment, error) {
 						return e
 					}
 				}
-				if e = s.refresh(tx, &old, now); e != nil {
+				if e = s.refresh(tx, &old, now, nil); e != nil {
 					return e
 				}
 			}
@@ -396,7 +396,9 @@ func (s *Service) Change(ctx context.Context, o Operation) (Assignment, error) {
 }
 
 // refresh computes empty time from the last lease end, including after restart.
-func (s *Service) refresh(tx Tx, r *Room, now time.Time) error {
+// Current supplies its assignment to count joined leases from this same locked
+// snapshot. Writers always persist the room, even when its status is unchanged.
+func (s *Service) refresh(tx Tx, r *Room, now time.Time, current *Assignment) error {
 	if r.Status == "closed" {
 		return nil
 	}
@@ -404,6 +406,7 @@ func (s *Service) refresh(tx Tx, r *Room, now time.Time) error {
 	if err != nil {
 		return err
 	}
+	status, deadline := r.Status, r.EmptyDeadline
 	latest := r.CreatedAt
 	active := false
 	for _, l := range leases {
@@ -431,8 +434,21 @@ func (s *Service) refresh(tx Tx, r *Room, now time.Time) error {
 			return err
 		}
 	}
-	return tx.SaveRoom(*r)
+	if current == nil || r.Status != status || r.EmptyDeadline != deadline || r.ClosedAt != nil {
+		if err := tx.SaveRoom(*r); err != nil {
+			return err
+		}
+	}
+	if current != nil && r.Status != "closed" {
+		for _, l := range leases {
+			if l.State == "joined" && l.Expires.After(s.now()) {
+				current.OnlineCount++
+			}
+		}
+	}
+	return nil
 }
+
 func (s *Service) Current(ctx context.Context, device string, user int64) (Assignment, error) {
 	var a Assignment
 	err := s.repo.Transaction(ctx, func(tx Tx) error {
@@ -454,7 +470,7 @@ func (s *Service) Current(ctx context.Context, device string, user int64) (Assig
 		if e != nil {
 			return e
 		}
-		if e = s.refresh(tx, &r, s.now()); e != nil {
+		if e = s.refresh(tx, &r, s.now(), &a); e != nil {
 			return e
 		}
 		if r.Status == "closed" {
@@ -465,15 +481,6 @@ func (s *Service) Current(ctx context.Context, device string, user int64) (Assig
 		}
 		a.RoomCode = r.Code
 		a.PasswordSet = len(r.Verifier) > 0
-		leases, e := tx.Leases(r.ID)
-		if e != nil {
-			return e
-		}
-		for _, l := range leases {
-			if l.State == "joined" && l.Expires.After(s.now()) {
-				a.OnlineCount++
-			}
-		}
 		l, e := tx.Lease(device)
 		if e != nil {
 			return e
@@ -518,7 +525,7 @@ func (s *Service) Connect(ctx context.Context, device string, p Presence) (Crede
 			return e
 		}
 		now := s.now()
-		if e = s.refresh(tx, &r, now); e != nil {
+		if e = s.refresh(tx, &r, now, nil); e != nil {
 			return e
 		}
 		if r.Status == "closed" {
@@ -661,7 +668,7 @@ func (s *Service) Report(ctx context.Context, device string, p Presence) error {
 		if e = tx.SaveAssignment(a); e != nil {
 			return e
 		}
-		return s.refresh(tx, &r, now)
+		return s.refresh(tx, &r, now, nil)
 	})
 }
 func (s *Service) Tick(ctx context.Context) error {
@@ -675,7 +682,7 @@ func (s *Service) Tick(ctx context.Context) error {
 			if e != nil {
 				return e
 			}
-			return s.refresh(tx, &r, s.now())
+			return s.refresh(tx, &r, s.now(), nil)
 		}); err != nil {
 			return err
 		}
@@ -765,6 +772,6 @@ func (s *Service) Unbind(ctx context.Context, device string) error {
 		if err = tx.Notify(Event{ID: id, DeviceID: device, Version: a.Version}); err != nil {
 			return err
 		}
-		return s.refresh(tx, &r, s.now())
+		return s.refresh(tx, &r, s.now(), nil)
 	})
 }
