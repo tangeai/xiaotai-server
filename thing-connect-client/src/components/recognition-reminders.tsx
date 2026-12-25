@@ -4,7 +4,7 @@ import { Input, Text, View } from '@tarojs/components';
 import { useEffect, useRef, useState } from 'react';
 import { DeviceAlarm } from './alarm-subscription';
 import { Action, Notice } from './ui';
-import { request, errorText, token } from '../services/api';
+import { ApiError, request, errorText, token } from '../services/api';
 
 type Preference = { interval_seconds: number | null };
 
@@ -12,30 +12,40 @@ function validInterval(value: string) {
   return /^\d{1,5}$/.test(value) && Number(value) >= 60 && Number(value) <= 86400;
 }
 
-export function RecognitionReminders({ device, enabled }: { device: string; enabled: boolean }) {
+export function RecognitionReminders({ device, enabled, shared = false }: { device: string; enabled: boolean; shared?: boolean }) {
   const path = '/v1/push/user/preferences/' + encodeURIComponent(device) + '/alarm';
-  const owner = token();
+  const owner = useRef(token()).current;
   const [value, setValue] = useState<string>();
+  const [denied, setDenied] = useState(false);
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
   const draft = useRef(''), saved = useRef<number>(), writing = useRef(false);
   const timer = useRef<ReturnType<typeof setTimeout>>();
   const mounted = useRef(false);
 
+  function accessDenied(e: unknown) {
+    return shared && e instanceof ApiError && [40300, 40400, 40401, 6006].includes(e.code);
+  }
+
   async function load() {
     setError('');
     try {
       const p = await request<Preference>(path);
-      if (!mounted.current) return;
+      if (!mounted.current || token() !== owner) return;
       saved.current = Math.max(60, p.interval_seconds ?? 60);
       draft.current = String(saved.current);
       setValue(draft.current);
-    } catch (e) { if (mounted.current) setError(errorText(e)); }
+    } catch (e) {
+      if (!mounted.current || token() !== owner) return;
+      if (accessDenied(e)) setDenied(true);
+      else setError(errorText(e));
+    }
   }
 
   async function flush() {
     clearTimeout(timer.current);
-    if (writing.current || token() !== owner) return;
+    timer.current = undefined;
+    if (writing.current || token() !== owner || denied) return;
     const text = draft.current;
     if (!validInterval(text)) {
       if (mounted.current) setError(tr("请输入 60 至 86400 的整数秒"));
@@ -52,6 +62,13 @@ export function RecognitionReminders({ device, enabled }: { device: string; enab
         setValue(draft.current); setStatus(tr("已保存"));
       }
     } catch (e) {
+      if (accessDenied(e)) {
+        clearTimeout(timer.current);
+        timer.current = undefined;
+        draft.current = text;
+        if (mounted.current) setDenied(true);
+        return;
+      }
       saved.current = undefined; // A lost acknowledgement leaves the server value unknown.
       if (mounted.current && draft.current === text) { setStatus(''); setError(errorText(e)); }
     } finally {
@@ -77,8 +94,11 @@ export function RecognitionReminders({ device, enabled }: { device: string; enab
     timer.current = setTimeout(() => void flush(), 700);
   }
 
+  // A legacy push service can reject guests even when recognition is shared.
+  // Wait for the viewer's own preference before preparing a WeChat session.
+  if (denied || token() !== owner) return null;
   return <View className='reminder-page'><View className='card reminder-settings'>
-    {process.env.TARO_ENV === 'weapp' ? <DeviceAlarm device={device} enabled={enabled} /> : <Text className='muted'>{tr("请在微信小程序中授权接收此设备的异常提醒。")}</Text>}
+    {(!shared || value !== undefined) && (process.env.TARO_ENV === 'weapp' ? <DeviceAlarm device={device} enabled={enabled} /> : <Text className='muted'>{tr("请在微信小程序中授权接收此设备的异常提醒。")}</Text>)}
     {value !== undefined && <View className='reminder-interval-row reminder-line'>
       <View className='reminder-copy'><Text className='reminder-heading'>{tr("提醒间隔")}<Text className='interval-status'>{status}</Text></Text>
         <Text className='reminder-caption'>{tr("同类提醒至少间隔 60 秒，最长 24 小时。")}{!enabled && tr("开启 AI 识别后生效。")}</Text></View>

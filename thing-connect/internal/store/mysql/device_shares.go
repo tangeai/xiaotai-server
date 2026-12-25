@@ -146,7 +146,7 @@ func (s *deviceShares) ClaimInvite(ctx context.Context, user int64, digest devic
 		}
 		return invite.ID, nil
 	}
-	res, err := tx.ExecContext(ctx, `UPDATE device_shares SET claimed_by=? WHERE id=? AND expires_at>UNIX_TIMESTAMP()`, user, invite.ID)
+	res, err := tx.ExecContext(ctx, `UPDATE device_shares SET claimed_by=?,claimed_at=UTC_TIMESTAMP(6) WHERE id=? AND expires_at>UNIX_TIMESTAMP()`, user, invite.ID)
 	var duplicate *driver.MySQLError
 	if errors.As(err, &duplicate) && duplicate.Number == 1062 {
 		return 0, deviceshare.ErrAlreadyShared

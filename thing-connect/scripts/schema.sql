@@ -126,6 +126,7 @@ CREATE TABLE IF NOT EXISTS device_shares (
     device_id VARCHAR(64) NOT NULL COMMENT '设备池中的设备 ID',
     owner_id BIGINT NOT NULL COMMENT '创建邀请时的设备所有者',
     expires_at BIGINT NOT NULL COMMENT '领取截止时间 Unix 秒',
+    claimed_at DATETIME(6) NULL COMMENT '共享访问开始时间（UTC），领取前为空',
     claimed_by BIGINT NULL COMMENT '接收者账号 ID，空值表示待领取',
     UNIQUE KEY uq_share_token_digest (token_digest),
     UNIQUE KEY uq_share_recipient (binding_id, binding_revision, claimed_by),
@@ -1863,7 +1864,7 @@ CREATE TABLE IF NOT EXISTS push_delivery (
  bucket INT NOT NULL DEFAULT 0 COMMENT '容量分片',
  KEY idx_delivery_bucket (bucket,status,id),
  KEY idx_delivery_deadline (status,expires_at,id),
- UNIQUE KEY uq_push_delivery_event (event_id),
+ UNIQUE KEY uq_push_delivery_event (event_id,user_id),
  UNIQUE KEY uq_push_delivery_reference (reference_id),
  KEY idx_push_delivery_queue (status,next_at,id),
  KEY idx_push_delivery_expiry (status,started_at,id),
@@ -1939,3 +1940,4 @@ CREATE TABLE IF NOT EXISTS device_player_controls (
     KEY idx_player_controls_owner (owner_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='实时查看播放页主人自定义硬件控制配置';
 INSERT IGNORE INTO schema_migrations (component, version) VALUES ('core', 39);
+INSERT IGNORE INTO schema_migrations (component, version) VALUES ('core', 40);

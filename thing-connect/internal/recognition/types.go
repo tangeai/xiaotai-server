@@ -206,7 +206,8 @@ func (s Scheme) Normalize() Scheme {
 			r := s.EffectiveRetention()
 			s.Retention = &r
 		}
-		// Meeting notes are private to the bound owner by design.
+		// Keep meeting content redacted in the administration console and
+		// protected from sharing history that predates the current grant.
 		s.OwnerOnly = true
 	}
 	if s.Pipeline == PipelineImageBatchLLM {
@@ -367,7 +368,7 @@ type State struct {
 	Limits           Limits                   `json:"upload_limits"`
 	Pipelines        map[string]PipelineState `json:"pipelines,omitempty"`
 	Capabilities     *DeviceCapabilities      `json:"capabilities,omitempty"`
-	IsOwner          bool                     `json:"is_owner,omitempty"`
+	IsOwner          bool                     `json:"is_owner"`
 }
 
 type Request struct {

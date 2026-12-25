@@ -109,6 +109,19 @@ func PublicScheme(s Scheme) Scheme {
 	return s
 }
 
+// GuestSelectable is about using a device, not the administrative privacy
+// flag frozen in task snapshots. Meeting notes and image analysis are shared.
+func (s Scheme) GuestSelectable() bool {
+	return !s.OwnerOnly || s.EffectivePipeline() == PipelineAudioASRLLM || s.EffectivePipeline() == PipelineImageBatchLLM
+}
+
+// UserScheme exposes the same selection rule in the catalog and device policy.
+func UserScheme(s Scheme) Scheme {
+	s = PublicScheme(s)
+	s.OwnerOnly = !s.GuestSelectable()
+	return s
+}
+
 // DefaultMeetingScheme returns a ready-to-save template for an AI 会议纪要 scheme.
 func DefaultMeetingScheme() Scheme {
 	return Scheme{
