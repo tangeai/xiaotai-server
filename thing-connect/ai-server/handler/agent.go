@@ -17,6 +17,7 @@ import (
 
 	"thing-connect/internal/ai"
 	"thing-connect/internal/ai/rolefiles"
+	"thing-connect/internal/ai/rolereads"
 	"thing-connect/internal/ai/roletypes"
 	"thing-connect/internal/apiresp"
 	"thing-connect/internal/model"
@@ -259,22 +260,7 @@ func (h *AgentHandler) listRoles(c *gin.Context) {
 		return
 	}
 
-	// Fetch details from cloud for each role
-	items := make([]*tirtcapi.Role, 0, len(ids))
-	for _, id := range ids {
-		// The default role has its own public detail endpoint.
-		if id == runtime.defaultRoleID {
-			continue
-		}
-		role, err := runtime.api.GetRole(c.Request.Context(), id)
-		if err != nil {
-			// Skip roles that fail to fetch (e.g. deleted on cloud)
-			continue
-		}
-		if role != nil {
-			items = append(items, role)
-		}
-	}
+	items := rolereads.List(c.Request.Context(), runtime.api, ids, runtime.defaultRoleID)
 
 	apiresp.OK(c, gin.H{"items": items, "total": len(items)})
 }
@@ -309,7 +295,7 @@ func (h *AgentHandler) createRole(c *gin.Context) {
 	}
 
 	// Fetch full details for the response
-	role, err := runtime.api.GetRole(c.Request.Context(), created.ID)
+	role, err := rolereads.Read(c.Request.Context(), runtime.api, created.ID)
 	if err != nil || role == nil {
 		// Return at least the ID
 		apiresp.OK(c, created)
@@ -333,7 +319,7 @@ func (h *AgentHandler) getRole(c *gin.Context) {
 		h.readDefaultRole(c, runtime)
 		return
 	}
-	role, err := runtime.api.GetRole(c.Request.Context(), roleID)
+	role, err := rolereads.Read(c.Request.Context(), runtime.api, roleID)
 	if err != nil {
 		failAIUpstream(c, "查询角色", err)
 		return
@@ -451,7 +437,7 @@ func (h *AgentHandler) readDefaultRole(c *gin.Context, runtime agentRuntime) {
 		return
 	}
 
-	role, err := runtime.api.GetRole(c.Request.Context(), runtime.defaultRoleID)
+	role, err := rolereads.Read(c.Request.Context(), runtime.api, runtime.defaultRoleID)
 	if err != nil {
 		failAIUpstream(c, "查询默认角色", err)
 		return
@@ -545,7 +531,7 @@ func (h *AgentHandler) getDeviceRoleSummary(c *gin.Context) {
 	}
 	runtime := h.active()
 	name, err := h.roleSummary.Name(c.Request.Context(), c.Param("device_id"), currentUserID(c), runtime.defaultRoleID, func(ctx context.Context, id string) (string, error) {
-		role, err := runtime.api.GetRole(ctx, id)
+		role, err := rolereads.Read(ctx, runtime.api, id)
 		if err != nil {
 			return "", fmt.Errorf("%w: %w", ai.ErrRoleUpstream, err)
 		}

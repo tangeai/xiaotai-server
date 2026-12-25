@@ -8,6 +8,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"thing-connect/internal/ai"
+	"thing-connect/internal/ai/rolereads"
 	"thing-connect/internal/apiresp"
 )
 
@@ -19,7 +20,7 @@ func (h *AgentHandler) getDeviceRoleChoices(c *gin.Context) {
 	}
 	runtime := h.active()
 	choices, err := h.roleSummary.Choices(c.Request.Context(), c.Param("device_id"), currentUserID(c), runtime.defaultRoleID, func(ctx context.Context, id string) (string, error) {
-		role, err := runtime.api.GetRole(ctx, id)
+		role, err := rolereads.Read(ctx, runtime.api, id)
 		if err != nil {
 			return "", fmt.Errorf("%w: %w", ai.ErrRoleUpstream, err)
 		}
