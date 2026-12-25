@@ -101,17 +101,17 @@ func TestImageRecognitionEndToEndMySQL(t *testing.T) {
 	ownerActor := r.Actor{UserID: ownerID}
 	devActor := r.Actor{DeviceID: devID}
 
-	// Owner selects both image schemes.
+	// Guest selects both image schemes, including the private-by-default preset.
 	st, err := recStore.State(ctx, ownerActor, devID)
 	if err != nil {
 		t.Fatalf("owner state: %v", err)
 	}
-	st, err = recStore.SetSelection(ctx, ownerActor, devID, true, []r.Binding{
+	st, err = recStore.SetSelection(ctx, r.Actor{UserID: guestID}, devID, true, []r.Binding{
 		{ID: gen.ID, Version: gen.Version},
 		{ID: sharedScheme.ID, Version: sharedScheme.Version},
 	}, st.Policy.Revision)
 	if err != nil {
-		t.Fatalf("owner SetSelection: %v", err)
+		t.Fatalf("guest SetSelection: %v", err)
 	}
 
 	// Set tight monthly_image_limit=4 via admin so dual quota can be verified.
@@ -180,7 +180,7 @@ func TestImageRecognitionEndToEndMySQL(t *testing.T) {
 		t.Fatalf("usage after vision: %+v err=%v", stAfter.Usage, err)
 	}
 
-	// Owner sees owner_only record; guest does not; admin record is redacted and media URL denied.
+	// A missing share start cannot unlock a private image. Admin redaction is independent.
 	ownerRecs, err := recStore.UserRecords(ctx, ownerID, r.RecordFilter{DeviceID: devID, Pipeline: r.PipelineImageBatchLLM})
 	if err != nil || len(ownerRecs) != 1 {
 		t.Fatalf("owner records: %d err=%v", len(ownerRecs), err)
@@ -280,5 +280,35 @@ func TestImageRecognitionEndToEndMySQL(t *testing.T) {
 	if _, ownerOnly, err := adminStore.RecordMedia(ctx, prepShared.TaskKey, prepShared.Media[0].ID); err != nil || ownerOnly {
 		t.Fatalf("shared record media must not be owner_only: ownerOnly=%v err=%v", ownerOnly, err)
 	}
-	_ = time.Now()
+	// Claiming before the image was submitted opens the same image in list, detail and media.
+	if _, err := db.Exec(`UPDATE device_shares SET claimed_at=(SELECT created_at FROM recognition_task WHERE public_id=?) WHERE token_digest=?`, prep.Task.PublicID, shareDigest[:]); err != nil {
+		t.Fatal(err)
+	}
+	if records, err := recStore.UserRecords(ctx, guestID, r.RecordFilter{DeviceID: devID, Pipeline: r.PipelineImageBatchLLM}); err != nil || len(records) != 2 {
+		t.Fatalf("shared images: %d %v", len(records), err)
+	}
+	if detail, err := recStore.UserRecordDetail(ctx, guestID, prep.Task.PublicID); err != nil || len(detail.Media) != 2 {
+		t.Fatalf("guest detail: %v", err)
+	}
+	if _, _, _, err := recStore.UserRecordMedia(ctx, guestID, prep.Task.PublicID, prep.Media[0].ID, "inline"); err != nil {
+		t.Fatalf("guest image: %v", err)
+	}
+	if _, err := db.Exec(`UPDATE recognition_task SET result_expires_at=UTC_TIMESTAMP(6)-INTERVAL 1 SECOND WHERE id=?`, prepShared.TaskKey); err != nil {
+		t.Fatal(err)
+	}
+	if records, err := recStore.UserRecords(ctx, guestID, r.RecordFilter{DeviceID: devID, Pipeline: r.PipelineImageBatchLLM}); err != nil || len(records) != 1 || records[0].PublicID != prep.Task.PublicID {
+		t.Fatalf("expired result still listed: %d %v", len(records), err)
+	}
+	if _, err := recStore.UserRecordDetail(ctx, guestID, prepShared.Task.PublicID); !errors.Is(err, r.ErrNotFound) {
+		t.Fatalf("expired result in detail: %v", err)
+	}
+	if _, err := db.Exec(`DELETE FROM device_shares WHERE token_digest=?`, shareDigest[:]); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := recStore.UserRecordMedia(ctx, guestID, prep.Task.PublicID, prep.Media[0].ID, "inline"); !errors.Is(err, r.ErrNotFound) {
+		t.Fatalf("guest image after revocation: %v", err)
+	}
+	if _, err := recStore.State(ctx, r.Actor{UserID: guestID}, devID); !errors.Is(err, r.ErrForbidden) {
+		t.Fatalf("guest config after revocation: %v", err)
+	}
 }

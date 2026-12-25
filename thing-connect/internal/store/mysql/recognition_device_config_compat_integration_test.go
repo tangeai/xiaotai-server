@@ -560,12 +560,15 @@ func TestDeviceConfigBackwardCompatMySQL(t *testing.T) {
 		typePipelines := map[string]int{}
 		for _, sc := range typesEnv.Data {
 			typePipelines[sc.EffectivePipeline()]++
+			if sc.EffectivePipeline() != r.PipelineAudioDirect && sc.OwnerOnly {
+				t.Fatalf("guest catalog hides %s", sc.ID)
+			}
 		}
 		if typePipelines[r.PipelineAudioDirect] < 1 || typePipelines[r.PipelineAudioASRLLM] < 1 || typePipelines[r.PipelineImageBatchLLM] < 3 {
 			t.Fatalf("GET /types missing pipeline types: %+v", typePipelines)
 		}
 
-		// Shared guest still sees non-owner_only schemes (including audio_direct) and hides owner_only schemes (such as meeting notes).
+		// The catalog and guest config must allow meeting notes and all preset image types.
 		wGuest := doJSON(http.MethodGet, "/v1/recognition/devices/"+devID+"/config", guestAuth, "")
 		if wGuest.Code != http.StatusOK {
 			t.Fatalf("guest GET device config status=%d body=%s", wGuest.Code, wGuest.Body.String())
@@ -586,7 +589,10 @@ func TestDeviceConfigBackwardCompatMySQL(t *testing.T) {
 		for _, sc := range guestEnv.Data.Schemes {
 			gotGuestIDs[sc.ID] = true
 		}
-		if guestEnv.Data.IsOwner || len(guestEnv.Data.Policy.Schemes) != len(expectedGuestIDs) || !reflect.DeepEqual(gotGuestIDs, expectedGuestIDs) || !gotGuestIDs[direct1.ID] || gotGuestIDs[meeting.ID] {
+		if guestEnv.Data.IsOwner || len(guestEnv.Data.Policy.Schemes) != len(expectedGuestIDs) || !reflect.DeepEqual(gotGuestIDs, expectedGuestIDs) || !gotGuestIDs[direct1.ID] ||
+			!gotGuestIDs[meeting.ID] || len(gotGuestIDs) != 5 ||
+			len(guestEnv.Data.Pipelines[r.PipelineImageBatchLLM].Schemes) != 3 ||
+			len(guestEnv.Data.Pipelines[r.PipelineAudioASRLLM].Schemes) != 1 {
 			t.Fatalf("guest config unexpected: isOwner=%v got=%+v want=%+v", guestEnv.Data.IsOwner, gotGuestIDs, expectedGuestIDs)
 		}
 

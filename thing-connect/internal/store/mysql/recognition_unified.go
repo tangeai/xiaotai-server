@@ -572,14 +572,10 @@ func (s *RecognitionStore) DeviceSegments(ctx context.Context, a r.Actor, id, ri
 
 // UserRecords queries unified recognition records across the user's owned and
 // shared devices with server-side cursor pagination (50/page, id < cursor ORDER BY id DESC),
-// strictly enforcing owner_only isolation, active binding generation, and result expiry.
+// enforcing the same access policy as all record detail endpoints.
 func (s *RecognitionStore) UserRecords(ctx context.Context, userID int64, f r.RecordFilter) ([]r.Task, error) {
 	args := []any{userID, userID}
-	where := []string{
-		`t.status NOT IN ('uploading','discarded')`,
-		`(t.result_expires_at IS NULL OR t.result_expires_at>UTC_TIMESTAMP(6))`,
-		`(d.user_id=? OR (EXISTS (SELECT 1 FROM device_shares sh WHERE sh.device_id=d.device_id AND sh.binding_id=d.id AND sh.binding_revision=d.binding_revision AND sh.claimed_by=?) AND t.pipeline<>'audio_asr_llm' AND NOT EXISTS (SELECT 1 FROM JSON_TABLE(t.snapshot,'$.schemes[*]' COLUMNS(oo BOOLEAN PATH '$.owner_only')) jt WHERE jt.oo=TRUE)))`,
-	}
+	where := []string{visibleRecognitionTask}
 	if f.Cursor > 0 {
 		where = append(where, `t.id<?`)
 		args = append(args, f.Cursor)
@@ -617,8 +613,7 @@ func (s *RecognitionStore) UserRecords(ctx context.Context, userID int64, f r.Re
 		args = append(args, utcStamp(*f.EndTime))
 	}
 
-	query := `SELECT t.id,t.public_id,t.snapshot FROM recognition_task t JOIN device_bind d ON d.device_id=t.device_id AND CONCAT(d.id,':',d.binding_revision)=t.bind_id AND d.user_id>0 WHERE ` +
-		strings.Join(where, " AND ") + ` ORDER BY t.id DESC LIMIT 50`
+	query := `SELECT t.id,t.public_id,t.snapshot` + strings.Join(where, " AND ") + ` ORDER BY t.id DESC LIMIT 50`
 
 	var rows []recRow
 	if err := s.db.SelectContext(ctx, &rows, query, args...); err != nil {
@@ -638,37 +633,21 @@ func (s *RecognitionStore) UserRecords(ctx context.Context, userID int64, f r.Re
 }
 
 func (s *RecognitionStore) loadAuthorizedUserRecord(ctx context.Context, userID int64, publicID string) (recRow, recSnapshot, r.SchemeCapabilities, error) {
-	var row struct {
-		recRow
-		OwnerID int64 `db:"owner_user_id"`
-	}
-	err := s.db.GetContext(ctx, &row, `SELECT t.id,t.public_id,t.device_id,t.bind_id,t.pipeline,t.status,t.snapshot,t.created_at,d.user_id AS owner_user_id FROM recognition_task t JOIN device_bind d ON d.device_id=t.device_id AND CONCAT(d.id,':',d.binding_revision)=t.bind_id AND d.user_id>0 WHERE t.public_id=? AND t.status NOT IN ('uploading','discarded') AND (t.result_expires_at IS NULL OR t.result_expires_at>UTC_TIMESTAMP(6))`, publicID)
+	var row recRow
+	err := s.db.GetContext(ctx, &row, `SELECT t.id,t.public_id,t.device_id,t.bind_id,t.pipeline,t.status,t.snapshot,t.created_at`+
+		visibleRecognitionTask+` AND t.public_id=?`, userID, userID, publicID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return recRow{}, recSnapshot{}, r.SchemeCapabilities{}, r.ErrNotFound
 	}
 	if err != nil {
 		return recRow{}, recSnapshot{}, r.SchemeCapabilities{}, err
 	}
-	v, err := recDecode(row.recRow)
+	v, err := recDecode(row)
 	if err != nil {
 		return recRow{}, recSnapshot{}, r.SchemeCapabilities{}, err
 	}
-	if row.OwnerID != userID {
-		// Check share access; reject owner_only records strictly.
-		if snapshotOwnerOnly(v) {
-			return recRow{}, recSnapshot{}, r.SchemeCapabilities{}, r.ErrNotFound
-		}
-		var shared int
-		err = s.db.GetContext(ctx, &shared, `SELECT COUNT(*) FROM device_shares sh JOIN device_bind d ON d.id=sh.binding_id AND d.binding_revision=sh.binding_revision WHERE sh.device_id=? AND sh.claimed_by=? AND CONCAT(d.id,':',d.binding_revision)=?`, row.DeviceID, userID, row.Bind)
-		if err != nil {
-			return recRow{}, recSnapshot{}, r.SchemeCapabilities{}, err
-		}
-		if shared == 0 {
-			return recRow{}, recSnapshot{}, r.SchemeCapabilities{}, r.ErrNotFound
-		}
-	}
 	caps := s.latestSchemeCapabilities(ctx, v)
-	return row.recRow, v, caps, nil
+	return row, v, caps, nil
 }
 
 // latestSchemeCapabilities reads the latest published scheme capabilities so

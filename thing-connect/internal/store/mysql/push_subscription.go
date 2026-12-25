@@ -42,14 +42,10 @@ func (s *PushStore) PrepareDevice(ctx context.Context, user int64, app, open, te
 	defer tx.Rollback()
 	bind := ""
 	if device != "" {
-		b, err := lockPushDevice(ctx, tx, device)
-		if errors.Is(err, sql.ErrNoRows) || err == nil && b.Owner != user {
-			return "", false, push.ErrForbidden
-		}
+		bind, err = lockPushScope(ctx, tx, user, device, "alarm")
 		if err != nil {
 			return "", false, err
 		}
-		bind = b.Bind
 	}
 	current, other, err := recipients(ctx, tx, user, app, open)
 	if err != nil {
@@ -82,8 +78,8 @@ func lockSession(ctx context.Context, tx *sqlx.Tx, user int64, id string) (subsc
 		err = push.ErrExpired
 	}
 	if err == nil && v.Device != "" {
-		b, lockErr := lockPushDevice(ctx, tx, v.Device)
-		if errors.Is(lockErr, sql.ErrNoRows) || lockErr == nil && (b.Owner != user || b.Bind != v.Bind) {
+		scope, lockErr := lockPushScope(ctx, tx, user, v.Device, "alarm")
+		if errors.Is(lockErr, push.ErrForbidden) || lockErr == nil && scope != v.Bind {
 			return v, push.ErrBinding
 		}
 		if lockErr != nil {
@@ -205,10 +201,19 @@ func (s *PushStore) HasGrant(ctx context.Context, user int64, app, template stri
 }
 
 func (s *PushStore) HasDeviceGrant(ctx context.Context, user int64, app, template, device string) (bool, error) {
-	var granted bool
-	err := s.db.GetContext(ctx, &granted, `SELECT EXISTS(SELECT 1 FROM push_subscription s JOIN push_recipient r ON s.generation=r.generation WHERE r.user_id=b.user_id AND r.app_id=? AND s.template_id=? AND s.bind_id=CONCAT(b.id,':',b.binding_revision) AND s.granted) FROM device_bind b WHERE b.device_id=? AND b.user_id=?`, app, template, device, user)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, push.ErrForbidden
+	tx, err := s.db.BeginTxx(ctx, claimTx)
+	if err != nil {
+		return false, err
 	}
-	return granted, err
+	defer tx.Rollback()
+	scope, err := lockPushScope(ctx, tx, user, device, "alarm")
+	if err != nil {
+		return false, err
+	}
+	var granted bool
+	err = tx.GetContext(ctx, &granted, `SELECT EXISTS(SELECT 1 FROM push_subscription s JOIN push_recipient r ON s.generation=r.generation WHERE r.user_id=? AND r.app_id=? AND s.template_id=? AND s.bind_id=? AND s.granted)`, user, app, template, scope)
+	if err != nil {
+		return false, err
+	}
+	return granted, tx.Commit()
 }

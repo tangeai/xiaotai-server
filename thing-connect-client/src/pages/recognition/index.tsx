@@ -28,22 +28,20 @@ export default function Recognition() {
   }, true);
   function url(id: string) { return '/v1/recognition/devices/' + encodeURIComponent(id) + '/config'; }
 
-  const isSharedGuest = Boolean(w.device && 'share_id' in w.device && w.device.share_id) || (w.value?.config.is_owner === false);
-  const allSelected = w.value?.config.policy.enabled ? w.value.config.schemes : [];
-  const catalog = w.value?.catalog || [];
+  const isSharedGuest = Boolean(w.device?.share_id) || w.value?.config.is_owner === false;
+  const visible = (s: Scheme) => !isSharedGuest || !s.owner_only;
+  const allSelected = w.value?.config.policy.enabled ? w.value.config.schemes.filter(visible) : [];
+  const catalog = (w.value?.catalog || []).filter(visible);
 
-  const directCatalog = catalog.filter(s => effectivePipeline(s) === 'audio_direct' && (!isSharedGuest || !s.owner_only));
+  const directCatalog = catalog.filter(s => effectivePipeline(s) === 'audio_direct');
   const directSelected = allSelected.filter(s => effectivePipeline(s) === 'audio_direct');
 
-  const meetingCatalog = isSharedGuest
-    ? catalog.filter(s => effectivePipeline(s) === 'audio_asr_llm' && !s.owner_only)
-    : catalog.filter(s => effectivePipeline(s) === 'audio_asr_llm');
+  const meetingCatalog = catalog.filter(s => effectivePipeline(s) === 'audio_asr_llm');
   const meetingSelected = allSelected.filter(s => effectivePipeline(s) === 'audio_asr_llm');
+  const showMeetings = meetingCatalog.length > 0 || meetingSelected.length > 0;
   const meetingSelectedIds = new Set(meetingSelected.map(s => s.scheme_id));
 
-  const imageCatalog = isSharedGuest
-    ? catalog.filter(s => effectivePipeline(s) === 'image_batch_llm' && !s.owner_only)
-    : catalog.filter(s => effectivePipeline(s) === 'image_batch_llm');
+  const imageCatalog = catalog.filter(s => effectivePipeline(s) === 'image_batch_llm');
   const imageSelected = allSelected.filter(s => effectivePipeline(s) === 'image_batch_llm');
   const imageSelectedIds = new Set(imageSelected.map(s => s.scheme_id));
 
@@ -109,7 +107,7 @@ export default function Recognition() {
         />
       </View>
 
-      {!isSharedGuest && (meetingCatalog.length > 0 || meetingSelected.length > 0) && <View className='settings-section'>
+      {showMeetings && <View className='settings-section'>
         <View className='card scheme-list'>
           <View className='scheme-header'>
             <Text className='reminder-heading'>{tr('AI 会议纪要')}</Text>
@@ -188,7 +186,7 @@ export default function Recognition() {
         <Action disabled={w.busy} onClick={() => void w.refresh()}>{tr("载入最新设置")}</Action>
       </View>}
 
-      {w.device && !isSharedGuest && <RecognitionReminders key={w.device.device_id} device={w.device.device_id} enabled={w.value.config.policy.enabled} />}
+      {w.device && <RecognitionReminders key={w.device.device_id} device={w.device.device_id} shared={isSharedGuest} enabled={w.value.config.policy.enabled} />}
 
       <View className='settings-section'>
         <View className='card'>
@@ -196,7 +194,7 @@ export default function Recognition() {
             <Text>{tr("本月识别用量")}</Text>
             <Text className='recognition-usage-value'>{w.value.config.usage.used} / {w.value.config.policy.monthly_limit} {tr("次")}</Text>
           </View>
-          {!isSharedGuest && <View className='rec-usage-row'>
+          {(!isSharedGuest || showMeetings) && <View className='rec-usage-row'>
             <Text className='muted'>{tr("会议录音累计时长")}</Text>
             <Text className='recognition-audio-usage-value'>{formatDurationLabel(usedAudioSec * 1000)} / {formatDurationLabel(monthlyAudioSec * 1000)}</Text>
           </View>}

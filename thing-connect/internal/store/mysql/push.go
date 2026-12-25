@@ -65,19 +65,16 @@ func (s *PushStore) Preference(ctx context.Context, user int64, device, kind str
 		return nil, err
 	}
 	defer tx.Rollback()
-	b, err := lockPushDevice(ctx, tx, device)
-	if errors.Is(err, sql.ErrNoRows) || err == nil && b.Owner != user {
-		return nil, push.ErrForbidden
-	}
+	scope, err := lockPushScope(ctx, tx, user, device, kind)
 	if err != nil {
 		return nil, err
 	}
-	w, err := lockPushWindow(ctx, tx, user, device, b.Bind, kind)
+	w, err := lockPushWindow(ctx, tx, user, device, scope, kind)
 	if err != nil {
 		return nil, err
 	}
 	if write {
-		_, err = tx.ExecContext(ctx, `UPDATE push_window SET interval_seconds=? WHERE user_id=? AND device_id=? AND bind_id=? AND event_type=?`, seconds, user, device, b.Bind, kind)
+		_, err = tx.ExecContext(ctx, `UPDATE push_window SET interval_seconds=? WHERE user_id=? AND device_id=? AND bind_id=? AND event_type=?`, seconds, user, device, scope, kind)
 		if err != nil {
 			return nil, err
 		}
@@ -153,64 +150,36 @@ func (s *PushStore) Admit(ctx context.Context, e push.Event, app, template strin
 	if ownerErr != nil || b.Owner <= 0 || b.Bind != e.Bind {
 		return "", push.ErrBinding
 	}
-	w, err := lockPushWindow(ctx, tx, b.Owner, e.Device, b.Bind, e.Kind)
+	guests, err := alarmGuests(ctx, tx, e, app, template)
 	if err != nil {
 		return "", err
 	}
-	var target struct{ Generation, GrantID string }
-	outcome := "queued"
-	switch {
-	case !w.Allowed:
-		outcome = "interval"
-	case template == "":
-		outcome = "unconfigured"
-	default:
-		err = tx.GetContext(ctx, &target, `SELECT r.generation,s.grant_id AS grantid FROM push_recipient r JOIN push_subscription s ON s.granted AND s.generation=r.generation AND s.template_id=? AND s.bind_id=IF(?='alarm',?,'') WHERE r.user_id=? AND r.app_id=? FOR UPDATE`, template, e.Kind, b.Bind, b.Owner, app)
-		if errors.Is(err, sql.ErrNoRows) {
-			outcome = "unsubscribed"
-		} else if err != nil {
-			return "", err
-		}
-	}
-	bucket := eventBucket(e.Device, e.ID)
-	if outcome == "queued" {
-		room, err := queueRoom(ctx, tx, false, bucket, policy.DeliveryCapacity)
-		if err != nil {
-			return "", err
-		}
-		if !room {
-			outcome = "skipped_overload"
-		}
-	}
-	if outcome == "queued" {
-		if err = tx.GetContext(ctx, &expired, `SELECT ?<=UTC_TIMESTAMP(6)`, utcStamp(e.Expires)); err != nil {
-			return "", err
-		}
-		if expired {
-			outcome = "expired"
-		}
-	}
-	res, err := tx.ExecContext(ctx, `INSERT INTO push_event(device_id,bind_id,source_event_id,registered_at,received_at,outcome,label_text) VALUES(?,?,?,?,UTC_TIMESTAMP(6),?,?)`, e.Device, e.Bind, e.ID, e.Registered.UTC().Format("2006-01-02 15:04:05.000000"), outcome, e.LabelText)
+	res, err := tx.ExecContext(ctx, `INSERT INTO push_event(device_id,bind_id,source_event_id,registered_at,received_at,outcome,label_text) VALUES(?,?,?,?,UTC_TIMESTAMP(6),'unsubscribed',?)`, e.Device, e.Bind, e.ID, utcStamp(e.Registered), e.LabelText)
 	if err != nil {
 		return "", err
 	}
-	if outcome == "queued" {
-		id, err := res.LastInsertId()
+	id, err := res.LastInsertId()
+	if err != nil {
+		return "", err
+	}
+	// Count capacity per delivery, but deduplicate once per source event.
+	// Prefer the owner when the queue is nearly full.
+	outcome := ""
+	for _, recipient := range append([]pushAudience{{User: b.Owner}}, guests...) {
+		result, err := admitPushRecipient(ctx, tx, e, app, template, b, id, recipient, policy.DeliveryCapacity)
 		if err != nil {
 			return "", err
 		}
-		var occurred any
-		if !e.Occurred.IsZero() {
-			occurred = e.Occurred.UTC().Format("2006-01-02 15:04:05.000000")
+		terminal := result == "expired" || result == "skipped_overload"
+		if outcome == "" || result == "queued" || outcome != "queued" && terminal {
+			outcome = result
 		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO push_delivery(event_id,user_id,device_id,device_name,bind_id,event_type,generation,template_id,grant_id,occurred_at,reference_id,expires_at,max_attempts,bucket,started_at,status,next_at) VALUES(?,?,?,?,?,?,?,?,?,COALESCE(?,UTC_TIMESTAMP(6)),?,?,?,?,UTC_TIMESTAMP(6),'pending',UTC_TIMESTAMP(6))`, id, b.Owner, e.Device, b.Name, b.Bind, e.Kind, target.Generation, template, target.GrantID, occurred, uuid.NewString(), utcStamp(e.Expires), e.MaxAttempts, bucket)
-		if err != nil {
-			return "", err
+		if terminal {
+			break
 		}
-		_, err = tx.ExecContext(ctx, `UPDATE push_window SET last_admitted=UTC_TIMESTAMP(6) WHERE user_id=? AND device_id=? AND bind_id=? AND event_type=?`, b.Owner, e.Device, b.Bind, e.Kind)
-		if err != nil {
-			return "", err
-		}
+	}
+	if _, err = tx.ExecContext(ctx, `UPDATE push_event SET outcome=? WHERE id=?`, outcome, id); err != nil {
+		return "", err
 	}
 	if err = tx.Commit(); err != nil {
 		return "", err
@@ -224,7 +193,7 @@ func (s *PushStore) Admit(ctx context.Context, e push.Event, app, template strin
 
 func (s *PushStore) Reference(ctx context.Context, user int64, ref string) (push.Reference, error) {
 	var refData push.Reference
-	err := s.db.GetContext(ctx, &refData, `SELECT d.device_id,e.label_text FROM push_delivery d JOIN push_event e ON e.id=d.event_id JOIN device_bind b ON d.device_id=b.device_id AND d.bind_id=CONCAT(b.id,':',b.binding_revision) WHERE d.reference_id=? AND b.user_id=? AND d.user_id=? AND e.received_at>UTC_TIMESTAMP(6)-INTERVAL 72 HOUR`, ref, user, user)
+	err := s.db.GetContext(ctx, &refData, `SELECT d.device_id,e.label_text FROM push_delivery d JOIN push_event e ON e.id=d.event_id WHERE d.reference_id=? AND d.user_id=? AND `+currentDeliveryAccess+` AND e.received_at>UTC_TIMESTAMP(6)-INTERVAL 72 HOUR`, ref, user)
 	if errors.Is(err, sql.ErrNoRows) {
 		return refData, push.ErrExpired
 	}
@@ -232,3 +201,57 @@ func (s *PushStore) Reference(ctx context.Context, user int64, ref string) (push
 }
 
 func (s *PushStore) NotificationMetrics() map[string]int64 { return s.outcomes.metrics("push_") }
+
+func admitPushRecipient(ctx context.Context, tx *sqlx.Tx, e push.Event, app, template string, b pushBinding, id int64, recipient pushAudience, capacity int) (string, error) {
+	scope := pushScope(b.Bind, recipient.ShareID)
+	w, err := lockPushWindow(ctx, tx, recipient.User, e.Device, scope, e.Kind)
+	if err != nil {
+		return "", err
+	}
+	var target struct{ Generation, GrantID string }
+	outcome := "queued"
+	switch {
+	case !w.Allowed:
+		outcome = "interval"
+	case template == "":
+		outcome = "unconfigured"
+	default:
+		err = tx.GetContext(ctx, &target, `SELECT r.generation,s.grant_id AS grantid FROM push_recipient r JOIN push_subscription s ON s.granted AND s.generation=r.generation AND s.template_id=? AND s.bind_id=IF(?='alarm',?,'') WHERE r.user_id=? AND r.app_id=? FOR UPDATE`, template, e.Kind, scope, recipient.User, app)
+		if errors.Is(err, sql.ErrNoRows) {
+			outcome = "unsubscribed"
+		} else if err != nil {
+			return "", err
+		}
+	}
+	bucket := eventBucket(e.Device, e.ID)
+	if outcome == "queued" {
+		room, err := queueRoom(ctx, tx, false, bucket, capacity)
+		if err != nil {
+			return "", err
+		}
+		if !room {
+			outcome = "skipped_overload"
+		}
+	}
+	if outcome == "queued" {
+		var expired bool
+		if err = tx.GetContext(ctx, &expired, `SELECT ?<=UTC_TIMESTAMP(6)`, utcStamp(e.Expires)); err != nil {
+			return "", err
+		}
+		if expired {
+			outcome = "expired"
+		}
+	}
+	if outcome == "queued" {
+		occurred := utcStamp(e.Occurred)
+		_, err = tx.ExecContext(ctx, `INSERT INTO push_delivery(event_id,user_id,device_id,device_name,bind_id,event_type,generation,template_id,grant_id,occurred_at,reference_id,expires_at,max_attempts,bucket,started_at,status,next_at) VALUES(?,?,?,?,?,?,?,?,?,COALESCE(?,UTC_TIMESTAMP(6)),?,?,?,?,UTC_TIMESTAMP(6),'pending',UTC_TIMESTAMP(6))`, id, recipient.User, e.Device, b.Name, scope, e.Kind, target.Generation, template, target.GrantID, occurred, uuid.NewString(), utcStamp(e.Expires), e.MaxAttempts, bucket)
+		if err != nil {
+			return "", err
+		}
+		_, err = tx.ExecContext(ctx, `UPDATE push_window SET last_admitted=UTC_TIMESTAMP(6) WHERE user_id=? AND device_id=? AND bind_id=? AND event_type=?`, recipient.User, e.Device, scope, e.Kind)
+		if err != nil {
+			return "", err
+		}
+	}
+	return outcome, nil
+}

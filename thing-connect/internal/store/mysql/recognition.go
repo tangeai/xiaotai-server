@@ -286,11 +286,11 @@ func recState(ctx context.Context, tx *sqlx.Tx, id string, bind string, isOwner 
 	visibleBindings := make([]r.Binding, 0, len(p.Schemes))
 	directBindings := make([]r.Binding, 0, len(p.Schemes))
 	for _, x := range schemes {
-		if !isOwner && x.OwnerOnly {
+		if !isOwner && !x.GuestSelectable() {
 			continue
 		}
 		if !isDevice {
-			v.Schemes = append(v.Schemes, r.PublicScheme(x))
+			v.Schemes = append(v.Schemes, r.UserScheme(x))
 			visibleBindings = append(visibleBindings, r.Binding{ID: x.ID, Version: x.Version})
 		}
 		switch x.EffectivePipeline() {
@@ -357,7 +357,7 @@ func recState(ctx context.Context, tx *sqlx.Tx, id string, bind string, isOwner 
 		}
 	}
 
-	if isOwner && (!isDevice || len(asrSchemes) > 0) {
+	if !isDevice || len(asrSchemes) > 0 {
 		asrEnabled := schemesValid && p.Enabled && p.Allowed && len(asrSchemes) > 0 && v.Usage.Used+1 <= p.MonthlyLimit && v.Usage.AudioSeconds < p.MonthlyAudioSeconds
 		asrRefs := make([]r.NegotiateSchemeRef, 0, len(asrSchemes))
 		for _, x := range asrSchemes {
@@ -375,7 +375,7 @@ func recState(ctx context.Context, tx *sqlx.Tx, id string, bind string, isOwner 
 		}
 		pipelines[r.PipelineAudioASRLLM] = ps
 	}
-	if (!isDevice && (isOwner || len(imageSchemes) > 0)) || (isDevice && len(imageSchemes) > 0) {
+	if !isDevice || len(imageSchemes) > 0 {
 		imageEnabled := schemesValid && p.Enabled && p.Allowed && len(imageSchemes) > 0 &&
 			v.Usage.Used+1 <= p.MonthlyLimit && v.Usage.ImageCount < p.MonthlyImageLimit
 		imageRefs := make([]r.NegotiateSchemeRef, 0, len(imageSchemes))
@@ -424,6 +424,34 @@ func recEvent(c context.Context, tx *sqlx.Tx, id string, bind string, kind strin
 	return e
 }
 
+// Preserve hidden sound settings, including the device-wide switch. A guest
+// turning off the last shared scheme must not switch off a private one.
+func guestSelection(on bool, chosen, latest []r.Scheme, wasOn bool, existing []r.Scheme) (bool, []r.Binding, error) {
+	selected := make([]r.Binding, 0, len(chosen))
+	for i, sc := range chosen {
+		if !sc.GuestSelectable() || !latest[i].GuestSelectable() {
+			return false, nil, r.ErrForbidden
+		}
+		if on {
+			selected = append(selected, r.Binding{ID: sc.ID, Version: sc.Version})
+		}
+	}
+	for _, sc := range existing {
+		if !sc.GuestSelectable() {
+			if !wasOn && on {
+				// A disabled private scheme cannot be enabled by a shared user.
+				return false, nil, r.ErrForbidden
+			}
+			selected = append(selected, r.Binding{ID: sc.ID, Version: sc.Version})
+			on = wasOn
+		}
+	}
+	if len(selected) > r.MaxTypes {
+		return false, nil, r.ErrInvalid
+	}
+	return on, selected, nil
+}
+
 func (s *RecognitionStore) SetSelection(c context.Context, a r.Actor, id string, on bool, b []r.Binding, rev int64) (r.State, error) {
 	tx, e := s.db.BeginTxx(c, nil)
 	if e != nil {
@@ -446,20 +474,19 @@ func (s *RecognitionStore) SetSelection(c context.Context, a r.Actor, id string,
 		return r.State{}, e
 	}
 	if !isOwner {
-		// Shared guests may never enable or alter owner_only schemes.
-		for _, sc := range chosen {
-			if sc.OwnerOnly {
-				return r.State{}, r.ErrForbidden
-			}
+		// Uploads resolve the latest published scheme, even if the caller saw
+		// an older version when opening the page.
+		latest, err := recLatestSchemes(c, tx, b, on)
+		if err != nil {
+			return r.State{}, err
 		}
-		// Preserve any existing owner_only bindings so a guest updating sound detection
-		// cannot silently remove the owner's meeting-notes selection.
-		if existingSchemes, err := recLatestSchemes(c, tx, p.Schemes, false); err == nil {
-			for _, sc := range existingSchemes {
-				if sc.OwnerOnly {
-					b = append(b, r.Binding{ID: sc.ID, Version: sc.Version})
-				}
-			}
+		existing, err := recLatestSchemes(c, tx, p.Schemes, false)
+		if err != nil {
+			return r.State{}, err
+		}
+		on, b, err = guestSelection(on, chosen, latest, p.Enabled, existing)
+		if err != nil {
+			return r.State{}, err
 		}
 	}
 	p.Enabled = on
@@ -640,18 +667,43 @@ func (s *RecognitionStore) SubmitDirectWithMedia(c context.Context, a r.Actor, i
 	return v.Task, true, tx.Commit()
 }
 
+// User and legacy request paths must authorize the same records before
+// pagination. Existing shared records keep their visibility. Meeting notes
+// and private images become visible only from the current share claim onward.
+// A grant without a claim time never unlocks previously private content.
+const visibleRecognitionTask = ` FROM recognition_task t
+  JOIN device_bind d ON d.device_id=t.device_id AND CONCAT(d.id,':',d.binding_revision)=t.bind_id AND d.user_id>0
+  WHERE t.status NOT IN ('uploading','discarded')
+    AND (t.result_expires_at IS NULL OR t.result_expires_at>UTC_TIMESTAMP(6))
+    AND (d.user_id=? OR EXISTS (
+        SELECT 1 FROM device_shares s
+        JOIN users owner ON owner.id=s.owner_id AND owner.status=1
+        JOIN users recipient ON recipient.id=s.claimed_by AND recipient.status=1
+        WHERE ` + currentShareBinding + ` AND s.claimed_by=? AND (
+            (t.pipeline IN ('audio_asr_llm','image_batch_llm') AND t.created_at>=s.claimed_at)
+            OR (t.pipeline<>'audio_asr_llm' AND NOT EXISTS (
+                SELECT 1 FROM JSON_TABLE(t.snapshot,'$.schemes[*]' COLUMNS(oo BOOLEAN PATH '$.owner_only')) jt WHERE jt.oo=TRUE
+            ))
+        )
+    ))`
+
 func (s *RecognitionStore) owned(c context.Context, a r.Actor, id, rid string) (recRow, recSnapshot, error) {
 	tx, e := s.db.BeginTxx(c, nil)
 	if e != nil {
 		return recRow{}, recSnapshot{}, e
 	}
 	defer tx.Rollback()
-	bind, _, isOwner, e := recDeviceAccess(c, tx, a, id)
+	bind, owner, _, e := recDeviceAccess(c, tx, a, id)
 	if e != nil {
 		return recRow{}, recSnapshot{}, e
 	}
 	var row recRow
-	e = tx.GetContext(c, &row, `SELECT id,public_id,bind_id,pipeline,fingerprint,config_revision,status,snapshot FROM recognition_task WHERE device_id=? AND request_id=? AND bind_id=? AND status NOT IN ('uploading','discarded') AND (result_expires_at IS NULL OR result_expires_at>UTC_TIMESTAMP(6))`, id, rid, bind)
+	user := a.UserID
+	if a.DeviceID != "" {
+		user = owner
+	}
+	e = tx.GetContext(c, &row, `SELECT t.id,t.public_id,t.bind_id,t.pipeline,t.fingerprint,t.config_revision,t.status,t.snapshot`+
+		visibleRecognitionTask+` AND t.device_id=? AND t.request_id=? AND t.bind_id=?`, user, user, id, rid, bind)
 	if errors.Is(e, sql.ErrNoRows) {
 		e = r.ErrNotFound
 	}
@@ -662,25 +714,7 @@ func (s *RecognitionStore) owned(c context.Context, a r.Actor, id, rid string) (
 	if e != nil {
 		return row, recSnapshot{}, e
 	}
-	if !isOwner && snapshotOwnerOnly(v) {
-		return row, recSnapshot{}, r.ErrNotFound
-	}
 	return row, v, nil
-}
-
-// snapshotOwnerOnly always enforces owner-only privacy for audio_asr_llm
-// (protecting legacy/empty-scheme snapshots and rolling-upgrade tasks), and
-// delegates privacy for image_batch_llm to the frozen scheme's owner_only flag.
-func snapshotOwnerOnly(v recSnapshot) bool {
-	if v.Task.Pipeline == r.PipelineAudioASRLLM {
-		return true
-	}
-	for _, sc := range v.Schemes {
-		if sc.Normalize().OwnerOnly {
-			return true
-		}
-	}
-	return false
 }
 
 func (s *RecognitionStore) Get(c context.Context, a r.Actor, id, rid string) (r.Task, error) {
@@ -734,12 +768,17 @@ func (s *RecognitionStore) List(c context.Context, a r.Actor, id string, cursor 
 		return nil, e
 	}
 	defer tx.Rollback()
-	bind, _, isOwner, e := recDeviceAccess(c, tx, a, id)
+	bind, owner, _, e := recDeviceAccess(c, tx, a, id)
 	if e != nil {
 		return nil, e
 	}
+	user := a.UserID
+	if a.DeviceID != "" {
+		user = owner
+	}
 	var rows []recRow
-	e = tx.SelectContext(c, &rows, `SELECT id,public_id,snapshot FROM recognition_task WHERE device_id=? AND bind_id=? AND status NOT IN ('uploading','discarded') AND (result_expires_at IS NULL OR result_expires_at>UTC_TIMESTAMP(6)) AND id>? ORDER BY id LIMIT 50`, id, bind, cursor)
+	e = tx.SelectContext(c, &rows, `SELECT t.id,t.public_id,t.snapshot`+
+		visibleRecognitionTask+` AND t.device_id=? AND t.bind_id=? AND t.id>? ORDER BY t.id LIMIT 50`, user, user, id, bind, cursor)
 	if e != nil {
 		return nil, e
 	}
@@ -748,9 +787,6 @@ func (s *RecognitionStore) List(c context.Context, a r.Actor, id string, cursor 
 		v, e := recDecode(row)
 		if e != nil {
 			return nil, e
-		}
-		if !isOwner && snapshotOwnerOnly(v) {
-			continue
 		}
 		task := v.PublicTask()
 		task.Cursor = row.ID

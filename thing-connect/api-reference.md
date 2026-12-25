@@ -1507,7 +1507,7 @@ Authorization: Bearer <user_jwt>
 
 ### 设备二维码分享
 
-默认领取窗口为 15 分钟，创建时确定截止时间。已领取的访问在撤销、退出、设备绑定失效或相关账号停用前有效。查看页面、预览或未登录扫码均保留邀请，领取由登录后的客户端发起。访客可查看设备当前使用的 AI 角色名称、修改设备名称、管理 AI 识别、查看或删除该设备的 AI 对话记录，以及让设备创建、加入或退出多人对讲房间。访客使用本人微信授权发起和接听设备通话，实时查看要求设备上报按连接校验租约的能力。创建分享、管理分享和解绑设备由设备主人执行。
+默认领取窗口为 15 分钟，创建时确定截止时间。已领取的访问在撤销、退出、设备绑定失效或相关账号停用前有效。查看页面、预览或未登录扫码均保留邀请，领取由登录后的客户端发起。访客可查看设备当前使用的 AI 角色名称、修改设备名称、使用环境声音检测、AI 会议纪要及 AI 识图，独立订阅异常提醒，查看或删除该设备的 AI 对话记录，以及让设备创建、加入或退出多人对讲房间。访客使用本人微信授权发起和接听设备通话，实时查看要求设备上报按连接校验租约的能力。创建分享、管理分享和解绑设备由设备主人执行。
 
 下列分享接口均要求用户 JWT，成功返回 HTTP 200 和 `code=200`。常用错误如下。
 
@@ -8264,7 +8264,7 @@ speech.url 为识别服务相对路径，相对 recognition-srv 解析，并携�
 |---|---|
 | device_id | 本人绑定或已获共享访问的正式设备 ID |
 
-响应结构与「读取识别配置」相同，但用户端接口的 `policy.schemes` 与 `schemes` 返回全部可见类型（`audio_direct`、`audio_asr_llm`、`image_batch_llm`，共享访客自动隐藏 `owner_only` 类型），并完整返回各流水线的 `pipelines`（含 `upload_limits`、`preferred`、`accepted`、`accepted_images`）及设备已上报的 `capabilities`。本人绑定设备及已获共享访问的设备可读取。
+响应结构与「读取识别配置」相同，但用户端接口的 `policy.schemes` 与 `schemes` 返回全部可见类型（`audio_direct`、`audio_asr_llm`、`image_batch_llm`，有效分享用户可以管理三种流水线，隐藏仅主人可用的声音方案），并完整返回各流水线的 `pipelines`（含 `upload_limits`、`preferred`、`accepted`、`accepted_images`）及设备已上报的 `capabilities`。本人绑定设备及已获共享访问的设备可读取。
 
 <a id="recognition-device-save"></a>
 
@@ -8293,7 +8293,7 @@ speech.url 为识别服务相对路径，相对 recognition-srv 解析，并携�
 }
 ```
 
-开启时至少选一个类型，最多8个、不能重复；数组顺序即执行顺序。开启 `owner_only` 类型（如 AI 会议纪要）时仅设备主绑账号可操作，分享访客返回 `403/40300`。`expected_revision` 来自读取结果的 `policy.revision`，冲突返回 409。关闭可保留已选类型。成功返回更新后的完整配置，`policy.revision` 递增，并发送配置变更通知。此接口不修改后台额度或 `allowed`。
+开启时至少选一个类型，最多8个、不能重复；数组顺序即执行顺序。主人和有效分享用户均可配置 AI 会议纪要、AI 识图和环境声音检测，修改对这台设备共同生效。分享用户不能管理仅主人可用的声音方案，提交此类方案返回 `403/40300`。`expected_revision` 来自读取结果的 `policy.revision`，冲突返回 409。关闭可保留已选类型。成功返回更新后的完整配置，`policy.revision` 递增，并发送配置变更通知。此接口不修改后台额度或 `allowed`。
 
 <a id="recognition-records"></a>
 
@@ -8313,7 +8313,7 @@ speech.url 为识别服务相对路径，相对 recognition-srv 解析，并携�
 | `start_time` / `end_time` | string | 可选；带时区的 RFC3339 时间字符串 |
 | `cursor` | integer | 可选；非负整数游标，按任务主键倒序分页（`id < cursor ORDER BY id DESC`），每页 50 条 |
 
-服务端自动按设备绑定代次、`owner_only` 主绑权限和结果留存期过滤不可见记录；响应 `data` 为 `{ "items": [Task...], "next_cursor": 123 | null }`。
+服务端按当前绑定、有效分享与留存期过滤。启用隐私保护的会议和识图记录仅向在任务创建时已领取且仍持有该次分享的访客开放，老分享以升级时间为起点。退出或撤销后重新领取会重算起点；响应 `data` 为 `{ "items": [Task...], "next_cursor": 123 | null }`。
 
 <a id="recognition-record-detail"></a>
 
@@ -8605,7 +8605,7 @@ speech.url 为识别服务相对路径，相对 recognition-srv 解析，并携�
 | `device` | 设备编号 |
 | `kind` | 提醒类型，AI 异常提醒使用 alarm |
 
-读取 AI 异常提醒时，`kind` 取 `alarm`。响应中的 `interval_seconds` 是这台设备已保存的提醒间隔，未设置时为 `null`。`suggested_seconds` 是编辑间隔时的建议值，`enabled` 和 `template_id` 分别给出渠道的可用状态和模板 ID。设备的订阅状态见[查询提醒能力](#push-get-user-capabilities)。
+设备主人和有效分享用户各自设置间隔、各自授权，互不覆盖。新领取的分享不继承先前授权。读取 AI 异常提醒时，`kind` 取 `alarm`。响应中的 `interval_seconds` 是这台设备已保存的提醒间隔，未设置时为 `null`。`suggested_seconds` 是编辑间隔时的建议值，`enabled` 和 `template_id` 分别给出渠道的可用状态和模板 ID。设备的订阅状态见[查询提醒能力](#push-get-user-capabilities)。
 
 <a id="push-put-user-preferences-device-kind"></a>
 
@@ -8655,7 +8655,7 @@ speech.url 为识别服务相对路径，相对 recognition-srv 解析，并携�
 
 **调用方**：小程序。
 
-提交 device_id、票据接口返回的 model_id、app_id、wx.login 取得的 code 和 event_type（alarm）。服务端按当前归属和绑定代次创建有效期 5 分钟的会话，返回 session_id、replace 和 template_id。在用户点击时，向 wx.requestSubscribeDeviceMessage 传入相同的设备 SN、型号、SN 票据和模板。确认身份及回报结果沿用下方接口。
+提交 device_id、票据接口返回的 model_id、app_id、wx.login 取得的 code 和 event_type（alarm）。服务端按当前绑定和访问身份（包括本次分享编号）创建有效期 5 分钟的会话，返回 session_id、replace 和 template_id。在用户点击时，向 wx.requestSubscribeDeviceMessage 传入相同的设备 SN、型号、SN 票据和模板。确认身份及回报结果沿用下方接口。
 
 <a id="push-post-user-subscriptions-id-confirm"></a>
 
@@ -8697,7 +8697,7 @@ speech.url 为识别服务相对路径，相对 recognition-srv 解析，并携�
 |---|---|
 | `id` | 通知跳转参数 ref |
 
-登录用户仍拥有原绑定设备且提醒未满 72 小时时返回 device_id、label_text（模型标签展示文本，可能为空）；否则返回 410/41000。
+登录用户是该条提醒的接收人、仍持有原绑定或原分享且提醒未满 72 小时时返回 device_id、label_text（模型标签展示文本，可能为空）；否则返回 410/41000。
 
 <a id="push-post-internal-events"></a>
 
@@ -8707,7 +8707,7 @@ speech.url 为识别服务相对路径，相对 recognition-srv 解析，并携�
 
 **调用方**：内部服务。
 
-识别服务经内网 POST /v1/push/internal/events，使用 X-Internal-Key。请求字段为 source_event_id（request_id:事件类型）、device_id、bind_id、event_type、registered_at、occurred_at 和可选 label_text（最多 256 字）。新事件类型为 alarm，编号为 request_id:alarm。一次请求仅登记首个成功且 alarm=true 的分析子项，标签只用于展示。时间采用 RFC 3339。响应 data.outcome 为 queued、interval、unsubscribed 或 unconfigured。来源传递 expires_at（RFC 3339）；旧请求从 occurred_at 和回退有效期计算截止。重报复用首次结果。来源代次失效为 410/6006，按音频受理时刻计算已过发送截止的未受理事件为 410/41000，幂等内容冲突为 409/40901。投递队列容量不足时，push 登记 `skipped_overload`，返回 HTTP 429、业务码 42921。公网代理拒绝内部入口。
+识别服务经内网 POST /v1/push/internal/events，使用 X-Internal-Key。请求字段为 source_event_id（request_id:事件类型）、device_id、bind_id、event_type、registered_at、occurred_at 和可选 label_text（最多 256 字）。新事件类型为 alarm，编号为 request_id:alarm。一次请求仅登记首个成功且 alarm=true 的分析子项，标签只用于展示。时间采用 RFC 3339。响应 data.outcome 为 queued、interval、unsubscribed 或 unconfigured。来源传递 expires_at（RFC 3339）；旧请求从 occurred_at 和回退有效期计算截止。同一报警按主人和各有效分享账号分别判断授权、间隔和队列容量，各接收人至多获得一条投递。至少一条入队时返回 queued。重报复用首次结果。来源代次失效为 410/6006，按音频受理时刻计算已过发送截止的未受理事件为 410/41000，幂等内容冲突为 409/40901。投递队列容量不足时，push 登记 `skipped_overload`，返回 HTTP 429、业务码 42921。公网代理拒绝内部入口。
 
 <a id="push-get-internal-events"></a>
 

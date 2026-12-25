@@ -124,7 +124,7 @@ func (s *Service) applyRuntimeAvailability(v *State) {
 func (s *Service) Types(c context.Context) ([]Scheme, error) {
 	v, e := s.store.Types(c)
 	for i := range v {
-		v[i] = PublicScheme(v[i])
+		v[i] = UserScheme(v[i])
 	}
 	return v, e
 }
