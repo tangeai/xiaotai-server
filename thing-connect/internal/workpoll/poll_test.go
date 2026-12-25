@@ -31,7 +31,7 @@ func TestPoolWakesPeersAcrossEmptyClaim(t *testing.T) {
 	var calls atomic.Int32
 	empty := make(chan struct{})
 	hit := make(chan struct{})
-	Run(ctx, 2, time.Minute, func(wake func()) (bool, error) {
+	Run(ctx, 2, time.Minute, nil, func(wake func()) (bool, error) {
 		switch calls.Add(1) {
 		case 1:
 			close(empty)
@@ -57,12 +57,31 @@ func TestPollFailureWaitsEvenAfterWake(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
 	calls := 0
-	Run(ctx, 1, time.Second, func(wake func()) (bool, error) {
+	Run(ctx, 1, time.Second, nil, func(wake func()) (bool, error) {
 		calls++
 		wake()
 		return false, context.DeadlineExceeded
 	})
 	if calls != 1 {
 		t.Fatalf("retried failed operation %d times", calls)
+	}
+}
+
+func TestCommitDuringEmptyClaimWakesOnePoller(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	ready := make(chan struct{}, 1)
+	calls := 0
+	Run(ctx, 1, time.Minute, ready, func(func()) (bool, error) {
+		calls++
+		if calls == 1 {
+			ready <- struct{}{}
+		} else {
+			cancel()
+		}
+		return false, nil
+	})
+	if calls != 2 {
+		t.Fatalf("missed commit during empty claim: %d polls", calls)
 	}
 }

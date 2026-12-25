@@ -723,7 +723,7 @@ func (s *Service) RunVision(ctx context.Context) {
 }
 
 func (s *Service) runPool(ctx context.Context, pool string) {
-	workpoll.Run(ctx, 2, 500*time.Millisecond, func(wake func()) (bool, error) {
+	workpoll.Run(ctx, 2, 500*time.Millisecond, nil, func(wake func()) (bool, error) {
 		worked, err := s.stepPool(ctx, pool, wake)
 		if err != nil && !errors.Is(err, context.Canceled) {
 			slog.Error("recognition worker pool failed", "pool", pool)

@@ -12,8 +12,9 @@ import (
 
 // Run keeps one fast poller. Call wake immediately after a successful claim,
 // before any remote I/O. Each pool has its own broadcast generation so a hit
-// racing another worker's empty SELECT cannot be missed.
-func Run(ctx context.Context, workers int, interval time.Duration, poll func(wake func()) (worked bool, err error)) {
+// racing another worker's empty SELECT cannot be missed. An optional buffered
+// ready hint wakes one worker after a local commit. It must never be closed.
+func Run(ctx context.Context, workers int, interval time.Duration, ready <-chan struct{}, poll func(wake func()) (worked bool, err error)) {
 	var mu sync.Mutex
 	signal := make(chan struct{})
 	wake := func() {
@@ -38,9 +39,11 @@ func Run(ctx context.Context, workers int, interval time.Duration, poll func(wak
 				continue
 			}
 			delay := interval
+			hint := ready
 			if err != nil {
 				// Other workers' successful claims must not accelerate database retries.
 				current = nil
+				hint = nil
 			} else if !fast {
 				if ceiling > interval {
 					delay = backoff.Jitter(ceiling)
@@ -52,6 +55,9 @@ func Run(ctx context.Context, workers int, interval time.Duration, poll func(wak
 			case <-ctx.Done():
 				timer.Stop()
 				return
+			case <-hint:
+				timer.Stop()
+				ceiling = interval
 			case <-current:
 				timer.Stop()
 				ceiling = interval

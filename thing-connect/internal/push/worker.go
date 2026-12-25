@@ -42,6 +42,7 @@ const (
 )
 
 type DeliveryQueue interface {
+	DeliveryReady() <-chan struct{}
 	ClaimPush(context.Context) (*Delivery, error)
 	FinishPush(context.Context, Delivery, Result) error
 	MaintainPush(context.Context) error
@@ -51,7 +52,7 @@ type Channel interface {
 }
 
 func RunDelivery(ctx context.Context, q DeliveryQueue, ch Channel, metrics *DeliveryMetrics) {
-	workpoll.Run(ctx, 8, 250*time.Millisecond, func(wake func()) (bool, error) {
+	workpoll.Run(ctx, 8, 250*time.Millisecond, q.DeliveryReady(), func(wake func()) (bool, error) {
 		d, err := q.ClaimPush(ctx)
 		if errors.Is(err, ErrQueueEmpty) {
 			return false, nil

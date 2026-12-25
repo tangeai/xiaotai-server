@@ -115,24 +115,31 @@ func (p Publisher) send(ctx context.Context, v UserEvent) string {
 	return retry
 }
 func (p Publisher) Run(ctx context.Context) {
-	// Probing must continue every second even when both consumers back off.
+	// Preserve the two publishers' probe budget, staggered by half a second.
+	// Start each delay after the acknowledgement: a fixed ticker can arrive
+	// just before the database deadline and cost another full interval.
+	ready := make(chan struct{}, 1)
 	var probes sync.WaitGroup
 	probes.Add(1)
 	go func() {
 		defer probes.Done()
-		tick := time.NewTicker(time.Second)
-		defer tick.Stop()
+
 		for ctx.Err() == nil {
-			p.probe(ctx)
+			if p.probe(ctx) {
+				select {
+				case ready <- struct{}{}:
+				default:
+				}
+			}
 			select {
 			case <-ctx.Done():
 				return
-			case <-tick.C:
+			case <-time.After(500 * time.Millisecond):
 			}
 		}
 	}()
 	defer probes.Wait()
-	workpoll.Run(ctx, 2, 250*time.Millisecond, func(wake func()) (bool, error) {
+	workpoll.Run(ctx, 2, 250*time.Millisecond, ready, func(wake func()) (bool, error) {
 		batch, err := p.Queue.ClaimUserEvents(ctx, 16)
 		if err == nil && len(batch) > 0 {
 			wake()
@@ -165,7 +172,7 @@ func (p Publisher) Run(ctx context.Context) {
 	})
 }
 
-func (p Publisher) probe(ctx context.Context) {
+func (p Publisher) probe(ctx context.Context) bool {
 	lease, err := p.Queue.ClaimProbe(ctx)
 	if err == nil && lease != "" {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(p.BaseURL, "/")+"/v1/push/internal/auth", nil)
@@ -181,8 +188,11 @@ func (p Publisher) probe(ctx context.Context) {
 		}
 		if err = p.Queue.FinishProbe(ctx, lease, ok); err != nil {
 			slog.Warn("鉴权探测回写失败")
+			return false
 		}
+		return ok
 	}
+	return false
 }
 
 // Retrying the fenced transaction is safe even after an ambiguous COMMIT.
