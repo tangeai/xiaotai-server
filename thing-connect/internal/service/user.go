@@ -21,6 +21,7 @@ import (
 	"thing-connect/internal/captcha"
 	"thing-connect/internal/deviceprofile"
 	"thing-connect/internal/mailer"
+	"thing-connect/internal/sendlimit"
 	"thing-connect/internal/store"
 )
 
@@ -48,6 +49,7 @@ type OnlineChecker interface {
 // Delivery IDs distinguish overlapping sends even if their six-digit codes match.
 type UserCache interface {
 	store.CacheStore
+	ReserveEmailSend(context.Context, string, string, sendlimit.Policy) (time.Duration, error)
 	// Reserve both failure budgets before checking the password. ErrRateLimit
 	// means admission was denied. Release when credentials are verified or
 	// authentication could not run.
@@ -64,15 +66,14 @@ type UserService struct {
 	user                    store.UserStore
 	cache                   UserCache
 	captcha                 captcha.Verifier
+	loginCaptchaDisabled    bool
 	mailer                  mailer.Mailer
 	passwordResetEmailQueue PasswordResetEmailQueue
 	jwtSecret               string
 	cfg                     ServiceConfig
 	runtimeMu               sync.RWMutex
 	templates               map[string]EmailTemplate
-	emailSendWindow         time.Duration
-	emailSendMaxPerEmail    int
-	emailSendMaxPerIP       int
+	emailPolicy             sendlimit.Policy
 	defaultBindQuota        int
 }
 
@@ -93,10 +94,6 @@ type PasswordResetEmailQueue interface {
 const (
 	passwordResetMailQueueSize = 256
 	passwordResetMailWorkers   = 2
-
-	defaultEmailSendWindow      = 15 * time.Minute
-	defaultEmailSendMaxPerEmail = 5
-	defaultEmailSendMaxPerIP    = 20
 
 	loginWindow             = 15 * time.Minute
 	loginAttemptsPerIP      = 40
@@ -124,6 +121,7 @@ const (
 )
 
 type passwordResetMailJob struct {
+	audit sendAudit
 	email string
 	token string
 }
@@ -133,6 +131,7 @@ type passwordResetMailJob struct {
 // user can safely request a new code if a process restart drops a queued job.
 type InMemoryPasswordResetEmailQueue struct {
 	jobs    chan passwordResetMailJob
+	slots   chan struct{} // Reserve space so admission is logged before a worker can finish.
 	deliver func(context.Context, string) error
 	gate    PasswordResetMailGate
 }
@@ -146,6 +145,7 @@ func NewInMemoryPasswordResetEmailQueue(
 	}
 	return &InMemoryPasswordResetEmailQueue{
 		jobs:    make(chan passwordResetMailJob, passwordResetMailQueueSize),
+		slots:   make(chan struct{}, passwordResetMailQueueSize),
 		deliver: deliver,
 		gate:    gate,
 	}, nil
@@ -156,11 +156,15 @@ func (q *InMemoryPasswordResetEmailQueue) Enqueue(ctx context.Context, email str
 	if err != nil {
 		return fmt.Errorf("password reset mail gate: %w", err)
 	}
+	audit, _ := ctx.Value(sendAuditKey{}).(sendAudit)
 	if !acquired {
+		audit.log("skipped")
 		return nil
 	}
 	select {
-	case q.jobs <- passwordResetMailJob{email: email, token: token}:
+	case q.slots <- struct{}{}:
+		audit.log("queued")
+		q.jobs <- passwordResetMailJob{email: email, token: token, audit: audit}
 		return nil
 	default:
 		q.release(passwordResetMailJob{email: email, token: token})
@@ -172,7 +176,7 @@ func (q *InMemoryPasswordResetEmailQueue) release(job passwordResetMailJob) {
 	ctx, cancel := context.WithTimeout(context.Background(), passwordResetMailGateTimeout)
 	defer cancel()
 	if err := q.gate.Release(ctx, job.email, job.token); err != nil {
-		slog.Warn("password reset mail gate release failed", "err", err)
+		slog.Warn("password reset mail gate release failed")
 	}
 }
 
@@ -196,13 +200,14 @@ func (q *InMemoryPasswordResetEmailQueue) runWorker(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case job := <-q.jobs:
+			<-q.slots
 			// Finish an admitted SMTP operation before releasing its gate on shutdown.
 			deliveryCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
-			err := q.deliver(deliveryCtx, job.email)
+			err := q.deliver(context.WithValue(deliveryCtx, sendAuditKey{}, job.audit), job.email)
 			cancel()
 			q.release(job)
 			if err != nil {
-				slog.Warn("password reset email delivery failed", "err", err)
+				slog.Warn("password reset email delivery failed")
 			}
 		}
 	}
@@ -216,25 +221,41 @@ func NewUserService(
 	jwtSecret string,
 	cfg ServiceConfig,
 ) *UserService {
+	policy, _ := sendlimit.Email([]byte(sendlimit.EmailDefault))
 	return &UserService{
-		user:                 user,
-		cache:                cache,
-		captcha:              captcha,
-		mailer:               mailer,
-		jwtSecret:            jwtSecret,
-		cfg:                  cfg,
-		templates:            map[string]EmailTemplate{},
-		emailSendWindow:      defaultEmailSendWindow,
-		emailSendMaxPerEmail: defaultEmailSendMaxPerEmail,
-		emailSendMaxPerIP:    defaultEmailSendMaxPerIP,
-		defaultBindQuota:     cfg.QuotaPerUser,
+		user:             user,
+		cache:            cache,
+		captcha:          captcha,
+		mailer:           mailer,
+		jwtSecret:        jwtSecret,
+		cfg:              cfg,
+		templates:        map[string]EmailTemplate{},
+		emailPolicy:      policy,
+		defaultBindQuota: cfg.QuotaPerUser,
 	}
+}
+
+// CaptchaEnforced excludes both explicit opt-out and unavailable state.
+func (s *UserService) CaptchaEnforced() bool {
+	s.runtimeMu.RLock()
+	defer s.runtimeMu.RUnlock()
+	return s.captcha != nil && !s.loginCaptchaDisabled
 }
 
 func (s *UserService) UpdateCaptcha(value captcha.Verifier) {
 	s.runtimeMu.Lock()
 	s.captcha = value
+	s.loginCaptchaDisabled = false
 	s.runtimeMu.Unlock()
+}
+
+// DisableLoginCaptcha is only for an explicitly disabled captcha publication.
+// A missing verifier alone never exempts password login or code delivery.
+func (s *UserService) DisableLoginCaptcha() {
+	s.runtimeMu.Lock()
+	defer s.runtimeMu.Unlock()
+	s.captcha = nil
+	s.loginCaptchaDisabled = true
 }
 
 func (s *UserService) UpdateMailer(value mailer.Mailer) {
@@ -261,10 +282,10 @@ func (s *UserService) UpdateDefaultBindQuota(value int) {
 	s.runtimeMu.Unlock()
 }
 
-func (s *UserService) UpdateEmailRateLimit(window time.Duration, maxPerEmail, maxPerIP int) {
+func (s *UserService) UpdateEmailRateLimit(p sendlimit.Policy) {
 	s.runtimeMu.Lock()
-	s.emailSendWindow, s.emailSendMaxPerEmail, s.emailSendMaxPerIP = window, maxPerEmail, maxPerIP
-	s.runtimeMu.Unlock()
+	defer s.runtimeMu.Unlock()
+	s.emailPolicy = p
 }
 
 func (s *UserService) UpdateEmailTemplate(key string, value EmailTemplate) {
@@ -273,14 +294,14 @@ func (s *UserService) UpdateEmailTemplate(key string, value EmailTemplate) {
 	s.runtimeMu.Unlock()
 }
 
-func (s *UserService) runtimeSnapshot() (captcha.Verifier, mailer.Mailer, ServiceConfig, map[string]EmailTemplate, time.Duration, int, int) {
+func (s *UserService) runtimeSnapshot() (captcha.Verifier, mailer.Mailer, ServiceConfig, map[string]EmailTemplate, sendlimit.Policy) {
 	s.runtimeMu.RLock()
 	defer s.runtimeMu.RUnlock()
 	templates := make(map[string]EmailTemplate, len(s.templates))
 	for key, value := range s.templates {
 		templates[key] = value
 	}
-	return s.captcha, s.mailer, s.cfg, templates, s.emailSendWindow, s.emailSendMaxPerEmail, s.emailSendMaxPerIP
+	return s.captcha, s.mailer, s.cfg, templates, s.emailPolicy
 }
 
 // SetPasswordResetEmailQueue enables asynchronous reset-email delivery. It
@@ -290,6 +311,9 @@ func (s *UserService) SetPasswordResetEmailQueue(queue PasswordResetEmailQueue) 
 }
 
 func verifyCaptcha(ctx context.Context, verifier captcha.Verifier, token captcha.CaptchaToken) error {
+	if verifier == nil {
+		return ErrCaptchaUnavailable
+	}
 	err := verifier.Verify(ctx, token)
 	switch {
 	case err == nil:
@@ -308,14 +332,17 @@ func verifyCaptcha(ctx context.Context, verifier captcha.Verifier, token captcha
 // The code is stored in Redis under key "email_code:{email}" with TTL = cfg.CodeTTL.
 func (s *UserService) SendCode(ctx context.Context, email, clientIP string, tok captcha.CaptchaToken) error {
 	email = normalizeEmail(email)
-	verifier, _, _, _, _, _, _ := s.runtimeSnapshot()
-	if err := verifyCaptcha(ctx, verifier, tok); err != nil {
+	audit, err := s.admitEmail(ctx, email, clientIP, "registration", tok)
+	if err != nil {
 		return err
 	}
-	if err := s.limitEmailCodeSend(ctx, email, clientIP); err != nil {
-		return err
+	err = s.sendEmailCode(ctx, email, email, "registration", registrationCodeEmail)
+	if err != nil {
+		audit.log("error")
+	} else {
+		audit.log("sent")
 	}
-	return s.sendEmailCode(ctx, email, email, "registration", registrationCodeEmail)
+	return err
 }
 
 // SendPasswordResetCode validates and rate-limits the public request, then queues it for
@@ -324,29 +351,52 @@ func (s *UserService) SendCode(ctx context.Context, email, clientIP string, tok 
 // registered.
 func (s *UserService) SendPasswordResetCode(ctx context.Context, email, clientIP string, tok captcha.CaptchaToken) error {
 	email = normalizeEmail(email)
-	verifier, _, _, _, _, _, _ := s.runtimeSnapshot()
-	if err := verifyCaptcha(ctx, verifier, tok); err != nil {
-		return err
-	}
-	if err := s.limitEmailCodeSend(ctx, email, clientIP); err != nil {
+	audit, err := s.admitEmail(ctx, email, clientIP, "password_reset", tok)
+	if err != nil {
 		return err
 	}
 	if s.passwordResetEmailQueue == nil {
-		return fmt.Errorf("service.SendPasswordResetCode: email queue is not configured")
+		audit.log("error")
+		return errors.New("reset queue unavailable")
 	}
-	if err := s.passwordResetEmailQueue.Enqueue(ctx, email); err != nil {
+	if err := s.passwordResetEmailQueue.Enqueue(context.WithValue(ctx, sendAuditKey{}, audit), email); err != nil {
 		if errors.Is(err, ErrPasswordResetMailQueueFull) {
+			audit.log("not_sent")
 			return ErrRateLimit
 		}
-		return fmt.Errorf("service.SendPasswordResetCode Enqueue: %w", err)
+		audit.log("error")
+		return errors.New("reset queue admission failed")
 	}
 	return nil
 }
 
-// DeliverPasswordResetCode sends an admitted code without checking account status.
+// DeliverPasswordResetCode checks eligibility only after asynchronous admission.
 func (s *UserService) DeliverPasswordResetCode(ctx context.Context, email string) error {
 	email = normalizeEmail(email)
-	return s.sendEmailCode(ctx, email, passwordResetCodeKey(email), "password_reset", passwordResetCodeEmail)
+	audit, public := ctx.Value(sendAuditKey{}).(sendAudit)
+	user, err := s.user.GetUserByEmail(ctx, email)
+	if err != nil {
+		audit.log("error")
+		return errors.New("reset account lookup failed")
+	}
+	if user == nil || user.Status != 1 {
+		audit.log("skipped")
+		return nil
+	}
+	if public {
+		verifier, _, _, _, _ := s.runtimeSnapshot()
+		if verifier == nil {
+			audit.log("not_sent")
+			return ErrCaptchaUnavailable
+		}
+	}
+	err = s.sendEmailCode(ctx, email, passwordResetCodeKey(email), "password_reset", passwordResetCodeEmail)
+	if err != nil {
+		audit.log("error")
+	} else {
+		audit.log("sent")
+	}
+	return err
 }
 
 type emailCodeMessage struct {
@@ -371,9 +421,9 @@ func (s *UserService) sendEmailCode(
 		return fmt.Errorf("email delivery generation: %w", err)
 	}
 	delivery := fmt.Sprintf("%x", generation)
-	_, activeMailer, cfg, templates, _, _, _ := s.runtimeSnapshot()
+	_, activeMailer, cfg, templates, _ := s.runtimeSnapshot()
 	if err := s.cache.SetEmailCodeDelivery(ctx, cacheKey, code, delivery, cfg.CodeTTL); err != nil {
-		return fmt.Errorf("service.SendCode SetEmailCode: %w", err)
+		return errors.New("verification email delivery failed")
 	}
 
 	message := buildMessage(code, cfg.CodeTTL)
@@ -392,7 +442,7 @@ func (s *UserService) sendEmailCode(
 	}
 	if sendErr != nil {
 		_ = s.cache.DiscardEmailCodeDelivery(ctx, cacheKey, delivery)
-		return fmt.Errorf("service.SendCode Send: %w", sendErr)
+		return errors.New("verification email delivery failed")
 	}
 	return nil
 }
@@ -472,21 +522,31 @@ const (
 	passwordResetIPMaxAttempts    = 20
 )
 
-func (s *UserService) limitEmailCodeSend(ctx context.Context, email, clientIP string) error {
-	_, _, _, _, window, maxEmail, maxIP := s.runtimeSnapshot()
-	emailAttempts, err := s.cache.IncrRateLimitAttempt(ctx, "email-code:send:email:"+email, window)
-	if err != nil {
-		return fmt.Errorf("service email-code send email rate limit: %w", err)
-	}
-	if emailAttempts > int64(maxEmail) {
+func (s *UserService) limitEmailCodeSend(ctx context.Context, email, clientIP string, policy sendlimit.Policy) error {
+	ip := canonicalIP(clientIP)
+	if ip == "" {
 		return ErrRateLimit
 	}
-	ipAttempts, err := s.cache.IncrRateLimitAttempt(ctx, "email-code:send:ip:"+strings.TrimSpace(clientIP), window)
-	if err != nil {
-		return fmt.Errorf("service email-code send IP rate limit: %w", err)
+	local, domain, _ := strings.Cut(email, "@")
+	base, _, _ := strings.Cut(local, "+")
+	if base == "" {
+		base = local
 	}
-	if ipAttempts > int64(maxIP) {
-		return ErrRateLimit
+
+	return sendAdmission(s.cache.ReserveEmailSend(ctx, base+"@"+domain, ip, policy))
+}
+
+type SendLimitError struct{ RetryAfter time.Duration }
+
+func (*SendLimitError) Error() string { return ErrRateLimit.Error() }
+func (*SendLimitError) Unwrap() error { return ErrRateLimit }
+
+func sendAdmission(wait time.Duration, err error) error {
+	if err != nil {
+		return errors.New("verification code admission unavailable")
+	}
+	if wait > 0 {
+		return &SendLimitError{RetryAfter: wait}
 	}
 	return nil
 }
@@ -552,9 +612,13 @@ func (s *UserService) createEmailAccount(ctx context.Context, email, password, c
 // Login verifies the captcha token, then authenticates the user.
 func (s *UserService) Login(ctx context.Context, email, password string, tok captcha.CaptchaToken) (string, int64, error) {
 	email = normalizeEmail(email)
-	verifier, _, _, _, _, _, _ := s.runtimeSnapshot()
-	if err := verifyCaptcha(ctx, verifier, tok); err != nil {
-		return "", 0, err
+	s.runtimeMu.RLock()
+	verifier, disabled := s.captcha, s.loginCaptchaDisabled
+	s.runtimeMu.RUnlock()
+	if !disabled {
+		if err := verifyCaptcha(ctx, verifier, tok); err != nil {
+			return "", 0, err
+		}
 	}
 	ip := canonicalIP(tok.UserIP)
 	accountSource := fmt.Sprintf("%x", sha256.Sum256([]byte(email+"\x00"+ip)))
@@ -647,7 +711,7 @@ func (s *UserService) ResetPassword(ctx context.Context, email, password, code, 
 }
 
 func (s *UserService) limitPasswordResetAttempts(ctx context.Context, email, clientIP string) error {
-	_, _, cfg, _, _, _, _ := s.runtimeSnapshot()
+	_, _, cfg, _, _ := s.runtimeSnapshot()
 	emailAttempts, err := s.cache.IncrRateLimitAttempt(ctx, "password-reset:verify:email:"+email, cfg.CodeTTL)
 	if err != nil {
 		return fmt.Errorf("service.ResetPassword email rate limit: %w", err)
@@ -724,7 +788,7 @@ func (s *UserService) UpdateDeviceName(
 }
 
 func (s *UserService) issueJWT(userID, authRevision int64) (string, error) {
-	_, _, cfg, _, _, _, _ := s.runtimeSnapshot()
+	_, _, cfg, _, _ := s.runtimeSnapshot()
 	claims := jwt.MapClaims{
 		"user_id":       userID,
 		"auth_revision": authRevision,

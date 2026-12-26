@@ -124,3 +124,28 @@ func TestOTADownloadURLsAreOmittedFromBodyLogs(t *testing.T) {
 		}
 	}
 }
+
+func TestSendCodeLogPrivacy(t *testing.T) {
+	var logs bytes.Buffer
+	prev := slog.Default()
+	defer slog.SetDefault(prev)
+	slog.SetDefault(newLoggerWith(&logs, "debug", "json"))
+	r := gin.New()
+	if err := r.SetTrustedProxies([]string{"192.0.2.1"}); err != nil {
+		t.Fatal(err)
+	}
+	r.Use(BodyLog())
+	for _, path := range []string{"/v1/user/send-code", "/v1/user/password-reset/send-code", "/v1/user/phone/send-code", "/v1/user/phone/password-reset/send-code"} {
+		logs.Reset()
+		r.POST(path, func(c *gin.Context) { c.JSON(200, gin.H{"code": 200}) })
+		req := httptest.NewRequest("POST", path+"?email=private", strings.NewReader(`{"email":"private@example.test","phone":"19900000000","captcha":"proof"}`))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Forwarded-For", "198.51.100.42")
+		req.Header.Set("Authorization", "Bearer abcdefghprivate")
+		r.ServeHTTP(httptest.NewRecorder(), req)
+		out := logs.String()
+		if !strings.Contains(out, `"client_ip":"198.51.100.42"`) || strings.Contains(out, "private") || strings.Contains(out, "proof") || strings.Contains(out, "19900000000") {
+			t.Fatal("missing client IP or exposed send details", path)
+		}
+	}
+}

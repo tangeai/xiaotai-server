@@ -118,6 +118,7 @@ export const configNames: Record<string, string> = {
   'email.template.registration_code': '注册验证码邮件',
   'email.template.password_reset_code': '找回密码验证码邮件',
   'email.code_ttl': '邮件验证码有效期',
+  'sms.send_rate_limit': '短信发送限频',
   'email.send_rate_limit': '邮件发送限频',
   'user.default_bind_quota': '新用户默认绑定额度',
   'user.device_share_policy': '设备分享邀请有效期',

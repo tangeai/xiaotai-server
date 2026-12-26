@@ -364,15 +364,8 @@ func validateDraft(draft Draft) error {
 			return fmt.Errorf("%w: 对外访问地址必须是完整 HTTP(S) 地址", ErrInvalidInput)
 		}
 	}
-	for _, proxy := range draft.Network.TrustedProxies {
-		if proxy == "" || proxy != strings.TrimSpace(proxy) {
-			return fmt.Errorf("%w: 可信代理格式无效", ErrInvalidInput)
-		}
-		if net.ParseIP(proxy) == nil {
-			if _, _, err := net.ParseCIDR(proxy); err != nil {
-				return fmt.Errorf("%w: 可信代理必须是 IP 或 CIDR", ErrInvalidInput)
-			}
-		}
+	if err := baseconfig.ValidateTrustedProxies(draft.Network.TrustedProxies); err != nil {
+		return fmt.Errorf("%w: %w", ErrInvalidInput, err)
 	}
 	if strings.TrimSpace(draft.Admin.Email) == "" || !strings.Contains(draft.Admin.Email, "@") {
 		return fmt.Errorf("%w: 管理员邮箱无效", ErrInvalidInput)

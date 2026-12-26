@@ -23,7 +23,6 @@ import (
 	"thing-connect/internal/bindlimit"
 	"thing-connect/internal/boardcatalog"
 	"thing-connect/internal/cache"
-	captchapkg "thing-connect/internal/captcha"
 	"thing-connect/internal/cataloghttp"
 	cleanupoutbox "thing-connect/internal/cleanup"
 	"thing-connect/internal/config"
@@ -104,7 +103,7 @@ func main() {
 	bindStore := mysqlstore.NewBindStore(sqlDB)
 	cacheStore := mysqlstore.NewCacheStore(rdb)
 
-	userSvc := service.NewUserService(userStore, cacheStore, captchapkg.DevVerifier{}, mailerpkg.DisabledMailer{}, cfg.JWTSecret, svcCfg)
+	userSvc := service.NewUserService(userStore, cacheStore, nil, mailerpkg.DisabledMailer{}, cfg.JWTSecret, svcCfg)
 	phoneCodes, err := service.NewPhoneCodes(cache.NewPhoneCodeStore(rdb), []byte(cfg.Internal.Key))
 	if err != nil {
 		log.Fatalf("phone codes: %v", err)

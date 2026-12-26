@@ -12,7 +12,9 @@ import (
 	"github.com/jmoiron/sqlx"
 	"github.com/redis/go-redis/v9"
 
+	"thing-connect/internal/cache/sendquota"
 	"thing-connect/internal/model"
+	"thing-connect/internal/sendlimit"
 	"thing-connect/internal/store"
 )
 
@@ -694,4 +696,9 @@ func (s *cacheStore) ConsumeRegistrationEmailCode(ctx context.Context, email, co
 		return 0
 	`, []string{"email_code:" + email, registrationEmailAttemptsKey(email), "email_code_delivery:" + email}, code, maxAttempts).Int()
 	return result == 1, result == -1, err
+}
+
+func (s *cacheStore) ReserveEmailSend(ctx context.Context, email, ip string, p sendlimit.Policy) (time.Duration, error) {
+	const prefix = "password_reset_attempt:email-code:send:"
+	return sendquota.Reserve(ctx, s.rdb, prefix, "email:"+email, "ip:"+ip, prefix+"cooldown:email:"+email, p)
 }

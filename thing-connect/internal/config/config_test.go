@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -159,6 +160,24 @@ func TestHTTPPortOverride(t *testing.T) {
 	for _, bad := range []string{"0", "65536", "90x1", "-1"} {
 		if err := cfg.applyHTTPPortOverride(bad); err == nil {
 			t.Errorf("accepted %q", bad)
+		}
+	}
+}
+
+func TestTrustedProxyPrefix(t *testing.T) {
+	for _, tc := range []struct{ proxies, reason string }{
+		{"[]", ""}, {"['127.0.0.1','::1','10.0.0.0/8','2001:db8::/32']", ""},
+		{"['bad-ip']", "server.trusted_proxies"}, {"['0.0.0.0/0']", "/0"},
+		{"['203.0.113.4/0']", "/0"}, {"['::/0']", "/0"}, {"['2001:db8::1/0']", "/0"}, {"['::ffff:127.0.0.1/0']", "/0"},
+	} {
+		p := filepath.Join(t.TempDir(), "proxy.yaml")
+		data := "jwt_secret: fixture-secret\nserver:\n  http_port: 9003\n  trusted_proxies: " + tc.proxies + "\n"
+		if err := os.WriteFile(p, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+		_, err := LoadFile(p)
+		if tc.reason == "" && err != nil || tc.reason != "" && (err == nil || !strings.Contains(err.Error(), tc.reason)) {
+			t.Errorf("LoadFile with %s: got %v, want %q", tc.proxies, err, tc.reason)
 		}
 	}
 }

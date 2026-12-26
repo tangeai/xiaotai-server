@@ -249,6 +249,9 @@ export function FriendlyConfigFields({
   );
   return (
     <>
+      {configKey === 'smtp' && (
+        <Alert type="info" message="启用 SMTP 前，请先发布并启用有效的人机验证配置。" />
+      )}
       {configKey === 'captcha' && (
         <Alert
           className="form-alert"
@@ -290,6 +293,10 @@ export function FriendlyConfigFields({
             required={required}
             rules={[
               ...(enforceRequired ? [{ required: true, message: `请填写${field.label}` }] : []),
+              ...(['sms.send_rate_limit', 'email.send_rate_limit'].includes(configKey) &&
+              field.kind === 'number'
+                ? [{ type: 'integer' as const, min: 1, max: 2147483647, message: '请输入正整数' }]
+                : []),
               ...(field.kind === 'number' && field.min !== undefined
                 ? [{ type: 'number' as const, min: field.min }]
                 : []),

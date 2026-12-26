@@ -799,3 +799,17 @@ func TestDraftStillRequiresBothDatabaseCredentials(t *testing.T) {
 		})
 	}
 }
+
+func TestDraftTrustedProxies(t *testing.T) {
+	d := testDraft()
+	for _, proxy := range []string{"192.0.2.1/0", "2001:db8::1/0"} {
+		d.Network.TrustedProxies = []string{proxy}
+		if validateDraft(d) == nil {
+			t.Errorf("accepted %s", proxy)
+		}
+	}
+	d.Network.TrustedProxies = []string{"127.0.0.1", "10.0.0.0/24"}
+	if err := validateDraft(d); err != nil {
+		t.Fatal(err)
+	}
+}

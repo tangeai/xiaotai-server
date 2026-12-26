@@ -9,12 +9,13 @@ import (
 	"time"
 
 	"thing-connect/internal/cache"
+	"thing-connect/internal/sendlimit"
 	"thing-connect/internal/testenv"
 )
 
 func TestPhoneCodesRedisConcurrencyAndAttempts(t *testing.T) {
 	cfg := testenv.LoadConfigOrSkip(t, "../../tests/testdata/config.yaml")
-	redis := testenv.OpenRedisOrSkip(t, cfg)
+	redis := testenv.OpenSendRedisOrSkip(t, cfg)
 	defer redis.Close()
 	ctx := context.Background()
 	store := cache.NewPhoneCodeStore(redis)
@@ -95,14 +96,18 @@ func TestPhoneCodesRedisConcurrencyAndAttempts(t *testing.T) {
 
 func TestPhoneSendLimitsChargeOnlyAdmittedRequests(t *testing.T) {
 	cfg := testenv.LoadConfigOrSkip(t, "../../tests/testdata/config.yaml")
-	rdb := testenv.OpenRedisOrSkip(t, cfg)
+	rdb := testenv.OpenSendRedisOrSkip(t, cfg)
 	defer rdb.Close()
 	store := cache.NewPhoneCodeStore(rdb)
 	ctx := context.Background()
+
 	key := fmt.Sprintf("fixture-admission-%d", time.Now().UnixNano())
 	allow := func(phone, ip string, want bool) {
 		t.Helper()
-		got, err := store.AllowSend(ctx, phone+key, ip+key, 5, 1, time.Minute, time.Minute)
+		p, _ := sendlimit.SMS([]byte(sendlimit.SMSDefault))
+		p.IP = 1
+		wait, err := store.AllowSend(ctx, phone+key, ip+key, p)
+		got := wait == 0
 		if err != nil || got != want {
 			t.Fatalf("admission for %s/%s = %v, err=%v", phone, ip, got, err)
 		}

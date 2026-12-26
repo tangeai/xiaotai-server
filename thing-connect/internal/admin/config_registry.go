@@ -8,7 +8,10 @@ import (
 	"net/url"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
+	"time"
+
 	"thing-connect/internal/bindlimit"
 	"thing-connect/internal/brokerapi"
 	"thing-connect/internal/config"
@@ -17,11 +20,11 @@ import (
 	"thing-connect/internal/push"
 	"thing-connect/internal/recognition"
 	"thing-connect/internal/room"
+	"thing-connect/internal/sendlimit"
 	"thing-connect/internal/sitebrand"
 	alisms "thing-connect/internal/sms/aliyun"
 	"thing-connect/internal/weblanguage"
 	"thing-connect/internal/webnav"
-	"time"
 )
 
 var validNamespaces = map[string]bool{
@@ -94,7 +97,8 @@ func DefaultConfigRegistry() *ConfigRegistry {
 		def("user-server", "email.template.registration_code", "email_template", "注册验证码邮件", `{"enabled":true,"subject":"{{product_name}} 注册验证码","html_body":"<p>验证码：{{code}}</p><p>{{expires_in_minutes}} 分钟内有效</p>","text_body":"验证码：{{code}}"}`, nil, []string{"user-server"}, validateEmailTemplate),
 		def("user-server", "email.template.password_reset_code", "email_template", "找回密码验证码邮件", `{"enabled":true,"subject":"{{product_name}} 找回密码验证码","html_body":"<p>验证码：{{code}}</p><p>{{expires_in_minutes}} 分钟内有效</p>","text_body":"验证码：{{code}}"}`, nil, []string{"user-server"}, validateEmailTemplate),
 		def("user-server", "email.code_ttl", "email_policy", "邮件验证码有效期", `{"duration":"5m"}`, nil, []string{"user-server"}, validateDurationFields("duration")),
-		def("user-server", "email.send_rate_limit", "email_policy", "邮件发送限频", `{"window":"15m","max_per_email":5,"max_per_ip":20}`, nil, []string{"user-server"}, validateRateLimit),
+		def("user-server", "email.send_rate_limit", "email_policy", "邮件发送限频", sendlimit.EmailDefault, nil, []string{"user-server"}, func(raw json.RawMessage) error { _, err := sendlimit.Email(raw); return err }),
+		def("user-server", "sms.send_rate_limit", "sms", "短信发送限频", sendlimit.SMSDefault, nil, []string{"user-server"}, func(raw json.RawMessage) error { _, err := sendlimit.SMS(raw); return err }),
 		def("user-server", "user.default_bind_quota", "user", "新用户默认绑定额度", `{"quota":10}`, nil, []string{"user-server"}, validatePositiveFields("quota")),
 		def("user-server", "user.bind_attempt_policy", "user", "设备绑定失败限制", bindlimit.DefaultConfigJSON, nil, []string{"user-server"}, validateBindAttemptPolicy),
 		def("user-server", deviceshare.ConfigKey, "user", "设备分享邀请有效期", deviceshare.DefaultConfigJSON, nil, []string{"user-server"}, func(raw json.RawMessage) error {
@@ -378,12 +382,28 @@ func validateCaptcha(raw json.RawMessage) error {
 		return fmt.Errorf("启用人机验证时，服务商必须选择%s", captchaProviderLabels())
 	}
 	captchaID, _ := stringField(object, "captcha_id")
-	if captchaID == "" {
+	if strings.TrimSpace(captchaID) == "" {
 		return errors.New("启用人机验证时必须填写验证码场景 ID")
 	}
 	publicConfig, ok := object["public_config"].(map[string]any)
 	if !ok {
 		return errors.New("人机验证公开参数 public_config 必须是对象")
+	}
+	for _, v := range publicConfig {
+		if _, ok := v.(string); !ok {
+			return errors.New("人机验证公开参数必须使用字符串")
+		}
+	}
+	if provider == "tencent" {
+		mini, _ := publicConfig["mini_program_captcha_id"].(string)
+		for _, v := range []string{captchaID, mini} {
+			if v == "" {
+				continue
+			}
+			if id, err := strconv.ParseUint(v, 10, 64); err != nil || id == 0 {
+				return errors.New("腾讯验证码场景 ID 必须为正整数")
+			}
+		}
 	}
 	if provider == "aliyun" {
 		prefix, _ := publicConfig["prefix"].(string)
@@ -433,13 +453,6 @@ func validateEmailTemplate(raw json.RawMessage) error {
 		return errors.New("验证码邮件模板必须包含 {{code}} 变量")
 	}
 	return nil
-}
-
-func validateRateLimit(raw json.RawMessage) error {
-	if err := validateDurationFields("window")(raw); err != nil {
-		return err
-	}
-	return validatePositiveFields("max_per_email", "max_per_ip")(raw)
 }
 
 func validateWechatApps(raw json.RawMessage) error {

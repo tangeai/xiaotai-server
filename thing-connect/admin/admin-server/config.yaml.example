@@ -1,7 +1,7 @@
 server:
   http_port: 9000
   static_dir: "static"
-  trusted_proxies: []  # Add only the reverse-proxy CIDRs that set client IP headers.
+  trusted_proxies: []  # Direct connections only. Behind a proxy list its exact IP/CIDR. Never use /0.
 
 log:
   level: info

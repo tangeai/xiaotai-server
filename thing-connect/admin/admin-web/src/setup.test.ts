@@ -295,3 +295,20 @@ test('first-run form defers MQTT configuration until Admin is ready', async () =
     await vite.close();
   }
 });
+
+test('setup rejects wildcard proxy networks but allows direct connections and narrow proxies', async () => {
+  const vite = await createServer({
+    appType: 'custom',
+    logLevel: 'silent',
+    server: { middlewareMode: true },
+  });
+  try {
+    const { trustedProxyPattern } = await vite.ssrLoadModule('/src/setup.tsx');
+    for (const input of ['0.0.0.0/0', '::/0', '127.0.0.1, 192.0.2.1/00', '2001:db8::1/0,::1'])
+      assert.equal(trustedProxyPattern.test(input), false);
+    for (const input of ['', '127.0.0.1, ::1', '172.29.80.0/24'])
+      assert.equal(trustedProxyPattern.test(input), true);
+  } finally {
+    await vite.close();
+  }
+});

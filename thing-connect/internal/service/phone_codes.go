@@ -10,8 +10,10 @@ import (
 	"fmt"
 	"math/big"
 	"regexp"
+	"sync/atomic"
 	"time"
 
+	"thing-connect/internal/sendlimit"
 	"thing-connect/internal/smslog"
 )
 
@@ -23,9 +25,6 @@ const (
 
 	phoneCodeTTL        = 5 * time.Minute
 	phoneCodeAttempts   = 5
-	phoneSendWindow     = 15 * time.Minute
-	phoneSendPerNumber  = 5
-	phoneSendPerIP      = 20
 	phoneVerifyPerIP    = 30
 	phoneDeliveryLimit  = 10 * time.Second
 	phoneReservationTTL = 30 * time.Second
@@ -41,7 +40,7 @@ var (
 // PhoneCodeStore keeps code ownership, publication and consumption atomic across instances.
 type PhoneCodeStore interface {
 	AllowRequest(ctx context.Context, key string, maxRequests int, window time.Duration) (bool, error)
-	AllowSend(ctx context.Context, phoneKey, ipKey string, numberLimit, ipLimit int, window, cooldown time.Duration) (bool, error)
+	AllowSend(ctx context.Context, phoneKey, ipKey string, p sendlimit.Policy) (time.Duration, error)
 	ReserveDelivery(ctx context.Context, key, delivery string, ttl time.Duration) (bool, error)
 	PublishDelivery(ctx context.Context, key, delivery, digest string, attempts int, ttl time.Duration) (bool, error)
 	ReleaseDelivery(ctx context.Context, key, delivery string) error
@@ -61,8 +60,9 @@ func (e *PhoneCodeRejection) Error() string { return ErrPhoneCodeRejected.Error(
 func (e *PhoneCodeRejection) Unwrap() error { return ErrPhoneCodeRejected }
 
 type PhoneCodes struct {
-	store PhoneCodeStore
-	key   []byte
+	store  PhoneCodeStore
+	policy atomic.Pointer[sendlimit.Policy]
+	key    []byte
 }
 
 // NewPhoneCodes takes a shared secret so instances derive the same opaque
@@ -71,7 +71,13 @@ func NewPhoneCodes(store PhoneCodeStore, secret []byte) (*PhoneCodes, error) {
 	if store == nil || len(secret) < 32 {
 		return nil, errors.New("phone codes require a store and a shared secret of at least 32 bytes")
 	}
-	return &PhoneCodes{store: store, key: append([]byte(nil), secret...)}, nil
+	s := &PhoneCodes{store: store, key: append([]byte(nil), secret...)}
+	p, err := sendlimit.SMS([]byte(sendlimit.SMSDefault))
+	if err != nil {
+		return nil, err
+	}
+	s.policy.Store(&p)
+	return s, nil
 }
 
 // AllowSend runs before enqueueing a public request, independent of account
@@ -84,14 +90,8 @@ func (s *PhoneCodes) AllowSend(ctx context.Context, phone, clientIP string) erro
 	if ip == "" {
 		return ErrRateLimit
 	}
-	allowed, err := s.store.AllowSend(ctx, s.digest(phone), s.digest(ip), phoneSendPerNumber, phoneSendPerIP, phoneSendWindow, time.Minute)
-	if err != nil {
-		return fmt.Errorf("limit phone code send: %w", err)
-	}
-	if !allowed {
-		return ErrRateLimit
-	}
-	return nil
+	wait, err := s.store.AllowSend(ctx, s.digest(phone), s.digest(ip), *s.policy.Load())
+	return sendAdmission(wait, err)
 }
 
 // Deliver runs after request admission.

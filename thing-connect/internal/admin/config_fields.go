@@ -80,11 +80,8 @@ func defaultConfigFields(namespace, key string) []ConfigFieldDefinition {
 		definitionID("user-server", "email.code_ttl"): {
 			textConfigField("duration", "验证码有效期", "默认 5m，即 5 分钟"),
 		},
-		definitionID("user-server", "email.send_rate_limit"): {
-			textConfigField("window", "统计周期", "例如 15m"),
-			numberConfigField("max_per_email", "单邮箱最多发送次数"),
-			numberConfigField("max_per_ip", "单 IP 最多发送次数"),
-		},
+		definitionID("user-server", "email.send_rate_limit"): sendLimitFields("max_per_email", "单邮箱"),
+		definitionID("user-server", "sms.send_rate_limit"):   sendLimitFields("max_per_phone", "单手机号"),
 		definitionID("user-server", "user.default_bind_quota"): {
 			numberConfigField("quota", "每位新用户可绑定设备数"),
 		},
@@ -324,4 +321,17 @@ func deviceShareTTLField() ConfigFieldDefinition {
 	field := numberConfigField("invite_ttl_minutes", "邀请有效期（分钟）")
 	field.Description = "1–1440 分钟，仅影响发布后生成的邀请"
 	return field
+}
+
+func sendLimitFields(target, label string) []ConfigFieldDefinition {
+	return []ConfigFieldDefinition{
+		textConfigField("window", "统计周期", "例如 15m，注册与找回密码共用"),
+		numberConfigField(target, label+"周期上限"),
+		numberConfigField("max_per_ip", "单 IP 周期上限"),
+		textConfigField("cooldown", label+"冷却时间", "例如 60s"),
+		numberConfigField("max_per_target_day", label+" 24 小时上限"),
+		numberConfigField("max_per_ip_day", "单 IP 24 小时上限"),
+		numberConfigField("max_per_minute", "渠道每分钟上限"),
+		numberConfigField("max_per_day", "渠道 24 小时上限"),
+	}
 }

@@ -72,3 +72,14 @@ func TestLoadAppConfigDatabasePool(t *testing.T) {
 		}
 	}
 }
+
+func TestAdminTrustedProxies(t *testing.T) {
+	for _, v := range []string{"::/0", "192.0.2.1/0", "bad", ""} {
+		if _, err := LoadAppConfig(writeAdminConfig(t, "server:\n  trusted_proxies: ['"+v+"']\n")); err == nil {
+			t.Errorf("accepted %s", v)
+		}
+	}
+	if _, err := LoadAppConfig(writeAdminConfig(t, "server:\n  trusted_proxies: ['::1','10.0.0.0/8']\n")); err != nil {
+		t.Fatal(err)
+	}
+}

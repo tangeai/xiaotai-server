@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { commonServiceRows, configBadges } from './config-status.ts';
+import { commonServiceRows, configBadges, sendLimitValues } from './config-status.ts';
 
 test('published MQTT shows usable state without blocking warnings', () => {
   const badges = configBadges(
@@ -71,4 +71,29 @@ test('common config keeps reported instances and accepts an empty list', () => {
       },
     ],
   );
+});
+
+test('editing legacy limits fills only omitted settings and preserves explicit values', () => {
+  const old = { window: '1h', max_per_email: 2, max_per_ip: 8 };
+  const defaults = {
+    window: '15m',
+    max_per_email: 5,
+    max_per_ip: 20,
+    cooldown: '60s',
+    max_per_target_day: 10,
+    max_per_ip_day: 200,
+    max_per_day: 2000,
+    max_per_minute: 30,
+  };
+  const edited = sendLimitValues('email.send_rate_limit', defaults, old);
+  assert.deepEqual(JSON.parse(JSON.stringify(edited)), { ...defaults, ...old });
+  assert.deepEqual(
+    sendLimitValues('sms.send_rate_limit', { max_per_day: 1000 }, { max_per_day: 0 }),
+    { max_per_day: 0 },
+  );
+  const sms = { max_per_day: 1000, max_per_ip_day: 200 };
+  const published = { max_per_day: 300, max_per_ip_day: 50 };
+  assert.deepEqual(sendLimitValues('sms.send_rate_limit', sms, {}), sms);
+  assert.deepEqual(sendLimitValues('sms.send_rate_limit', sms, published), published);
+  assert.equal(sendLimitValues('smtp', defaults, old), old);
 });
