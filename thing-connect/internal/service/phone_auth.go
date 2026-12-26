@@ -16,6 +16,7 @@ import (
 	"golang.org/x/text/unicode/norm"
 
 	"thing-connect/internal/captcha"
+	"thing-connect/internal/sendlimit"
 	"thing-connect/internal/smslog"
 )
 
@@ -48,6 +49,7 @@ type SMSDeliveryLog interface {
 }
 
 type phoneCodeJob struct {
+	audit   sendAudit
 	id      int64
 	phone   string
 	purpose PhoneCodePurpose
@@ -132,7 +134,13 @@ func NormalizeMainlandPhone(phone string) (string, error) {
 	return "+86" + phone, nil
 }
 
-func (s *PhoneAuth) RequestCode(ctx context.Context, purpose PhoneCodePurpose, phone string, tok captcha.CaptchaToken) error {
+func (s *PhoneAuth) RequestCode(ctx context.Context, purpose PhoneCodePurpose, phone string, tok captcha.CaptchaToken) (result error) {
+	audit := newSendAudit(ctx, tok.UserIP, "***", "sms", "unknown", "yidun")
+	defer func() {
+		if result != nil {
+			audit.log("not_sent")
+		}
+	}()
 	phone, err := NormalizeMainlandPhone(phone)
 	if err != nil {
 		return err
@@ -140,7 +148,13 @@ func (s *PhoneAuth) RequestCode(ctx context.Context, purpose PhoneCodePurpose, p
 	if !validPhoneCodeTarget(purpose, phone) {
 		return ErrInvalidCode
 	}
-	if err := s.verifyHuman(ctx, tok, true); err != nil {
+	national := strings.TrimPrefix(phone, "+86")
+	mask := national[:3] + "****" + national[len(national)-4:]
+	audit.purpose = string(purpose)
+	audit.target = mask
+	err = s.verifyHuman(ctx, tok, true)
+	audit.human = checkResult(err)
+	if err != nil {
 		return err
 	}
 	select {
@@ -148,13 +162,14 @@ func (s *PhoneAuth) RequestCode(ctx context.Context, purpose PhoneCodePurpose, p
 	default:
 		return ErrRateLimit
 	}
-	if err := s.codes.AllowSend(ctx, phone, tok.UserIP); err != nil {
+	err = s.codes.AllowSend(ctx, phone, tok.UserIP)
+	audit.rate = checkResult(err)
+	if err != nil {
 		<-s.slots
 		return err
 	}
 	requestedAt := time.Now()
-	national := strings.TrimPrefix(phone, "+86")
-	mask := national[:3] + "****" + national[len(national)-4:]
+
 	recordCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	id, err := s.log.Start(recordCtx, mask, purpose)
 	cancel()
@@ -165,7 +180,7 @@ func (s *PhoneAuth) RequestCode(ctx context.Context, purpose PhoneCodePurpose, p
 		slog.WarnContext(ctx, "短信提交记录创建失败")
 		return ErrPhoneAuthUnavailable
 	}
-	job := &phoneCodeJob{id: id, phone: phone, purpose: purpose, queued: requestedAt}
+	job := &phoneCodeJob{audit: audit, id: id, phone: phone, purpose: purpose, queued: requestedAt}
 	s.mu.Lock()
 	if s.stopping {
 		s.mu.Unlock()
@@ -174,12 +189,13 @@ func (s *PhoneAuth) RequestCode(ctx context.Context, purpose PhoneCodePurpose, p
 		return ErrPhoneAuthUnavailable
 	}
 	s.pending[job] = struct{}{}
+	audit.log("queued")
 	s.jobs <- job
 	s.mu.Unlock()
 	return nil
 }
 
-// Run delivers admitted requests independently of account status.
+// Run performs account checks and delivery off the HTTP request path.
 func (s *PhoneAuth) Run(ctx context.Context) {
 	var workers sync.WaitGroup
 	for i := 0; i < 2; i++ {
@@ -192,7 +208,16 @@ func (s *PhoneAuth) Run(ctx context.Context) {
 					return
 				case job := <-s.jobs:
 					<-s.slots
-					s.finish(ctx, job, s.deliver(ctx, job))
+					outcome := s.deliver(ctx, job)
+					delivery := string(outcome.Status)
+					switch outcome.Reason {
+					case "account_ineligible":
+						delivery = "skipped"
+					case "account_lookup_failed":
+						delivery = "error"
+					}
+					job.audit.log(delivery)
+					s.finish(ctx, job, outcome)
 				}
 			}
 		}()
@@ -223,6 +248,7 @@ func (s *PhoneAuth) discardQueue(ctx context.Context) {
 	for len(s.jobs) > 0 {
 		job := <-s.jobs
 		<-s.slots
+		job.audit.log("not_sent")
 		ids = append(ids, job.id)
 		delete(s.pending, job)
 	}
@@ -286,6 +312,15 @@ func (s *PhoneAuth) deliver(ctx context.Context, job *phoneCodeJob) smslog.Outco
 	}
 	if sender == nil || verifier == nil {
 		return smslog.Outcome{Status: smslog.NotSent, Reason: "provider_unavailable"}
+	}
+	if job.purpose == PhonePasswordReset {
+		user, err := s.accounts.PhoneUser(ctx, job.phone)
+		if err != nil {
+			return smslog.Outcome{Status: smslog.NotSent, Reason: "account_lookup_failed"}
+		}
+		if user == nil || user.Status != 1 {
+			return smslog.Outcome{Status: smslog.NotSent, Reason: "account_ineligible"}
+		}
 	}
 	return s.codes.Deliver(ctx, sender, job.purpose, job.phone)
 }
@@ -456,3 +491,5 @@ func (s *PhoneAuth) consume(ctx context.Context, purpose PhoneCodePurpose, phone
 	}
 	return s.codes.Consume(ctx, purpose, phone, code, ip)
 }
+
+func (s *PhoneAuth) UpdateSendRateLimit(p sendlimit.Policy) { s.codes.policy.Store(&p) }

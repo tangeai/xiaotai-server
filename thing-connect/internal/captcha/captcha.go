@@ -14,6 +14,7 @@ type CaptchaToken struct {
 	Provider string            // provider that issued the token
 	Token    string            // provider-neutral verification token
 	Metadata map[string]string // provider-specific, non-secret fields
+	UserUA   string            // request user agent supplied by the HTTP handler
 	UserIP   string            // request IP supplied by the trusted HTTP handler
 
 	// Deprecated compatibility fields for the original 易盾 API. Providers

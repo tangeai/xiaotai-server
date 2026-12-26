@@ -14,6 +14,7 @@ import (
 
 	"thing-connect/internal/captcha"
 	"thing-connect/internal/model"
+	"thing-connect/internal/sendlimit"
 	"thing-connect/internal/store"
 )
 
@@ -138,6 +139,15 @@ func (f *fakeCacheStore) DelVerifyAndCode(_ context.Context, physHash string, ge
 func (f *fakeCacheStore) DelEmailCode(_ context.Context, email string) error {
 	delete(f.emailCodes, email)
 	return nil
+}
+func (f *fakeCacheStore) ReserveEmailSend(_ context.Context, email, ip string, p sendlimit.Policy) (time.Duration, error) {
+	a, b := "email-code:send:email:"+email, "email-code:send:ip:"+ip
+	if f.passwordResetAttempts[a] >= int64(p.Target) || f.passwordResetAttempts[b] >= int64(p.IP) {
+		return time.Second, nil
+	}
+	f.passwordResetAttempts[a]++
+	f.passwordResetAttempts[b]++
+	return 0, nil
 }
 func (f *fakeCacheStore) IncrRateLimitAttempt(_ context.Context, scope string, _ time.Duration) (int64, error) {
 	f.passwordResetAttempts[scope]++
@@ -418,7 +428,7 @@ func TestUserService_EmailSendLimitIsSharedByRegistrationAndPasswordReset(t *tes
 	queue := &fakePasswordResetEmailQueue{}
 	svc := NewUserService(&fakeUserStore{}, cache, &fakeCaptcha{}, &fakeMailer{}, "secret", DefaultServiceConfig())
 	svc.SetPasswordResetEmailQueue(queue)
-	svc.UpdateEmailRateLimit(time.Minute, 1, 20)
+	svc.UpdateEmailRateLimit(sendlimit.Policy{Window: time.Minute, Target: 1, IP: 20})
 
 	if err := svc.SendCode(context.Background(), " A@B.COM ", "127.0.0.1", captcha.CaptchaToken{}); err != nil {
 		t.Fatalf("registration SendCode returned error: %v", err)
@@ -439,7 +449,7 @@ func TestUserService_SendPasswordResetCode(t *testing.T) {
 	mailer := &fakeMailer{}
 	queue := &fakePasswordResetEmailQueue{}
 	svc := NewUserService(
-		&fakeUserStore{user: &model.User{ID: 7, Email: "a@b.com"}},
+		&fakeUserStore{user: &model.User{ID: 7, Status: 1, Email: "a@b.com"}},
 		cache, &fakeCaptcha{}, mailer, "secret", DefaultServiceConfig(),
 	)
 	svc.SetPasswordResetEmailQueue(queue)
@@ -487,8 +497,8 @@ func TestUserService_SendPasswordResetCode(t *testing.T) {
 	if err := unknownSvc.DeliverPasswordResetCode(context.Background(), "missing@b.com"); err != nil {
 		t.Fatalf("unknown email delivery returned error: %v", err)
 	}
-	if len(unknownMailer.sent) != 1 || unknownMailer.sent[0] != "missing@b.com" {
-		t.Fatalf("unknown email did not receive a reset code: %v", unknownMailer.sent)
+	if len(unknownMailer.sent) != 0 {
+		t.Fatalf("unknown email received a reset code: %v", unknownMailer.sent)
 	}
 }
 
@@ -650,7 +660,7 @@ func TestUserService_SendPasswordResetCode_RateLimited(t *testing.T) {
 	queue := &fakePasswordResetEmailQueue{}
 	svc := NewUserService(&fakeUserStore{}, cache, &fakeCaptcha{}, &fakeMailer{}, "secret", DefaultServiceConfig())
 	svc.SetPasswordResetEmailQueue(queue)
-	svc.UpdateEmailRateLimit(time.Minute, 1, 10)
+	svc.UpdateEmailRateLimit(sendlimit.Policy{Window: time.Minute, Target: 1, IP: 10})
 
 	if err := svc.SendPasswordResetCode(context.Background(), "a@b.com", "127.0.0.1", captcha.CaptchaToken{}); err != nil {
 		t.Fatalf("first request returned error: %v", err)
@@ -665,7 +675,7 @@ func TestUserService_SendPasswordResetCode_RateLimited(t *testing.T) {
 
 func TestUserService_SendPasswordResetCode_IPRateLimited(t *testing.T) {
 	cache := newFakeCache()
-	cache.passwordResetAttempts["email-code:send:ip:127.0.0.1"] = defaultEmailSendMaxPerIP
+	cache.passwordResetAttempts["email-code:send:ip:127.0.0.1"] = 20
 	queue := &fakePasswordResetEmailQueue{}
 	svc := NewUserService(&fakeUserStore{}, cache, &fakeCaptcha{}, &fakeMailer{}, "secret", DefaultServiceConfig())
 	svc.SetPasswordResetEmailQueue(queue)
@@ -925,4 +935,25 @@ func (f *fakeCacheStore) SetRegistrationGrant(ctx context.Context, digest string
 
 func (f *fakeCacheStore) ConsumeRegistrationGrant(ctx context.Context, digest string) (bool, error) {
 	return f.ConsumeEmailCode(ctx, "fixture-grant:"+digest, "1")
+}
+
+func TestEmailBucketAndLogBoundaries(t *testing.T) {
+	c := newFakeCache()
+	s := NewUserService(&fakeUserStore{}, c, &fakeCaptcha{}, &fakeMailer{}, "", DefaultServiceConfig())
+	for input, want := range map[string]string{"A.B+one+two@Example.Test": "a.b@example.test", "+one@example.test": "+one@example.test", "+two@example.test": "+two@example.test"} {
+		if err := s.SendCode(context.Background(), input, "::ffff:192.0.2.4", captcha.CaptchaToken{}); err != nil {
+			t.Fatal(err)
+		}
+		if c.passwordResetAttempts["email-code:send:email:"+want] != 1 {
+			t.Fatal("incorrect bucket")
+		}
+	}
+	if c.passwordResetAttempts["email-code:send:ip:192.0.2.4"] != 3 {
+		t.Fatal("noncanonical IP")
+	}
+	for _, email := range []string{"a@a.test", "ab@a.test", "a+b@a.test"} {
+		if maskedEmail(email) == email {
+			t.Fatal("short target exposed")
+		}
+	}
 }

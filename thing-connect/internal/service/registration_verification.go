@@ -33,7 +33,7 @@ func (s *UserService) consumeRegistrationEmailCode(ctx context.Context, email, c
 	if clientIP == "" {
 		return ErrRateLimit
 	}
-	_, _, cfg, _, _, _, _ := s.runtimeSnapshot()
+	_, _, cfg, _, _ := s.runtimeSnapshot()
 	attempts, err := s.cache.IncrRateLimitAttempt(ctx, "registration:verify:ip:"+clientIP, cfg.CodeTTL)
 	if err != nil {
 		return fmt.Errorf("registration email verification IP rate limit: %w", err)

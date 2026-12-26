@@ -6,6 +6,8 @@ import (
 
 	"github.com/redis/go-redis/v9"
 
+	"thing-connect/internal/cache/sendquota"
+	"thing-connect/internal/sendlimit"
 	"thing-connect/internal/service"
 )
 
@@ -29,28 +31,8 @@ func (s *phoneCodeStore) AllowRequest(ctx context.Context, key string, maxReques
 }
 
 // Preserve the rate limit keys and windows used by earlier deployments.
-var allowPhoneCodeSend = redis.NewScript(`
-if tonumber(redis.call('GET', KEYS[1]) or '0') >= tonumber(ARGV[1]) or
-   tonumber(redis.call('GET', KEYS[2]) or '0') >= tonumber(ARGV[2]) or
-   redis.call('EXISTS', KEYS[3]) == 1 then
-    return 0
-end
-for i = 1, 2 do
-    if redis.call('INCR', KEYS[i]) == 1 then
-        redis.call('PEXPIRE', KEYS[i], ARGV[3])
-    end
-end
-redis.call('SET', KEYS[3], 1, 'PX', ARGV[4])
-return 1`)
-
-func (s *phoneCodeStore) AllowSend(ctx context.Context, phoneKey, ipKey string, numberLimit, ipLimit int, window, cooldown time.Duration) (bool, error) {
-	keys := []string{
-		"phone_code:limit:send:phone:" + phoneKey,
-		"phone_code:limit:send:ip:" + ipKey,
-		"phone_code:limit:cooldown:phone:" + phoneKey,
-	}
-	allowed, err := allowPhoneCodeSend.Run(ctx, s.client, keys, numberLimit, ipLimit, window.Milliseconds(), cooldown.Milliseconds()).Int()
-	return allowed == 1, err
+func (s *phoneCodeStore) AllowSend(ctx context.Context, phoneKey, ipKey string, p sendlimit.Policy) (time.Duration, error) {
+	return sendquota.Reserve(ctx, s.client, "phone_code:limit:send:", "phone:"+phoneKey, "ip:"+ipKey, "phone_code:limit:cooldown:phone:"+phoneKey, p)
 }
 
 func (s *phoneCodeStore) ReserveDelivery(ctx context.Context, key, delivery string, ttl time.Duration) (bool, error) {

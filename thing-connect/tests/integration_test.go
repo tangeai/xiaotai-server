@@ -91,7 +91,7 @@ func newSuite(t *testing.T) *suite {
 	service.RegisterErrors()
 	serviceCfg := service.DefaultServiceConfig()
 	cacheStore := mysqlstore.NewCacheStore(rdb)
-	userSvc := service.NewUserService(mysqlstore.NewUserStore(sqlDB), cacheStore, captcha.DevVerifier{}, testMailer{}, cfg.JWTSecret, serviceCfg)
+	userSvc := service.NewUserService(mysqlstore.NewUserStore(sqlDB), cacheStore, testPassVerifier{}, testMailer{}, cfg.JWTSecret, serviceCfg)
 	mailQueue, err := service.NewInMemoryPasswordResetEmailQueue(userSvc.DeliverPasswordResetCode, cache.NewPasswordResetMailGate(rdb))
 	if err != nil {
 		t.Fatal(err)
@@ -1255,3 +1255,7 @@ func TestEmailRegistrationVerification(t *testing.T) {
 	check(register, map[string]string{"email": uniqueEmail(), "password": "test-pass", "code": code}, 429, 429)
 
 }
+
+type testPassVerifier struct{}
+
+func (testPassVerifier) Verify(context.Context, captcha.CaptchaToken) error { return nil }

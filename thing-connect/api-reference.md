@@ -763,6 +763,21 @@ int device_sign(const char *device_id, const char *device_key,
 
 ---
 
+<a id="user-code-limits"></a>
+
+### 用户验证码发送限制 / Verification code limits
+
+- 注册和找回密码共用同一渠道的目标、IP 和全站额度，邮件与短信分别计数。默认每个目标冷却 60 秒，每 15 分钟单目标 5 次、单 IP 20 次，每 24 小时单目标 10 次、单 IP 200 次。全站邮件每分钟 30 次、24 小时 2000 次，短信分别为 20 次、1000 次。实际值由后台配置。各固定窗口从首次准入起算。邮箱本地部分的 `+tag` 只在限流时归并，收件和账号仍使用完整邮箱。
+- 触发限额返回 HTTP 429 和业务码 `429`，`Retry-After` 为所有阻断窗口中最长剩余时间向上取整的秒数。拒绝不扣其他额度。队列繁忙也可返回 429，不保证附带该响应头。
+- 周期轮询或收到 Pub/Sub 通知后读取 Admin 配置时遇连接故障、超时或 HTTP 5xx，仅当前有效且启用的人机验证继续生效。否则邮箱登录和发码均返回 503，直到恢复合法配置。
+- 发码必须通过人机验证。关闭、配置缺失或不可用时返回 HTTP 503 和业务码 `503`。短信还要求启用网易易盾与短信渠道。找回密码受理返回 HTTP 200 和 `{"code":200,"msg":"ok"}`，后台仅向已注册且正常的账号投递，响应不指示账号状态。
+
+Registration and password reset share limits within each channel. Defaults per destination are a 60-second cooldown, 5 requests per 15 minutes and 10 per 24 hours. Each IP gets 20 per 15 minutes and 200 per 24 hours. Site-wide limits per minute and per 24 hours are 30 and 2000 for email, 20 and 1000 for SMS. Email tags after the first plus sign count toward the base address for throttling only. HTTP 429 includes the longest remaining quota delay rounded up to whole seconds in `Retry-After`. Queue saturation can also return 429 without this header.
+
+During periodic or Pub/Sub-triggered Admin refreshes, connection failures, timeouts and HTTP 5xx preserve an active CAPTCHA verifier. Without one, email login and code requests return 503 until valid configuration is available.
+
+Code requests require CAPTCHA. Disabled or unavailable CAPTCHA returns HTTP 503. SMS requires YiDun. Only an explicit disabled setting allows email password login without CAPTCHA. Missing or invalid configuration also blocks login with 503. Admission returns HTTP 200 regardless of account status. Registration SMS delivery is independent of account status. Password reset codes are sent asynchronously only to registered, active accounts.
+
 <a id="post-v1usersend-code"></a>
 
 ### 发送注册验证码
@@ -771,7 +786,7 @@ int device_sign(const char *device_id, const char *device_key,
 
 **调用方**：Web、小程序。
 
-发送邮箱验证码（注册前调用）。
+发送邮箱验证码（注册前调用）。见[用户验证码发送限制](#user-code-limits)。
 
 **鉴权**： 无
 
@@ -786,7 +801,7 @@ int device_sign(const char *device_id, const char *device_key,
 | 字段 | 类型 | 必填 | 说明 |
 |------|------|:--:|------|
 | email | string | ✅ | 接收验证码的邮箱地址 |
-| captcha | object | | 通用人机验证载荷，启用 Provider 时由客户端控件返回 |
+| captcha | object | | 通用人机验证载荷，旧版易盾兼容字段可替代 |
 | captcha.provider | string | | 签发验证票据的 Provider |
 | captcha.token | string | | Provider 返回的验证票据 |
 | captcha.metadata | object | | Provider 所需的非敏感附加字段 |
@@ -797,7 +812,7 @@ int device_sign(const char *device_id, const char *device_key,
 ```jsonc
 {
   "email": "user@example.com", // 必填，接收验证码的邮箱地址
-  "captcha": { // 可选，通用人机验证载荷，启用 Provider 时由客户端控件返回
+  "captcha": { // 通用人机验证载荷，旧版易盾兼容字段可替代
     "provider": "yidun", // 人机验证提供方标识
     "token": "<客户端验证控件返回的票据>", // 验证控件返回的一次性票据
     "metadata": { // 提供方要求的附加参数，值为字符串
@@ -834,7 +849,7 @@ int device_sign(const char *device_id, const char *device_key,
 | 40000 | 400 | 请求体 JSON 解析失败或 email 格式无效 |
 | 40012 | 400 | 人机验证失败 |
 | 503 | 503 | 图形验证码服务暂不可用，请稍后重试 |
-| 429 | 429 | 触发邮件验证码统一限频；注册和找回密码共用同一邮箱、IP 计数，默认 15 分钟内同一邮箱 5 次、同一 IP 20 次，后台配置可调整 |
+| 429 | 429 | 触发[用户验证码发送限制](#user-code-limits)，按 `Retry-After` 等待 |
 | 50000 | 500 | 邮件发送失败或服务器内部错误 |
 
 ---
@@ -940,7 +955,7 @@ int device_sign(const char *device_id, const char *device_key,
 
 **调用方**：Web、小程序。
 
-用户登录。
+邮箱密码登录。仅服务端明确关闭人机验证时免验证。启用时必须提交有效票据，配置缺失、无效或服务不可用时返回 503。
 
 **鉴权**： 无
 
@@ -965,7 +980,7 @@ int device_sign(const char *device_id, const char *device_key,
 {
   "email": "user@example.com", // 必填，邮箱地址
   "password": "ExamplePassword123!", // 必填，密码
-  "captcha": { // 可选，通用人机验证载荷，字段含义同发送验证码接口
+  "captcha": { // 启用时必填，通用人机验证载荷，字段含义同发送验证码接口
     "provider": "yidun", // 人机验证提供方标识
     "token": "<客户端验证控件返回的票据>", // 验证控件返回的一次性票据
     "metadata": { // 提供方要求的附加参数，值为字符串
@@ -1027,7 +1042,7 @@ int device_sign(const char *device_id, const char *device_key,
 | `captcha.token` | string | 验证控件返回的票据 |
 | `captcha.metadata` | object<string,string> | 提供方所需附加参数，值为字符串 |
 
-启用人机验证时需提供有效载荷；未启用时可省略。
+仅服务端明确关闭人机验证时，邮箱密码登录才可省略人机验证载荷。配置缺失或非法时返回 HTTP 503。
 
 ---
 
@@ -1039,7 +1054,7 @@ int device_sign(const char *device_id, const char *device_key,
 
 **调用方**：Web、小程序。
 
-发送找回密码的邮箱验证码。通过格式、人机验证和限频检查后，服务端受理请求并异步发信。邮箱注册状态在提交有效验证码后才返回。未收到邮件时可在冷却结束后重试。
+发送找回密码的邮箱验证码。通过格式、人机验证和限频检查后异步受理，只有正常账号会收到邮件。邮箱注册状态在提交有效验证码后才返回。未收到邮件时可在冷却结束后重试。
 
 **鉴权**： 无
 
@@ -1062,7 +1077,7 @@ int device_sign(const char *device_id, const char *device_key,
 ```jsonc
 {
   "email": "user@example.com", // 必填，注册邮箱地址
-  "captcha": { // 可选，通用人机验证载荷，字段含义同发送验证码接口
+  "captcha": { // 通用人机验证载荷，字段含义同发送验证码接口
     "provider": "yidun", // 人机验证提供方标识
     "token": "<客户端验证控件返回的票据>", // 验证控件返回的一次性票据
     "metadata": { // 提供方要求的附加参数，值为字符串
@@ -1099,7 +1114,7 @@ int device_sign(const char *device_id, const char *device_key,
 | 40000 | 400 | 请求体 JSON 解析失败或 email 格式无效 |
 | 40012 | 400 | 人机验证失败 |
 | 503 | 503 | 图形验证码服务暂不可用，请稍后重试 |
-| 429 | 429 | 邮件处理繁忙，或触发邮件验证码统一限频；注册和找回密码共用同一邮箱、IP 计数，默认 15 分钟内同一邮箱 5 次、同一 IP 20 次，后台配置可调整 |
+| 429 | 429 | 邮件处理繁忙，或触发[用户验证码发送限制](#user-code-limits)，按 `Retry-After` 等待 |
 | 50000 | 500 | 服务器内部错误 |
 
 ---
@@ -1170,9 +1185,9 @@ int device_sign(const char *device_id, const char *device_key,
 
 客户端在注册发码、验码和最终注册请求中通过 `Accept-Language` 声明当前应用语言。首选语言为 `en` 或 `en-*` 时，这三个手机号注册接口返回 HTTP 400、业务码 `40015`，客户端应引导用户使用邮箱。最终注册的 `code` 和 `registration_token` 两种方式均适用。使用标准 `Accept-Language`，按权重从高到低选取第一个可接受语言。格式无效时返回 HTTP 400、业务码 `40000`。中文、其他非英语首选语言及未声明语言的客户端可使用手机号注册。手机号登录与找回密码接受所有语言，继续使用各自的验证方式。
 
-`captcha` 使用[人机验证配置](#get-v1configcaptcha)给出的网易易盾组件，提交 `provider`（`yidun`）、`token` 和 `metadata.captcha_id`。验证码请求成功表示已受理，短信异步发送，请求受理和投递与帐号状态无关。注册或找回时，服务端在验证有效验证码后返回帐号状态。
+`captcha` 使用[人机验证配置](#get-v1configcaptcha)给出的网易易盾组件，提交 `provider`（`yidun`）、`token` 和 `metadata.captcha_id`。验证码请求成功表示已受理，受理响应与账号状态无关。短信异步发送，注册验证码投递不受账号状态影响，找回密码验证码仅投递给已注册且正常的账号。注册或找回时，服务端在验证有效验证码后返回账号状态。
 
-`code` 为 6 位数字字符串，包含前导零。验证码按用途和号码分别校验，有效期 5 分钟，最多允许 5 次错误尝试，成功后立即作废。注册和找回共用短信频率限制，每个号码至少间隔 60 秒，每 15 分钟最多请求 5 次，同一 IP 最多请求 20 次。密码至少 6 个字符，编码后最多 72 字节。重置密码会使旧登录凭证失效。
+`code` 为 6 位数字字符串，包含前导零。验证码按用途和号码分别校验，有效期 5 分钟，最多允许 5 次错误尝试，成功后立即作废。注册和找回共用[短信发送限额](#user-code-limits)。密码至少 6 个字符，编码后最多 72 字节。重置密码会使旧登录凭证失效。
 
 | code | HTTP | 含义 |
 |---|---|---|
@@ -1196,7 +1211,7 @@ int device_sign(const char *device_id, const char *device_key,
 
 **调用方**：Web、小程序。
 
-请求提交 `phone`、`captcha`。成功返回 HTTP 200 + `200`，省略 `data`。
+请求提交 `phone`、`captcha`。成功受理返回 HTTP 200 + `200`，省略 `data`。429 与 503 见[用户验证码发送限制](#user-code-limits)。
 
 <a id="verify-registration-phone-code"></a>
 
@@ -1242,7 +1257,7 @@ int device_sign(const char *device_id, const char *device_key,
 
 **调用方**：Web、小程序。
 
-请求提交 `phone`、`captcha`。成功返回 HTTP 200 + `200`，省略 `data`。
+请求提交 `phone`、`captcha`。成功受理返回 HTTP 200 + `200`，省略 `data`。429 与 503 见[用户验证码发送限制](#user-code-limits)。
 
 <a id="post-v1userphonepassword-reset"></a>
 

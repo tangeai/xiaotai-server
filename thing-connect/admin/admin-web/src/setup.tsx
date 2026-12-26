@@ -23,6 +23,8 @@ import {
 } from 'antd';
 import { ADMIN_PASSWORD_POLICY_MESSAGE, validateAdminPassword } from './password-policy';
 
+export const trustedProxyPattern = /^(?!.*\/0+\s*(?:,|$)).*$/;
+
 type SetupMode = 'fresh' | 'recovery' | 'installed' | 'normal';
 
 export type SetupSnapshot = {
@@ -734,7 +736,9 @@ export function SetupPage({ initial }: { initial: SetupSnapshot }) {
             </Form.Item>
             <Form.Item
               name={['network', 'trusted_proxies']}
-              label="可信代理 CIDR（可选，逗号分隔）"
+              label="可信代理 IP 或 CIDR（可选，逗号分隔）"
+              extra="直连请留空。只填写实际反向代理地址，禁止使用 /0 网段。"
+              rules={[{ pattern: trustedProxyPattern, message: '可信代理禁止使用 /0 网段' }]}
             >
               <Input placeholder="127.0.0.1, 10.0.0.0/8" />
             </Form.Item>

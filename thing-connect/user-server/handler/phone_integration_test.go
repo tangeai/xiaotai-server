@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -16,7 +18,9 @@ import (
 	"thing-connect/internal/apiresp"
 	"thing-connect/internal/cache"
 	"thing-connect/internal/captcha"
+	"thing-connect/internal/logging"
 	"thing-connect/internal/mailer"
+	"thing-connect/internal/sendlimit"
 	"thing-connect/internal/service"
 	"thing-connect/internal/smslog"
 	"thing-connect/internal/store/mysql"
@@ -28,6 +32,9 @@ import (
 type phoneTestCaptcha struct{}
 
 func (phoneTestCaptcha) Verify(_ context.Context, token captcha.CaptchaToken) error {
+	if token.UserIP == "192.0.2.1" && token.UserUA != "fixture-agent" {
+		return captcha.ErrVerifyFailed
+	}
 	if token.Token == "mock-proof" {
 		return nil
 	}
@@ -65,8 +72,9 @@ type phoneTestCache struct {
 
 // Notify the fixture only when the code can be consumed. The fixture bypasses
 // the resend interval so registration and recovery can run back to back.
-func (s phoneTestCache) AllowSend(ctx context.Context, phoneKey, ipKey string, numberLimit, ipLimit int, window, _ time.Duration) (bool, error) {
-	return s.PhoneCodeStore.AllowSend(ctx, phoneKey, ipKey, numberLimit, ipLimit, window, time.Millisecond)
+func (s phoneTestCache) AllowSend(ctx context.Context, phoneKey, ipKey string, p sendlimit.Policy) (time.Duration, error) {
+	p.Cooldown = time.Millisecond
+	return s.PhoneCodeStore.AllowSend(ctx, phoneKey, ipKey, p)
 }
 
 func (s phoneTestCache) PublishDelivery(ctx context.Context, key, delivery, digest string, attempts int, ttl time.Duration) (bool, error) {
@@ -78,6 +86,10 @@ func (s phoneTestCache) PublishDelivery(ctx context.Context, key, delivery, dige
 }
 
 func TestPhoneAuthEndToEndWithFakeSMSAndCaptcha(t *testing.T) {
+	var logs bytes.Buffer
+	old := slog.Default()
+	defer slog.SetDefault(old)
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
 	ctx, cancel := context.WithCancel(context.Background())
 	cfg := testenv.LoadConfigOrSkip(t, "../../tests/testdata/config.yaml")
 	db := testenv.OpenDBOrSkip(t, cfg)
@@ -85,8 +97,9 @@ func TestPhoneAuthEndToEndWithFakeSMSAndCaptcha(t *testing.T) {
 	if err := migrate.Migrate(db); err != nil {
 		t.Fatal(err)
 	}
-	rdb := testenv.OpenRedisOrSkip(t, cfg)
+	rdb := testenv.OpenSendRedisOrSkip(t, cfg)
 	defer rdb.Close()
+
 	const number = "+8619900000123"
 	const stagedNumber = "+8619900000124"
 	const unregisteredNumber = "+8619900000127"
@@ -100,7 +113,7 @@ func TestPhoneAuthEndToEndWithFakeSMSAndCaptcha(t *testing.T) {
 	defer cleanup()
 	store := mysql.NewUserStore(db)
 	userCache := mysql.NewCacheStore(rdb)
-	users := service.NewUserService(store, userCache, captcha.DevVerifier{}, mailer.DisabledMailer{}, cfg.JWTSecret, service.DefaultServiceConfig())
+	users := service.NewUserService(store, userCache, testPassVerifier{}, mailer.DisabledMailer{}, cfg.JWTSecret, service.DefaultServiceConfig())
 	published := make(chan struct{}, 4)
 	codeStore := phoneTestCache{cache.NewPhoneCodeStore(rdb), published}
 	codes, err := service.NewPhoneCodes(codeStore, []byte(time.Now().Format(time.RFC3339Nano)+" test-fixture-key"))
@@ -119,6 +132,7 @@ func TestPhoneAuthEndToEndWithFakeSMSAndCaptcha(t *testing.T) {
 	if err := r.SetTrustedProxies(nil); err != nil {
 		t.Fatal(err)
 	}
+	r.Use(logging.RequestID("user"))
 	handler.RegisterPhone(r, phone)
 	handler.RegisterAccount(r, handler.JWTAuth(cfg.JWTSecret, rdb, db), service.NewAccountService(mysql.NewAccountReader(db)))
 	postWithLanguage := func(locale, path string, body gin.H, status, code int) map[string]any {
@@ -129,10 +143,15 @@ func TestPhoneAuthEndToEndWithFakeSMSAndCaptcha(t *testing.T) {
 		}
 		w := httptest.NewRecorder()
 		request := httptest.NewRequest(http.MethodPost, "/v1/user/phone"+path, bytes.NewReader(raw))
+		request.Header.Set("X-Request-ID", "sms-fixture")
+		request.Header.Set("User-Agent", "fixture-agent")
 		if locale != "" {
 			request.Header.Set("Accept-Language", locale)
 		}
 		r.ServeHTTP(w, request)
+		if status == 429 && w.Header().Get("Retry-After") != "3" {
+			t.Fatal("invalid SMS Retry-After")
+		}
 		var response struct {
 			Code int            `json:"code"`
 			Data map[string]any `json:"data"`
@@ -202,21 +221,12 @@ func TestPhoneAuthEndToEndWithFakeSMSAndCaptcha(t *testing.T) {
 	duplicateCode := readMessage(number, service.PhoneRegistration)
 	post("/register/verify-code", gin.H{"phone": number, "code": duplicateCode}, 409, apiresp.CodeUserExists)
 	post("/password-reset/send-code", gin.H{"phone": unregisteredNumber, "captcha": proof}, 200, 200)
-	missingReset := readMessage(unregisteredNumber, service.PhonePasswordReset)
-	wrongReset := "111111"
-	if missingReset == wrongReset {
-		wrongReset = "222222"
-	}
-	post("/password-reset", gin.H{"phone": unregisteredNumber, "code": wrongReset, "password": "changed-password"}, 400, apiresp.CodeInvalidCode)
-	post("/password-reset", gin.H{"phone": unregisteredNumber, "code": missingReset, "password": "changed-password"}, 404, apiresp.CodeUserNotRegistered)
 	if _, err := db.Exec(`UPDATE users SET status=0 WHERE phone=?`, number); err != nil {
 		t.Fatal(err)
 	}
 	post("/login", gin.H{"phone": number, "password": "changed-password", "captcha": miniProof}, 403, apiresp.CodeAccountDisabled)
 	post("/login", gin.H{"phone": number, "password": "wrong-password", "captcha": miniProof}, 401, apiresp.CodeInvalidCreds)
 	post("/password-reset/send-code", gin.H{"phone": number, "captcha": miniProof}, 200, 200)
-	disabledReset := readMessage(number, service.PhonePasswordReset)
-	post("/password-reset", gin.H{"phone": number, "code": disabledReset, "password": "new-password"}, 403, apiresp.CodeAccountDisabled)
 	post("/send-code", gin.H{"phone": "+8619900000125", "captcha": proof}, 200, 200)
 	post("/send-code", gin.H{"phone": "+8619900000126", "captcha": proof}, 200, 200)
 	postWithLanguage("en-AU", "/send-code", gin.H{"phone": stagedNumber, "captcha": miniProof}, 400, apiresp.CodeEmailRequired)
@@ -252,6 +262,9 @@ func TestPhoneAuthEndToEndWithFakeSMSAndCaptcha(t *testing.T) {
 		}
 		time.Sleep(25 * time.Millisecond)
 	}
+	if len(sender.messages) != 0 {
+		t.Fatal("unexpected SMS delivery")
+	}
 	if finalCount != 8 {
 		t.Fatalf("found %d completed SMS log rows, want 8", finalCount)
 	}
@@ -260,8 +273,9 @@ func TestPhoneAuthEndToEndWithFakeSMSAndCaptcha(t *testing.T) {
 		count                          int
 	}{
 		{"199****0123", "registration", "accepted", "", 2},
-		{"199****0123", "password_reset", "accepted", "", 2},
-		{"199****0127", "password_reset", "accepted", "", 1},
+		{"199****0123", "password_reset", "accepted", "", 1},
+		{"199****0127", "password_reset", "not_sent", "account_ineligible", 1},
+		{"199****0123", "password_reset", "not_sent", "account_ineligible", 1},
 		{"199****0125", "registration", "rejected", "provider_permission_denied", 1},
 		{"199****0126", "registration", "unconfirmed", "submission_unconfirmed", 1},
 		{"199****0124", "registration", "accepted", "", 1},
@@ -271,6 +285,48 @@ func TestPhoneAuthEndToEndWithFakeSMSAndCaptcha(t *testing.T) {
 			WHERE phone_mask=? AND purpose=? AND status=? AND reason=?`,
 			want.phone, want.purpose, want.status, want.reason); err != nil || count != want.count {
 			t.Fatalf("missing SMS status %s for %s: count=%d err=%v", want.status, want.purpose, count, err)
+		}
+	}
+	policy, err := sendlimit.SMS([]byte(sendlimit.SMSDefault))
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy.Day = 1
+	phone.UpdateSendRateLimit(policy)
+	if err := rdb.PExpire(ctx, "phone_code:limit:send:global:day", 2700*time.Millisecond).Err(); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/send-code", "/password-reset/send-code"} {
+		post(path, gin.H{"phone": "+8619900000128", "captcha": proof}, 429, 429)
+	}
+	// A valid code issued before deletion or suspension still reports status after proof.
+	for _, tc := range []struct {
+		number     string
+		http, code int
+	}{{unregisteredNumber, 404, apiresp.CodeUserNotRegistered}, {number, 403, apiresp.CodeAccountDisabled}} {
+		outcome := codes.Deliver(ctx, sender, service.PhonePasswordReset, tc.number)
+		if outcome.Status != smslog.Accepted {
+			t.Fatal(outcome)
+		}
+		proofCode := readMessage(tc.number, service.PhonePasswordReset)
+		post("/password-reset", gin.H{"phone": tc.number, "code": proofCode, "password": "fixture-password"}, tc.http, tc.code)
+	}
+
+	rdb.Close()
+	post("/send-code", gin.H{"phone": "+8619900000128", "captcha": proof}, 500, 50000)
+	cancel()
+	<-finished
+	if len(sender.messages) != 0 {
+		t.Fatal("delivered while Redis unavailable")
+	}
+	for _, private := range []string{number[3:], unregisteredNumber[3:], "mock-proof", registration, reset, "fixture-web"} {
+		if strings.Contains(logs.String(), private) {
+			t.Fatal("sensitive SMS details in logs")
+		}
+	}
+	for _, field := range []string{`"request_id":"sms-fixture"`, `"target":"199****0123"`, `"delivery_outcome":"skipped"`, `"delivery_outcome":"accepted"`, `"captcha_outcome":"rejected"`} {
+		if !strings.Contains(logs.String(), field) {
+			t.Error("missing " + field)
 		}
 	}
 }
@@ -284,8 +340,9 @@ func TestPhoneQueueStopAndMultiInstanceRecovery(t *testing.T) {
 	}
 	db2 := testenv.OpenDBOrSkip(t, cfg)
 	defer db2.Close()
-	rdb := testenv.OpenRedisOrSkip(t, cfg)
+	rdb := testenv.OpenSendRedisOrSkip(t, cfg)
 	defer rdb.Close()
+
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
 	logStore := mysql.NewSMSDeliveryLog(db)
@@ -294,7 +351,7 @@ func TestPhoneQueueStopAndMultiInstanceRecovery(t *testing.T) {
 	newInstance := func(log service.SMSDeliveryLog) *service.PhoneAuth {
 		t.Helper()
 		store := mysql.NewUserStore(db)
-		users := service.NewUserService(store, mysql.NewCacheStore(rdb), captcha.DevVerifier{}, mailer.DisabledMailer{}, cfg.JWTSecret, service.DefaultServiceConfig())
+		users := service.NewUserService(store, mysql.NewCacheStore(rdb), testPassVerifier{}, mailer.DisabledMailer{}, cfg.JWTSecret, service.DefaultServiceConfig())
 		codes, err := service.NewPhoneCodes(cache.NewPhoneCodeStore(rdb), codeSecret)
 		if err != nil {
 			t.Fatal(err)
@@ -304,6 +361,9 @@ func TestPhoneQueueStopAndMultiInstanceRecovery(t *testing.T) {
 			t.Fatal(err)
 		}
 		auth.UpdateCaptcha(phoneTestCaptcha{}, "mock-web", "mock-mini")
+		policy, _ := sendlimit.SMS([]byte(sendlimit.SMSDefault))
+		policy.Minute, policy.Day = 100000, 100000
+		auth.UpdateSendRateLimit(policy)
 		auth.UpdateSender(phoneTestSender{messages})
 		return auth
 	}
@@ -397,3 +457,7 @@ func TestPhoneQueueStopAndMultiInstanceRecovery(t *testing.T) {
 		t.Fatal("fresh job did not submit")
 	}
 }
+
+type testPassVerifier struct{}
+
+func (testPassVerifier) Verify(context.Context, captcha.CaptchaToken) error { return nil }

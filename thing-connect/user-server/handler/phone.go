@@ -30,8 +30,9 @@ func RegisterPhone(r *gin.Engine, auth *service.PhoneAuth) {
 			}
 			tok := makeCaptchaToken(req.Captcha, "", "", "")
 			tok.UserIP = c.ClientIP()
+			tok.UserUA = c.Request.UserAgent()
 			if err := auth.RequestCode(c.Request.Context(), purpose, req.Phone, tok); err != nil {
-				apiresp.FromError(c, err)
+				sendCodeError(c, err)
 				return
 			}
 			apiresp.OK(c, nil)
@@ -71,6 +72,7 @@ func RegisterPhone(r *gin.Engine, auth *service.PhoneAuth) {
 		}
 		tok := makeCaptchaToken(req.Captcha, "", "", "")
 		tok.UserIP = c.ClientIP()
+		tok.UserUA = c.Request.UserAgent()
 		token, id, err := auth.Login(c.Request.Context(), req.Phone, req.Password, tok)
 		writeUserSession(c, token, id, err)
 	})

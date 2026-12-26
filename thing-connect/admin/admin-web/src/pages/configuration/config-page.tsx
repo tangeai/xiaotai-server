@@ -36,7 +36,7 @@ import {
   dependencyNames,
   serviceName,
 } from '../../shared/admin-metadata';
-import { commonServiceRows, configBadges } from './config-status';
+import { commonServiceRows, configBadges, sendLimitValues } from './config-status';
 
 export type Definition = {
   namespace: string;
@@ -323,7 +323,14 @@ export function ConfigPage({
             layout="vertical"
             onFinish={save}
             initialValues={{
-              config: editableConfigValue(editing.definition.config_key, editing.entry.value),
+              config: editableConfigValue(
+                editing.definition.config_key,
+                sendLimitValues(
+                  editing.definition.config_key,
+                  editing.definition.default,
+                  editing.entry.value,
+                ),
+              ),
               secrets: editing.entry.secrets || {},
               value: JSON.stringify(editing.entry.value, null, 2),
               secretJSON: editing.entry.secrets

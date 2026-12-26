@@ -61,3 +61,15 @@ export function commonServiceRows(services: ServiceStatusRow[] | undefined) {
         ];
   });
 }
+
+export function sendLimitValues(key: string, defaults: unknown, value: unknown) {
+  if (
+    !['sms.send_rate_limit', 'email.send_rate_limit'].includes(key) ||
+    !defaults ||
+    typeof defaults !== 'object' ||
+    !value ||
+    typeof value !== 'object'
+  )
+    return value;
+  return { ...defaults, ...value };
+}

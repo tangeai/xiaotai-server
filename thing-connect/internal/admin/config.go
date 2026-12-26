@@ -70,6 +70,9 @@ func LoadAppConfig(path string) (*AppConfig, error) {
 	if err := decoder.Decode(&cfg); err != nil {
 		return nil, fmt.Errorf("parse admin config: %w", err)
 	}
+	if err := baseconfig.ValidateTrustedProxies(cfg.Server.TrustedProxies); err != nil {
+		return nil, err
+	}
 	if cfg.Server.HTTPPort == 0 {
 		cfg.Server.HTTPPort = 9000
 	}

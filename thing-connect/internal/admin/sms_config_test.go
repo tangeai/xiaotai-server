@@ -91,3 +91,63 @@ func TestSMSConfigRequiresCaptchaAndUsesWriteOnlyCredentials(t *testing.T) {
 	}
 
 }
+
+func TestSMTPRequiresValidCaptcha(t *testing.T) {
+	ctx := context.Background()
+	db := testenv.OpenDBOrSkip(t, testenv.LoadConfigOrSkip(t, "../../tests/testdata/config.yaml"))
+	defer db.Close()
+	if err := migrate.MigrateAdmin(db); err != nil {
+		t.Fatal(err)
+	}
+	s := NewConfigService(db, DefaultConfigRegistry(), nil)
+	clear := func(id int64) {
+		db.Exec("DELETE FROM config_publish_outbox WHERE config_entry_id=?", id)
+		db.Exec("DELETE FROM config_entries WHERE id=?", id)
+	}
+	smtp := ConfigWrite{Namespace: "user-server", ScopeType: "global", ConfigKey: "smtp", Status: 1, Value: json.RawMessage(`{"enabled":true,"host":"smtp.example.test","port":465,"from":"test@example.test","tls_mode":"auto"}`), Secrets: json.RawMessage(`{"password":"fixture"}`), SecretsProvided: true, Actor: AccessIdentity{UserID: 1}, Reason: "fixture"}
+	if _, err := s.Put(ctx, smtp); err == nil {
+		t.Fatal("enabled without captcha")
+	}
+	c := smtp
+	c.ConfigKey = "captcha"
+	c.Value = json.RawMessage(`{"enabled":true,"provider":"geetest","captcha_id":"fixture","public_config":{}}`)
+	c.Secrets = json.RawMessage(`{"secret_key":"fixture"}`)
+	entry, err := s.Put(ctx, c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer clear(entry.ID)
+	mail, err := s.Put(ctx, smtp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer clear(mail.ID)
+	c.ExpectedRevision = entry.Revision
+	for _, raw := range []string{`{"enabled":false}`, `{"enabled":true,"provider":"tencent","captcha_id":"invalid","public_config":{}}`} {
+		c.Value = json.RawMessage(raw)
+		if _, err := s.Put(ctx, c); err == nil {
+			t.Fatal("invalidated active captcha")
+		}
+	}
+
+	smtp.ExpectedRevision = mail.Revision
+	off := smtp
+	off.Value = json.RawMessage(`{"enabled":false}`)
+	mail, err = s.Put(ctx, off)
+	if err != nil {
+		t.Fatal(err)
+	}
+	smtp.ExpectedRevision = mail.Revision
+	c.Value = json.RawMessage(`{"enabled":false}`)
+	c.Secrets, c.SecretsProvided = nil, false
+	start := make(chan struct{})
+	results := make(chan error, 2)
+	for _, in := range []ConfigWrite{smtp, c} {
+		go func(input ConfigWrite) { <-start; _, err := s.Put(ctx, input); results <- err }(in)
+	}
+	close(start)
+	one, two := <-results, <-results
+	if (one == nil) == (two == nil) {
+		t.Fatalf("expected one of SMTP enable or captcha disable to commit: %v %v", one, two)
+	}
+}

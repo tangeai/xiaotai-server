@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"net"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -292,6 +293,9 @@ func LoadFile(path string) (*Config, error) {
 	if err := decoder.Decode(&cfg); err != nil {
 		return nil, fmt.Errorf("config: parse %s: %w", path, err)
 	}
+	if err := ValidateTrustedProxies(cfg.Server.TrustedProxies); err != nil {
+		return nil, err
+	}
 	if _, err := cfg.Server.RequestLimits.Resolve(); err != nil {
 		return nil, err
 	}
@@ -463,4 +467,20 @@ func (c *Config) WxAppFor(appID string) (WxApp, bool) {
 		return WxApp{}, false
 	}
 	return app, ok
+}
+
+func ValidateTrustedProxies(proxies []string) error {
+	for _, proxy := range proxies {
+		if net.ParseIP(proxy) != nil {
+			continue
+		}
+		_, network, err := net.ParseCIDR(proxy)
+		if err != nil {
+			return fmt.Errorf("server.trusted_proxies 必须填写有效的 IP 或 CIDR")
+		}
+		if bits, _ := network.Mask.Size(); bits == 0 {
+			return fmt.Errorf("server.trusted_proxies 禁止使用 /0 网段")
+		}
+	}
+	return nil
 }

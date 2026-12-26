@@ -54,8 +54,8 @@ func TestBrokerAPIRegistration(t *testing.T) {
 func TestRegistryDefinitionsAndUsableInitialValues(t *testing.T) {
 	registry := DefaultConfigRegistry()
 	definitions := registry.List("")
-	if len(definitions) != 41 {
-		t.Fatalf("registered configuration count = %d, want 41", len(definitions))
+	if len(definitions) != 42 {
+		t.Fatalf("registered configuration count = %d, want 42", len(definitions))
 	}
 	for _, definition := range definitions {
 		value := definition.Default
@@ -320,6 +320,28 @@ func TestDeviceSharePolicyIsOptionalAndStrict(t *testing.T) {
 	for _, value := range []string{`{"invite_ttl_minutes":1}`, `{"invite_ttl_minutes":1440}`} {
 		if err := registry.Validate("user-server", "user.device_share_policy", json.RawMessage(value)); err != nil {
 			t.Errorf("valid share policy %s rejected: %v", value, err)
+		}
+	}
+}
+
+func TestLegacySendPolicies(t *testing.T) {
+	r := DefaultConfigRegistry()
+	for _, raw := range []string{`{"window":"15m","max_per_email":5,"max_per_ip":20}`, `{"window":"1h","max_per_email":3,"max_per_ip":10}`, `{"window":"24h","max_per_email":20,"max_per_ip":100}`} {
+		if err := r.Validate("user-server", "email.send_rate_limit", json.RawMessage(raw)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for key, day := range map[string]int{"email.send_rate_limit": 2000, "sms.send_rate_limit": 1000} {
+		d, ok := r.Lookup("user-server", key)
+		if !ok || len(d.Fields) != 8 || d.Reload != "runtime" {
+			t.Fatal(key)
+		}
+		var defaults struct {
+			IPDay int `json:"max_per_ip_day"`
+			Day   int `json:"max_per_day"`
+		}
+		if err := json.Unmarshal(d.Default, &defaults); err != nil || defaults.IPDay != 200 || defaults.Day != day {
+			t.Fatalf("%s defaults: %+v, %v", key, defaults, err)
 		}
 	}
 }
