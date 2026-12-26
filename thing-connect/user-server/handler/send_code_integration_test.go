@@ -40,7 +40,7 @@ func TestPublicEmailAdmissionAndResetPrivacy(t *testing.T) {
 	if err := migrate.Migrate(db); err != nil {
 		t.Fatal(err)
 	}
-	r := testenv.OpenRedisOrSkip(t, cfg)
+	r := testenv.OpenSendRedisOrSkip(t, cfg)
 	ctx := context.Background()
 	defer r.Close()
 	var logs bytes.Buffer
@@ -167,6 +167,28 @@ func TestPublicEmailAdmissionAndResetPrivacy(t *testing.T) {
 	for _, v := range []string{`"request_id":"send-fixture"`, `"client_ip":"2001:db8:`, `"captcha_provider"`, `"captcha_outcome"`, `"rate_limit_outcome":"rejected"`, `"delivery_outcome":"skipped"`, `"delivery_outcome":"sent"`, `"duration_ms"`} {
 		if !strings.Contains(output, v) {
 			t.Errorf("missing %s", v)
+		}
+	}
+}
+
+func TestSendCodeRetryAfter(t *testing.T) {
+	service.RegisterErrors()
+	for _, tc := range []struct {
+		err  error
+		want string
+	}{
+		{service.ErrRateLimit, ""},
+		{&service.SendLimitError{}, ""},
+		{&service.SendLimitError{RetryAfter: -time.Second}, ""},
+		{&service.SendLimitError{RetryAfter: time.Second}, "1"},
+		{&service.SendLimitError{RetryAfter: time.Second + time.Millisecond}, "2"},
+	} {
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		c.Request = httptest.NewRequest("POST", "/v1/user/send-code", nil)
+		sendCodeError(c, tc.err)
+		if w.Code != 429 || w.Header().Get("Retry-After") != tc.want {
+			t.Errorf("got %d Retry-After %q, want 429 %q", w.Code, w.Header().Get("Retry-After"), tc.want)
 		}
 	}
 }

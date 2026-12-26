@@ -11,11 +11,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gin-gonic/gin"
+
 	"thing-connect/internal/captcha"
 	"thing-connect/internal/config"
 	"thing-connect/internal/dynamicconfig"
+	"thing-connect/internal/presence/redisview"
 	"thing-connect/internal/sendlimit"
 	"thing-connect/internal/service"
+	"thing-connect/user-server/handler"
 )
 
 type policyCapture struct {
@@ -40,7 +44,7 @@ func TestSendConfigUnavailableAndRecovery(t *testing.T) {
 			w.WriteHeader(503)
 			return
 		}
-		_, _ = w.Write([]byte(`{"code":200,"data":{"revision":3,"value":{"enabled":true,"provider":"geetest","captcha_id":"fixture","public_config":{}},"secrets":{"secret_key":"fixture"}}}`))
+		_, _ = w.Write([]byte(`{"code":200,"data":{"revision":3,"value":{"enabled":true,"provider":"geetest","captcha_id":" fixture ","public_config":{}},"secrets":{"secret_key":"fixture"}}}`))
 	}))
 	defer srv.Close()
 	client, err := dynamicconfig.New(srv.URL, strings.Repeat("x", 32), nil)
@@ -65,8 +69,28 @@ func TestSendConfigUnavailableAndRecovery(t *testing.T) {
 		}
 	}
 	ctx := context.Background()
+	router := gin.New()
+	handler.NewServer(users, &service.BindService{}, nil, redisview.DeviceList{}, func(*gin.Context) {}, nil).Register(router)
 	check := func(want error) {
 		t.Helper()
+		if errors.Is(want, service.ErrCaptchaFailed) {
+			if _, _, err := users.Login(ctx, "test@example.test", "fixture-password", captcha.CaptchaToken{}); !errors.Is(err, want) {
+				t.Fatalf("login after recovery: %v", err)
+			}
+			rec := httptest.NewRecorder()
+			router.ServeHTTP(rec, httptest.NewRequest("GET", "/v1/config/captcha", nil))
+			var response struct {
+				Data struct {
+					Enabled   bool
+					Provider  string
+					CaptchaID string            `json:"captcha_id"`
+					Public    map[string]string `json:"public_config"`
+				}
+			}
+			if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &response) != nil || !response.Data.Enabled || response.Data.Provider != "geetest" || response.Data.CaptchaID != "fixture" || response.Data.Public["captcha_id"] != "fixture" {
+				t.Fatal("published captcha configuration did not recover")
+			}
+		}
 		for _, fn := range []func(context.Context, string, string, captcha.CaptchaToken) error{users.SendCode, users.SendPasswordResetCode} {
 			if err := fn(ctx, "test@example.test", "192.0.2.1", captcha.CaptchaToken{}); !errors.Is(err, want) {
 				t.Fatalf("got %v want %v", err, want)
@@ -92,7 +116,7 @@ func TestSendConfigUnavailableAndRecovery(t *testing.T) {
 	for _, raw := range []string{`{"enabled":false}`, `{"enabled":true,"provider":"yidun","captcha_id":"fixture"}`, `{`} {
 		_ = human.Apply(dynamicconfig.Snapshot{Value: json.RawMessage(raw)})
 		check(service.ErrCaptchaUnavailable)
-		if err := human.Apply(dynamicconfig.Snapshot{Value: json.RawMessage(`{"enabled":true,"provider":"geetest","captcha_id":"fixture","public_config":{}}`), Secrets: json.RawMessage(`{"secret_key":"fixture"}`)}); err != nil {
+		if err := human.Apply(dynamicconfig.Snapshot{Value: json.RawMessage(`{"enabled":true,"provider":"geetest","captcha_id":" fixture ","public_config":{}}`), Secrets: json.RawMessage(`{"secret_key":"fixture"}`)}); err != nil {
 			t.Fatal(err)
 		}
 		check(service.ErrCaptchaFailed)

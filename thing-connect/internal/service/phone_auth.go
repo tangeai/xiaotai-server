@@ -139,8 +139,6 @@ func (s *PhoneAuth) RequestCode(ctx context.Context, purpose PhoneCodePurpose, p
 	defer func() {
 		if result != nil {
 			audit.log("not_sent")
-		} else {
-			audit.log("queued")
 		}
 	}()
 	phone, err := NormalizeMainlandPhone(phone)
@@ -191,6 +189,7 @@ func (s *PhoneAuth) RequestCode(ctx context.Context, purpose PhoneCodePurpose, p
 		return ErrPhoneAuthUnavailable
 	}
 	s.pending[job] = struct{}{}
+	audit.log("queued")
 	s.jobs <- job
 	s.mu.Unlock()
 	return nil
@@ -209,7 +208,16 @@ func (s *PhoneAuth) Run(ctx context.Context) {
 					return
 				case job := <-s.jobs:
 					<-s.slots
-					s.finish(ctx, job, s.deliver(ctx, job))
+					outcome := s.deliver(ctx, job)
+					delivery := string(outcome.Status)
+					switch outcome.Reason {
+					case "account_ineligible":
+						delivery = "skipped"
+					case "account_lookup_failed":
+						delivery = "error"
+					}
+					job.audit.log(delivery)
+					s.finish(ctx, job, outcome)
 				}
 			}
 		}()
@@ -258,14 +266,6 @@ func (s *PhoneAuth) discardQueue(ctx context.Context) {
 func (s *PhoneAuth) finish(ctx context.Context, job *phoneCodeJob, outcome smslog.Outcome) {
 	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 	defer cancel()
-	delivery := string(outcome.Status)
-	switch outcome.Reason {
-	case "account_ineligible":
-		delivery = "skipped"
-	case "account_lookup_failed":
-		delivery = "error"
-	}
-	job.audit.log(delivery)
 	if provider := outcome.Provider; provider.Category != "" {
 		level := slog.LevelInfo
 		if outcome.Status != smslog.Accepted || outcome.Reason != "" {

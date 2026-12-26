@@ -97,11 +97,9 @@ func TestPhoneAuthEndToEndWithFakeSMSAndCaptcha(t *testing.T) {
 	if err := migrate.Migrate(db); err != nil {
 		t.Fatal(err)
 	}
-	rdb := testenv.OpenRedisOrSkip(t, cfg)
+	rdb := testenv.OpenSendRedisOrSkip(t, cfg)
 	defer rdb.Close()
-	globals := []string{"phone_code:limit:send:global:minute", "phone_code:limit:send:global:day"}
-	rdb.Del(context.Background(), globals...)
-	defer rdb.Del(context.Background(), globals...)
+
 	const number = "+8619900000123"
 	const stagedNumber = "+8619900000124"
 	const unregisteredNumber = "+8619900000127"
@@ -313,7 +311,7 @@ func TestPhoneAuthEndToEndWithFakeSMSAndCaptcha(t *testing.T) {
 		proofCode := readMessage(tc.number, service.PhonePasswordReset)
 		post("/password-reset", gin.H{"phone": tc.number, "code": proofCode, "password": "fixture-password"}, tc.http, tc.code)
 	}
-	rdb.Del(ctx, globals...)
+
 	rdb.Close()
 	post("/send-code", gin.H{"phone": "+8619900000128", "captcha": proof}, 500, 50000)
 	cancel()
@@ -342,11 +340,9 @@ func TestPhoneQueueStopAndMultiInstanceRecovery(t *testing.T) {
 	}
 	db2 := testenv.OpenDBOrSkip(t, cfg)
 	defer db2.Close()
-	rdb := testenv.OpenRedisOrSkip(t, cfg)
+	rdb := testenv.OpenSendRedisOrSkip(t, cfg)
 	defer rdb.Close()
-	globals := []string{"phone_code:limit:send:global:minute", "phone_code:limit:send:global:day"}
-	rdb.Del(context.Background(), globals...)
-	defer rdb.Del(context.Background(), globals...)
+
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
 	logStore := mysql.NewSMSDeliveryLog(db)

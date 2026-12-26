@@ -296,7 +296,7 @@ func (s *Server) putDeviceName(c *gin.Context) {
 
 func sendCodeError(c *gin.Context, err error) {
 	var limit *service.SendLimitError
-	if errors.As(err, &limit) {
+	if errors.As(err, &limit) && limit.RetryAfter > 0 {
 		c.Header("Retry-After", strconv.FormatInt(int64((limit.RetryAfter-1)/time.Second)+1, 10))
 	}
 	apiresp.FromError(c, err)

@@ -15,7 +15,7 @@ import (
 
 func TestPhoneCodesRedisConcurrencyAndAttempts(t *testing.T) {
 	cfg := testenv.LoadConfigOrSkip(t, "../../tests/testdata/config.yaml")
-	redis := testenv.OpenRedisOrSkip(t, cfg)
+	redis := testenv.OpenSendRedisOrSkip(t, cfg)
 	defer redis.Close()
 	ctx := context.Background()
 	store := cache.NewPhoneCodeStore(redis)
@@ -96,13 +96,11 @@ func TestPhoneCodesRedisConcurrencyAndAttempts(t *testing.T) {
 
 func TestPhoneSendLimitsChargeOnlyAdmittedRequests(t *testing.T) {
 	cfg := testenv.LoadConfigOrSkip(t, "../../tests/testdata/config.yaml")
-	rdb := testenv.OpenRedisOrSkip(t, cfg)
+	rdb := testenv.OpenSendRedisOrSkip(t, cfg)
 	defer rdb.Close()
 	store := cache.NewPhoneCodeStore(rdb)
 	ctx := context.Background()
-	globals := []string{"phone_code:limit:send:global:minute", "phone_code:limit:send:global:day"}
-	rdb.Del(ctx, globals...)
-	defer rdb.Del(ctx, globals...)
+
 	key := fmt.Sprintf("fixture-admission-%d", time.Now().UnixNano())
 	allow := func(phone, ip string, want bool) {
 		t.Helper()

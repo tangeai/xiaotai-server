@@ -52,7 +52,7 @@ func TestEmailCaptchaHTTPStates(t *testing.T) {
 	if err := migrate.Migrate(db); err != nil {
 		t.Fatal(err)
 	}
-	r := testenv.OpenRedisOrSkip(t, cfg)
+	r := testenv.OpenSendRedisOrSkip(t, cfg)
 	defer r.Close()
 	accounts := mysql.NewUserStore(db)
 	email := uuid.NewString() + "@example.test"

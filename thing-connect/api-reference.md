@@ -773,7 +773,7 @@ int device_sign(const char *device_id, const char *device_key,
 
 Registration and password reset share limits within each channel. Defaults per destination are a 60-second cooldown, 5 requests per 15 minutes and 10 per 24 hours. Each IP gets 20 per 15 minutes and 50 per 24 hours. Site-wide limits per minute and per 24 hours are 30 and 500 for email, 20 and 300 for SMS. Email tags after the first plus sign count toward the base address for throttling only. HTTP 429 includes the longest remaining quota delay rounded up to whole seconds in `Retry-After`. Queue saturation can also return 429 without this header.
 
-Code requests require CAPTCHA. Disabled or unavailable CAPTCHA returns HTTP 503. SMS requires YiDun. Only an explicit disabled setting allows email password login without CAPTCHA. Missing or invalid configuration also blocks login with 503. Password reset returns HTTP 200 on admission and sends asynchronously only to active accounts.
+Code requests require CAPTCHA. Disabled or unavailable CAPTCHA returns HTTP 503. SMS requires YiDun. Only an explicit disabled setting allows email password login without CAPTCHA. Missing or invalid configuration also blocks login with 503. Admission returns HTTP 200 regardless of account status. Registration SMS delivery is independent of account status. Password reset codes are sent asynchronously only to registered, active accounts.
 
 <a id="post-v1usersend-code"></a>
 
@@ -1039,7 +1039,7 @@ Code requests require CAPTCHA. Disabled or unavailable CAPTCHA returns HTTP 503.
 | `captcha.token` | string | 验证控件返回的票据 |
 | `captcha.metadata` | object<string,string> | 提供方所需附加参数，值为字符串 |
 
-启用人机验证时需提供有效载荷；未启用时可省略。
+仅服务端明确关闭人机验证时，邮箱密码登录才可省略人机验证载荷。配置缺失或非法时返回 HTTP 503。
 
 ---
 
@@ -1182,7 +1182,7 @@ Code requests require CAPTCHA. Disabled or unavailable CAPTCHA returns HTTP 503.
 
 客户端在注册发码、验码和最终注册请求中通过 `Accept-Language` 声明当前应用语言。首选语言为 `en` 或 `en-*` 时，这三个手机号注册接口返回 HTTP 400、业务码 `40015`，客户端应引导用户使用邮箱。最终注册的 `code` 和 `registration_token` 两种方式均适用。使用标准 `Accept-Language`，按权重从高到低选取第一个可接受语言。格式无效时返回 HTTP 400、业务码 `40000`。中文、其他非英语首选语言及未声明语言的客户端可使用手机号注册。手机号登录与找回密码接受所有语言，继续使用各自的验证方式。
 
-`captcha` 使用[人机验证配置](#get-v1configcaptcha)给出的网易易盾组件，提交 `provider`（`yidun`）、`token` 和 `metadata.captcha_id`。验证码请求成功表示已受理，短信异步发送，请求受理和投递与帐号状态无关。注册或找回时，服务端在验证有效验证码后返回帐号状态。
+`captcha` 使用[人机验证配置](#get-v1configcaptcha)给出的网易易盾组件，提交 `provider`（`yidun`）、`token` 和 `metadata.captcha_id`。验证码请求成功表示已受理，受理响应与账号状态无关。短信异步发送，注册验证码投递不受账号状态影响，找回密码验证码仅投递给已注册且正常的账号。注册或找回时，服务端在验证有效验证码后返回账号状态。
 
 `code` 为 6 位数字字符串，包含前导零。验证码按用途和号码分别校验，有效期 5 分钟，最多允许 5 次错误尝试，成功后立即作废。注册和找回共用[短信发送限额](#user-code-limits)。密码至少 6 个字符，编码后最多 72 字节。重置密码会使旧登录凭证失效。
 

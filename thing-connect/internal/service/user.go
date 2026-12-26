@@ -131,6 +131,7 @@ type passwordResetMailJob struct {
 // user can safely request a new code if a process restart drops a queued job.
 type InMemoryPasswordResetEmailQueue struct {
 	jobs    chan passwordResetMailJob
+	slots   chan struct{} // Reserve space so admission is logged before a worker can finish.
 	deliver func(context.Context, string) error
 	gate    PasswordResetMailGate
 }
@@ -144,6 +145,7 @@ func NewInMemoryPasswordResetEmailQueue(
 	}
 	return &InMemoryPasswordResetEmailQueue{
 		jobs:    make(chan passwordResetMailJob, passwordResetMailQueueSize),
+		slots:   make(chan struct{}, passwordResetMailQueueSize),
 		deliver: deliver,
 		gate:    gate,
 	}, nil
@@ -160,7 +162,9 @@ func (q *InMemoryPasswordResetEmailQueue) Enqueue(ctx context.Context, email str
 		return nil
 	}
 	select {
-	case q.jobs <- passwordResetMailJob{email: email, token: token, audit: audit}:
+	case q.slots <- struct{}{}:
+		audit.log("queued")
+		q.jobs <- passwordResetMailJob{email: email, token: token, audit: audit}
 		return nil
 	default:
 		q.release(passwordResetMailJob{email: email, token: token})
@@ -196,6 +200,7 @@ func (q *InMemoryPasswordResetEmailQueue) runWorker(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case job := <-q.jobs:
+			<-q.slots
 			// Finish an admitted SMTP operation before releasing its gate on shutdown.
 			deliveryCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 			err := q.deliver(context.WithValue(deliveryCtx, sendAuditKey{}, job.audit), job.email)
@@ -348,13 +353,13 @@ func (s *UserService) SendPasswordResetCode(ctx context.Context, email, clientIP
 		return errors.New("reset queue unavailable")
 	}
 	if err := s.passwordResetEmailQueue.Enqueue(context.WithValue(ctx, sendAuditKey{}, audit), email); err != nil {
-		audit.log("error")
 		if errors.Is(err, ErrPasswordResetMailQueueFull) {
+			audit.log("not_sent")
 			return ErrRateLimit
 		}
+		audit.log("error")
 		return errors.New("reset queue admission failed")
 	}
-	audit.log("queued")
 	return nil
 }
 

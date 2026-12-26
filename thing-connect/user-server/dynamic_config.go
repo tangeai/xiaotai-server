@@ -87,6 +87,7 @@ func userDynamicConfig(client *dynamicconfig.Client, fallbackTiRTC config.TirtcC
 			if value.Enabled == nil {
 				return errors.New("captcha enabled flag required")
 			}
+			value.CaptchaID = strings.TrimSpace(value.CaptchaID)
 			var verifier captchapkg.Verifier
 			if *value.Enabled {
 				if err := json.Unmarshal(snapshot.Secrets, &secrets); err != nil {
