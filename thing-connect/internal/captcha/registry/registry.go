@@ -31,6 +31,7 @@ func New(provider string, cfg Config) (captcha.Verifier, error) {
 	cfg.SecretKey = strings.TrimSpace(cfg.SecretKey)
 	cfg.AppSecretKey = strings.TrimSpace(cfg.AppSecretKey)
 	cfg.MiniProgramSecretKey = strings.TrimSpace(cfg.MiniProgramSecretKey)
+	miniID := strings.TrimSpace(cfg.PublicConfig["mini_program_captcha_id"])
 	var verifier captcha.Verifier
 	switch strings.ToLower(strings.TrimSpace(provider)) {
 	case "yidun":
@@ -42,7 +43,7 @@ func New(provider string, cfg Config) (captcha.Verifier, error) {
 		if cfg.CaptchaID == "" || cfg.SecretKey == "" {
 			return nil, fmt.Errorf("captcha provider geetest requires captcha_id and secret_key")
 		}
-		miniID := cfg.PublicConfig["mini_program_captcha_id"]
+
 		if miniID != "" && cfg.MiniProgramSecretKey == "" {
 			return nil, fmt.Errorf("geetest mini_program_captcha_id requires mini_program_secret_key")
 		}
@@ -64,14 +65,14 @@ func New(provider string, cfg Config) (captcha.Verifier, error) {
 			return nil, fmt.Errorf("captcha provider tencent requires captcha_app_id, cloud secret_id, cloud secret_key, and app_secret_key")
 		}
 		var err error
-		verifier, err = tencent.New(cfg.SecretID, cfg.SecretKey, cfg.CaptchaID, cfg.AppSecretKey, cfg.PublicConfig["mini_program_captcha_id"], cfg.MiniProgramSecretKey)
+		verifier, err = tencent.New(cfg.SecretID, cfg.SecretKey, cfg.CaptchaID, cfg.AppSecretKey, miniID, cfg.MiniProgramSecretKey)
 		if err != nil {
 			return nil, err
 		}
 	default:
 		return nil, fmt.Errorf("unsupported captcha provider %q", provider)
 	}
-	return boundVerifier{provider: provider, captchaID: cfg.CaptchaID, miniProgramCaptchaID: cfg.PublicConfig["mini_program_captcha_id"], delegate: verifier}, nil
+	return boundVerifier{provider: provider, captchaID: cfg.CaptchaID, miniProgramCaptchaID: miniID, delegate: verifier}, nil
 }
 
 type boundVerifier struct {

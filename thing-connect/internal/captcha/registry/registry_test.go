@@ -58,3 +58,18 @@ func TestBoundVerifierEnforcesProviderAndCaptchaID(t *testing.T) {
 		t.Fatalf("valid mini-program token was not delegated: called=%v err=%v", delegate.called, err)
 	}
 }
+
+func TestMiniProgramCaptchaIDNormalization(t *testing.T) {
+	for _, tc := range []struct{ id, secret, want string }{
+		{"  \t ", "", ""}, {" mini ", "fixture-key", "mini"},
+	} {
+		v, err := New("geetest", Config{CaptchaID: "web", SecretKey: "fixture", MiniProgramSecretKey: tc.secret, PublicConfig: map[string]string{"mini_program_captcha_id": tc.id}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		b := v.(boundVerifier)
+		if b.miniProgramCaptchaID != tc.want || b.captchaID != "web" {
+			t.Fatal("unexpected web or mini program binding")
+		}
+	}
+}

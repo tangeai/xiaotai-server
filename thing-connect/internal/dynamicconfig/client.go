@@ -20,6 +20,16 @@ const eventChannel = "thingconnect:admin:config-events"
 
 var errConfigNotFound = errors.New("admin config not registered")
 
+var errAdminTransport = errors.New("admin config transport unavailable")
+
+type refreshSource int
+
+const (
+	startup refreshSource = iota
+	notification
+	periodic
+)
+
 type Snapshot struct {
 	Value    json.RawMessage `json:"value"`
 	Secrets  json.RawMessage `json:"secrets"`
@@ -33,12 +43,15 @@ type apiResponse struct {
 }
 
 type Ref struct {
-	Namespace     string
-	Key           string
-	Reload        string
-	Fallback      json.RawMessage // Default when the current Admin version has no definition.
-	Apply         func(Snapshot) error
-	OnUnavailable func() // Optional fail-closed state that permits serving unrelated requests.
+	// KeepOnPollFailure may retain an enforcing policy only during periodic
+	// transport failures. Invalid snapshots still invoke OnUnavailable.
+	KeepOnPollFailure func() bool
+	Namespace         string
+	Key               string
+	Reload            string
+	Fallback          json.RawMessage // Default when the current Admin version has no definition.
+	Apply             func(Snapshot) error
+	OnUnavailable     func() // Optional fail-closed state that permits serving unrelated requests.
 }
 
 type Client struct {
@@ -74,18 +87,24 @@ func (c *Client) Load(ctx context.Context, namespace, key string) (Snapshot, err
 	request.Header.Set("X-Internal-Key", c.key)
 	response, err := c.http.Do(request)
 	if err != nil {
-		return Snapshot{}, err
+		return Snapshot{}, fmt.Errorf("%w: %w", errAdminTransport, err)
 	}
 	defer response.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(response.Body, 1024*1024))
-	if err != nil {
-		return Snapshot{}, err
+	if response.StatusCode >= 500 && response.StatusCode < 600 {
+		return Snapshot{}, fmt.Errorf("%w: HTTP %d", errAdminTransport, response.StatusCode)
 	}
 	if response.StatusCode != http.StatusOK {
 		if response.StatusCode == http.StatusNotFound {
 			return Snapshot{}, errConfigNotFound
 		}
 		return Snapshot{}, fmt.Errorf("admin config returned HTTP %d", response.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(response.Body, 1024*1024))
+	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			return Snapshot{}, fmt.Errorf("%w: %w", errAdminTransport, err)
+		}
+		return Snapshot{}, err
 	}
 	var envelope apiResponse
 	if err := json.Unmarshal(body, &envelope); err != nil || envelope.Code != 200 {
@@ -103,7 +122,7 @@ func (c *Client) Run(ctx context.Context, refs []Ref) {
 		}
 		byID[ref.Namespace+"/"+ref.Key] = ref
 		runtimeRefs = append(runtimeRefs, ref)
-		_ = c.apply(ctx, ref, true)
+		_ = c.apply(ctx, ref, startup)
 	}
 	ticker := time.NewTicker(30 * time.Second)
 	defer ticker.Stop()
@@ -115,9 +134,7 @@ func (c *Client) Run(ctx context.Context, refs []Ref) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			for _, ref := range runtimeRefs {
-				_ = c.apply(ctx, ref, false)
-			}
+			c.Poll(ctx, runtimeRefs)
 		case message, ok := <-channel:
 			if !ok {
 				return
@@ -129,7 +146,7 @@ func (c *Client) Run(ctx context.Context, refs []Ref) {
 			}
 			if json.Unmarshal([]byte(message.Payload), &event) == nil {
 				if ref, exists := byID[event.Namespace+"/"+event.ConfigKey]; exists {
-					_ = c.apply(ctx, ref, false)
+					_ = c.apply(ctx, ref, notification)
 				}
 			}
 		}
@@ -141,14 +158,21 @@ func (c *Client) Run(ctx context.Context, refs []Ref) {
 // falling back to similarly named values in config.yaml.
 func (c *Client) ApplyInitial(ctx context.Context, refs []Ref) error {
 	for _, ref := range refs {
-		if err := c.apply(ctx, ref, true); err != nil && ref.OnUnavailable == nil {
+		if err := c.apply(ctx, ref, startup); err != nil && ref.OnUnavailable == nil {
 			return fmt.Errorf("load initial config %s/%s: %w", ref.Namespace, ref.Key, err)
 		}
 	}
 	return nil
 }
 
-func (c *Client) apply(ctx context.Context, ref Ref, initial bool) (result error) {
+// Poll refreshes runtime references once between config notifications.
+func (c *Client) Poll(ctx context.Context, refs []Ref) {
+	for _, ref := range refs {
+		_ = c.apply(ctx, ref, periodic)
+	}
+}
+
+func (c *Client) apply(ctx context.Context, ref Ref, source refreshSource) (result error) {
 	if ref.OnUnavailable != nil {
 		defer func() {
 			if result != nil {
@@ -165,7 +189,11 @@ func (c *Client) apply(ctx context.Context, ref Ref, initial bool) (result error
 		snapshot, err = Snapshot{Value: ref.Fallback}, nil
 	}
 	if err != nil {
-		if !initial && ref.OnUnavailable == nil {
+		if source == periodic && errors.Is(err, errAdminTransport) && ref.KeepOnPollFailure != nil && ref.KeepOnPollFailure() {
+			slog.WarnContext(ctx, "dynamic config poll failed, retaining active policy", "namespace", ref.Namespace, "config_key", ref.Key)
+			return nil
+		}
+		if source != startup && ref.OnUnavailable == nil {
 			slog.WarnContext(ctx, "reload dynamic config failed", "namespace", ref.Namespace, "config_key", ref.Key, "err", err)
 		}
 		return err
@@ -177,7 +205,8 @@ func (c *Client) apply(ctx context.Context, ref Ref, initial bool) (result error
 	if ref.OnUnavailable != nil && (len(snapshot.Value) == 0 || string(snapshot.Value) == "null") {
 		return errors.New("missing dynamic configuration")
 	}
-	if applied && snapshot.Revision <= current {
+	// A fail-closed policy must validate even a same-revision payload.
+	if applied && (snapshot.Revision < current || snapshot.Revision == current && ref.OnUnavailable == nil) {
 		return nil
 	}
 	if err := ref.Apply(snapshot); err != nil {

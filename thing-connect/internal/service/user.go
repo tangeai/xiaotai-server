@@ -235,6 +235,13 @@ func NewUserService(
 	}
 }
 
+// CaptchaEnforced excludes both explicit opt-out and unavailable state.
+func (s *UserService) CaptchaEnforced() bool {
+	s.runtimeMu.RLock()
+	defer s.runtimeMu.RUnlock()
+	return s.captcha != nil && !s.loginCaptchaDisabled
+}
+
 func (s *UserService) UpdateCaptcha(value captcha.Verifier) {
 	s.runtimeMu.Lock()
 	s.captcha = value

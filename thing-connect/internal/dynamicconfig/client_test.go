@@ -111,25 +111,25 @@ func TestApplyOnlyCommitsSuccessfulIncreasingRevisions(t *testing.T) {
 	if err := client.ApplyInitial(context.Background(), []Ref{ref}); err != nil {
 		t.Fatal(err)
 	}
-	client.apply(context.Background(), ref, true)
+	client.apply(context.Background(), ref, startup)
 	if applyCount != 1 || client.Revisions()["system/mfa.policy"] != 0 {
 		t.Fatalf("registry default was not applied exactly once: count=%d revisions=%v", applyCount, client.Revisions())
 	}
 	snapshot.Revision = 2
-	client.apply(context.Background(), ref, false)
-	client.apply(context.Background(), ref, false)
+	client.apply(context.Background(), ref, notification)
+	client.apply(context.Background(), ref, notification)
 	if applyCount != 2 || client.Revisions()["system/mfa.policy"] != 2 {
 		t.Fatalf("revision deduplication failed: count=%d revisions=%v", applyCount, client.Revisions())
 	}
 	failApply = true
 	snapshot.Revision = 3
-	client.apply(context.Background(), ref, false)
+	client.apply(context.Background(), ref, notification)
 	if client.Revisions()["system/mfa.policy"] != 2 {
 		t.Fatal("failed application advanced the revision")
 	}
 	failApply = false
 	snapshot.Revision = 4
-	client.apply(context.Background(), ref, false)
+	client.apply(context.Background(), ref, notification)
 	revisions := client.Revisions()
 	if applyCount != 4 || revisions["system/mfa.policy"] != 4 {
 		t.Fatalf("later valid revision was not applied: count=%d revisions=%v", applyCount, revisions)
@@ -155,5 +155,30 @@ func TestApplyInitialReturnsLoadFailure(t *testing.T) {
 	err = client.ApplyInitial(context.Background(), []Ref{{Namespace: "common", Key: "tirtc", Apply: func(Snapshot) error { return nil }}})
 	if err == nil || !strings.Contains(err.Error(), "common/tirtc") {
 		t.Fatalf("initial load failure did not identify the config: %v", err)
+	}
+}
+
+func TestOnlyPeriodicTransportFailureCanKeepPolicy(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(502) }))
+	defer server.Close()
+	client, err := New(server.URL, testInternalKey, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	invalidated := 0
+	ref := Ref{Namespace: "example", Key: "policy", OnUnavailable: func() { invalidated++ }, KeepOnPollFailure: func() bool { return true }}
+	ctx := context.Background()
+	for _, source := range []refreshSource{startup, notification} {
+		if client.apply(ctx, ref, source) == nil {
+			t.Fatal("unexpected retention outside polling")
+		}
+	}
+	if invalidated != 2 {
+		t.Fatal("policy must fail closed on initial and notified failures")
+	}
+	ref.KeepOnPollFailure = nil
+	client.Poll(ctx, []Ref{ref})
+	if invalidated != 3 {
+		t.Fatal("other consumers must opt in")
 	}
 }

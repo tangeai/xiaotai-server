@@ -769,9 +769,12 @@ int device_sign(const char *device_id, const char *device_key,
 
 - 注册和找回密码共用同一渠道的目标、IP 和全站额度，邮件与短信分别计数。默认每个目标冷却 60 秒，每 15 分钟单目标 5 次、单 IP 20 次，每 24 小时单目标 10 次、单 IP 50 次。全站邮件每分钟 30 次、24 小时 500 次，短信分别为 20 次、300 次。实际值由后台配置。各固定窗口从首次准入起算。邮箱本地部分的 `+tag` 只在限流时归并，收件和账号仍使用完整邮箱。
 - 触发限额返回 HTTP 429 和业务码 `429`，`Retry-After` 为所有阻断窗口中最长剩余时间向上取整的秒数。拒绝不扣其他额度。队列繁忙也可返回 429，不保证附带该响应头。
+- 周期轮询 Admin 时遇连接故障、超时或 HTTP 5xx，仅当前有效且启用的人机验证继续生效。否则邮箱登录和发码均返回 503，直到恢复合法配置。
 - 发码必须通过人机验证。关闭、配置缺失或不可用时返回 HTTP 503 和业务码 `503`。短信还要求启用网易易盾与短信渠道。找回密码受理返回 HTTP 200 和 `{"code":200,"msg":"ok"}`，后台仅向已注册且正常的账号投递，响应不指示账号状态。
 
 Registration and password reset share limits within each channel. Defaults per destination are a 60-second cooldown, 5 requests per 15 minutes and 10 per 24 hours. Each IP gets 20 per 15 minutes and 50 per 24 hours. Site-wide limits per minute and per 24 hours are 30 and 500 for email, 20 and 300 for SMS. Email tags after the first plus sign count toward the base address for throttling only. HTTP 429 includes the longest remaining quota delay rounded up to whole seconds in `Retry-After`. Queue saturation can also return 429 without this header.
+
+During a periodic Admin poll, connection failures, timeouts and HTTP 5xx preserve an active CAPTCHA verifier. Without one, email login and code requests return 503 until valid configuration is available.
 
 Code requests require CAPTCHA. Disabled or unavailable CAPTCHA returns HTTP 503. SMS requires YiDun. Only an explicit disabled setting allows email password login without CAPTCHA. Missing or invalid configuration also blocks login with 503. Admission returns HTTP 200 regardless of account status. Registration SMS delivery is independent of account status. Password reset codes are sent asynchronously only to registered, active accounts.
 

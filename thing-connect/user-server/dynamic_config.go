@@ -63,7 +63,7 @@ func userDynamicConfig(client *dynamicconfig.Client, fallbackTiRTC config.TirtcC
 			users.UpdateMailer(active)
 			return nil
 		}},
-		{Namespace: "user-server", Key: "captcha", OnUnavailable: func() { disableCaptcha(users, phone) }, Apply: func(snapshot dynamicconfig.Snapshot) (result error) {
+		{Namespace: "user-server", Key: "captcha", KeepOnPollFailure: users.CaptchaEnforced, OnUnavailable: func() { disableCaptcha(users, phone) }, Apply: func(snapshot dynamicconfig.Snapshot) (result error) {
 			defer func() {
 				if result != nil {
 					disableCaptcha(users, phone)
@@ -88,6 +88,9 @@ func userDynamicConfig(client *dynamicconfig.Client, fallbackTiRTC config.TirtcC
 				return errors.New("captcha enabled flag required")
 			}
 			value.CaptchaID = strings.TrimSpace(value.CaptchaID)
+			if id, ok := value.PublicConfig["mini_program_captcha_id"]; ok {
+				value.PublicConfig["mini_program_captcha_id"] = strings.TrimSpace(id)
+			}
 			var verifier captchapkg.Verifier
 			if *value.Enabled {
 				if err := json.Unmarshal(snapshot.Secrets, &secrets); err != nil {

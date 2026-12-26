@@ -5,9 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -70,14 +73,43 @@ func TestEmailCaptchaHTTPStates(t *testing.T) {
 	users.SetPasswordResetEmailQueue(delivery)
 	phone := &service.PhoneAuth{}
 	defer disableCaptcha(users, phone)
-	_, refs, err := userDynamicConfig(&dynamicconfig.Client{}, config.TirtcCfg{}, users, nil, phone)
+	var mode atomic.Value
+	mode.Store("outage")
+	admin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		switch mode.Load() {
+		case "outage":
+			w.WriteHeader(503)
+		case "enabled":
+			_, _ = w.Write([]byte(`{"code":200,"data":{"revision":7,"value":{"enabled":true,"provider":"geetest","captcha_id":"web"},"secrets":{"secret_key":"fixture"}}}`))
+		case "disconnect":
+			panic(http.ErrAbortHandler)
+		case "timeout":
+			<-req.Context().Done()
+		case "invalid":
+			_, _ = w.Write([]byte(`{"code":200,"data":{"revision":7,"value":{"enabled":true}}}`))
+		case "disabled":
+			_, _ = w.Write([]byte(`{"code":200,"data":{"revision":7,"value":{"enabled":false}}}`))
+		case "not found":
+			w.WriteHeader(404)
+		case "empty":
+			_, _ = w.Write([]byte(`{"code":200,"data":{"revision":7}}`))
+		case "malformed":
+			_, _ = w.Write([]byte(`{`))
+		}
+	}))
+	defer admin.Close()
+	client, err := dynamicconfig.New(admin.URL, strings.Repeat("x", 32), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var apply func(dynamicconfig.Snapshot) error
+	_, refs, err := userDynamicConfig(client, config.TirtcCfg{}, users, nil, phone)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var human dynamicconfig.Ref
 	for _, ref := range refs {
 		if ref.Key == "captcha" {
-			apply = ref.Apply
+			human = ref
 		}
 	}
 	service.RegisterErrors()
@@ -118,7 +150,39 @@ func TestEmailCaptchaHTTPStates(t *testing.T) {
 			}
 		})
 	}
+	apply := human.Apply
+	captchaRefs := []dynamicconfig.Ref{human}
+	if err := client.ApplyInitial(context.Background(), captchaRefs); err != nil {
+		t.Fatal(err)
+	}
 	check("startup unavailable", "", 503, 503)
+	poll := func(state string, name string, login, send int) {
+		t.Helper()
+		mode.Store(state)
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		client.Poll(ctx, captchaRefs)
+		check(name, "bad", login, send)
+		revision, ok := client.Revisions()["user-server/captcha"]
+		if (login == 503 && ok) || (login != 503 && (!ok || revision != 7)) {
+			t.Fatalf("%s: unexpected applied revision %d (%t)", name, revision, ok)
+		}
+	}
+	poll("outage", "poll without verifier", 503, 503)
+	poll("enabled", "published", 400, 400)
+	poll("outage", "enabled then 503", 400, 400)
+	poll("disconnect", "enabled then disconnect", 400, 400)
+	poll("timeout", "enabled then timeout", 400, 400)
+	poll("invalid", "invalid same revision", 503, 503)
+	poll("outage", "no resurrection", 503, 503)
+	poll("enabled", "same revision recovery", 400, 400)
+	poll("disabled", "published opt out", 200, 503)
+	poll("outage", "opt out then 503", 503, 503)
+	for _, state := range []string{"not found", "empty", "malformed"} {
+		poll("enabled", "republished", 400, 400)
+		poll(state, "missing or malformed", 503, 503)
+	}
+	poll("enabled", "final recovery", 400, 400)
 	if err := apply(dynamicconfig.Snapshot{Value: json.RawMessage(`{"enabled":false}`)}); err != nil {
 		t.Fatal(err)
 	}
