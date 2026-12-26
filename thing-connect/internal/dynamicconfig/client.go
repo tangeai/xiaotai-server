@@ -43,8 +43,8 @@ type apiResponse struct {
 }
 
 type Ref struct {
-	// KeepOnPollFailure may retain an enforcing policy only during periodic
-	// transport failures. Invalid snapshots still invoke OnUnavailable.
+	// KeepOnPollFailure may retain an enforcing policy during runtime
+	// refresh transport failures. Invalid snapshots still invoke OnUnavailable.
 	KeepOnPollFailure func() bool
 	Namespace         string
 	Key               string
@@ -189,8 +189,8 @@ func (c *Client) apply(ctx context.Context, ref Ref, source refreshSource) (resu
 		snapshot, err = Snapshot{Value: ref.Fallback}, nil
 	}
 	if err != nil {
-		if source == periodic && errors.Is(err, errAdminTransport) && ref.KeepOnPollFailure != nil && ref.KeepOnPollFailure() {
-			slog.WarnContext(ctx, "dynamic config poll failed, retaining active policy", "namespace", ref.Namespace, "config_key", ref.Key)
+		if source != startup && errors.Is(err, errAdminTransport) && ref.KeepOnPollFailure != nil && ref.KeepOnPollFailure() {
+			slog.WarnContext(ctx, "dynamic config refresh failed, retaining active policy", "namespace", ref.Namespace, "config_key", ref.Key)
 			return nil
 		}
 		if source != startup && ref.OnUnavailable == nil {

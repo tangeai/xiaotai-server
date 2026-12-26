@@ -67,3 +67,24 @@ func TestOfflineClientContext(t *testing.T) {
 		t.Fatal("invalid user agent")
 	}
 }
+
+func TestClientIPForwarding(t *testing.T) {
+	for _, tc := range []struct{ ip, want string }{
+		{"8.8.8.8", "8.8.8.8"}, {"2606:4700:4700:0:0:0:0:1111", "2606:4700:4700::1111"},
+		{"::ffff:8.8.4.4", "8.8.4.4"}, {"::ffff:10.1.2.3", ""}, {"::ffff:192.168.1.2", ""},
+		{"127.0.0.1", ""}, {"::1", ""}, {"10.0.0.1", ""}, {"172.16.0.1", ""}, {"192.168.0.1", ""},
+		{"fc00::1", ""}, {"fd12::1", ""}, {"169.254.1.1", ""}, {"fe80::1", ""}, {"0.0.0.0", ""}, {"::", ""},
+		{"224.0.0.1", ""}, {"ff02::1", ""}, {"invalid", ""}, {"", ""},
+	} {
+		c := &fakeClient{result: true}
+		v := verifier{client: c}
+		err := v.Verify(context.Background(), basecaptcha.CaptchaToken{CaptchaID: "web", Token: "fixture", UserIP: tc.ip, UserUA: "offline"})
+		if err != nil || c.request == nil || c.request.ClientUa == nil || *c.request.ClientUa != "offline" {
+			t.Fatalf("%q: missing request or UA: %v", tc.ip, err)
+		}
+		got := c.request.ClientIp
+		if tc.want == "" && got != nil || tc.want != "" && (got == nil || *got != tc.want) {
+			t.Errorf("incorrect client IP handling for %q", tc.ip)
+		}
+	}
+}

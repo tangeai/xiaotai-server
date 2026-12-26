@@ -1,5 +1,6 @@
 # 上线前在 Admin 启用 user-server/captcha 并配置有效凭据，否则邮箱发码返回 503。
 # 邮件和短信限额在 user-server/email.send_rate_limit 和 user-server/sms.send_rate_limit 发布。
+# 每 24 小时默认单 IP 200 次，全站邮件 2000 次、短信 1000 次。已发布的显式值优先。
 # 短信服务由 Admin 发布 user-server/sms.aliyun；未发布时关闭。
 # 不在 YAML 中保存短信 AccessKey。
 server:

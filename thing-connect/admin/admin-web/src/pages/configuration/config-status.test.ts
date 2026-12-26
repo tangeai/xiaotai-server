@@ -81,15 +81,19 @@ test('editing legacy limits fills only omitted settings and preserves explicit v
     max_per_ip: 20,
     cooldown: '60s',
     max_per_target_day: 10,
-    max_per_ip_day: 50,
-    max_per_day: 500,
+    max_per_ip_day: 200,
+    max_per_day: 2000,
     max_per_minute: 30,
   };
   const edited = sendLimitValues('email.send_rate_limit', defaults, old);
   assert.deepEqual(JSON.parse(JSON.stringify(edited)), { ...defaults, ...old });
   assert.deepEqual(
-    sendLimitValues('sms.send_rate_limit', { max_per_day: 300 }, { max_per_day: 0 }),
+    sendLimitValues('sms.send_rate_limit', { max_per_day: 1000 }, { max_per_day: 0 }),
     { max_per_day: 0 },
   );
+  const sms = { max_per_day: 1000, max_per_ip_day: 200 };
+  const published = { max_per_day: 300, max_per_ip_day: 50 };
+  assert.deepEqual(sendLimitValues('sms.send_rate_limit', sms, {}), sms);
+  assert.deepEqual(sendLimitValues('sms.send_rate_limit', sms, published), published);
   assert.equal(sendLimitValues('smtp', defaults, old), old);
 });

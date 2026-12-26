@@ -126,13 +126,13 @@ func TestSendConfigUnavailableAndRecovery(t *testing.T) {
 		extra string
 		day   int
 		valid bool
-	}{{"", 500, true}, {`,"max_per_day":77`, 77, true}, {`,"max_per_day":0`, 77, false}} {
+	}{{"", 2000, true}, {`,"max_per_day":77`, 77, true}, {`,"max_per_day":0`, 77, false}} {
 		err := limit.Apply(dynamicconfig.Snapshot{Value: json.RawMessage(`{"window":"1h","max_per_email":3,"max_per_ip":8` + tc.extra + "}")})
 		if (err == nil) != tc.valid {
 			t.Fatal(err)
 		}
 		check(service.ErrRateLimit)
-		if capture.policy.Day != tc.day || capture.policy.Cooldown != time.Minute || capture.policy.Target != 3 {
+		if capture.policy.IPDay != 200 || capture.policy.Day != tc.day || capture.policy.Cooldown != time.Minute || capture.policy.Target != 3 {
 			t.Fatal(capture.policy)
 		}
 	}

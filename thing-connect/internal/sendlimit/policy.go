@@ -8,8 +8,8 @@ import (
 )
 
 const (
-	EmailDefault = `{"window":"15m","max_per_email":5,"max_per_ip":20,"cooldown":"60s","max_per_target_day":10,"max_per_ip_day":50,"max_per_minute":30,"max_per_day":500}`
-	SMSDefault   = `{"window":"15m","max_per_phone":5,"max_per_ip":20,"cooldown":"60s","max_per_target_day":10,"max_per_ip_day":50,"max_per_minute":20,"max_per_day":300}`
+	EmailDefault = `{"window":"15m","max_per_email":5,"max_per_ip":20,"cooldown":"60s","max_per_target_day":10,"max_per_ip_day":200,"max_per_minute":30,"max_per_day":2000}`
+	SMSDefault   = `{"window":"15m","max_per_phone":5,"max_per_ip":20,"cooldown":"60s","max_per_target_day":10,"max_per_ip_day":200,"max_per_minute":20,"max_per_day":1000}`
 )
 
 type Policy struct {

@@ -331,10 +331,17 @@ func TestLegacySendPolicies(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, key := range []string{"email.send_rate_limit", "sms.send_rate_limit"} {
+	for key, day := range map[string]int{"email.send_rate_limit": 2000, "sms.send_rate_limit": 1000} {
 		d, ok := r.Lookup("user-server", key)
 		if !ok || len(d.Fields) != 8 || d.Reload != "runtime" {
 			t.Fatal(key)
+		}
+		var defaults struct {
+			IPDay int `json:"max_per_ip_day"`
+			Day   int `json:"max_per_day"`
+		}
+		if err := json.Unmarshal(d.Default, &defaults); err != nil || defaults.IPDay != 200 || defaults.Day != day {
+			t.Fatalf("%s defaults: %+v, %v", key, defaults, err)
 		}
 	}
 }

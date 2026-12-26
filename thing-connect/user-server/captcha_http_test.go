@@ -76,6 +76,10 @@ func TestEmailCaptchaHTTPStates(t *testing.T) {
 	var mode atomic.Value
 	mode.Store("outage")
 	admin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if strings.HasSuffix(req.URL.Path, "/barrier") {
+			_, _ = w.Write([]byte(`{"code":200,"data":{"value":{}}}`))
+			return
+		}
 		switch mode.Load() {
 		case "outage":
 			w.WriteHeader(503)
@@ -98,7 +102,7 @@ func TestEmailCaptchaHTTPStates(t *testing.T) {
 		}
 	}))
 	defer admin.Close()
-	client, err := dynamicconfig.New(admin.URL, strings.Repeat("x", 32), nil)
+	client, err := dynamicconfig.New(admin.URL, strings.Repeat("x", 32), r)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -183,6 +187,70 @@ func TestEmailCaptchaHTTPStates(t *testing.T) {
 		poll(state, "missing or malformed", 503, 503)
 	}
 	poll("enabled", "final recovery", 400, 400)
+	// A second notification confirms that the preceding refresh finished.
+	func() {
+		ns := "fixture-" + uuid.NewString()
+		sub := human
+		sub.Namespace = ns
+		ack := make(chan struct{}, 1)
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		done := make(chan struct{})
+		barrier := dynamicconfig.Ref{Namespace: ns, Key: "barrier", OnUnavailable: func() {}, Apply: func(dynamicconfig.Snapshot) error {
+			select {
+			case ack <- struct{}{}:
+			case <-ctx.Done():
+			}
+			return nil
+		}}
+		go func() { defer close(done); client.Run(ctx, []dynamicconfig.Ref{sub, barrier}) }()
+		defer func() { cancel(); <-done }()
+		wait := func() {
+			t.Helper()
+			select {
+			case <-ack:
+			case <-ctx.Done():
+				t.Fatal("missing refresh acknowledgement")
+			}
+		}
+		wait()
+		publish := func(key string) {
+			t.Helper()
+			raw := fmt.Sprintf(`{"namespace":%q,"config_key":%q}`, ns, key)
+			for {
+				n, err := r.Publish(ctx, "thingconnect:admin:config-events", raw).Result()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if n > 0 {
+					return
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+		}
+		for _, tc := range []struct {
+			state       string
+			login, send int
+		}{
+			{"outage", 400, 400},
+			{"disconnect", 400, 400},
+			{"timeout", 400, 400},
+			{"invalid", 503, 503},
+			{"outage", 503, 503},
+			{"enabled", 400, 400},
+			{"not found", 503, 503},
+			{"enabled", 400, 400},
+			{"empty", 503, 503},
+			{"disabled", 200, 503},
+			{"outage", 503, 503},
+			{"enabled", 400, 400},
+		} {
+			mode.Store(tc.state)
+			publish("captcha")
+			publish("barrier")
+			wait()
+			check("notification "+tc.state, "", tc.login, tc.send)
+		}
+	}()
 	if err := apply(dynamicconfig.Snapshot{Value: json.RawMessage(`{"enabled":false}`)}); err != nil {
 		t.Fatal(err)
 	}

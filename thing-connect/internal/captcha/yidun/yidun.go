@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"net/netip"
 	"strings"
 	"unicode"
 
@@ -47,8 +48,8 @@ func (v *verifier) Verify(ctx context.Context, token captcha.CaptchaToken) error
 		SetValidate(validate).
 		SetUser(token.User)
 
-	if token.UserIP != "" {
-		req.SetClientIp(token.UserIP)
+	if ip, err := netip.ParseAddr(token.UserIP); err == nil && ip.IsGlobalUnicast() && !ip.IsPrivate() {
+		req.SetClientIp(ip.Unmap().String())
 	}
 	ua := strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) {

@@ -407,11 +407,11 @@ Device、User、VoIP、Call、Recognition 的 `mqtt.connection` 支持连接测�
 | `max_per_ip` | 20 | 20 | 单 IP 短窗上限 |
 | `cooldown` | `60s` | `60s` | 单目标冷却 |
 | `max_per_target_day` | 10 | 10 | 单目标 24 小时上限 |
-| `max_per_ip_day` | 50 | 50 | 单 IP 24 小时上限 |
+| `max_per_ip_day` | 200 | 200 | 单 IP 24 小时上限 |
 | `max_per_minute` | 30 | 20 | 全渠道每分钟上限 |
-| `max_per_day` | 500 | 300 | 全渠道 24 小时上限 |
+| `max_per_day` | 2000 | 1000 | 全渠道 24 小时上限 |
 
-前三项必填，其余省略时按表取值。例如 `{"window":"24h","max_per_email":20,"max_per_ip":100}` 可直接加载，仍受默认单目标 10 次、单 IP 50 次的 24 小时上限约束。
+前三项必填，其余省略时按表取值。例如 `{"window":"24h","max_per_email":20,"max_per_ip":250}` 可直接加载，仍受默认单目标 10 次、单 IP 200 次的 24 小时上限约束。
 
 `user-server/captcha` 的 `provider` 在 `yidun`、`geetest`、`aliyun` 和 `tencent` 之间切换。Provider 发生变化时，写请求必须同时提交新供应商要求的完整 `secrets`；服务端不会合并或复用旧供应商的密钥。Provider 不变时，留空的密钥字段继续保留原值。
 
