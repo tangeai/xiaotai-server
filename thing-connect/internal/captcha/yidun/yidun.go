@@ -48,8 +48,11 @@ func (v *verifier) Verify(ctx context.Context, token captcha.CaptchaToken) error
 		SetValidate(validate).
 		SetUser(token.User)
 
-	if ip, err := netip.ParseAddr(token.UserIP); err == nil && ip.IsGlobalUnicast() && !ip.IsPrivate() {
-		req.SetClientIp(ip.Unmap().String())
+	if ip, err := netip.ParseAddr(token.UserIP); err == nil {
+		ip = ip.Unmap()
+		if ip.IsGlobalUnicast() && !ip.IsPrivate() {
+			req.SetClientIp(ip.String())
+		}
 	}
 	ua := strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) {
