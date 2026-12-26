@@ -17,7 +17,6 @@ import (
 	"github.com/google/uuid"
 	"golang.org/x/crypto/bcrypt"
 
-	"thing-connect/internal/captcha"
 	"thing-connect/internal/mailer"
 	"thing-connect/internal/service"
 	"thing-connect/internal/store/mysql"
@@ -58,7 +57,7 @@ func TestEmailLoginFailureBudgetWithMySQLAndRedis(t *testing.T) {
 	defer rdb.Del(ctx, ipKey, accountKey, "login:email:failures:ip:"+otherSourceKeyIP,
 		"login:email:failures:account-source:"+fmt.Sprintf("%x", sha256.Sum256([]byte(unknown+"\x00"+otherSourceKeyIP))))
 
-	s := &Server{userSvc: service.NewUserService(accounts, mysql.NewCacheStore(rdb), captcha.DevVerifier{}, mailer.DisabledMailer{}, cfg.JWTSecret, service.DefaultServiceConfig())}
+	s := &Server{userSvc: service.NewUserService(accounts, mysql.NewCacheStore(rdb), failingCaptcha{}, mailer.DisabledMailer{}, cfg.JWTSecret, service.DefaultServiceConfig())}
 	service.RegisterErrors()
 	router := gin.New()
 	if err := router.SetTrustedProxies(nil); err != nil {

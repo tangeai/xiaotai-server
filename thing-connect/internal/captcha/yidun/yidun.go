@@ -4,7 +4,11 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"strings"
+	"unicode"
 
+	"github.com/yidun/yidun-golang-sdk/yidun/core/auth"
+	"github.com/yidun/yidun-golang-sdk/yidun/core/client"
 	captchasdk "github.com/yidun/yidun-golang-sdk/yidun/service/captcha"
 
 	"thing-connect/internal/captcha"
@@ -19,11 +23,14 @@ type verifier struct{ client verifyClient }
 // New returns a captcha.Verifier backed by 网易易盾.
 func New(secretID, secretKey string) captcha.Verifier {
 	return &verifier{
-		client: captchasdk.NewCaptchaVerifyClientWithAccessKey(secretID, secretKey),
+		client: captchasdk.NewCaptchaVerifyClient(profile(secretID, secretKey)),
 	}
 }
 
 func (v *verifier) Verify(ctx context.Context, token captcha.CaptchaToken) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	validate := token.Validate
 	if token.Token != "" {
 		validate = token.Token
@@ -40,6 +47,21 @@ func (v *verifier) Verify(ctx context.Context, token captcha.CaptchaToken) error
 		SetValidate(validate).
 		SetUser(token.User)
 
+	if token.UserIP != "" {
+		req.SetClientIp(token.UserIP)
+	}
+	ua := strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, token.UserUA)
+	if len(ua) > 1024 {
+		ua = strings.ToValidUTF8(ua[:1024], "")
+	}
+	if ua != "" {
+		req.SetClientUa(ua)
+	}
 	resp, err := v.client.Verify(req)
 	if err != nil {
 		return fmt.Errorf("yidun.Verify: %w", err)
@@ -58,4 +80,13 @@ func (v *verifier) Verify(ctx context.Context, token captcha.CaptchaToken) error
 		return captcha.ErrVerifyFailed
 	}
 	return nil
+}
+
+func profile(id, key string) *client.ClientProfile {
+	p := client.NewClientProfile(auth.NewCredentials(id, key))
+
+	p.HttpClientConfig.SocketTimeoutMillis = 5000
+	p.HttpClientConfig.ConnectionTimeoutMs = 5000
+	p.HttpClientConfig.ResponseTimeoutMs = 5000
+	return p
 }

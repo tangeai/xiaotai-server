@@ -1,8 +1,11 @@
 package handler
 
 import (
+	"errors"
+	"strconv"
 	"strings"
 	"sync"
+	"time"
 	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
@@ -104,8 +107,9 @@ func (s *Server) postSendCode(c *gin.Context) {
 	}
 	tok := req.captchaToken()
 	tok.UserIP = c.ClientIP()
+	tok.UserUA = c.Request.UserAgent()
 	if err := s.userSvc.SendCode(c.Request.Context(), req.Email, c.ClientIP(), tok); err != nil {
-		apiresp.FromError(c, err)
+		sendCodeError(c, err)
 		return
 	}
 	apiresp.OK(c, nil)
@@ -119,8 +123,9 @@ func (s *Server) postPasswordResetSendCode(c *gin.Context) {
 	}
 	tok := req.captchaToken()
 	tok.UserIP = c.ClientIP()
+	tok.UserUA = c.Request.UserAgent()
 	if err := s.userSvc.SendPasswordResetCode(c.Request.Context(), req.Email, c.ClientIP(), tok); err != nil {
-		apiresp.FromError(c, err)
+		sendCodeError(c, err)
 		return
 	}
 	apiresp.OK(c, nil)
@@ -219,6 +224,7 @@ func (s *Server) postLogin(c *gin.Context) {
 	}
 	tok := req.captchaToken()
 	tok.UserIP = c.ClientIP()
+	tok.UserUA = c.Request.UserAgent()
 	jwtTok, userID, err := s.userSvc.Login(c.Request.Context(), req.Email, req.Password, tok)
 	if err != nil {
 		apiresp.FromError(c, err)
@@ -286,4 +292,12 @@ func (s *Server) putDeviceName(c *gin.Context) {
 		return
 	}
 	apiresp.OK(c, gin.H{"device_id": req.DeviceID, "device_name": req.DeviceName})
+}
+
+func sendCodeError(c *gin.Context, err error) {
+	var limit *service.SendLimitError
+	if errors.As(err, &limit) {
+		c.Header("Retry-After", strconv.FormatInt(int64((limit.RetryAfter-1)/time.Second)+1, 10))
+	}
+	apiresp.FromError(c, err)
 }

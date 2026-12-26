@@ -7,13 +7,14 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"thing-connect/internal/objstore"
-	"thing-connect/internal/push"
-	alisms "thing-connect/internal/sms/aliyun"
 	"time"
 
 	"github.com/jmoiron/sqlx"
 	"github.com/redis/go-redis/v9"
+
+	"thing-connect/internal/objstore"
+	"thing-connect/internal/push"
+	alisms "thing-connect/internal/sms/aliyun"
 )
 
 const configEventChannel = "thingconnect:admin:config-events"
@@ -230,19 +231,20 @@ func (s *ConfigService) Put(ctx context.Context, input ConfigWrite) (ConfigEntry
 	defer tx.Rollback()
 
 	smsCredential := input.Namespace == "user-server" && input.ConfigKey == alisms.ConfigKey
-	if smsCredential {
-		cfg, _ := alisms.ParseConfig(input.Value)
-		if cfg.Enabled {
-			var verification configRow
-			err := tx.GetContext(ctx, &verification, `SELECT value,secret_value FROM config_entries WHERE namespace='user-server' AND config_key='captcha' AND scope_type='global' AND scope_id='' AND status=1 FOR UPDATE`)
-			if err != nil && !errors.Is(err, sql.ErrNoRows) {
-				return ConfigEntry{}, err
+	smtp := input.Namespace == "user-server" && input.ConfigKey == "smtp"
+	if (smsCredential || smtp) && configEnabled(input.Value) {
+		var verification configRow
+		err := tx.GetContext(ctx, &verification, `SELECT value,secret_value FROM config_entries WHERE namespace='user-server' AND config_key='captcha' AND scope_type='global' AND scope_id='' AND status=1 FOR UPDATE`)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return ConfigEntry{}, err
+		}
+		value := json.RawMessage(verification.Value)
+		if !configEnabled(value) || smsCredential && !enabledYidun(value) ||
+			validateCaptcha(value) != nil || validateRequiredSecrets("user-server", "captcha", value, json.RawMessage(verification.SecretValue.String)) != nil {
+			if smtp {
+				return ConfigEntry{}, errors.New("启用 SMTP 前请先发布并启用完整的人机验证配置")
 			}
-			value := json.RawMessage(verification.Value)
-			if !enabledYidun(value) ||
-				validateCaptcha(value) != nil || validateRequiredSecrets("user-server", "captcha", value, json.RawMessage(verification.SecretValue.String)) != nil {
-				return ConfigEntry{}, errors.New("启用短信前请先发布并启用完整的网易易盾人机验证配置")
-			}
+			return ConfigEntry{}, errors.New("启用短信前请先发布并启用完整的网易易盾人机验证配置")
 		}
 	}
 
@@ -255,9 +257,19 @@ func (s *ConfigService) Put(ctx context.Context, input ConfigWrite) (ConfigEntry
 	if creating && input.ExpectedRevision != 0 || !creating && input.ExpectedRevision != before.Revision {
 		return ConfigEntry{}, ErrConflict
 	}
-	// Both writes take the captcha lock first so a concurrent SMS enable
+	// All writes take the captcha lock first so a concurrent channel enable
 	// cannot invalidate this check after a captcha change has been accepted.
 	if input.Namespace == "user-server" && input.ConfigKey == "captcha" && input.ScopeType == "global" && !enabledYidun(input.Value) {
+		if !configEnabled(input.Value) {
+			var mail configRow
+			err := tx.GetContext(ctx, &mail, `SELECT value FROM config_entries WHERE namespace='user-server' AND config_key='smtp' AND scope_type='global' AND scope_id='' AND status=1 FOR UPDATE`)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return ConfigEntry{}, err
+			}
+			if configEnabled(json.RawMessage(mail.Value)) {
+				return ConfigEntry{}, errors.New("请先停用 SMTP，再停用人机验证")
+			}
+		}
 		var sms configRow
 		err := tx.GetContext(ctx, &sms, `SELECT value FROM config_entries WHERE namespace='user-server' AND config_key=? AND scope_type='global' AND scope_id='' AND status=1 FOR UPDATE`, alisms.ConfigKey)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -412,6 +424,13 @@ func mfaPolicyEnabled(raw json.RawMessage) (bool, bool) {
 		return false, false
 	}
 	return policy.Enabled, true
+}
+
+func configEnabled(raw json.RawMessage) bool {
+	var v struct {
+		Enabled bool `json:"enabled"`
+	}
+	return json.Unmarshal(raw, &v) == nil && v.Enabled
 }
 
 func enabledYidun(raw json.RawMessage) bool {
@@ -792,7 +811,7 @@ func validateRequiredSecrets(namespace, key string, value, secrets json.RawMessa
 		var public map[string]any
 		_ = json.Unmarshal(value, &public)
 		if enabled, _ := public["enabled"].(bool); enabled {
-			if password, _ := secretObject["password"].(string); password == "" {
+			if password, _ := secretObject["password"].(string); strings.TrimSpace(password) == "" {
 				return errors.New("启用邮件服务前必须填写 SMTP 密码或授权码")
 			}
 		}

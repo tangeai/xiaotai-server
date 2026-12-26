@@ -392,6 +392,27 @@ Device、User、VoIP、Call、Recognition 的 `mqtt.connection` 支持连接测�
 
 系统只定义 `scope_type=global`。管理接口和内部读取接口都会拒绝 `instance` 等未注册范围。增加新的配置范围前，需要先在配置注册表定义其语义和生效目标。
 
+<a id="send-limits"></a>
+
+**用户验证码发送配置**
+
+启用 `user-server/smtp` 需要已发布且启用的人机验证和对应完整凭据。启用 `sms.aliyun` 还要求服务商为网易易盾。停用人机验证前先停用两个渠道，切换到其他服务商前先停用短信。
+
+`user-server/email.send_rate_limit` 与 `user-server/sms.send_rate_limit` 是全局、运行时生效的独立配置，无密钥。各上限独立判定，所有限制都允许时才计数。时长使用 Go 时长字符串（正整数毫秒精度），次数为正整数，最大 2147483647。拒绝未知字段、显式空值及无效数值。
+
+| 字段 | 邮件默认值 | 短信默认值 | 作用 |
+|---|---|---|---|
+| `window` | `15m` | `15m` | 目标和 IP 的短窗口 |
+| `max_per_email` 或 `max_per_phone` | 5 | 5 | 分别用于邮件或短信的单目标短窗上限 |
+| `max_per_ip` | 20 | 20 | 单 IP 短窗上限 |
+| `cooldown` | `60s` | `60s` | 单目标冷却 |
+| `max_per_target_day` | 10 | 10 | 单目标 24 小时上限 |
+| `max_per_ip_day` | 50 | 50 | 单 IP 24 小时上限 |
+| `max_per_minute` | 30 | 20 | 全渠道每分钟上限 |
+| `max_per_day` | 500 | 300 | 全渠道 24 小时上限 |
+
+前三项必填，其余省略时按表取值。例如 `{"window":"24h","max_per_email":20,"max_per_ip":100}` 可直接加载，仍受默认单目标 10 次、单 IP 50 次的 24 小时上限约束。
+
 `user-server/captcha` 的 `provider` 在 `yidun`、`geetest`、`aliyun` 和 `tencent` 之间切换。Provider 发生变化时，写请求必须同时提交新供应商要求的完整 `secrets`；服务端不会合并或复用旧供应商的密钥。Provider 不变时，留空的密钥字段继续保留原值。
 
 `push-server/wechat.notifications` 作用域为 global，目标为 push-server，发布后运行时应用。公开值包含 `app_id`、`page`、`suggested_seconds`（0–86400）、`max_attempts`（1–10）和 `backlog_seconds`（1–86400）。`alarm` 为 AI 异常提醒配置，包含可选的自由文本标签字段名 `label_key` 以及 `enabled`、`template_id`、`time_key`、`device_key`、`hint_key`、`hint`、`location_key`、`location`。空字段名省略该字段；同一模板配置内字段名应唯一。密钥字段为 `secrets.app_secret`。变更 AppID 时，启用的提醒需要同时提供新密钥。首次发布前服务使用本地 YAML 回退值。

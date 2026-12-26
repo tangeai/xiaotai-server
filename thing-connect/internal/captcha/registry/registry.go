@@ -26,6 +26,11 @@ type Config struct {
 
 func New(provider string, cfg Config) (captcha.Verifier, error) {
 	provider = strings.ToLower(strings.TrimSpace(provider))
+	cfg.CaptchaID = strings.TrimSpace(cfg.CaptchaID)
+	cfg.SecretID = strings.TrimSpace(cfg.SecretID)
+	cfg.SecretKey = strings.TrimSpace(cfg.SecretKey)
+	cfg.AppSecretKey = strings.TrimSpace(cfg.AppSecretKey)
+	cfg.MiniProgramSecretKey = strings.TrimSpace(cfg.MiniProgramSecretKey)
 	var verifier captcha.Verifier
 	switch strings.ToLower(strings.TrimSpace(provider)) {
 	case "yidun":
@@ -43,6 +48,9 @@ func New(provider string, cfg Config) (captcha.Verifier, error) {
 		}
 		verifier = geetest.New(cfg.CaptchaID, cfg.SecretKey, miniID, cfg.MiniProgramSecretKey)
 	case "aliyun":
+		if strings.TrimSpace(cfg.PublicConfig["prefix"]) == "" || (cfg.PublicConfig["region"] != "cn" && cfg.PublicConfig["region"] != "sgp") {
+			return nil, fmt.Errorf("invalid aliyun captcha public configuration")
+		}
 		if cfg.CaptchaID == "" || cfg.SecretID == "" || cfg.SecretKey == "" {
 			return nil, fmt.Errorf("captcha provider aliyun requires scene_id, access_key_id, and access_key_secret")
 		}
@@ -86,3 +94,5 @@ func (v boundVerifier) Verify(ctx context.Context, token captcha.CaptchaToken) e
 	}
 	return v.delegate.Verify(ctx, token)
 }
+
+func (v boundVerifier) Provider() string { return v.provider }

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"thing-connect/internal/cache"
+	"thing-connect/internal/sendlimit"
 	"thing-connect/internal/testenv"
 )
 
@@ -99,10 +100,16 @@ func TestPhoneSendLimitsChargeOnlyAdmittedRequests(t *testing.T) {
 	defer rdb.Close()
 	store := cache.NewPhoneCodeStore(rdb)
 	ctx := context.Background()
+	globals := []string{"phone_code:limit:send:global:minute", "phone_code:limit:send:global:day"}
+	rdb.Del(ctx, globals...)
+	defer rdb.Del(ctx, globals...)
 	key := fmt.Sprintf("fixture-admission-%d", time.Now().UnixNano())
 	allow := func(phone, ip string, want bool) {
 		t.Helper()
-		got, err := store.AllowSend(ctx, phone+key, ip+key, 5, 1, time.Minute, time.Minute)
+		p, _ := sendlimit.SMS([]byte(sendlimit.SMSDefault))
+		p.IP = 1
+		wait, err := store.AllowSend(ctx, phone+key, ip+key, p)
+		got := wait == 0
 		if err != nil || got != want {
 			t.Fatalf("admission for %s/%s = %v, err=%v", phone, ip, got, err)
 		}

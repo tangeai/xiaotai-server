@@ -33,11 +33,12 @@ type apiResponse struct {
 }
 
 type Ref struct {
-	Namespace string
-	Key       string
-	Reload    string
-	Fallback  json.RawMessage // Default when the current Admin version has no definition.
-	Apply     func(Snapshot) error
+	Namespace     string
+	Key           string
+	Reload        string
+	Fallback      json.RawMessage // Default when the current Admin version has no definition.
+	Apply         func(Snapshot) error
+	OnUnavailable func() // Optional fail-closed state that permits serving unrelated requests.
 }
 
 type Client struct {
@@ -140,20 +141,31 @@ func (c *Client) Run(ctx context.Context, refs []Ref) {
 // falling back to similarly named values in config.yaml.
 func (c *Client) ApplyInitial(ctx context.Context, refs []Ref) error {
 	for _, ref := range refs {
-		if err := c.apply(ctx, ref, true); err != nil {
+		if err := c.apply(ctx, ref, true); err != nil && ref.OnUnavailable == nil {
 			return fmt.Errorf("load initial config %s/%s: %w", ref.Namespace, ref.Key, err)
 		}
 	}
 	return nil
 }
 
-func (c *Client) apply(ctx context.Context, ref Ref, initial bool) error {
+func (c *Client) apply(ctx context.Context, ref Ref, initial bool) (result error) {
+	if ref.OnUnavailable != nil {
+		defer func() {
+			if result != nil {
+				ref.OnUnavailable()
+				c.mu.Lock()
+				delete(c.applied, ref.Namespace+"/"+ref.Key)
+				c.mu.Unlock()
+				slog.WarnContext(ctx, "dynamic config unavailable", "namespace", ref.Namespace, "config_key", ref.Key)
+			}
+		}()
+	}
 	snapshot, err := c.Load(ctx, ref.Namespace, ref.Key)
 	if errors.Is(err, errConfigNotFound) && len(ref.Fallback) > 0 {
 		snapshot, err = Snapshot{Value: ref.Fallback}, nil
 	}
 	if err != nil {
-		if !initial {
+		if !initial && ref.OnUnavailable == nil {
 			slog.WarnContext(ctx, "reload dynamic config failed", "namespace", ref.Namespace, "config_key", ref.Key, "err", err)
 		}
 		return err
@@ -162,11 +174,16 @@ func (c *Client) apply(ctx context.Context, ref Ref, initial bool) error {
 	c.mu.RLock()
 	current, applied := c.applied[id]
 	c.mu.RUnlock()
+	if ref.OnUnavailable != nil && (len(snapshot.Value) == 0 || string(snapshot.Value) == "null") {
+		return errors.New("missing dynamic configuration")
+	}
 	if applied && snapshot.Revision <= current {
 		return nil
 	}
 	if err := ref.Apply(snapshot); err != nil {
-		slog.ErrorContext(ctx, "apply dynamic config failed", "namespace", ref.Namespace, "config_key", ref.Key, "revision", snapshot.Revision, "err", err)
+		if ref.OnUnavailable == nil {
+			slog.ErrorContext(ctx, "apply dynamic config failed", "namespace", ref.Namespace, "config_key", ref.Key, "revision", snapshot.Revision, "err", err)
+		}
 		return err
 	}
 	c.mu.Lock()

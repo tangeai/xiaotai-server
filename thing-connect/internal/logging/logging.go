@@ -143,6 +143,7 @@ func BodyLog() gin.HandlerFunc {
 
 		reqBody := readAndRestoreBody(c)
 		reqAttrs := []slog.Attr{
+			slog.String("client_ip", c.ClientIP()),
 			slog.String("method", c.Request.Method),
 			slog.String("path", c.Request.URL.Path),
 			slog.String("query", queryForLog(c)),
@@ -172,6 +173,9 @@ func BodyLog() gin.HandlerFunc {
 }
 
 func queryForLog(c *gin.Context) string {
+	if strings.HasSuffix(c.Request.URL.Path, "/send-code") {
+		return "[REDACTED]"
+	}
 	query := c.Request.URL.Query()
 	for key := range query {
 		if isSensitiveKey(key) || c.Request.URL.Path == "/v1/device/tts" && strings.EqualFold(key, "code") {
@@ -229,6 +233,9 @@ var headersToLog = []string{
 // formatHeaders builds a compact string of interesting headers with sensitive
 // values masked (Bearer tokens, signatures, internal keys).
 func formatHeaders(c *gin.Context) string {
+	if strings.HasSuffix(c.Request.URL.Path, "/send-code") {
+		return "[REDACTED]"
+	}
 	var parts []string
 	for _, name := range headersToLog {
 		v := c.GetHeader(name)
@@ -305,7 +312,7 @@ func sensitiveBodyPath(path string) bool {
 		return true
 	}
 	switch path {
-	case "/v1/user/register", "/v1/user/register/verify-code",
+	case "/v1/user/login", "/v1/user/password-reset", "/v1/user/send-code", "/v1/user/password-reset/send-code", "/v1/user/register", "/v1/user/register/verify-code",
 		"/v1/voip/user/shared-call-ticket",
 		"/v1/admin/auth/login",
 		"/v1/admin/auth/mfa/verify",

@@ -162,3 +162,20 @@ func TestHTTPPortOverride(t *testing.T) {
 		}
 	}
 }
+
+func TestTrustedProxyPrefix(t *testing.T) {
+	for _, proxy := range []string{"0.0.0.0/0", "203.0.113.4/0", "::/0", "2001:db8::1/0", "::ffff:127.0.0.1/0"} {
+		p := filepath.Join(t.TempDir(), "proxy.yaml")
+		if err := os.WriteFile(p, []byte("server:\n  trusted_proxies: ['"+proxy+"']\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := LoadFile(p); err == nil {
+			t.Errorf("accepted %s", proxy)
+		}
+	}
+	for _, proxies := range [][]string{nil, {}, {"127.0.0.1", "::1", "10.0.0.0/8", "2001:db8::/32"}} {
+		if err := ValidateTrustedProxies(proxies); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

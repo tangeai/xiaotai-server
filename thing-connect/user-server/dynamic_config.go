@@ -12,6 +12,7 @@ import (
 	"thing-connect/internal/dynamicconfig"
 	mailerpkg "thing-connect/internal/mailer"
 	smtpmailer "thing-connect/internal/mailer/smtp"
+	"thing-connect/internal/sendlimit"
 	"thing-connect/internal/service"
 	alisms "thing-connect/internal/sms/aliyun"
 	usrhandler "thing-connect/user-server/handler"
@@ -45,9 +46,16 @@ func userDynamicConfig(client *dynamicconfig.Client, fallbackTiRTC config.TirtcC
 				Password string `json:"password"`
 			}
 			if err := json.Unmarshal(snapshot.Value, &value); err != nil {
-				return err
+				users.UpdateMailer(mailerpkg.DisabledMailer{})
+				return errors.New("invalid smtp configuration")
 			}
-			_ = json.Unmarshal(snapshot.Secrets, &secrets)
+			if value.Enabled && (json.Unmarshal(snapshot.Secrets, &secrets) != nil ||
+				strings.TrimSpace(secrets.Password) == "" || strings.TrimSpace(value.Host) == "" ||
+				value.Port <= 0 || value.Port > 65535 || strings.TrimSpace(value.From) == "" ||
+				(value.TLSMode != "auto" && value.TLSMode != "implicit_tls" && value.TLSMode != "starttls")) {
+				users.UpdateMailer(mailerpkg.DisabledMailer{})
+				return errors.New("incomplete smtp configuration")
+			}
 			var active mailerpkg.Mailer = mailerpkg.DisabledMailer{}
 			if value.Enabled {
 				active = smtpmailer.New(smtpmailer.Config{Host: value.Host, Port: value.Port, TLSMode: value.TLSMode, Username: value.Username, Password: secrets.Password, From: value.From})
@@ -55,9 +63,14 @@ func userDynamicConfig(client *dynamicconfig.Client, fallbackTiRTC config.TirtcC
 			users.UpdateMailer(active)
 			return nil
 		}},
-		{Namespace: "user-server", Key: "captcha", Apply: func(snapshot dynamicconfig.Snapshot) error {
+		{Namespace: "user-server", Key: "captcha", OnUnavailable: func() { disableCaptcha(users, phone) }, Apply: func(snapshot dynamicconfig.Snapshot) (result error) {
+			defer func() {
+				if result != nil {
+					disableCaptcha(users, phone)
+				}
+			}()
 			var value struct {
-				Enabled      bool              `json:"enabled"`
+				Enabled      *bool             `json:"enabled"`
 				Provider     string            `json:"provider"`
 				CaptchaID    string            `json:"captcha_id"`
 				PublicConfig map[string]string `json:"public_config"`
@@ -68,35 +81,32 @@ func userDynamicConfig(client *dynamicconfig.Client, fallbackTiRTC config.TirtcC
 				AppSecretKey         string `json:"app_secret_key"`
 				MiniProgramSecretKey string `json:"mini_program_secret_key"`
 			}
-			// On an invalid publication the email flow keeps the last verifier and
-			// published widget configuration for compatibility. Phone auth requires
-			// a currently valid YiDun configuration and closes until it can apply one.
 			if err := json.Unmarshal(snapshot.Value, &value); err != nil {
-				phone.UpdateCaptcha(nil, "", "")
 				return err
 			}
-			if value.Enabled && len(snapshot.Secrets) > 0 {
+			if value.Enabled == nil {
+				return errors.New("captcha enabled flag required")
+			}
+			var verifier captchapkg.Verifier
+			if *value.Enabled {
 				if err := json.Unmarshal(snapshot.Secrets, &secrets); err != nil {
-					phone.UpdateCaptcha(nil, "", "")
 					return err
 				}
-			}
-			var verifier captchapkg.Verifier = captchapkg.DevVerifier{}
-			if value.Enabled {
 				created, err := registry.New(value.Provider, registry.Config{CaptchaID: value.CaptchaID, SecretID: secrets.SecretID, SecretKey: secrets.SecretKey, AppSecretKey: secrets.AppSecretKey, MiniProgramSecretKey: secrets.MiniProgramSecretKey, PublicConfig: value.PublicConfig})
 				if err != nil {
-					phone.UpdateCaptcha(nil, "", "")
 					return err
 				}
 				verifier = created
+				users.UpdateCaptcha(verifier)
+			} else {
+				users.DisableLoginCaptcha()
 			}
-			users.UpdateCaptcha(verifier)
-			if value.Enabled && strings.EqualFold(strings.TrimSpace(value.Provider), "yidun") {
+			if *value.Enabled && strings.EqualFold(strings.TrimSpace(value.Provider), "yidun") {
 				phone.UpdateCaptcha(verifier, value.CaptchaID, value.PublicConfig["mini_program_captcha_id"])
 			} else {
 				phone.UpdateCaptcha(nil, "", "")
 			}
-			usrhandler.SetCaptchaConfig(usrhandler.CaptchaConfig{Provider: value.Provider, Enabled: value.Enabled, CaptchaID: value.CaptchaID, PublicConfig: value.PublicConfig})
+			usrhandler.SetCaptchaConfig(usrhandler.CaptchaConfig{Provider: value.Provider, Enabled: *value.Enabled, CaptchaID: value.CaptchaID, PublicConfig: value.PublicConfig})
 			return nil
 		}},
 		{Namespace: "user-server", Key: "email.code_ttl", Apply: func(snapshot dynamicconfig.Snapshot) error {
@@ -114,20 +124,18 @@ func userDynamicConfig(client *dynamicconfig.Client, fallbackTiRTC config.TirtcC
 			return nil
 		}},
 		{Namespace: "user-server", Key: "email.send_rate_limit", Apply: func(snapshot dynamicconfig.Snapshot) error {
-			var value struct {
-				Window      string `json:"window"`
-				MaxPerEmail int    `json:"max_per_email"`
-				MaxPerIP    int    `json:"max_per_ip"`
+			p, err := sendlimit.Email(snapshot.Value)
+			if err == nil {
+				users.UpdateEmailRateLimit(p)
 			}
-			if err := json.Unmarshal(snapshot.Value, &value); err != nil {
-				return err
+			return err
+		}},
+		{Namespace: "user-server", Key: "sms.send_rate_limit", Fallback: json.RawMessage(sendlimit.SMSDefault), Apply: func(snapshot dynamicconfig.Snapshot) error {
+			p, err := sendlimit.SMS(snapshot.Value)
+			if err == nil {
+				phone.UpdateSendRateLimit(p)
 			}
-			window, err := time.ParseDuration(value.Window)
-			if err != nil {
-				return err
-			}
-			users.UpdateEmailRateLimit(window, value.MaxPerEmail, value.MaxPerIP)
-			return nil
+			return err
 		}},
 		{Namespace: "user-server", Key: "email.template.registration_code", Apply: applyEmailTemplate(users, "registration")},
 		{Namespace: "user-server", Key: "email.template.password_reset_code", Apply: applyEmailTemplate(users, "password_reset")},
@@ -197,4 +205,10 @@ func applyEmailTemplate(users *service.UserService, key string) func(dynamicconf
 		users.UpdateEmailTemplate(key, service.EmailTemplate{Enabled: value.Enabled, Subject: value.Subject, HTMLBody: value.HTMLBody, TextBody: value.TextBody})
 		return nil
 	}
+}
+
+func disableCaptcha(users *service.UserService, phone *service.PhoneAuth) {
+	users.UpdateCaptcha(nil)
+	phone.UpdateCaptcha(nil, "", "")
+	usrhandler.SetCaptchaConfig(usrhandler.CaptchaConfig{})
 }
