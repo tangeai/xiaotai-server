@@ -1,8 +1,13 @@
 import type { ComponentConfig, Voice } from './roles.ts';
 
-export function voiceProvider(model: string) {
+export function voiceProvider(model?: string) {
   if (model === 'seed-tts-2.0') return 've-seed-tts-2';
   if (model === 'cosyvoice-v3' || model === 'cosyvoice-v3-flash') return 'ali-tts';
+}
+// Catalog IDs can be shared across providers. Only an explicit provider or a
+// known stored model establishes which settings can survive a voice change.
+export function effectiveVoiceProvider(provider?: string, model?: string) {
+  return provider || voiceProvider(model);
 }
 export function supportedVoiceModel(model: string): boolean {
   return !!voiceProvider(model);
@@ -12,8 +17,7 @@ export function voiceConflict(provider: string | undefined, model: string | unde
   return !!provider && !!expected && provider !== expected;
 }
 export function seedTTS(tts?: ComponentConfig): boolean {
-  // Legacy roles can carry Seed audio overrides with only the model specified.
-  return tts?.provider ? tts.provider === 've-seed-tts-2' : tts?.provider_params?.model === 'seed-tts-2.0';
+  return effectiveVoiceProvider(tts?.provider, tts?.provider_params?.model) === 've-seed-tts-2';
 }
 // Keep absent overrides absent. Only the slider displays a default, so resolving
 // a legacy voice from the catalog never mutates the draft or its dirty baseline.
@@ -28,7 +32,8 @@ export function voiceSettings(tts?: ComponentConfig) {
 export function configureVoice(old: ComponentConfig | undefined, voice: Voice, rate?: number, pitch?: number): ComponentConfig {
   const provider = voiceProvider(voice.model);
   if (!provider) throw new Error('当前音色模型暂不支持，请重新选择音色');
-  const same = !old?.provider || old.provider === provider;
+  const previousProvider = effectiveVoiceProvider(old?.provider, old?.provider_params?.model);
+  const same = !previousProvider || previousProvider === provider;
   const previous = same ? old?.provider_params : undefined;
   if (provider === 've-seed-tts-2') {
     if ((rate !== undefined && (!Number.isInteger(rate) || rate < -50 || rate > 100)) ||

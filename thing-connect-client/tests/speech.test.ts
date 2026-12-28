@@ -138,3 +138,41 @@ test('reselecting the same Seed model on a providerless role retains its raw val
     assert.deepEqual({ ...original, ...typeVoicePatch(original, type) }, original);
   }
 });
+
+test('only a compatible provider keeps its parameters when the user chooses another voice', () => {
+  const seed = 'seed-tts-2.0', ali = 'cosyvoice-v3';
+  const type = (model: string, id: string) => ({
+    id: model, name: '类型', voice_id: id, voice_model: model, prompt: '', sort_order: 0, revision: 1,
+  });
+  for (const fromSeed of [true, false]) for (const explicit of [true, false]) {
+    const model = fromSeed ? seed : ali;
+    const params = fromSeed
+      ? { model, audio: { voice_type: 'v', speech_rate: 13, pitch_rate: -2, volume: 70 } }
+      : { model, voice: 'v', pitch: 1.15, volume: 60, language_hints: ['zh'] };
+    const tts = {
+      ...(explicit ? { provider: fromSeed ? 've-seed-tts-2' : 'ali-tts' } : {}),
+      extension: 'source', provider_params: { ...params, custom: true },
+    };
+    const config = { tts, asr: { provider: 'custom' }, llm: { provider: 'custom' } };
+    const role = { id: 'r', name: '角色', service_config: { type: 'custom-compose', name: 'default', config } };
+    const draft = draftOf(role);
+    function select(next: string, id: string) {
+      const selected = { ...draft, ...typeVoicePatch(draft, type(next, id)) };
+      const saved = rolePayload(role, selected, [{ id, name: '音色', model: next }]);
+      assert.deepEqual(saved.service_config?.config?.asr, config.asr);
+      assert.deepEqual(saved.service_config?.config?.llm, config.llm);
+      return saved.service_config?.config?.tts;
+    }
+    assert.deepEqual(select(fromSeed ? ali : seed, 'v'), fromSeed
+      ? { provider: 'ali-tts', provider_params: { model: ali, voice: 'v', rate: 1, pitch: 1 } }
+      : { provider: 've-seed-tts-2', provider_params: { model: seed, audio: { voice_type: 'v', speech_rate: 0, pitch_rate: 0 } } });
+    const compatible = select(fromSeed ? seed : 'cosyvoice-v3-flash', 'next');
+    assert.equal(compatible?.extension, 'source');
+    assert.equal(compatible?.provider_params?.custom, true);
+    if (fromSeed) assert.deepEqual(compatible?.provider_params?.audio,
+      { voice_type: 'next', speech_rate: 13, pitch_rate: -2, volume: 70 });
+    else assert.deepEqual(compatible?.provider_params,
+      { model: 'cosyvoice-v3-flash', voice: 'next', pitch: 1.15, volume: 60, language_hints: ['zh'], custom: true });
+    assert.deepEqual(rolePayload(role, { ...draft, name: '改名' }, []).service_config, role.service_config);
+  }
+});

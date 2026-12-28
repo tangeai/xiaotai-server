@@ -305,6 +305,45 @@ async function verify(engine, mobile) {
       await verifySameVoice({ speech_rate: 13, pitch_rate: -2 });
       await verifySameVoice({ speech_rate: 0, pitch_rate: 0 });
       await verifySameVoice({});
+      async function verifyEngineSwitch(fromSeed, explicit) {
+        const ali = { id: 'ali-v', name: 'Ali', model: 'cosyvoice-v3' };
+        const seed = { id: 'v', name: 'Seed', model: 'seed-tts-2.0' };
+        const source = fromSeed ? seed : ali, destination = fromSeed ? ali : seed;
+        voices = [source, destination];
+        role = structuredClone(legacy);
+        role.user_params.voice = source.id;
+        const original = {
+          ...(explicit ? { provider: fromSeed ? 've-seed-tts-2' : 'ali-tts' } : {}),
+          provider_params: fromSeed
+            ? { model: seed.model, audio: { voice_type: seed.id, volume: 70, speech_rate: 13, pitch_rate: -2 } }
+            : { model: ali.model, voice: ali.id, volume: 60, rate: 0.8, pitch: 1.15, language_hints: ['zh'] },
+        };
+        role.service_config.config.tts = original;
+        await open();
+        const before = writes;
+        const picker = page.locator('.role-form .role-select').first();
+        await picker.click();
+        await page.getByRole('dialog', { name: '选择角色类型' }).getByRole('button', { name: '关闭' }).click();
+        assert.equal(await save.getAttribute('aria-disabled'), 'true');
+        assert.equal(writes, before);
+        await page.locator('.role-form input:not([type=range])').first().fill('取消后改名');
+        for (const config of await saveAndReopen()) assert.deepEqual(config.tts, original);
+        await picker.click();
+        await page.locator('.role-type-name').filter({ hasText: destination.name }).click();
+        const expected = fromSeed
+          ? { provider: 'ali-tts', provider_params: { model: ali.model, voice: ali.id, rate: 1, pitch: 1 } }
+          : { provider: 've-seed-tts-2', provider_params: { model: seed.model,
+            audio: { voice_type: seed.id, speech_rate: 0, pitch_rate: 0 } } };
+        for (const config of await saveAndReopen()) {
+          assert.deepEqual(config.tts, expected);
+          assert.deepEqual(config.asr, legacy.service_config.config.asr);
+        }
+        assert.deepEqual(await sliders.evaluateAll(nodes => nodes.map(n => n.getAttribute('aria-valuetext'))), ['标准', '标准']);
+        assert.equal(writes, before + 2);
+      }
+      for (const explicit of [false, true]) for (const fromSeed of [false, true]) {
+        await verifyEngineSwitch(fromSeed, explicit);
+      }
       // A catalog match is not permission to discard an explicit provider.
       const model = 'seed-tts-2.0';
       const conflict = { provider: 'ali-tts', provider_params: { model, voice: 'v', rate: 1, pitch: 1, volume: 70 } };
