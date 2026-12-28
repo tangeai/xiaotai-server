@@ -33,7 +33,7 @@ export function configureVoice(old: ComponentConfig | undefined, voice: Voice, r
   const provider = voiceProvider(voice.model);
   if (!provider) throw new Error('当前音色模型暂不支持，请重新选择音色');
   const previousProvider = effectiveVoiceProvider(old?.provider, old?.provider_params?.model);
-  const same = !previousProvider || previousProvider === provider;
+  const same = previousProvider === provider;
   const previous = same ? old?.provider_params : undefined;
   if (provider === 've-seed-tts-2') {
     if ((rate !== undefined && (!Number.isInteger(rate) || rate < -50 || rate > 100)) ||

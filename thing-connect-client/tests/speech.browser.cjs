@@ -305,14 +305,26 @@ async function verify(engine, mobile) {
       await verifySameVoice({ speech_rate: 13, pitch_rate: -2 });
       await verifySameVoice({ speech_rate: 0, pitch_rate: 0 });
       await verifySameVoice({});
-      async function verifyEngineSwitch(fromSeed, explicit) {
+      async function verifyEngineSwitch(fromSeed, explicit, unknownModel) {
         const ali = { id: 'ali-v', name: 'Ali', model: 'cosyvoice-v3' };
-        const seed = { id: 'v', name: 'Seed', model: 'seed-tts-2.0' };
+        const unidentified = unknownModel !== undefined;
+        const seed = { id: unidentified ? 'next' : 'v', name: 'Seed', model: 'seed-tts-2.0' };
         const source = fromSeed ? seed : ali, destination = fromSeed ? ali : seed;
         voices = [source, destination];
         role = structuredClone(legacy);
         role.user_params.voice = source.id;
-        const original = {
+        if (unidentified) {
+          voices = [destination];
+          role.user_params.voice = 'legacy-v';
+        }
+        const original = unidentified ? {
+          extension: 'old-component',
+          provider_params: {
+            ...(unknownModel ? { model: unknownModel } : {}),
+            voice: 'legacy-v', volume: 64, extension: 'old-params', api_key: 'synthetic-marker-151',
+            audio: { voice_type: 'v', speech_rate: 13, pitch_rate: -2, volume: 70, extension: 'old-audio' },
+          },
+        } : {
           ...(explicit ? { provider: fromSeed ? 've-seed-tts-2' : 'ali-tts' } : {}),
           provider_params: fromSeed
             ? { model: seed.model, audio: { voice_type: seed.id, volume: 70, speech_rate: 13, pitch_rate: -2 } }
@@ -321,13 +333,21 @@ async function verify(engine, mobile) {
         role.service_config.config.tts = original;
         await open();
         const before = writes;
+        if (unidentified) {
+          assert.ok(await sliders.first().isDisabled());
+          assert.ok(await sliders.last().isDisabled());
+        }
         const picker = page.locator('.role-form .role-select').first();
         await picker.click();
         await page.getByRole('dialog', { name: '选择角色类型' }).getByRole('button', { name: '关闭' }).click();
         assert.equal(await save.getAttribute('aria-disabled'), 'true');
         assert.equal(writes, before);
         await page.locator('.role-form input:not([type=range])').first().fill('取消后改名');
-        for (const config of await saveAndReopen()) assert.deepEqual(config.tts, original);
+        for (const config of await saveAndReopen()) {
+          assert.deepEqual(config.tts, original);
+          assert.deepEqual(config.asr, legacy.service_config.config.asr);
+        }
+        assert.equal(writes, before + 1);
         await picker.click();
         await page.locator('.role-type-name').filter({ hasText: destination.name }).click();
         const expected = fromSeed
@@ -343,6 +363,9 @@ async function verify(engine, mobile) {
       }
       for (const explicit of [false, true]) for (const fromSeed of [false, true]) {
         await verifyEngineSwitch(fromSeed, explicit);
+      }
+      for (const model of ['legacy-x', '']) for (const toAli of [false, true]) {
+        await verifyEngineSwitch(toAli, false, model);
       }
       // A catalog match is not permission to discard an explicit provider.
       const model = 'seed-tts-2.0';

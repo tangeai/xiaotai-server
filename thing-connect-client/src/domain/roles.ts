@@ -43,6 +43,12 @@ export function editableVoice(role: Role, draft: RoleDraft, voices: Voice[]): Vo
   if (!editableProviders(role).tts || !draft.voice) return;
   const old = role.service_config?.config?.tts;
   const model = draft.voiceModel || old?.provider_params?.model;
+  // A bare voice ID can resolve a catalog entry, but does not establish
+  // ownership of any other stored TTS parameters. Require a choice first.
+  if (old && !draft.voiceProvider && !model && (
+    Object.keys(old).some(key => key !== 'provider' && key !== 'provider_params') ||
+    Object.keys(old.provider_params || {}).some(key => key !== 'model' && key !== 'voice')
+  )) return;
   const match = findVoice(voices, draft.voice, model);
   // Only an explicit voice selection changes the draft provider. Catalog
   // resolution alone must never switch engines and drop provider settings.

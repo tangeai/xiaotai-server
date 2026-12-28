@@ -176,3 +176,24 @@ test('only a compatible provider keeps its parameters when the user chooses anot
     assert.deepEqual(rolePayload(role, { ...draft, name: '改名' }, []).service_config, role.service_config);
   }
 });
+
+test('an unidentified source requires explicit selection and never supplies target parameters', () => {
+  for (const originalModel of ['legacy-x', undefined]) for (const model of ['seed-tts-2.0', 'cosyvoice-v3']) {
+    const tts = { extension: 'source', provider_params: {
+      ...(originalModel ? { model: originalModel } : {}), api_key: 'synthetic-marker-151', audio: { speech_rate: 13 },
+    } };
+    const role = { id: 'r', name: '角色', user_params: { voice: 'v' },
+      service_config: { name: 'default', type: 'custom-compose', config: { tts, asr: { custom: true } } } };
+    const draft = draftOf(role);
+    const voices = [{ id: 'v', model, name: '音色' }];
+    assert.equal(editableVoice(role, draft, voices), undefined);
+    assert.deepEqual(rolePayload(role, { ...draft, name: '只改名' }, voices).service_config, role.service_config);
+    const type = { id: 'type', name: '类型', voice_id: 'v', voice_model: model, prompt: '', sort_order: 0, revision: 1 };
+    const selected = { ...draft, ...typeVoicePatch(draft, type) };
+    const saved = rolePayload(role, selected, voices);
+    assert.deepEqual(saved.service_config?.config?.tts, model === 'seed-tts-2.0'
+      ? { provider: 've-seed-tts-2', provider_params: { model, audio: { voice_type: 'v', speech_rate: 0, pitch_rate: 0 } } }
+      : { provider: 'ali-tts', provider_params: { model, voice: 'v', rate: 1, pitch: 1 } });
+    assert.deepEqual(saved.service_config?.config?.asr, { custom: true });
+  }
+});
