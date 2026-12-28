@@ -151,6 +151,7 @@ export function Panel({
         type="button"
         className={className}
         data-control={id}
+        data-held={id.startsWith('dpad_') && hold ? holds?.isHeld(id) : undefined}
         disabled={blocked}
         aria-label={id.startsWith('dpad_') ? id : label}
         aria-pressed={!!state.active?.[id]}

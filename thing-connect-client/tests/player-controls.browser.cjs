@@ -707,6 +707,42 @@ async function hardwareInput(browser, mini, mode) {
       const r = await el.boundingBox();
       return { x: r.x + r.width / 2, y: r.y + r.height / 2, id };
     };
+    if (mode === 'hold') {
+      const shot = name => page.locator('.wheel').screenshot({
+        path: path.join(evidence, [engine, mini ? 'mini' : 'web', name].join('-') + '.png'),
+      });
+      // Chromium touch can lose :active before the first ping. WebKit only exposes taps.
+      const cdp = engine === 'chromium' ? await page.context().newCDPSession(page) : null;
+      for (const id of ids.filter(id => id.startsWith('dpad_'))) {
+        const el = key(id);
+        const p = await point(el, 1);
+        if (cdp) await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [p] });
+        else {
+          await page.mouse.move(p.x, p.y);
+          await page.mouse.down();
+        }
+        await page.waitForFunction(() => window.commands.at(-1)?.action === 'hold_ping');
+        assert.deepEqual(await el.evaluate(node => {
+          const css = getComputedStyle(node);
+          return [css.webkitTapHighlightColor, css.backgroundColor, css.clipPath.startsWith('polygon(')];
+        }), ['rgba(0, 0, 0, 0)', 'rgb(7, 133, 71)', true]);
+        await shot(id);
+        if (cdp) await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+        else await page.mouse.up();
+        await page.waitForTimeout(320);
+        const packets = await drain();
+        assert.deepEqual(packets[0], [id, 'hold_start']);
+        assert.deepEqual(packets.at(-1), [id, 'hold_stop']);
+        assert.ok(packets.slice(1, -1).every(([key, action]) => key === id && action === 'hold_ping'));
+        assert.notEqual(await el.evaluate(node => getComputedStyle(node).backgroundColor), 'rgb(7, 133, 71)');
+      }
+      await shot('dpad-released');
+      await page.keyboard.press('Tab');
+      await key('dpad_up').focus();
+      assert.ok(await key('dpad_up').evaluate(node =>
+        node.matches(':focus-visible') && getComputedStyle(node, '::after').outlineStyle === 'solid'));
+      await shot('dpad-focus');
+    }
     for (const input of ['touch', 'mouse', 'Enter', 'Space']) {
       const activate = async el => {
         if (input === 'touch') return el.tap();
