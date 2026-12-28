@@ -8,7 +8,7 @@ import { Action, Field, Notice, SearchField, Sheet } from '../../components/ui';
 import { request, errorText } from '../../services/api';
 import { resetWelcomeMode, editableProviders, editableVoice, findVoice, llmModels, roleRegionLabel, type Role, type RoleDraft, type Voice } from '../../domain/roles';
 import { availableRoleTypes, typeVoiceLabel, typeVoicePatch, roleTypePatch, selectedRoleType, type RoleType } from '../../domain/role-types';
-import { speechLevelIndex, speechLevelValue, speechLevelValues } from '../../domain/tts-config';
+import { speechLevelIndex, speechLevelValue, speechLevelValues, voiceSettings } from '../../domain/tts-config';
 
 import type { PluginSnapshot } from './role-file';
 import { ConfigDetails } from './config-details';
@@ -29,6 +29,7 @@ export function RoleEditor({ role, draft, voices, busy, patch, filePlugins }: {
   const speechHint = readonly ? tr('默认角色不可编辑') : !providers.tts ? tr('当前服务不支持编辑语音设置。')
     : !target ? tr('请先选择带有支持音色的角色类型，再调整语速和语调。') : '';
   const speechDisabled = disabled || !target;
+  const originalVoice = voiceSettings(role.service_config?.config?.tts);
   const typeVoice = chosen && findVoice(voices, chosen.voice_id, chosen.voice_model);
   const differentVoice = chosen && (chosen.voice_id !== draft.voice || chosen.voice_model !== (draft.voiceModel || voice?.model));
   const custom = draft.customPrompt || !chosen || draft.prompt !== chosen.prompt;
@@ -116,7 +117,10 @@ export function RoleEditor({ role, draft, voices, busy, patch, filePlugins }: {
         const index = speechLevelIndex(draft[setting], levels);
         function select(value: number) {
           const next = speechLevelValue(levels, value);
-          if (!speechDisabled && next !== undefined) patch({ [setting]: next });
+          if (speechDisabled || next === undefined || speechLevelIndex(next, levels) === index) return;
+          const initial = originalVoice[setting];
+          const sameModel = draft.voiceModel === (role.service_config?.config?.tts?.provider_params?.model || '');
+          patch({ [setting]: sameModel && speechLevelIndex(initial, levels) === speechLevelIndex(next, levels) ? initial : next });
         }
         return <View className='field' key={setting}>
           <Text className='label'>{label} · {labels[index]}</Text>

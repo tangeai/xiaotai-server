@@ -10,13 +10,14 @@ async function verify(engine, mobile) {
     page.setDefaultTimeout(15000);
     await page.addInitScript(() => localStorage.setItem('token', '{"data":"fixture"}'));
     let role = { id: 'r', name: '测试角色', service_config: { name: 'default', type: 'custom-compose', config: {} } };
-    let fail = false;
+    let fail = false, voices = [], writes = 0;
     await page.route('**/*', async route => {
       const request = route.request(), p = new URL(request.url()).pathname;
       if (p.startsWith('/static/console/')) return route.fulfill({ path: path.join(build, p.slice('/static/console/'.length)) });
       if (p === '/v1/config/language.js') return route.fulfill({ contentType: 'text/javascript', body: '' });
       if (!p.startsWith('/v1/')) return route.fulfill({ path: path.join(build, 'index.html') });
       let data = { items: [] };
+      if (p === '/v1/ai/voices') data = { items: voices };
       if (p === '/v1/user/device/list') data = [{ device_id: 'fixture', device_name: '客厅', status: 1 }];
       if (p === '/v1/user/device/shares') data = [];
       if (p === '/v1/ai/roles') data = { items: [{ id: 'r', name: role.name }] };
@@ -25,7 +26,9 @@ async function verify(engine, mobile) {
       if (p === '/v1/ai/roles/r') {
         if (request.method() === 'PUT') {
           if (fail) return route.fulfill({ json: { code: 50000, msg: '保存失败，请重试' } });
+          writes++;
           role = { ...request.postDataJSON(), id: 'r' };
+          return route.fulfill({ json: { code: 200, data: { id: role.id } } });
         }
         data = role;
       }
@@ -99,6 +102,13 @@ async function verify(engine, mobile) {
           await slider.press('ArrowRight'); await check(1);
           await slider.press('ArrowUp'); await check(2);
           await slider.press('ArrowDown'); await check(1);
+          const choices = scale.locator('.speech-choice');
+          for (const [i, key] of [[0, 'Enter'], [2, 'Space'], [1, 'Enter']]) {
+            await choices.nth(i).press(key);
+            await check(i);
+            assert.deepEqual(await choices.evaluateAll(nodes => nodes.map(n => n.getAttribute('aria-pressed'))),
+              [0, 1, 2].map(j => String(i === j)));
+          }
           await page.mouse.move(x(1), y);
           await page.mouse.down();
           await page.mouse.move(b.x+b.width+20, y,{steps: 10});
@@ -136,6 +146,56 @@ async function verify(engine, mobile) {
       assert.equal(await sliders.first().inputValue(), '2');
       assert.equal(await sliders.last().inputValue(), '0');
       assert.equal(await save.getAttribute('aria-disabled'), 'true');
+    }
+    if (!mobile) {
+      // A legacy role carries only the voice ID. A unique catalog match supplies
+      // units, never a numeric override for the untouched control.
+      const legacy = { id: 'r', name: '旧角色', user_params: { voice: 'v' },
+        service_config: { name: 'default', type: 'custom-compose', config: { asr: { provider: 'custom' } } } };
+      const catalog = ['seed-tts-2.0', 'cosyvoice-v3'].map(model => ({ id: 'v', name: model, model }));
+      voices = catalog;
+      role = legacy;
+      await open();
+      assert.ok(await sliders.first().isDisabled());
+      const detail = response => new URL(response.url()).pathname === '/v1/ai/roles/r';
+      async function verifySingleEdit(voice, k, untouched) {
+        const seed = voice.model === 'seed-tts-2.0';
+        role = structuredClone(legacy);
+        voices = [voice];
+        const other = k ? 'speech_rate' : 'pitch_rate';
+        const audio = { voice_type: 'v' };
+        if (untouched !== undefined) {
+          audio[other] = untouched;
+          role.service_config.config.tts = { provider: 've-seed-tts-2', provider_params: { model: voice.model, audio } };
+        }
+        await open();
+        await page.locator('input.role-speech-slider:enabled').nth(k).waitFor();
+        await sliders.nth(k).press('ArrowRight');
+        const put = page.waitForResponse(r => detail(r) && r.request().method() === 'PUT');
+        await save.click();
+        const submitted = (await put).request().postDataJSON().service_config.config;
+        await page.getByText('角色已保存').first().waitFor();
+        const before = writes;
+        const get = page.waitForResponse(r => detail(r) && r.request().method() === 'GET');
+        await open();
+        const fetched = (await (await get).json()).data.service_config.config;
+        for (const config of [submitted, fetched]) {
+          assert.deepEqual(config.asr, legacy.service_config.config.asr);
+          const params = config.tts.provider_params;
+          assert.deepEqual(params, seed
+            ? { model: voice.model, audio: { ...audio, [k ? 'pitch_rate' : 'speech_rate']: k ? 2 : 20 } }
+            : { model: voice.model, voice: 'v', [k ? 'pitch' : 'rate']: 1.2 });
+        }
+        assert.equal(await sliders.nth(k).inputValue(), '2');
+        assert.equal(await sliders.nth(1 - k).inputValue(), '1');
+        for (const selected of await page.locator('.speech-choice.selected').all()) await selected.click();
+        assert.equal(await save.getAttribute('aria-disabled'), 'true');
+        assert.equal(writes, before);
+      }
+      for (const k of [0, 1]) {
+        for (const voice of catalog) await verifySingleEdit(voice, k);
+        for (const value of [0, 1]) await verifySingleEdit(catalog[0], k, value);
+      }
     }
     console.log(engine.name(), mobile ? 'touch' : 'desktop', 'passed');
   } finally { await browser.close(); }

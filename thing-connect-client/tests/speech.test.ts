@@ -54,3 +54,38 @@ test('missing, ambiguous and unsupported voices cannot silently discard speech e
   assert.equal(editableVoice(legacy, old, [{ ...voice, model: 'unknown' }]), undefined);
   assert.equal(rolePayload(legacy, { ...old, name: '改名' }, []).name, '改名');
 });
+
+test('late voice resolution leaves edits intact and never turns an absent field into a number', async () => {
+  const role = { id: 'r', name: '旧角色', user_params: { voice: 'v' } };
+  const draft = draftOf(role);
+  const catalog = Promise.resolve([{ id: 'v', name: '音色', model: 'seed-tts-2.0' }]);
+  assert.equal(editableVoice(role, draft, []), undefined);
+  draft.name = '保留输入';
+  draft.prompt = '已编辑内容';
+  const voices = await catalog;
+  assert.equal(editableVoice(role, draft, voices)?.model, 'seed-tts-2.0');
+  assert.deepEqual(draft, { ...draftOf(role), name: '保留输入', prompt: '已编辑内容' });
+  assert.equal(rolePayload(role, draft, voices).service_config?.config?.tts, undefined);
+  assert.equal(speechLevelIndex(draft.pitch, [-2, 0, 2]), 1);
+  const saved = rolePayload(role, { ...draft, rate: 20 }, voices);
+  assert.equal(saved.name, draft.name);
+  assert.equal(saved.agent_config?.prompt, draft.prompt);
+  assert.deepEqual(saved.service_config?.config?.tts?.provider_params?.audio, { voice_type: 'v', speech_rate: 20 });
+  assert.equal(draftOf(saved).pitch, undefined);
+});
+
+test('single-field edits preserve explicit Seed zero, non-level values and absent overrides', () => {
+  for (const value of [undefined, 0, 1]) {
+    for (const rateOnly of [true, false]) {
+      const other = rateOnly ? 'pitch_rate' : 'speech_rate';
+      const audio = { voice_type: 'v', volume: 70, ...(value === undefined ? {} : { [other]: value }) };
+      const tts = { provider: 've-seed-tts-2', provider_params: { model: 'seed-tts-2.0', audio } };
+      const role = { id: 'r', name: '角色', service_config: { name: 'default', config: { tts } } };
+      const change = rateOnly ? { rate: 20 } : { pitch: -2 };
+      const saved = rolePayload(role, { ...draftOf(role), ...change }, []);
+      assert.deepEqual(saved.service_config?.config?.tts?.provider_params?.audio,
+        { ...audio, ...(rateOnly ? { speech_rate: 20 } : { pitch_rate: -2 }) });
+      assert.equal(draftOf(saved)[rateOnly ? 'pitch' : 'rate'], value);
+    }
+  }
+});
