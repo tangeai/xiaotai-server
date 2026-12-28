@@ -1,3 +1,4 @@
+import { createTalkInput, UnverifiedTalk, type TalkInput } from './talk-input.ts';
 import {Holds,type ControlsView,type Action} from './controls.ts';
 import { selectVideoOutput } from './mjpeg422.ts';
 
@@ -41,17 +42,10 @@ function hasUplinkVideo(profile?: StreamProfile) {
   if (Array.isArray(codecs)) return codecs.some(codec => codec !== 'none');
   return codecs !== 'none';
 }
-async function checkPermission() {
-  if (!navigator.mediaDevices?.getUserMedia) throw new Error('NotSupportedError');
-  const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-  const tracks = stream.getTracks();
-  const available = tracks.some(track => track.kind === 'audio' && track.readyState === 'live');
-  for (const track of tracks) safely(() => track.stop());
-  if (!available || tracks.some(track => track.readyState !== 'ended')) throw new Error('NotReadableError');
-}
-
 // TiRTC wraps DOMExceptions in Recorder strings, sometimes dropping the name.
 function microphoneError(error: unknown) {
+  if (error instanceof UnverifiedTalk)
+    return '无法确认采集和发送，已请求释放麦克风。请检查系统麦克风指示灯。';
   const reason = String(error);
   if (/NotAllowedError|PermissionDenied|拒绝了录音权限|无权录音/i.test(reason))
     return '麦克风权限被拒绝，请在系统和微信或浏览器设置中允许后重试';
@@ -64,8 +58,16 @@ function microphoneError(error: unknown) {
 
 export interface PlayerState {
   microphoneRecovery?: 'timeout' | 'cancelled';
-  microphone: 'off' | 'requesting' | 'ready' | 'starting' | 'releasing' | 'sending'; controls?:ControlsView; inCall?:boolean; epoch?:number; active?:Record<string,boolean>; toast?:{message:string;warning:boolean}; connected: boolean; connecting: boolean; muted: boolean; message: string; deviceName?: string; profile?: StreamProfile }
-interface Resources { connection: Connection; audio: Output; video?: Output; createInput: () => Input; ids: ReturnType<typeof streamIds>; audioPrepared: boolean; audioSubscribed: boolean; videoSubscribed: boolean; removeListeners?: () => void }
+  microphoneNotice?: string;
+  microphone: 'off' | 'starting' | 'releasing' | 'sending';
+  controls?:ControlsView; inCall?:boolean; epoch?:number; active?:Record<string,boolean>; toast?:{message:string;warning:boolean}; connected: boolean; connecting: boolean; muted: boolean; message: string; deviceName?: string; profile?: StreamProfile }
+interface TalkAttempt {
+  input: TalkInput;
+  cancelled: boolean;
+  timer: ReturnType<typeof setTimeout>;
+  release?: Promise<void>;
+}
+interface Resources { connection: Connection; audio: Output; video?: Output; createInput: () => TalkInput; ids: ReturnType<typeof streamIds>; audioPrepared: boolean; audioSubscribed: boolean; videoSubscribed: boolean; removeListeners?: () => void }
 const safely = (action: () => unknown) => { try { Promise.resolve(action()).catch(() => {}); } catch { /* Release the remaining resources even if one SDK operation fails. */ } };
 
 export function isAppleTouchDevice() {
@@ -81,9 +83,8 @@ export class MediaSession {
   private resources?: Resources;
   private controller?: AbortController;
   private timeout?: ReturnType<typeof setTimeout>;
-  private input?: Input;
-  // Recorder shares one stream per page. Never overlap opens, even on reconnect.
-  private finishWait?: () => void;
+  // Keep the page-wide lock through cancellation, late grants and cleanup.
+  private talk?: TalkAttempt;
 
   private state: PlayerState = {
     connected: false,
@@ -92,7 +93,7 @@ export class MediaSession {
     muted: true,
     message: '',
   };
-  private readonly probe: () => Promise<void>;
+  private readonly makeInput: typeof createTalkInput;
   private readonly device: string;
   private readonly loadSDK: () => Promise<MediaSDK>;
   private readonly credentials: (signal: AbortSignal) => Promise<Credential>;
@@ -104,9 +105,9 @@ export class MediaSession {
     credentials: (signal: AbortSignal) => Promise<Credential>,
     changed: (state: PlayerState) => void,
     shouldPrepareAudio = isAppleTouchDevice,
-    probe = checkPermission,
+    makeInput = createTalkInput,
   ) {
-    this.probe = probe;
+    this.makeInput = makeInput;
     this.device = device;
     this.loadSDK = loadSDK;
     this.credentials = credentials;
@@ -123,9 +124,9 @@ export class MediaSession {
   private latest = new Map<string, string>();
   private toastTimer?: ReturnType<typeof setTimeout>;
   private sendControl(control: string, action: Action, field: string, value: string) {
-    const { connected, connecting, microphone, inCall } = this.state;
+    const { connected, connecting, inCall } = this.state;
     const connection = this.resources?.connection;
-    if (!connected || connecting || microphone === 'starting' || microphone === 'sending' || inCall || !connection?.sendCommand) {
+    if (!connected || connecting || inCall || !connection?.sendCommand) {
       this.holds.clear(false);
       return;
     }
@@ -219,7 +220,7 @@ export class MediaSession {
         connection,
         audio,
         video,
-        createInput: () => new sdk.TiRtcAudioInput({ connection: deviceConnection, streamId: ids.downAudio }),
+        createInput: () => this.makeInput(sdk, deviceConnection, ids.downAudio),
         ids,
         audioPrepared: false,
         audioSubscribed: false,
@@ -336,97 +337,58 @@ export class MediaSession {
     }
     if (this.resources === r) this.emit({ muted, message: '' });
   }
-  enableMicrophone() {
-    if (!this.resources || !this.state.connected || this.state.microphone !== 'off' ||
-        this.finishWait || globalThis.document?.hidden) return;
-    return this.openMicrophone('requesting');
-  }
-  startTalk() {
-    if (!this.resources || !this.state.connected || this.state.microphone !== 'ready' ||
-        this.finishWait || globalThis.document?.hidden) return;
-    return this.openMicrophone('starting');
-  }
-  private openMicrophone(phase: 'requesting' | 'starting') {
-    this.holds.clear();
-    this.emit({ microphone: phase, message: '' });
-    // The deadline ends the UI wait only. A pending browser prompt cannot
-    // be revoked by stop(), and Recorder shares its stream across inputs.
-    const wait = new Promise<void>(resolve => {
-      const timer = setTimeout(() => this.disableMicrophone('timeout'), 30_000);
-      this.finishWait = () => {
-        clearTimeout(timer);
-        resolve();
-      };
-    });
-    void this.acquire(phase);
-    return wait;
-  }
-  private async acquire(phase: 'requesting' | 'starting') {
-    let input: Input | undefined;
+  async enableMicrophone() {
+    if (!this.resources || !this.state.connected || this.talk || globalThis.document?.hidden) return;
+    let input: TalkInput;
     try {
-      if (phase === 'requesting') {
-        await this.probe();
-      } else {
-        input = this.input = this.resources!.createInput();
-        input.setOptions({ sampleRate: 8000 });
-        await input.start();
-      }
-      // No other attempt may start until finally. Any transition away
-      // from this phase (including a reconnect) invalidates this gesture.
-      if (this.state.microphone !== phase || globalThis.document?.hidden) {
-        safely(() => input?.stop());
-        if (this.state.microphone === phase) this.disableMicrophone();
+      input = this.resources.createInput();
+    } catch (error) {
+      this.emit({ microphoneNotice: microphoneError(error) });
+      return;
+    }
+    const attempt: TalkAttempt = {
+      input, cancelled: false, timer: setTimeout(() => this.disableMicrophone('timeout'), 30_000),
+    };
+    this.talk = attempt;
+    this.emit({ microphone: 'starting', microphoneNotice: undefined });
+    let failure: string | undefined;
+    try {
+      await input.start(() => {
+        if (this.talk === attempt && !attempt.cancelled) this.disableMicrophone('lost');
+      });
+      if (!attempt.cancelled && !globalThis.document?.hidden) {
+        clearTimeout(attempt.timer);
+        this.emit({ microphone: 'sending' });
         return;
       }
-      if (input) {
-        this.emit({ microphone: 'sending' });
-        void this.send(input);
-      } else {
-        this.emit({ microphone: 'ready' });
-      }
     } catch (error) {
-      if (this.state.microphone === phase) {
-        this.releaseInput();
-        this.emit({ microphone: 'off', message: microphoneError(error) });
-      } else safely(() => input?.stop());
-    } finally {
-      this.finishWait?.();
-      this.finishWait = undefined;
-      if (this.state.microphone === 'releasing') this.emit({ microphone: 'ready' });
-      if (this.state.microphoneRecovery) this.emit({ microphoneRecovery: undefined });
+      if (!attempt.cancelled) failure = microphoneError(error);
     }
+    // A late open can allocate a new track after the first release request.
+    await this.finishTalk(attempt, failure);
   }
-  private async send(input: Input) {
-    try {
-      await input.attach();
-      if (this.input !== input) safely(() => input.detach());
-    } catch (error) {
-      if (this.input === input) {
-        this.disableMicrophone();
-        this.emit({ message: microphoneError(error) });
-      }
+  private async finishTalk(attempt: TalkAttempt, failure?: string) {
+    clearTimeout(attempt.timer);
+    attempt.cancelled = true;
+    this.emit({ microphone: 'releasing' });
+    const results = await Promise.allSettled([attempt.release, attempt.input.release()]);
+    if (results.some(result => result.status === 'rejected')) failure = microphoneError(new UnverifiedTalk());
+    this.talk = undefined;
+    this.emit({ microphone: 'off', microphoneRecovery: undefined, microphoneNotice: failure });
+  }
+  disableMicrophone(reason: 'timeout' | 'cancelled' | 'lost' = 'cancelled') {
+    const attempt = this.talk;
+    if (!attempt || attempt.cancelled) return;
+    const failure = reason === 'lost' ? '对讲中断，请检查麦克风后重试' : undefined;
+    if (this.state.microphone === 'starting') {
+      clearTimeout(attempt.timer);
+      attempt.cancelled = true;
+      attempt.release = attempt.input.release();
+      void attempt.release.catch(() => {});
+      this.emit({ microphone: 'releasing', microphoneRecovery: reason === 'timeout' ? reason : 'cancelled', microphoneNotice: failure });
+      return;
     }
-  }
-  private releaseInput() {
-    const input = this.input;
-    this.input = undefined;
-    if (input) {
-      safely(() => input.detach());
-      safely(() => input.stop());
-    }
-  }
-  stopTalk() {
-    const phase = this.state.microphone;
-    if (phase !== 'sending' && phase !== 'starting') return;
-    this.releaseInput();
-    this.emit({ microphone: phase === 'starting' ? 'releasing' : 'ready' });
-  }
-  disableMicrophone(reason: 'timeout' | 'cancelled' = 'cancelled') {
-    this.releaseInput();
-    if (this.state.microphone !== 'off') {
-      this.finishWait?.();
-      this.emit({ microphone: 'off', microphoneRecovery: this.finishWait ? reason : undefined });
-    }
+    return this.finishTalk(attempt, failure);
   }
   close() {
     this.holds.clear();
@@ -455,7 +417,6 @@ export class MediaSession {
       toast: undefined,
       connected: false,
       connecting: false,
-      microphone: 'off',
       message: '连接已结束，请重新连接',
     });
   }

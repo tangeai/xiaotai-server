@@ -74,9 +74,9 @@ curl -fL "https://github.com/tangeai/xiaotai-sim/releases/latest/download/XiaoTa
 
 1. Start the simulator and allow camera and microphone access. Find the **six-digit binding code** in the window and leave it open.
 2. Open the [XiaoTai Devices page](https://xiaotai.chat/devices), register or sign in with your email, select **Add device**, and enter the code.
-3. Once the device shows **Online**, open its live view to see the camera feed and tap **Muted** to hear the device microphone. Tap **Listening** to mute it again.
+3. Once the device shows **Online**, open its live view to see the camera feed and tap **Unmute** to hear the device microphone. Tap **Mute** to mute it again.
 
-Owners and guests with an active share can open live view for an online device. If the device omits `stream`, the player uses the default stream settings. If no media arrives, exit or retry manually.
+Owners and guests with an active share can open live view for an online device. If the device omits `stream`, the player uses the default stream settings. If no media arrives, exit or retry manually. Tap **Show keys** to control the device. The bundled player cannot verify continuous microphone capture and local transmission. After confirmation, it requests microphone release without attaching an outgoing stream.
 
 Scan the QR code in WeChat to open the Mini Program and try WeChat calling. For self-hosted deployments, enable WeChat IoT VoIP and configure the `wmpf-voip` plugin; see [Mini Program setup (Chinese)](thing-connect-client/README.md).
 

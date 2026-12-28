@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { directions, type ButtonConfig, type Config, type ControlsView } from './controls';
 import { playerRequest } from './api';
-export const t = (s: string) => window.WebI18n?.t(s) ?? s;
+import { t } from './i18n';
 
 function changed(obj: object, base: object) {
   return Object.fromEntries(Object.entries(obj).filter(([key, value]) => Reflect.get(base, key) !== value));

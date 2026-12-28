@@ -9,7 +9,13 @@ const transportFixture = `
   import * as sdk from './shipping-tirtc.es.min.js';
   export * from './shipping-tirtc.es.min.js';
   export function TiRtcAudioInput(options) {
-    if (window.packets) return new sdk.TiRtcAudioInput(options);
+    if (window.packets) {
+      const input = new sdk.TiRtcAudioInput(options);
+      return Object.fromEntries(Object.keys(input).map(key => [key, (...args) => {
+        (window.inputCalls ??= []).push(key);
+        return input[key](...args);
+      }]));
+    }
     return { setOptions() {}, start() {}, stop() {}, attach() {}, detach() {} };
   }
   export function TiRtcAudioOutput(options) {
@@ -61,7 +67,8 @@ const transportFixture = `
   }
 `;
 
-async function routePlayer(context, stream, extra = {}, language = "zh-CN") {
+async function routePlayer(context, stream, extra = {}, language = "zh-CN", build = "player") {
+  await context.route(url => url.origin !== app, route => route.abort());
   await context.route(app + '/**', route => {
     const url = new URL(route.request().url());
     switch (url.pathname) {
@@ -74,10 +81,10 @@ async function routePlayer(context, stream, extra = {}, language = "zh-CN") {
       case '/static/js/shipping-tirtc.es.min.js': return route.fulfill({ path: path.join(root, 'player/sdk/tirtc.es.min.js') });
       case '/static/js/librender.wasm': return route.fulfill({ path: path.join(root, 'player/sdk/librender.wasm') });
       case '/static/js/plugin.wasm': return route.fulfill({ path: path.join(root, 'player/sdk/plugin.wasm') });
-      case '/player': return route.fulfill({ path: path.join(root, 'dist/player/index.html') });
+      case '/player': return route.fulfill({ path: path.join(root, 'dist', build, 'index.html') });
       default:
         if (url.pathname.startsWith('/static/player/')) return route.fulfill({
-          path: path.join(root, 'dist/player', url.pathname.slice('/static/player/'.length)),
+          path: path.join(root, 'dist', build, url.pathname.slice('/static/player/'.length)),
         });
         return route.abort();
     }

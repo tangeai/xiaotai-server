@@ -50,12 +50,11 @@ async function check(browser, [size, [width, height], aspect_ratio, object_fit, 
     await routePlayer(page.context(), { aspect_ratio, object_fit, camera_rotation });
     await page.goto(app + '/player?device_id=one');
     await page.waitForFunction(() => !!window.feed);
-    // Set the available stage size without overriding its layout or its children.
+    // Isolate decoded pixels from the white status and resize icons.
     await page.addStyleTag({ content: `
-      header, .player-heading { display:none }
+      header, .connection, .resize { display:none }
       .player-layout { max-width:none; padding:0 }
-      .player-card { flex:none; border-radius:0 }
-      .player-stage { flex:0 0 ${height}px }
+      .player-stage { height:${height}px;max-height:none }
     ` });
     const stage = page.locator('.player-stage');
     const toolbar = page.locator('.player-toolbar');
@@ -76,13 +75,12 @@ async function check(browser, [size, [width, height], aspect_ratio, object_fit, 
     assert.ok(pixels.w > 0 && pixels.ratio >= 0.95 && pixels.ratio <= 1.05);
     assert.equal(await box.getAttribute('data-fit'), object_fit || 'contain');
     assert.deepEqual(await toolbar.boundingBox(), before);
-    if (object_fit === 'cover') {
-      assert.ok(pixels.covered && Math.abs(pixels.dx) <= 4 && Math.abs(pixels.dy) <= 4);
-      const [w, h] = size.split('x').map(Number);
-      const ratio = camera_rotation ? h / w : w / h;
-      assert.ok(Math.abs(rect.width - Math.max(width, height * ratio)) < 0.1);
-      assert.ok(Math.abs(rect.height - Math.max(height, width / ratio)) < 0.1);
-    }
+    assert.ok(Math.abs(pixels.dx) <= 4 && Math.abs(pixels.dy) <= 4);
+    const [w, h] = size.split('x').map(Number);
+    const ratio = camera_rotation ? h / w : w / h;
+    assert.equal(pixels.covered, Math.abs(width - height * ratio) < 1);
+    assert.ok(Math.abs(rect.width - Math.min(width, height * ratio)) < 0.1);
+    assert.ok(Math.abs(rect.height - Math.min(height, width / ratio)) < 0.1);
   } finally { await page.close(); }
 }
 
@@ -94,7 +92,7 @@ async function mobileLayout(browser, embedded) {
     await routePlayer(page.context(), { object_fit: 'cover' });
     await page.goto(app + '/player?device_id=one' + (embedded ? '&source=miniprogram#mini_token=fixture' : ''));
     await page.waitForFunction(() => !!window.feed);
-    assert.equal(await page.locator('header').count(), embedded ? 0 : 1);
+    assert.equal(await page.locator('header').count(), 1);
     for (const [width, height] of [[390, 840], [840, 390]]) {
       await page.setViewportSize({ width, height });
       const stage = await page.locator('.player-stage').boundingBox();
@@ -104,7 +102,7 @@ async function mobileLayout(browser, embedded) {
       assert.ok(Math.abs(label.x + label.width / 2 - x) < 1 && Math.abs(label.y + label.height / 2 - y) < 1);
       assert.ok(await page.evaluate(([x, y]) => document.elementFromPoint(x, y).matches('.player-placeholder'), [x, y]));
       assert.ok(toolbar.x + toolbar.width <= width && toolbar.y + toolbar.height <= height);
-      assert.ok(width > height ? toolbar.x >= stage.x + stage.width : toolbar.y >= stage.y + stage.height);
+      assert.ok(toolbar.y === stage.y + stage.height);
       const box = page.locator('.canvas-box');
       await box.evaluate(node => node.dataset.fit = 'fill');
       assert.deepEqual(await page.locator('.player-toolbar').boundingBox(), toolbar);

@@ -53,16 +53,20 @@ function measurePanel() {
   const toolbar = document.querySelector('.player-toolbar');
   const stage = document.querySelector('.player-stage').getBoundingClientRect();
   const bar = toolbar.getBoundingClientRect();
-  if (innerWidth < innerHeight ? stage.bottom > bar.top || bar.bottom > panel.getBoundingClientRect().top
-    : bar.right > panel.getBoundingClientRect().left) issues.push('toolbar overlap');
-  for (const el of document.querySelectorAll('.hardware,.player-toolbar,.player-toolbar button,.hardware-title button,[data-control]')) {
+  if (stage.bottom !== bar.top || bar.bottom > panel.getBoundingClientRect().top) issues.push('toolbar overlap');
+  for (const el of document.querySelectorAll('.hardware,.player-toolbar,.player-controls button,.hardware-title button,[data-control]')) {
     const id = el.dataset.control || el.className || el.textContent;
+    // Short landscape screens scroll from the actions to the remote.
+    if (innerHeight <= 500) (el.closest('.player-toolbar') || panel).scrollIntoView({block:'nearest'});
     const r = el.getBoundingClientRect();
     if (r.bottom > innerHeight || r.right > innerWidth || r.left < 0 || r.top < 0 ||
       !el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))) issues.push(id + ' obscured');
-    if (el.scrollHeight > el.clientHeight || el.scrollWidth > el.clientWidth)
+    const truncated = el.dataset.control && !id.startsWith('dpad_') && el.scrollWidth > el.clientWidth &&
+      getComputedStyle(el).textOverflow === 'ellipsis' && getComputedStyle(el).overflow === 'hidden' &&
+      el.title === el.textContent && el.getAttribute('aria-label') === el.textContent;
+    if (el.scrollHeight > el.clientHeight || (!truncated && el.scrollWidth > el.clientWidth))
       issues.push(id + ' clipped ' + el.clientHeight + '/' + el.scrollHeight);
-    if (el.dataset.control && !id.startsWith('dpad_')) {
+    if (!truncated && el.dataset.control && !id.startsWith('dpad_')) {
       const range = document.createRange();
       range.selectNodeContents(el);
       for (const line of range.getClientRects()) {
@@ -107,8 +111,8 @@ async function loadFrame(page, mini, beforeWatch) {
 
 async function checkToggle(page, expanded, language = 'zh-CN') {
   const name = language === 'en'
-    ? (expanded ? 'Hide buttons' : 'Show buttons')
-    : (expanded ? '隐藏按键' : '显示按键');
+    ? (expanded ? 'Hide keys' : 'Show keys')
+    : (expanded ? '收起遥控' : '展开遥控');
   const toggle = page.getByRole('button', { name, exact: true });
   assert.equal(await toggle.getAttribute('aria-expanded'), String(expanded));
   assert.equal(await page.locator('aside.hardware').count(), Number(expanded));
@@ -137,7 +141,8 @@ async function checkPanelHeader(page, guest, language = 'zh-CN') {
     assert.equal(inset, 0);
     if (width < height) {
       const row = await controls.boundingBox();
-      assert.ok(Math.abs(row.x + row.width - last.x - last.width) <= 1);
+      const inset = await controls.evaluate(el => parseFloat(getComputedStyle(el).paddingRight));
+      assert.ok(Math.abs(row.x + row.width - inset - last.x - last.width) <= 1);
     }
     return;
   }
@@ -148,10 +153,7 @@ async function checkPanelHeader(page, guest, language = 'zh-CN') {
   const button = await edit.boundingBox();
   const row = await title.boundingBox();
   assert.ok(Math.abs(row.x + row.width - button.x - button.width) <= 1);
-  if (width < height && height <= 740) {
-    assert.ok(last.x + last.width <= button.x);
-    assert.ok(Math.abs(last.y + last.height / 2 - button.y - button.height / 2) <= 2);
-  }
+  assert.ok(last.y + last.height <= button.y);
 }
 
 async function hiddenOnEntry(browser, mini, width, height, bottom, legacy) {
@@ -200,7 +202,7 @@ async function hiddenOnEntry(browser, mini, width, height, bottom, legacy) {
     const bar = await page.locator('.player-toolbar').boundingBox();
     assert.ok(Math.abs(body.width - stage.width) < 1 && Math.abs(body.height - stage.height - bar.height) < 1);
     assert.ok(bar.y + bar.height <= height - bottom + 1);
-    assert.ok(await page.locator('.player-toolbar, .player-controls, .player-toolbar button').evaluateAll(nodes =>
+    assert.ok(await page.locator('.player-toolbar, .player-controls, .player-controls button').evaluateAll(nodes =>
       nodes.every(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight &&
         el.getBoundingClientRect().left >= 0 && el.getBoundingClientRect().right <= innerWidth)));
     const fitWidth = Math.min(stage.width, stage.height * 16 / 9);
@@ -288,16 +290,18 @@ async function initialCanvas(browser) {
         const sound = page.locator('.sound-toggle');
         await sound.click();
         await page.locator('.sound-toggle.listening').waitFor();
-        assert.equal(await sound.innerText(), 'Listening');
+        assert.equal(await sound.innerText(), 'Mute');
         const size = await sound.evaluate(el => {
           const box = el.getBoundingClientRect();
           const icon = el.querySelector('svg').getBoundingClientRect();
-          const label = el.querySelector('span').getBoundingClientRect();
+          const range = document.createRange();
+          range.selectNodeContents(el.lastChild);
+          const label = range.getBoundingClientRect();
           return { width: box.width, height: box.height, icon: icon.width, label: label.width,
             fits: icon.left >= box.left && label.right <= box.right && icon.right <= label.left &&
               el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight };
         });
-        console.log('Listening', size);
+        console.log('Mute', size);
         assert.ok(size.height >= 44 && size.icon > 0 && size.fits);
         await page.screenshot({ path: path.join(evidence, 'listening-320-568-en.png') });
         await sound.click();
@@ -388,6 +392,7 @@ async function run(browser, mini, guest, labels = '') {
     await page.evaluate(() => document.fonts.ready);
     const name = 'controls-' + (mini ? 'mini' : 'web') + width + 'x' + height + (labels ? '-' + labels : '');
     await checkPanelHeader(page, false);
+    await page.locator('.hardware').scrollIntoViewIfNeeded();
     const metrics = await page.evaluate(measurePanel);
     await page.screenshot({ path: path.join(evidence, name + '.png'), fullPage: true });
     const video = await page.locator('#canvas').boundingBox();
@@ -396,30 +401,24 @@ async function run(browser, mini, guest, labels = '') {
     console.log(name, panel.y + panel.height, JSON.stringify(metrics));
     assert.ok(video.width > 0 && video.height > 0 && Math.abs(video.width / video.height - 16 / 9) < 0.01);
     assert.deepEqual(metrics.issues, [], name);
-    assert.ok(metrics.height <= height, name);
-    assert.deepEqual(metrics.wheel, [182, 182], name);
-    assert.deepEqual(metrics.center, [84, 84], name);
+    assert.ok(metrics.height <= (height <= 500 ? height + panel.height + 1 : height), name);
+    assert.deepEqual(metrics.wheel, [160, 160], name);
+    assert.deepEqual(metrics.center, [64, 64], name);
     for (const { top, bottom, offset, gap } of metrics.columns) {
       assert.ok(top > 0 && bottom > 0 && Math.abs(offset) <= 2 && gap > 0, name);
     }
-    const minimum = width > 850 && height > 500 ? 48 : 44;
-    for (const [, h] of metrics.keys) {
-      assert.ok(h >= minimum && h <= 52, name + ' key height ' + h);
-      if (!labels) assert.ok(metrics.keys.slice(0, 3).every(([, base]) => Math.abs(h - base) <= 4), name);
-    }
+    for (const [, h] of metrics.keys) assert.equal(h, 44, name);
     for (const id of ['center', 'dpad_up', 'dpad_down', 'dpad_left', 'dpad_right'])
       assert.ok(metrics.squares[id] >= 44, name + ' ' + id);
     for (const b of [effective.center, ...effective.keys])
       assert.equal(await key(b.slot || 'center').textContent(), b.label);
     assert.ok(
-      width < height
-        ? stage.height >= height * 0.4 && stage.y + stage.height <= panel.y
-        : stage.x + stage.width <= panel.x,
+      stage.height >= Math.min(stage.width * 9 / 16, Math.max(114, height > 780 ? height * 0.4 : height - 366)) - 1 && stage.y + stage.height <= panel.y,
       JSON.stringify({ stage, panel }),
     );
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     assert.ok(panel.y + panel.height <= height + 1, JSON.stringify({ panel, width, height }));
-    await page.getByText('隐藏按键').click();
+    await page.getByText('收起遥控').click();
     assert.equal(await key('center').count(), 0);
     await (await checkToggle(page, false)).click();
     assert.equal(await page.locator('[data-control]').count(), 12);
@@ -449,9 +448,9 @@ async function run(browser, mini, guest, labels = '') {
   assert.equal((await cmds()).length, 1);
   await page.getByText('确定', { exact: true }).click();
   assert.equal((await cmds()).at(-1).control, 'k2');
-  await page.getByText('隐藏按键').click();
+  await page.getByText('收起遥控').click();
   assert.equal(await key('center').count(), 0);
-  await page.getByText('显示按键').click();
+  await page.getByText('展开遥控').click();
   await edit.click();
   await page.locator('summary').filter({ hasText: '中心键' }).click();
   const centerName = page.locator('details[open]').getByLabel('名称');
@@ -524,8 +523,7 @@ async function run(browser, mini, guest, labels = '') {
   assert.equal((await cmds()).at(-1).control, 'dpad_up');
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.clock.install();
-  for (const end of ['blur', 'hidden', 'confirm', 'drawer', 'collapse', 'talk', 'disconnect']) {
-    if (end === 'talk') await enableTalk(page);
+  for (const end of ['blur', 'hidden', 'confirm', 'drawer', 'collapse', 'disconnect']) {
     await page.keyboard.down('ArrowLeft');
     assert.equal((await cmds()).at(-1).action, 'hold_start');
     if (end === 'blur') await page.evaluate(() => window.dispatchEvent(new Event('blur')));
@@ -540,10 +538,9 @@ async function run(browser, mini, guest, labels = '') {
       await (end === 'confirm' ? key('k2') : edit).click();
       await page.locator('dialog[open]').waitFor();
       await page.keyboard.press('Escape');
-      await page.locator('dialog').waitFor({ state: 'detached' });
+      await page.locator('.hardware dialog').waitFor({ state: 'detached' });
     }
-    if (end === 'collapse') await page.getByText('隐藏按键').click();
-    if (end === 'talk') await page.getByText('按住说话').click();
+    if (end === 'collapse') await page.getByText('收起遥控').click();
     if (end === 'disconnect') await page.evaluate(() => window.remoteClose());
     assert.equal((await cmds()).at(-1).action, 'hold_stop', end);
     await page.keyboard.up('ArrowLeft');
@@ -551,127 +548,47 @@ async function run(browser, mini, guest, labels = '') {
     // Cross the next heartbeat deadline using the browser clock.
     await page.clock.fastForward(280);
     assert.equal((await cmds()).length, n);
-    if (end === 'collapse') await page.getByText('显示按键').click();
+    if (end === 'collapse') await page.getByText('展开遥控').click();
   }
   await page.close();
 }
-async function enableTalk(page) {
-  await page.evaluate(() => {
-    navigator.mediaDevices.getUserMedia = async () => {
-      const track = { kind: 'audio', readyState: 'live', stop() { this.readyState = 'ended'; } };
-      return { getTracks: () => [track] };
-    };
-  });
-  await page.getByText('开启对讲').click();
-  await page.getByText('按住说话').waitFor();
-}
-
+// A press initiated before the first media frame must not become a command
+// when a connection enables controls under the held pointer.
 async function disabledGestures(browser, mini) {
-  const page = await browser.newPage({ viewport: { width: 390, height: 700 }, hasTouch: true });
-  page.setDefaultTimeout(5000);
-  await page.addInitScript(() => localStorage.setItem('token', 'fixture'));
-  await page.context().route('**/*', route => route.abort());
-  const view = { can_edit: true, has_override: false, effective: config, device_default: config };
-  await routePlayer(page.context(), {}, { player_controls: view });
-  await loadFrame(page, mini);
-  await (await checkToggle(page, false)).click();
-  const key = id => page.locator('[data-control="' + id + '"]');
-  await enableTalk(page);
-  const talk = page.getByText('按住说话');
+  const page = await browser.newPage({viewport:{width:390,height:700}, hasTouch:true});
+  page.setDefaultTimeout(6000);
+  await page.addInitScript(() => localStorage.setItem('token','fixture'));
+  await routePlayer(page.context(), {}, {player_controls:{can_edit:true,effective:{...config,default_collapsed:false}}});
+  const key = id => page.locator('[data-control=' + id + ']');
+  const point = async (el,id) => {
+    const r = await el.boundingBox();
+    return { x:r.x+r.width/2,y:r.y+r.height/2,id };
+  };
   const commands = () => page.evaluate(() => window.commands);
   const dialog = page.locator('dialog[open]');
-  await page.clock.install();
-  const failures = [];
-  const checkTalking = async (id, stage) => {
-    const state = await page.evaluate(() => ({
-      focused: document.activeElement.matches('.player-controls .talking'),
-      talking: !!document.querySelector('.talking[aria-pressed=true]'),
-      disabled: document.querySelectorAll('[data-control]:disabled').length,
-      lit: document.querySelectorAll('[data-control]:enabled:active,[data-control][aria-pressed=true]').length,
-      commands: window.commands.length,
-      dialog: !!document.querySelector('dialog[open]'),
-    }));
-    if (!state.focused || !state.talking || state.disabled !== 12 || state.lit || state.commands || state.dialog)
-      failures.push([id, stage, state]);
-  };
-  for (const id of ['k4', 'k5', 'dpad_up', 'dpad_right', 'dpad_down', 'dpad_left',
-    'center', 'k6', 'k7', 'k1', 'k2', 'k3']) {
-    await talk.focus();
-    await page.keyboard.down('Space');
-    await page.getByText('按住中').waitFor();
-    assert.equal(await page.locator('[data-control]:disabled').count(), 12);
-    const r = await key(id).boundingBox();
-    await page.mouse.move(r.x + r.width / 2, r.y + r.height / 2);
-    const n = (await commands()).length;
-    await page.mouse.down();
-    const hold = id.startsWith('dpad_') ? config.dpad.mode === 'hold'
-      : config.keys.find(k => k.slot === id)?.mode === 'hold';
-    if (hold) {
-      await checkTalking(id, 'down');
-      await page.waitForTimeout(320);
-      await checkTalking(id, 'held');
-    } else {
-      await talk.waitFor();
-      assert.equal(await key(id).isEnabled(), true);
-    }
-    await page.clock.fastForward(280);
-    await page.mouse.up();
-    if (hold) await checkTalking(id, 'up');
-    await page.keyboard.up('Space');
-    await talk.waitFor();
-    assert.equal(await page.locator('[data-control]:enabled').count(), 12);
-    if (hold) {
-      await page.mouse.down();
-      await page.mouse.up();
-      await page.clock.fastForward(280);
-      const actions = await page.evaluate(() => window.commands.splice(0).map(c => [c.control, c.action]));
-      assert.deepEqual(actions, [[id, 'hold_start'], [id, 'hold_stop']]);
-    }
-    if (await dialog.count()) {
-      failures.push(id + ' dialog');
-      await page.keyboard.press('Escape');
-    }
-    for (const c of (await commands()).slice(n)) failures.push([id, c.control, c.action, c.value]);
-  }
-  await page.clock.fastForward(280);
-  assert.deepEqual(failures, []);
-  assert.deepEqual(await commands(), []);
-
   const cdp = await page.context().newCDPSession(page);
   const touch = (type, ...touchPoints) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints });
-  const point = async (button, id) => {
-    const r = await button.boundingBox();
-    return { x: r.x + r.width / 2, y: r.y + r.height / 2, id };
-  };
-  await talk.focus();
-  await page.keyboard.down('Space');
-  await page.getByText('按住中').waitFor();
-  await page.keyboard.press('Tab');
-  await talk.waitFor();
-  assert.equal(await page.getByRole('button', { name: /静音中/ }).evaluate(el => el === document.activeElement), true);
-  await page.keyboard.up('Space');
-  assert.equal(await page.locator('[data-control]:enabled').count(), 12);
-
-  await talk.focus();
-  await page.keyboard.down('Space');
-  await page.getByText('按住中').waitFor();
-  await page.evaluate(() => window.dispatchEvent(new Event('blur')));
-  await talk.waitFor();
-  await page.keyboard.up('Space');
-  assert.equal(await page.locator('[data-control]:enabled').count(), 12);
-
-  const mic = await point(talk, 1);
-  const skill = await point(key('k1'), 2);
-  await touch('touchStart', mic);
-  await page.getByText('按住中').waitFor();
-  await touch('touchStart', mic, skill);
-  await page.clock.fastForward(280);
-  assert.equal(await page.locator('[data-control]:disabled').count(), 12);
-  await touch('touchEnd');
-  await talk.waitFor();
-  await page.clock.fastForward(280);
-  assert.deepEqual(await commands(), []);
-
+  await page.clock.install();
+  await page.goto(app+'/player?device_id=one'+(mini?'&source=miniprogram#mini_token=fixture':''));
+  for (const input of ['mouse','touch']) {
+    for (const id of ['k1','k2','k3','k4','k5','k6','k7','center','dpad_up','dpad_left','dpad_right','dpad_down']) {
+      await page.waitForFunction(()=>!!window.feed);
+      await page.locator('[data-control]:disabled').first().waitFor();
+      const p = await point(key(id),1);
+      if (input === 'touch') await touch('touchStart',p);
+      else { await page.mouse.move(p.x,p.y); await page.mouse.down(); }
+      await page.evaluate(data => window.feed(11,66,Uint8Array.from(atob(data),c=>c.charCodeAt(0))),frame);
+      await page.locator('[data-control]:enabled').first().waitFor();
+      if (input === 'touch') await touch('touchEnd');
+      else await page.mouse.up();
+      assert.deepEqual(await commands(),[]);
+      assert.equal(await dialog.count(),0);
+      if (id !== 'dpad_down' || input !== 'touch') {
+        await page.goto('about:blank');
+        await page.goto(app+'/player?device_id=one'+(mini?'&source=miniprogram#mini_token=fixture':''));
+      }
+    }
+  }
   const k4 = await point(key('k4'), 1);
   await touch('touchStart', k4);
   await touch('touchCancel');
@@ -738,7 +655,7 @@ async function hardwareInput(browser, mini, mode) {
         assert.deepEqual(await el.evaluate(node => {
           const css = getComputedStyle(node);
           return [css.webkitTapHighlightColor, css.backgroundColor, css.clipPath.startsWith('polygon(')];
-        }), ['rgba(0, 0, 0, 0)', 'rgb(7, 133, 71)', true]);
+        }), ['rgba(0, 0, 0, 0)', 'rgb(7, 133, 68)', true]);
         await shot(id);
         if (cdp) await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
         else await page.mouse.up();
@@ -747,7 +664,7 @@ async function hardwareInput(browser, mini, mode) {
         assert.deepEqual(packets[0], [id, 'hold_start']);
         assert.deepEqual(packets.at(-1), [id, 'hold_stop']);
         assert.ok(packets.slice(1, -1).every(([key, action]) => key === id && action === 'hold_ping'));
-        assert.notEqual(await el.evaluate(node => getComputedStyle(node).backgroundColor), 'rgb(7, 133, 71)');
+        assert.notEqual(await el.evaluate(node => getComputedStyle(node).backgroundColor), 'rgb(7, 133, 68)');
       }
       await shot('dpad-released');
       await page.keyboard.press('Tab');
@@ -781,8 +698,8 @@ async function hardwareInput(browser, mini, mode) {
       }
     }
 
-    const k3 = await point(key('k3'), 2);
-    for (let i = 0; i < 3; i++) await page.touchscreen.tap(k3.x, k3.y);
+    const initialK3 = await point(key('k3'), 2);
+    for (let i = 0; i < 3; i++) await page.touchscreen.tap(initialK3.x, initialK3.y);
     await page.waitForTimeout(350);
     // Inject delayed compatibility clicks independently of the browser's real taps.
     await key('k3').evaluate(el => {
@@ -792,41 +709,6 @@ async function hardwareInput(browser, mini, mode) {
     });
     assert.deepEqual(await drain(), Array(3).fill(['k3', 'click']));
 
-    await enableTalk(page);
-    const talk = page.locator('.player-controls button').first();
-    const startTalk = async () => {
-      await talk.focus();
-      await page.keyboard.down('Space');
-      await page.locator('.talking').waitFor();
-      assert.equal(await page.locator('[data-control]:disabled').count(), 12);
-    };
-    for (const id of ids) {
-      const p = await point(key(id), 1);
-      await startTalk();
-      await page.mouse.move(p.x, p.y);
-      await page.mouse.down();
-      if (hold(id)) assert.ok(await talk.evaluate(el => el === document.activeElement && el.matches('.talking')));
-      await page.keyboard.up('Space');
-      assert.ok(await key(id).isEnabled());
-      await page.mouse.up();
-      assert.equal(await dialog.count(), 0);
-      assert.deepEqual(await drain(), [], id);
-      await startTalk();
-      // WebKit exposes tap only. Simulate losing focus between real touch down and release.
-      await page.evaluate(() => {
-        window.enabledOnRelease = false;
-        window.addEventListener('pointerdown', () => document.activeElement.blur(), { once: true });
-        window.addEventListener('pointerup', e => {
-          window.enabledOnRelease = e.target.matches('[data-control]:enabled');
-        }, { once: true, capture: true });
-      });
-      await page.touchscreen.tap(p.x, p.y);
-      assert.ok(await page.evaluate(() => window.enabledOnRelease), id);
-      await page.keyboard.up('Space');
-      assert.ok(await key(id).isEnabled());
-      assert.equal(await dialog.count(), 0);
-      assert.deepEqual(await drain(), [], id);
-    }
     // An unrelated pointer cannot consume a valid start, even on the same button.
     await key('k3').evaluate(el => {
       const r = el.getBoundingClientRect();
@@ -840,40 +722,10 @@ async function hardwareInput(browser, mini, mode) {
     });
     assert.deepEqual(await drain(), []);
     if (engine === 'chromium') {
-      for (const selector of ['.player-body', '.hardware']) {
-        await startTalk();
-        await page.locator(selector).click({ position: { x: 20, y: 3 } });
-        await page.locator('.talking').waitFor({ state: 'detached' });
-        await page.keyboard.up('Space');
-        assert.deepEqual(await drain(), []);
-      }
       const cdp = await page.context().newCDPSession(page);
       const touch = (type, ...touchPoints) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints });
-      for (const id of ids) {
-        const p = await point(key(id), 1);
-        await startTalk();
-        await touch('touchStart', p);
-        if (hold(id)) assert.ok(await talk.evaluate(el => el === document.activeElement && el.matches('.talking')));
-        await page.keyboard.up('Space');
-        assert.ok(await key(id).isEnabled());
-        await touch('touchEnd');
-        assert.equal(await dialog.count(), 0);
-        assert.deepEqual(await drain(), [], id);
-      }
-      const mic = await point(talk, 1);
-      for (const id of ids) {
-        const p = await point(key(id), 2);
-        await touch('touchStart', mic);
-        await page.locator('.talking').waitFor();
-        assert.ok(await key(id).isDisabled());
-        await touch('touchStart', mic, p);
-        await touch('touchEnd', mic);
-        assert.ok(await key(id).isEnabled());
-        await touch('touchEnd');
-        assert.equal(await dialog.count(), 0);
-        assert.deepEqual(await drain(), [], id);
-      }
       const k1 = await point(key('k1'), 1);
+      const k3 = await point(key('k3'), 2);
       await touch('touchStart', k1);
       await touch('touchStart', k1, k3);
       await touch('touchEnd', k3);
@@ -925,23 +777,23 @@ async function overlappingConfirm(browser, mini, width, height, id) {
     const ok = dialog.locator('.primary');
     const cancel = dialog.getByText('取消', { exact: true });
     const commands = () => page.evaluate(() => window.commands.map(c => [c.control, c.action]));
+    await key.scrollIntoViewIfNeeded();
     const r = await key.boundingBox();
+    // Force a real overlap regardless of the responsive layout. A delayed
+    // compatibility click must never accept or dismiss the new modal.
+    const overlapping = id === 'k4' ? cancel : ok;
     const checkOpen = async () => {
       await page.waitForTimeout(350);
       assert.deepEqual(await commands(), []);
       assert.equal(await dialog.count(), 1);
     };
-    if (width === 640) {
-      await page.touchscreen.tap(472, mini ? 215 : 220);
-      await checkOpen();
-    } else {
-      await key.click();
-    }
-    // On narrow landscape displays K4 covers Cancel instead of Confirm.
-    const overlapping = width === 400 ? cancel : ok;
+    await key.click();
     const b = await overlapping.boundingBox();
-    const x = Math.round((Math.max(r.x, b.x) + Math.min(r.x + r.width, b.x + b.width)) / 2);
-    const y = Math.round((Math.max(r.y, b.y) + Math.min(r.y + r.height, b.y + b.height)) / 2);
+    const x = Math.round(r.x + r.width / 2);
+    const y = Math.round(r.y + r.height / 2);
+    await page.addStyleTag({ content: `.hardware dialog:not(.drawer) {
+      transform: translate(${x - b.x - b.width / 2}px, ${y - b.y - b.height / 2}px)
+    }` });
     const hit = (el, x, y) => el.evaluate((node, [x, y]) => document.elementFromPoint(x, y) === node, [x, y]);
     console.log('overlap', browser.browserType().name(), mini, width, id, x, y);
     assert.ok(await hit(overlapping, x, y));

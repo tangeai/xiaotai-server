@@ -83,7 +83,7 @@ async function stream(page, audioOnly) {
   await page.locator('.sound-toggle:enabled').waitFor();
 }
 
-async function check(browser, apple, audioOnly, cancel = false) {
+async function check(browser, apple, audioOnly, mini, cancel = false) {
   const page = await browser.newPage(apple ? devices['iPhone 13'] : devices['Pixel 7']);
   page.setDefaultTimeout(10000);
   const errors = [];
@@ -101,7 +101,8 @@ async function check(browser, apple, audioOnly, cancel = false) {
       return route.abort();
     });
     await routePlayer(page.context(), audioOnly ? { up_video_mt: [] } : {});
-    await page.goto(app + '/player?device_id=one');
+    await page.route('https://res.wx.qq.com/**', route => route.abort());
+    await page.goto(app + '/player?device_id=one' + (mini ? '&source=miniprogram#mini_token=fixture' : ''));
     const button = page.locator('.sound-toggle');
     for (let i = 0; i < (apple && !audioOnly ? 2 : 1); i++) {
       await stream(page, audioOnly);
@@ -157,7 +158,7 @@ async function check(browser, apple, audioOnly, cancel = false) {
       await page.waitForFunction(i => window.outputs[i]?.signs.size === 2, i);
       assert.equal(await page.evaluate(() => window.outputs.length), i + 1);
       assert.equal(await page.evaluate(i => window.outputs[i].ctx.createdBy, i), apple ? 'pointerdown' : 'click');
-      console.log({ apple, audioOnly, cancel, i, events, ...await page.evaluate(i => ({
+      console.log({ mini, apple, audioOnly, cancel, i, events, ...await page.evaluate(i => ({
         contexts: window.contexts.length, initial: window.outputs[i].initial, signs: [...window.outputs[i].signs],
       }), i) });
       await button.tap();
@@ -179,11 +180,13 @@ async function check(browser, apple, audioOnly, cancel = false) {
 (async () => {
   const safari = await webkit.launch();
   try {
-    await check(safari, true, false);
-    await check(safari, true, true);
-    await check(safari, true, true, true);
+    for (const mini of [false, true]) {
+      await check(safari, true, false, mini);
+      await check(safari, true, true, mini);
+      await check(safari, true, true, mini, true);
+    }
   } finally { await safari.close(); }
   const chrome = await chromium.launch({ args: ['--no-sandbox'] });
-  try { await check(chrome, false, false); }
+  try { for (const mini of [false, true]) await check(chrome, false, false, mini); }
   finally { await chrome.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });
