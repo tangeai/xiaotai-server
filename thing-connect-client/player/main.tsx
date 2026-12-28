@@ -16,6 +16,7 @@ function Player() {
 
   const [state, setState] = useState<PlayerState>({ connected: false, connecting: false, microphone: 'off', muted: true, message: '正在连接设备…' });
   const [large, enlarge] = useState(false);
+  const stage = useRef<HTMLDivElement>(null);
   const [collapsed, collapse] = useState(true);
   const session = useRef<MediaSession | undefined>(undefined);
   useEffect(() => {
@@ -61,6 +62,37 @@ function Player() {
       document.removeEventListener('visibilitychange', visibility);
     };
   }, [device]);
+  function restore() {
+    enlarge(false);
+    if (stage.current && document.fullscreenElement === stage.current)
+      void document.exitFullscreen().catch(() => {});
+  }
+  function toggleFullscreen() {
+    session.current?.holds.clear();
+    if (large) return restore();
+    // Keep the viewport fallback active if an embedded browser denies the API.
+    enlarge(true);
+    const video = stage.current;
+    if (video && document.fullscreenEnabled && video.requestFullscreen) {
+      try { void video.requestFullscreen().catch(() => {}); } catch { /* Page fullscreen. */ }
+    }
+  }
+  useEffect(() => {
+    const changed = () => {
+      if (!document.fullscreenElement) enlarge(false);
+      else if (!large && document.fullscreenElement === stage.current) restore();
+    };
+    const escape = (event: KeyboardEvent) => { if (large && event.key === 'Escape') restore(); };
+    document.addEventListener('fullscreenchange', changed);
+    document.addEventListener('keydown', escape);
+    return () => {
+      document.removeEventListener('fullscreenchange', changed);
+      document.removeEventListener('keydown', escape);
+    };
+  }, [large]);
+  useEffect(() => {
+    if (large && (!state.connected || state.microphoneRecovery)) restore();
+  }, [large, state.connected, state.microphoneRecovery]);
   const title = state.deviceName?.trim() || t('实时查看');
   useEffect(() => { document.title = title; }, [title]);
   const style = presentation(state.profile);
@@ -77,7 +109,7 @@ function Player() {
         </button>}
     </header>
     <section className="player-body" aria-label={t('实时查看')}>
-      <div className="player-stage" style={{ aspectRatio: style.box.aspectRatio }}>
+      <div ref={stage} className="player-stage" style={{ aspectRatio: style.box.aspectRatio }}>
         {!state.connected && <div className="player-placeholder">{t('暂无实时画面')}</div>}
         <div className="canvas-box" data-fit={style.fit} style={style.box}>
           <canvas id="canvas" style={style.wasmCanvas}/>
@@ -89,7 +121,7 @@ function Player() {
         </span>}
         <TalkHint state={state}/>
         <button className="resize" aria-label={t(large ? '还原画面' : '放大画面')}
-          onClick={() => { media?.holds.clear(); enlarge(!large); }}>
+          onClick={toggleFullscreen}>
           <Icon name={large ? 'restore' : 'expand'}/>
         </button>
         {state.toast && <div role="status" className={'control-toast'+(state.toast.warning?' warning':'')}>{t(state.toast.message)}</div>}
@@ -98,7 +130,7 @@ function Player() {
         media?.holds.clear();
         collapse(!collapsed);
       }}/>
-      {!collapsed && <Panel key={device+'-'+state.epoch} device={device} media={media} state={state}/>}
+      {!large && !collapsed && <Panel key={device+'-'+state.epoch} device={device} media={media} state={state}/>}
       <Notices state={state} media={media} device={device}/>
     </section>
   </main>;

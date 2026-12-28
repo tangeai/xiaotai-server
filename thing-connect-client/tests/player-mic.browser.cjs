@@ -2,6 +2,8 @@ const { chromium, devices } = require(process.env.PLAYWRIGHT_MODULE || 'playwrig
 const assert = require('node:assert/strict');
 const { app, routePlayer } = require('./player-transport.cjs');
 
+const build = process.env.PLAYER_NATIVE_PROMPT === '1' ? 'player-native' : 'player-recovery';
+
 async function recovery(browser, mini, outcome) {
   const nativePending = outcome.startsWith('native');
   const page = await browser.newPage(devices['Pixel 7']);
@@ -12,7 +14,7 @@ async function recovery(browser, mini, outcome) {
   page.on('pageerror', (error) => errors.push(error.message));
   await page.clock.install();
   await page.context().route('**/*', (route) => route.abort());
-  await routePlayer(page.context(), { up_video_mt: [] });
+  await routePlayer(page.context(), { up_video_mt: [] }, {}, 'zh-CN', build);
   // The native list and bridge are simulated. Reopening creates a new document
   // and supplies a fresh mini-program fragment, unlike location.reload().
   await page.route(app + '/devices', (route) =>
@@ -80,7 +82,7 @@ async function recovery(browser, mini, outcome) {
   };
   const blocked = async () => {
     await alert.waitFor();
-    assert.match(await alert.innerText(), /返回设备列表重新进入/);
+    assert.match(await alert.innerText(), /返回设备列表重新进入|尚未确认麦克风释放/);
     assert.equal(await enable.isDisabled(), true);
     await enable.tap({ force: true });
   };
@@ -118,7 +120,7 @@ async function recovery(browser, mini, outcome) {
     assert.equal(await page.evaluate(() => sessionStorage.getItem('settled')), null);
     console.log(entry, outcome, 'native still unsettled');
   }
-  await page.screenshot({ path: '../output/recovery239/' + entry + '-recovery-' + outcome + '.png' });
+  await page.screenshot({ path: '../output/inc239/recovery/' + entry + '-recovery-' + outcome + '.png' });
   if (nativePending || outcome.startsWith('never')) {
     await alert.getByRole('button', { name: '返回设备列表' }).tap();
     await page.waitForURL(app + '/devices');
@@ -151,7 +153,7 @@ async function recovery(browser, mini, outcome) {
 async function lateAfterReentry(browser, mini, denied) {
   const context = await browser.newContext(devices['Pixel 7']);
   await context.route('**/*', (route) => route.abort());
-  await routePlayer(context, { up_video_mt: [] });
+  await routePlayer(context, { up_video_mt: [] }, {}, 'zh-CN', build);
   const open = async (old) => {
     const page = await context.newPage();
     page.setDefaultTimeout(10000);
@@ -228,6 +230,7 @@ async function lateAfterReentry(browser, mini, denied) {
 }
 
 (async () => {
+  await require('./player-input-fixture.cjs').fixture(build);
   // Chromium's headless shell rejects unattended prompts. Run explicitly with
   // xvfb-run -a env PLAYER_NATIVE_PROMPT=1 node tests/player-mic.browser.cjs
   if (process.env.PLAYER_NATIVE_PROMPT === '1') {

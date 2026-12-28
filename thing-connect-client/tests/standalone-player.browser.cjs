@@ -112,10 +112,10 @@ async function check(browser, embedded, expiry, revokeOnRetry = false, name = '�
       }
       await title('实时查看');
       await talk.press('Space');
-      await page.locator('.consent .primary').click();
-      await page.getByText(/无法确认采集和发送/).waitFor();
-      assert.equal(await page.evaluate(()=>window.mic),false);
-      assert.equal(await page.evaluate(()=>window.capture),false);
+      await page.getByText(/当前播放器不支持对讲/).waitFor();
+      assert.equal(await page.locator('.consent').count(), 0);
+      assert.equal(await page.evaluate(()=>window.mic),undefined);
+      assert.equal(await page.evaluate(()=>window.capture),undefined);
       assert.equal(await page.locator('#on-air').count(),0);
       const sound = page.locator('.sound-toggle');
       async function checkSound(english, listening) {
@@ -163,7 +163,7 @@ async function check(browser, embedded, expiry, revokeOnRetry = false, name = '�
     if (!expiry) {
       await page.evaluate(()=>window.dispatchEvent(new Event('pagehide')));
       assert.equal(await page.evaluate(()=>window.released),true);
-      assert.equal(await page.evaluate(()=>window.capture),false);
+      assert.equal(await page.evaluate(()=>window.capture),undefined);
       assert.equal(requests.length,1);
     }
     assert.equal(new URL(page.url()).hash,'');

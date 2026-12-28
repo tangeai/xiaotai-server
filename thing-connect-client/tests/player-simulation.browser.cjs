@@ -4,30 +4,9 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const frame = fs.readFileSync(path.join(__dirname, 'fixtures/640x480.h264')).toString('base64');
-const dir = path.resolve(__dirname, '../../output/freeze239');
+const dir = path.resolve(__dirname, '../../output/inc239/simulation');
 
-async function simulate() {
-  const { build } = await import('vite');
-  await build({
-    configFile: path.resolve(__dirname, '../player/vite.config.mjs'),
-    build: { outDir: path.resolve(__dirname, '../dist/player-simulation') },
-    plugins: [{
-      name: 'test-only-talk-input',
-      enforce: 'pre',
-      resolveId(id) { if (id === './talk-input.ts') return '\0test-talk'; },
-      load(id) {
-        if (id !== '\0test-talk') return;
-        return `export class UnverifiedTalk extends Error {}
-          export function createTalkInput() {
-            return { async start(loss) { window.lose = loss; }, async release() { window.stops = (window.stops || 0) + 1; } };
-          }`;
-      },
-      transformIndexHtml(html) {
-        return html.replace('</head>', '<style>body::after{content:"测试模拟 · SIMULATION";position:fixed;left:50%;top:17%;transform:translateX(-50%);background:#9f2424;color:white;font:bold 14px system-ui;padding:6px 12px;white-space:nowrap;pointer-events:none;z-index:10}</style></head>');
-      },
-    }],
-  });
-}
+const { fixture } = require('./player-input-fixture.cjs');
 
 async function check(browser, mini, language, width, height, simulated) {
   const page = await browser.newPage({ viewport: {width,height}, hasTouch:true, deviceScaleFactor:2 });
@@ -49,7 +28,7 @@ async function check(browser, mini, language, width, height, simulated) {
         return stream;
       };
     });
-    await routePlayer(page.context(), {aspect_ratio:'4:3'}, {device_name:'Camera 01'}, language, simulated ? 'player-simulation' : 'player');
+    await routePlayer(page.context(), {aspect_ratio:'4:3'}, {device_name:'Camera 01'}, language, simulated ? 'player-simulation' : 'player-verification');
     await page.goto(app+'/player?device_id=one'+(mini?'&source=miniprogram#mini_token=fixture':''));
     await page.waitForFunction(()=>!!window.feed);
     await page.evaluate(data=>window.feed(11,66,Uint8Array.from(atob(data),c=>c.charCodeAt(0))),frame);
@@ -161,7 +140,8 @@ async function check(browser, mini, language, width, height, simulated) {
   } finally { await page.close(); }
 }
 (async()=>{
-  await simulate();
+  await fixture('player-simulation', true);
+  await fixture('player-verification');
   const browser = await chromium.launch({args:['--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream']});
   try {
     for (const mini of [false,true]) for (const language of ['zh-CN','en'])

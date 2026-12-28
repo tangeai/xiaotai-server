@@ -3,14 +3,14 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const { app, routePlayer } = require('./player-transport.cjs');
-const evidence = path.resolve(__dirname, '../../output/compact-real');
+const evidence = path.resolve(__dirname, '../../output/inc239');
 const frame = fs.readFileSync(path.join(__dirname, 'fixtures/640x480.h264')).toString('base64');
 
-async function check(browser, mini, language, width, height) {
+async function check(browser, mini, language, width, height, fault) {
   const page = await browser.newPage({ viewport: { width, height }, hasTouch: true });
   page.setDefaultTimeout(6000);
   const id = [mini ? 'mini' : 'h5', language, width + 'x' + height].join('-');
-  const shot = state => page.screenshot({ path: path.join(evidence, id + '-' + state + '.png') });
+  const shot = state => page.screenshot({ path: path.join(evidence, fault ? 'recorder' : 'regular', id + '-' + state + '.png') });
   const actions = page.locator('.player-controls button');
   const row = () => actions.evaluateAll(nodes => nodes.map(el => {
     const { x, y, width, height } = el.getBoundingClientRect();
@@ -39,7 +39,7 @@ async function check(browser, mini, language, width, height) {
     });
     await routePlayer(page.context(), { aspect_ratio: '4:3' }, {
       device_name: en ? 'Living room · Camera 01234567890123456789' : '客厅 · 摄像头 01234567890123456789',
-    }, language);
+    }, language, fault ? 'player-layout-fault' : 'player');
     await page.goto(app + '/player?device_id=one' + (mini ? '&source=miniprogram#mini_token=fixture' : ''));
     await page.waitForFunction(() => !!window.feed);
     await shot('waiting');
@@ -101,55 +101,84 @@ async function check(browser, mini, language, width, height) {
     await shot('speaker');
     await actions.first().tap();
     assert.equal(await page.evaluate(() => window.probes), 0);
-    await page.evaluate(() => { window.delay = true; });
-    await talk.tap();
-    await page.locator('.consent .primary').tap();
-    await page.waitForFunction(() => !!window.grant);
-    assert.equal(await talk.locator('span').textContent(), en ? 'Starting…' : '开启中…');
-    await shot('starting');
-    assert.deepEqual(await row(), collapsed);
-    await talk.tap();
-    assert.equal(await talk.locator('span').textContent(), en ? 'Stopping…' : '关闭中…');
-    await shot('stopping');
-    assert.deepEqual(await row(), collapsed);
-    await page.evaluate(() => { window.delay = false; window.grant(); });
-    await page.locator('.talk:enabled').waitFor();
-    const inspect = () => page.evaluate(() => ({
-      calls:window.inputCalls, probes:window.probes, tracks:window.tracks.map(t => t.readyState), packets:window.packets.length,
-    }));
-    await page.waitForTimeout(500);
-    const late = await inspect();
-    console.log(id,'late',JSON.stringify(late));
-    assert.deepEqual(late.tracks, ['ended']);
-    assert.equal(late.packets, 0);
-    await page.evaluate(() => { window.reject = true; });
-    await talk.tap();
-    await page.locator('#talk-hint').filter({hasText:en ? /Allow microphone/ : /权限被拒绝/}).waitFor();
-    await shot('denied');
-    await page.evaluate(() => { window.reject = false; });
-    await talk.press('Enter');
-    await page.locator('#talk-hint').filter({hasText:en ? /Could not verify/ : /无法确认/}).waitFor();
-    await shot('unverified');
-    assert.deepEqual(await row(), collapsed);
-    const result = await inspect();
-    console.log(id,'unverified',JSON.stringify(result));
-    assert.deepEqual(result.tracks, ['ended','ended']);
-    assert.equal(result.packets, 0);
-    assert.equal(result.probes, 3);
-    assert.ok(!result.calls.includes('attach'));
+    if (!fault) {
+      await toggle.tap();
+      const coords = () => page.locator('.player-controls button,[data-control]').evaluateAll(nodes => nodes.map(el => {
+        const {x,y,width,height} = el.getBoundingClientRect();
+        return [x,y,width,height];
+      }));
+      const before = await coords();
+      assert.equal(before.length, 15);
+      await talk.tap();
+      await page.getByText(en ? /Talkback unavailable/ : /当前播放器不支持对讲/).waitFor();
+      await talk.press('Enter');
+      await page.waitForTimeout(600);
+      assert.equal(await page.locator('.consent,#on-air').count(), 0);
+      assert.deepEqual(await coords(), before);
+      const actual = await page.evaluate(() => ({requests:window.probes,calls:window.inputCalls || [],packets:window.packets.length}));
+      assert.deepEqual(actual, {requests:0,calls:[],packets:0});
+      console.log(id, 'unavailable', JSON.stringify({actual,before,after:await coords()}));
+      await shot('unavailable');
+    } else {
+      await page.evaluate(() => { window.delay = true; });
+      await talk.tap();
+      await page.locator('.consent .primary').tap();
+      await page.waitForFunction(() => !!window.grant);
+      assert.equal(await talk.locator('span').textContent(), en ? 'Starting…' : '开启中…');
+      await shot('starting');
+      assert.deepEqual(await row(), collapsed);
+      await talk.tap();
+      assert.equal(await talk.locator('span').textContent(), en ? 'Stopping…' : '关闭中…');
+      await shot('stopping');
+      assert.deepEqual(await row(), collapsed);
+      await page.evaluate(() => { window.delay = false; window.grant(); });
+      await page.locator('.talk:enabled').waitFor();
+      const inspect = () => page.evaluate(() => ({
+        calls:window.inputCalls, probes:window.probes, tracks:window.tracks.map(t => t.readyState), packets:window.packets.length,
+      }));
+      await page.waitForTimeout(500);
+      const late = await inspect();
+      console.log(id,'late',JSON.stringify(late));
+      assert.deepEqual(late.tracks, ['ended']);
+      assert.equal(late.packets, 0);
+      await page.evaluate(() => { window.reject = true; });
+      await talk.tap();
+      await page.locator('#talk-hint').filter({hasText:en ? /Allow microphone/ : /权限被拒绝/}).waitFor();
+      await shot('denied');
+      await page.evaluate(() => { window.reject = false; });
+      await talk.press('Enter');
+      await page.locator('#talk-hint').filter({hasText:en ? /Could not verify/ : /无法确认/}).waitFor();
+      await shot('unverified');
+      assert.deepEqual(await row(), collapsed);
+      const result = await inspect();
+      console.log(id,'unverified',JSON.stringify(result));
+      assert.deepEqual(result.tracks, ['ended','ended']);
+      assert.equal(result.packets, 0);
+      assert.equal(result.probes, 3);
+      assert.ok(!result.calls.includes('attach'));
+    }
     await page.evaluate(() => window.remoteClose());
-    await page.getByRole('button', {name:en ? 'Reconnect' : '重新连接'}).waitFor();
+    const reconnect = page.getByRole('button', {name:en ? 'Reconnect' : '重新连接'});
+    await reconnect.waitFor();
     await shot('disconnect');
-    console.log(JSON.stringify({id, collapsed, expanded, positions, mapping, stop, afterReopen}));
+    await page.evaluate(() => { window.feed = undefined; });
+    await reconnect.tap();
+    await page.waitForFunction(() => !!window.feed);
+    await page.evaluate(data => window.feed(11, 66, Uint8Array.from(atob(data), c => c.charCodeAt(0))), frame);
+    await page.locator('.sound-toggle:enabled').waitFor();
+    assert.equal(await page.locator('.notice,#talk-hint,#on-air').count(), 0);
+    await shot('reconnected');
+    console.log(JSON.stringify({id, fault, collapsed, expanded, positions, mapping, stop, afterReopen}));
   } finally { await page.close(); }
 }
 
 (async () => {
+  await require('./player-input-fixture.cjs').fixture('player-layout-fault');
   const browser = await chromium.launch({args:['--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream']});
   try {
-    for (const mini of [false, true]) for (const language of ['zh-CN', 'en']) {
-      await check(browser, mini, language, 320, 568);
-      await check(browser, mini, language, 390, 844);
+    for (const fault of [false, true]) for (const mini of [false, true]) for (const language of ['zh-CN', 'en']) {
+      await check(browser, mini, language, 320, 568, fault);
+      await check(browser, mini, language, 390, 844, fault);
     }
   } finally { await browser.close(); }
 })();
