@@ -149,3 +149,7 @@ canvas{position:absolute;left:50%;top:50%}
  .sound-toggle{gap:2px;font-size:12px}
  .sound-toggle svg{width:13px;height:13px}
 }
+.mic-recovery{font-size:14px;overflow-wrap:anywhere;color:#953a24}
+.mic-recovery button{margin:4px;min-height:44px}
+.mic-close{color:#953a24;background:#fff1e9;min-height:44px;padding:4px 8px;font-size:14px}
+#talk-hint{order:-1;flex-basis:100%;min-width:0;overflow-wrap:anywhere}

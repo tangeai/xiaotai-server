@@ -525,6 +525,7 @@ async function run(browser, mini, guest, labels = '') {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.clock.install();
   for (const end of ['blur', 'hidden', 'confirm', 'drawer', 'collapse', 'talk', 'disconnect']) {
+    if (end === 'talk') await enableTalk(page);
     await page.keyboard.down('ArrowLeft');
     assert.equal((await cmds()).at(-1).action, 'hold_start');
     if (end === 'blur') await page.evaluate(() => window.dispatchEvent(new Event('blur')));
@@ -554,6 +555,17 @@ async function run(browser, mini, guest, labels = '') {
   }
   await page.close();
 }
+async function enableTalk(page) {
+  await page.evaluate(() => {
+    navigator.mediaDevices.getUserMedia = async () => {
+      const track = { kind: 'audio', readyState: 'live', stop() { this.readyState = 'ended'; } };
+      return { getTracks: () => [track] };
+    };
+  });
+  await page.getByText('开启对讲').click();
+  await page.getByText('按住说话').waitFor();
+}
+
 async function disabledGestures(browser, mini) {
   const page = await browser.newPage({ viewport: { width: 390, height: 700 }, hasTouch: true });
   page.setDefaultTimeout(5000);
@@ -564,6 +576,7 @@ async function disabledGestures(browser, mini) {
   await loadFrame(page, mini);
   await (await checkToggle(page, false)).click();
   const key = id => page.locator('[data-control="' + id + '"]');
+  await enableTalk(page);
   const talk = page.getByText('按住说话');
   const commands = () => page.evaluate(() => window.commands);
   const dialog = page.locator('dialog[open]');
@@ -585,7 +598,7 @@ async function disabledGestures(browser, mini) {
     'center', 'k6', 'k7', 'k1', 'k2', 'k3']) {
     await talk.focus();
     await page.keyboard.down('Space');
-    await page.getByText('说话中').waitFor();
+    await page.getByText('按住中').waitFor();
     assert.equal(await page.locator('[data-control]:disabled').count(), 12);
     const r = await key(id).boundingBox();
     await page.mouse.move(r.x + r.width / 2, r.y + r.height / 2);
@@ -632,7 +645,7 @@ async function disabledGestures(browser, mini) {
   };
   await talk.focus();
   await page.keyboard.down('Space');
-  await page.getByText('说话中').waitFor();
+  await page.getByText('按住中').waitFor();
   await page.keyboard.press('Tab');
   await talk.waitFor();
   assert.equal(await page.getByRole('button', { name: /静音中/ }).evaluate(el => el === document.activeElement), true);
@@ -641,7 +654,7 @@ async function disabledGestures(browser, mini) {
 
   await talk.focus();
   await page.keyboard.down('Space');
-  await page.getByText('说话中').waitFor();
+  await page.getByText('按住中').waitFor();
   await page.evaluate(() => window.dispatchEvent(new Event('blur')));
   await talk.waitFor();
   await page.keyboard.up('Space');
@@ -650,7 +663,7 @@ async function disabledGestures(browser, mini) {
   const mic = await point(talk, 1);
   const skill = await point(key('k1'), 2);
   await touch('touchStart', mic);
-  await page.getByText('说话中').waitFor();
+  await page.getByText('按住中').waitFor();
   await touch('touchStart', mic, skill);
   await page.clock.fastForward(280);
   assert.equal(await page.locator('[data-control]:disabled').count(), 12);
@@ -779,6 +792,7 @@ async function hardwareInput(browser, mini, mode) {
     });
     assert.deepEqual(await drain(), Array(3).fill(['k3', 'click']));
 
+    await enableTalk(page);
     const talk = page.locator('.player-controls button').first();
     const startTalk = async () => {
       await talk.focus();

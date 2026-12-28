@@ -28,7 +28,7 @@ export function Panel({
   const [editing, edit] = useState(false);
   const [pending, confirm] = useState<Command>();
   const dialog = useRef<HTMLDialogElement>(null);
-  const blocked = !state.connected || state.connecting || state.talking || !!state.inCall;
+  const blocked = !state.connected || state.connecting || state.microphone === 'sending' || state.microphone === 'starting' || !!state.inCall;
   const holds = media?.holds;
   const unavailable = blocked || editing || !!pending;
   const spaceTarget = useRef<HTMLButtonElement>();

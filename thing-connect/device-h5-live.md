@@ -197,10 +197,8 @@ H5 先调用：
 2. 创建 `TiRtcConn`
 3. 创建音频输出 `TiRtcAudioOutput({ streamId: 10 })`
 4. 创建视频输出 `TiRtcVideoOutput({ streamId: 11 })`
-5. 创建 talkback 输入 `TiRtcAudioInput({ streamId: 14 })`
-6. 对 talkback 输入设置采样率，当前默认 `8000`
-7. 调 `connection.connect({ deviceId, token })`
-8. 按设备类型订阅媒体。
+5. 调 `connection.connect({ deviceId, token })`
+6. 按设备类型订阅媒体。
    - 视频设备先挂载并订阅视频，点击「静音中」时挂载并订阅音频，恢复静音时退订并分离音频输出。
    - 纯音频设备从连接开始就订阅音频，用首包确认连接。静音时保持订阅并分离输出。
 
@@ -216,13 +214,9 @@ await TiRtc.videoOutputReady();
 
 const upAudio = streamProfile?.up_audio_streamid ?? 10;
 const upVideo = streamProfile?.up_video_streamid ?? 11;
-const downAudio = streamProfile?.down_audio_streamid ?? 14;
 const connection  = new TiRtcConn();
 const audioOutput = TiRtcAudioOutput({ connection, streamId: upAudio }); // 设备音频下行
 const videoOutput = TiRtcVideoOutput({ connection, streamId: upVideo }); // 设备视频下行
-const audioInput  = new TiRtcAudioInput({ connection, streamId: downAudio }); // 浏览器对讲上行
-
-audioInput.setOptions({ sampleRate: 8000 });
 
 await connection.connect({ deviceId, token: rtcToken });
 await videoOutput.attach();
@@ -239,11 +233,9 @@ function listen() {
 
 H5 页面离开时，至少应做：
 
-1. `connection.disconnect()`
-2. `audioOutput.detach()`
-3. `videoOutput.detach()`
-4. `audioInput.stop()`
-5. `await audioInput.detach()`
+1. 若有对讲输入，调用 `audioInput.detach()` 和 `audioInput.stop()`，包括授权仍在等待的情况。
+2. 调用 `audioOutput.detach()` 和 `videoOutput.detach()` 释放已创建的输出。
+3. 调用 `connection.disconnect()`。
 
 `audioInput.stop()` 停止麦克风采集，`audioInput.detach()` 解除发送流绑定，两者不能互相替代。
 否则容易出现浏览器麦克风没释放、页面销毁后仍保留连接对象等问题。
@@ -360,7 +352,16 @@ H5 token 是 `user-server` 用设备 `device_key` 构造的 connect token，scop
 
 ## H5 按住说话
 
-H5 播放页支持“按住说话”，可以把浏览器音频发送给设备。
+H5 与小程序 WebView 共用播放器。观看、收听、遥控和重新连接均无需麦克风。
+
+1. 点击「开启对讲」，按微信、浏览器或系统提示授权。申请期间可松手，弹窗引起的失焦不会开始发送。可点击「取消申请」放弃本次开启。
+2. 看到「授权检查已通过」后，重新按下并按住「按住说话」。松开、移出按钮、取消或失焦即停止本轮，滑回不会恢复。键盘可聚焦按钮后按住空格或回车。授权成功本身不会发送。
+3. 待机不采集。每次按下重新启动录音，可能再次出现授权弹窗。若按压被打断，请处理弹窗后重新按住。短按可能没有声音。若上一轮仍在结束，请等「按住说话」恢复后重新按下。点击「关闭对讲」、切到后台、退出页面或断连均释放麦克风。返回前台后须手动开启。
+4. 拒绝授权时，请在系统和微信或浏览器设置中允许麦克风。设备不可用时检查连接及占用情况。若环境不支持录音，请使用新版微信或通过 HTTPS 访问的兼容浏览器。处理后点击「开启对讲」重试，期间可继续观看、收听和遥控。
+
+「按住中」仅表示按键状态。播放器无法检测所有音轨中断，也不能确认实际录音、发送或对端播放。若对方听不到，请松开后重新按下，必要时检查麦克风并重新开启对讲。
+
+播放器等待授权最多 30 秒。取消、超时或断连后，系统授权请求可能仍在等待。此时「开启对讲」暂不可用，观看和遥控可继续。请先处理授权弹窗，按钮恢复后手动开启。若没有弹窗且按钮持续不可用，点击「返回设备列表」，重新进入实时查看后再点击「开启对讲」。微信内也可点击左上角返回。仅重新连接设备无法结束系统授权请求。
 
 从协议上看，这一段只有“浏览器开始发送音频”和“设备收到 talkback 音频帧”两个事件，没有额外 HTTP / MQTT 包。
 
@@ -376,7 +377,8 @@ H5 播放页支持“按住说话”，可以把浏览器音频发送给设备�
 - 编码固定为 `alaw`（G.711 A-law）
 - 采样率支持 `8000` 或 `16000`
 - 默认采样率为 `8000`
-- 由浏览器端按住按钮时 `start()`，松开时 `stop()`
+- 点击开启时用 `getUserMedia` 检查授权，立即停止全部轨道并核对已结束。每次新按下创建 `TiRtcAudioInput`，设置采样率并调用 `start()`，仍按住才调用 `attach()`，松开调用 `detach()` 和 `stop()`。
+- 同一页面只允许一个在途申请。界面等待超时后仍须等浏览器或 SDK 的打开操作结束才能启动下一次申请。旧申请迟到成功时立即停止旧输入，禁止把旧输入绑定到新连接。
 
 设备侧可以观察到以下行为：
 

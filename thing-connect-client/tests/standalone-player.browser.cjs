@@ -21,7 +21,7 @@ const sdk = `
   }
   export const TiRtcVideoOutput=()=>({attach(){},detach(){}});
   export const TiRtcAudioOutput=TiRtcVideoOutput;
-  export class TiRtcAudioInput{setOptions(){} start(){window.mic=true} stop(){window.mic=false} attach(){} detach(){}}
+  export class TiRtcAudioInput{setOptions(){} start(){window.capture=true} stop(){window.capture=false} attach(){window.mic=true} detach(){window.mic=false}}
 `;
 async function check(browser, embedded, expiry, revokeOnRetry = false, name = '客厅', allow = true) {
   const narrow = name.length > 20;
@@ -66,7 +66,7 @@ async function check(browser, embedded, expiry, revokeOnRetry = false, name = '�
       await page.waitForFunction(()=>window.logins?.length===1);
       assert.deepEqual(await page.evaluate(()=>window.logins),['/pages/login/index?expired=1']);
     } else {
-      const talk=page.getByRole('button',{name:'按住说话'});
+      const talk=page.locator('.player-controls button').first();
       await page.waitForFunction(()=>window.sendVideo);
       assert.deepEqual(await page.evaluate(()=>window.connectedWith),{deviceId:"one",token:"rtc"});
       assert.equal(await page.evaluate(()=>window.sentCommand),undefined);
@@ -111,11 +111,15 @@ async function check(browser, embedded, expiry, revokeOnRetry = false, name = '�
         }
       }
       await title('实时查看');
+      await page.getByText('开启对讲').click();
+      await page.getByText('按住说话').waitFor();
+      assert.equal(await page.evaluate(()=>window.mic),undefined);
       await talk.press('Space',{delay:100});
       assert.equal(await page.evaluate(()=>window.mic),false);
+      assert.equal(await page.evaluate(()=>window.capture),false);
       await talk.focus();
       await page.keyboard.down('Space');
-      await page.getByText('对讲中…', {exact:true}).waitFor();
+      await page.getByText('对讲键已按下', {exact:true}).waitFor();
       await page.keyboard.up('Space');
       const sound = page.locator('.sound-toggle');
       async function checkSound(english, listening) {
@@ -162,6 +166,7 @@ async function check(browser, embedded, expiry, revokeOnRetry = false, name = '�
     if (!expiry) {
       await page.evaluate(()=>window.dispatchEvent(new Event('pagehide')));
       assert.equal(await page.evaluate(()=>window.released),true);
+      assert.equal(await page.evaluate(()=>window.capture),false);
       assert.equal(requests.length,1);
     }
     assert.equal(new URL(page.url()).hash,'');
@@ -171,7 +176,7 @@ async function check(browser, embedded, expiry, revokeOnRetry = false, name = '�
   } finally {await page.close();}
 }
 (async()=>{
- const browser=await chromium.launch({executablePath:process.env.PLAYWRIGHT_CHROMIUM || undefined,args:['--no-sandbox']});
+ const browser=await chromium.launch({executablePath:process.env.PLAYWRIGHT_CHROMIUM || undefined,args:['--no-sandbox','--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream']});
  try {
    for (const embedded of [false, true]) {
      await check(browser, embedded, false, false, '   ');

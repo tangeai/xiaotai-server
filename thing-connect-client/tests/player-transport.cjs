@@ -8,7 +8,10 @@ const app = 'https://player.test';
 const transportFixture = `
   import * as sdk from './shipping-tirtc.es.min.js';
   export * from './shipping-tirtc.es.min.js';
-  export class TiRtcAudioInput { setOptions() {} start() {} stop() {} attach() {} detach() {} }
+  export function TiRtcAudioInput(options) {
+    if (window.packets) return new sdk.TiRtcAudioInput(options);
+    return { setOptions() {}, start() {}, stop() {}, attach() {}, detach() {} };
+  }
   export function TiRtcAudioOutput(options) {
     const output = sdk.TiRtcAudioOutput(options);
     if (!window.observeOutput) return output;
@@ -31,6 +34,12 @@ const transportFixture = `
         return send(options);
       };
       window.receipt = body => connection.onCommand?.({commandId:0x18005,data:new TextEncoder().encode(JSON.stringify(body)).buffer});
+      if (window.packets) {
+        connection.requestedAudioStreamIds.add(14);
+        connection.talkChannel = { readyState: 'open', send(data) {
+          window.packets.push([performance.now(), new Uint8Array(data)[0], data.byteLength]);
+        }};
+      }
       connection.audioChannel = audioChannel;
       connection.mountDataChannelsMessage({
         cmdChannel, audioChannel, videoChannel,
