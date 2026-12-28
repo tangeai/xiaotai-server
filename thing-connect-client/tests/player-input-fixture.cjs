@@ -39,7 +39,18 @@ async function fixture(name, mockSuccess = false) {
         if (id === '\0test-talk') return 'export class UnverifiedTalk extends Error {}\n' + (mockSuccess ? simulated : recorder);
       },
       transformIndexHtml(html) {
-        return html.replace('</head>', '<style>body::after{content:"测试模拟 · SIMULATION";position:fixed;left:50%;top:17%;transform:translateX(-50%);background:#9f2424;color:white;font:bold 14px system-ui;padding:6px 12px;white-space:nowrap;pointer-events:none;z-index:10}</style></head>');
+        // Native fullscreen promotes only the stage. Keep one non-interactive
+        // mark inside it for both the top layer and the viewport fallback.
+        const mark = `<style>
+          .player-stage::after {
+            content:"测试模拟 · SIMULATION";
+            position:absolute; left:50%; top:max(42px,20%); transform:translateX(-50%);
+            width:196px; text-align:center; white-space:nowrap;
+            background:#9f2424; color:white; font:bold 14px/24px system-ui;
+            pointer-events:none; z-index:10;
+          }
+        </style>`;
+        return html.replace('</head>', mark + '</head>');
       },
     }],
   });
