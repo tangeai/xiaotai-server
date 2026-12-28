@@ -1647,7 +1647,88 @@ async function verify(browser, width) {
     assert.deepEqual(errors, []);
   } finally { await page.close(); }
 }
+async function verifyBindEntry(browser, origin, signIn, submissions) {
+  const entry = origin + '/bind/qr/open';
+  const id = 'TIRZ00000001';
+  const probe = await browser.newPage();
+  try {
+    const head = await probe.request.head(entry);
+    assert.equal(head.status(), 204);
+    assert.equal(head.headers()['x-thingconnect-bind-qr'], '1');
+    for (const [query, suffix] of [['', ''], ['?code=123456', '?code=123456'], ['?device_id=' + id, '?device_id=' + id], ['?code=bad', '']]) {
+      const redirect = await probe.request.get(entry + query, { maxRedirects: 0 });
+      assert.equal(redirect.status(), 302);
+      assert.equal(redirect.headers().location, '/bind' + suffix);
+    }
+  } finally { await probe.close(); }
+
+  for (const [flow, failure] of [['login'], ['register'], ['reset'], ['reset', 'setItem'], ['reset', 'getItem']]) {
+    const page = await browser.newPage({ locale: 'zh-CN' });
+    try {
+      if (failure) await page.addInitScript(method => {
+        const original = Storage.prototype[method];
+        Storage.prototype[method] = function(key, ...args) {
+          if (this === sessionStorage && key === 'console.return-page') throw new DOMException('Denied', method === 'getItem' ? 'SecurityError' : 'QuotaExceededError');
+          return original.call(this, key, ...args);
+        };
+      }, failure);
+      const suffix = flow === 'login' ? '?code=123456' : '?device_id=' + id;
+      const query = failure ? '?' + new URLSearchParams({ next: '/bind' + suffix }) : '';
+      await page.goto(entry + suffix);
+      await page.waitForURL(origin + '/login' + query);
+      const input = name => page.locator('input[name=' + name + ']');
+      const submit = () => page.locator('.auth-submit').click();
+      const click = name => page.getByRole('button', { name, exact: true }).click();
+      if (flow === 'login') await signIn(page);
+      else {
+        if (flow === 'reset') {
+          await click('忘记密码？');
+          await page.waitForURL(origin + '/forgot-password' + query);
+          await input('identifier').fill('missing@example.test');
+          await input('password').fill('fixture-password');
+          await input('confirm').fill('fixture-password');
+          await input('code').fill('012345');
+          await submit();
+          await click('去注册');
+          await page.waitForURL(origin + '/register' + query);
+        } else await click('注册');
+        await input('identifier').fill('register@example.test');
+        await page.locator('.auth-checkbox').click();
+        await submit();
+        await input('code').fill('012345');
+        await submit();
+        await input('password').fill('fixture-password');
+        await input('confirm').fill('fixture-password');
+        await submit();
+      }
+      await page.waitForURL(origin + '/bind');
+      assert.equal(await page.locator('.bind-page input').inputValue(), flow === 'login' ? '123456' : id);
+      if (flow === 'login') {
+        for (const invalid of ['code=bad', 'code=123456&code=654321', 'device_id=sn_' + id, 'code=bad&scan_device_id=DEV_001', 'code=%31%32%33%34%35%36']) {
+          await page.goto(origin + '/bind?' + invalid + '#code=123456');
+          await page.waitForURL(origin + '/bind');
+          assert.equal(await page.locator('.bind-code-field input').inputValue(), '');
+        }
+        await page.goto(origin + '/bind?scan_device_id=dev_001');
+        await page.waitForURL(origin + '/bind');
+        assert.equal(await page.locator('.bind-page input').inputValue(), 'DEV_001');
+      }
+    } finally { await page.close(); }
+  }
+  for (const next of ['//evil.example', '/\\evil.example', '/login', '/bind?code=123456\n']) {
+    const page = await browser.newPage({ locale: 'zh-CN' });
+    try {
+      await page.goto(origin + '/login?' + new URLSearchParams({ next }));
+      await signIn(page);
+      await page.waitForURL(origin + '/devices');
+    } finally { await page.close(); }
+  }
+  assert.deepEqual(submissions, []);
+  console.log('H5 bind entry passed login, registration, reset, storage failures and manual confirmation checks');
+}
+
 async function verifyShareEntry(browser) {
+  const submissions = [];
   const invitation = 'A'.repeat(43);
   const claims = [];
   let claimResponse = { status: 200, json: { code: 200, data: { share_id: 'example' } } };
@@ -1658,6 +1739,12 @@ async function verifyShareEntry(browser) {
       const { pathname } = url;
       response.setHeader('Referrer-Policy', 'no-referrer');
       assert.ok(!request.url.includes(invitation), 'share credentials must stay out of request URLs');
+      if (pathname === '/bind/qr/open') {
+        if (request.method === 'HEAD') return response.writeHead(204, { 'X-ThingConnect-Bind-QR': '1' }).end();
+        const query = ['?code=123456', '?device_id=TIRZ00000001'].includes(url.search) ? url.search : '';
+        return response.writeHead(302, { Location: '/bind' + query }).end();
+      }
+      if (pathname.startsWith('/v1/user/device/bind')) submissions.push(pathname);
       if (pathname === '/device-share/qr/open') {
         if (request.method === 'HEAD') return response.writeHead(204, { 'X-ThingConnect-Share-QR': '1' }).end();
         return response.writeHead(302, { Location: '/device-share' }).end();
@@ -1676,6 +1763,7 @@ async function verifyShareEntry(browser) {
       }
       const ok = data => reply({ code: 200, data });
       if (pathname === '/v1/config/captcha') return ok({ enabled: false });
+      if (pathname === '/v1/user/password-reset') return reply({ code: 4092 }, 404);
       if (pathname === '/v1/user/login') return ok({ token: 'signed-in' });
       if (pathname === '/v1/user/register/verify-code') return ok({ registration_token: 'registration-grant' });
       if (pathname === '/v1/user/register') return ok({ token: 'registered' });
@@ -1709,6 +1797,7 @@ async function verifyShareEntry(browser) {
     await page.locator('.auth-submit').click();
   }
   try {
+    await verifyBindEntry(browser, origin, signIn, submissions);
     assert.equal((await page.request.head(newLink)).status(), 204);
     assert.equal(claims.length, 0);
     await page.goto(newLink);

@@ -82,6 +82,8 @@ curl -fL "https://github.com/tangeai/xiaotai-sim/releases/latest/download/XiaoTa
 
 ![小钛微信小程序体验二维码](images/voip/tangexiaotai-wx.png)
 
+扫码添加设备可使用[绑定引导码](thing-connect-client/README.md#绑定引导码)。例如 `https://xiaotai.chat/bind/qr/open?device_id=TIRZ00000001` 预填 12 位无 `sn_` 前缀的设备 ID。登录或注册后，请核对并手动确认绑定。
+
 ## 自建部署
 
 - **[Docker Compose 部署指南](deploy/docker/README.md)**：推荐用于快速体验和容器自建，包含 MySQL、Redis 和 EMQX。

@@ -1652,6 +1652,8 @@ Authorization: Bearer <user_jwt>
 
 验证码绑定设备（用户输入设备 TTS 播报的 6 位码）。
 
+[绑定引导码](../thing-connect-client/README.md#绑定引导码)可使用 `/bind/qr/open` 或 `/bind/qr/open?code=123456`。出现 `code` 时仅接受单个 6 位数字值，非法或重复时显示空白表单，不回退到设备 ID。用户确认后客户端才调用绑定接口。
+
 **鉴权**： ✅
 
 **请求头**
@@ -1738,6 +1740,8 @@ Authorization: Bearer <user_jwt>
 **调用方**：Web、小程序。
 
 按 device_id 直接绑定（无需验证码，device_id 须已存在于 `device_pool`）。
+
+[绑定引导入口](deployment.md#绑定引导码)示例为 `/bind/qr/open?device_id=TIRZ00000001`。未提供 `code` 时仅预填单个 12 位英文字母或数字组成的 ID，不带 `sn_` 前缀，统一转为大写。非法或重复时留空。
 
 **鉴权**： ✅
 

@@ -82,6 +82,8 @@ Scan the QR code in WeChat to open the Mini Program and try WeChat calling. For 
 
 ![QR code for the XiaoTai WeChat Mini Program](images/voip/tangexiaotai-wx.png)
 
+To add a device, scan a [binding QR code](thing-connect-client/README.md#绑定引导码). For example, `https://xiaotai.chat/bind/qr/open?device_id=TIRZ00000001` fills in a 12-character device ID without the `sn_` prefix. Sign in or register, review the ID and confirm binding.
+
 ## Self-hosting
 
 - **[Docker Compose (Chinese)](deploy/docker/README.md)** is recommended for a quick trial or container-based hosting. It includes MySQL, Redis and EMQX.

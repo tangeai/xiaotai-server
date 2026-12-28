@@ -1048,6 +1048,25 @@ user-server 启动时检查 `static/console/index.html` 和 `static/player/index
 4. 在预发环境先保留旧版暖缓存打开新页面，再分别禁用和启用缓存访问播放器。核对网络响应的 SHA-256、控制台实载版本和构建号。任何节点或缓存返回的哈希、实载版本或构建号不符时，立即停止发布，排查节点和缓存键，纠正后从步骤 2 重新核验。若浏览器或小程序 WebView 仍命中旧文件，清除资源缓存并重新打开页面复验。用已发布的小程序和浏览器分别连接在线测试设备，验证画面、收听、按住说话、断线重连、返回及令牌失效后跳回登录。
 5. 在预发环境演练成套升级和回退。回退时在所有节点恢复上一版页面、脚本和两个 WASM，按同样的隔离要求和步骤 1–4 使用旧版清单核验，先刷新 SDK 和 WASM，再刷新 `/player` 并复验冷暖缓存。
 
+### 绑定引导码
+
+| 二维码 | 载荷 | 微信入口 | 浏览器入口 |
+|---|---|---|---|
+| 官方小程序码 | 微信生成的图片 | 直接打开小程序 | 仅微信识别 |
+| 设备分享码 | `/device-share/qr/open#<43位凭证>`，凭证仅放在片段中 | `pages/device-share/index` | `/device-share` 继承片段并领取 |
+| 绑定引导码 | `/bind/qr/open`，可选查询参数 | `pages/bind/index` | `/bind` 预填后由用户确认 |
+
+1. 部署 user-server 和 Nginx 模板。精确路径 `/bind/qr/open` 的 GET 返回 302，目标仅为 `/bind`、`/bind?code=123456` 或 `/bind?device_id=TIRZ00000001` 这三种形式。HEAD 返回 204 和 `X-ThingConnect-Bind-QR: 1`。两者均带 `Cache-Control: no-store`、`Referrer-Policy: no-referrer`、`X-Robots-Tag: noindex, nofollow`。落地页也禁发来源信息。
+2. 在微信公众平台「扫普通链接二维码打开小程序」添加 `https://<H5 域名>/bind/qr/`，保留末尾斜杠，功能页面填 `pages/bind/index`。下载校验文件并保留原名与内容。
+3. 常规部署将文件放在 `/opt/thing-connect/wechat-verify/bind/qr/`，Docker 使用[独立只读挂载](../deploy/docker/README.md#配置和验收)。确保 Nginx 能读取文件。官网发布会整体替换 `www/`，切勿将校验文件置于该目录。
+4. 替换下方示例域名和文件名，检查校验文件返回 200、正文一致及入口响应头，再完成微信校验并发布规则。未命中规则时，微信也进入 H5。参数限制和开发者工具联调见[客户端说明](../thing-connect-client/README.md#绑定引导码)。
+
+```sh
+curl -i https://xiaotai.chat/bind/qr/MP_verify_example.txt
+curl -I https://xiaotai.chat/bind/qr/open
+curl -i 'https://xiaotai.chat/bind/qr/open?device_id=TIRZ00000001'
+```
+
 ### 设备二维码分享
 
 在 Admin 的「服务配置 → 用户服务 → 用户策略」发布 `user-server / user.device_share_policy`。填写 `invite_ttl_minutes`，取值为 1 至 1440 的整数分钟。没有已发布值时使用 user-server YAML 的 `device_share.invite_ttl_minutes`，默认 15 分钟。发布后检查 User 服务上报的生效 revision。变更只作用于之后生成的邀请。Admin 需要先升级至包含该配置项的版本才能发布。

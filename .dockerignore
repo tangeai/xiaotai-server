@@ -22,3 +22,4 @@ deploy/docker/configs/*.yaml
 deploy/docker/data/
 deploy/docker/.verify/
 !**/*.example
+deploy/docker/nginx/wechat-verify/

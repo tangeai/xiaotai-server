@@ -70,3 +70,4 @@ __pycache__/
 /deploy/docker/.env
 /deploy/docker/configs/
 /deploy/docker/data/
+/deploy/docker/nginx/wechat-verify/
