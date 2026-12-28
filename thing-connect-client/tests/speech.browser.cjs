@@ -6,7 +6,7 @@ const build = path.resolve(__dirname, '../dist/h5');
 async function verify(engine, mobile) {
   const browser = await engine.launch();
   try {
-    const page = await browser.newPage({ hasTouch: mobile, isMobile: mobile, viewport: { width: mobile ? 390 : 1280, height: 844 } });
+    const page = await browser.newPage({ hasTouch: mobile, isMobile: mobile, viewport: { width: mobile ? 390 : 1100, height: 840 } });
     page.setDefaultTimeout(15000);
     await page.addInitScript(() => localStorage.setItem('token', '{"data":"fixture"}'));
     let role = { id: 'r', name: '测试角色', service_config: { name: 'default', type: 'custom-compose', config: {} } };
@@ -75,7 +75,18 @@ async function verify(engine, mobile) {
         };
         await slider.evaluate(e => e.scrollIntoView({block: 'center'}));
         const b = await slider.boundingBox();
-        const y = b.y + b.height/2, x = i => b.x + b.width * [0.12, 0.5, 0.88][i];
+        // Use the independent scale, so a browser-default 129px input cannot pass.
+        const row = await scale.boundingBox();
+        const centers = await scale.locator('.speech-choice').evaluateAll(nodes => nodes.map(node => {
+          const rect = node.getBoundingClientRect();
+          return rect.x + rect.width / 2;
+        }));
+        assert.ok(Math.abs(b.x - row.x) < 1 && Math.abs(b.width - row.width) < 1 && b.height >= 44);
+        assert.equal(await slider.evaluate(e => getComputedStyle(e).touchAction), 'pan-y');
+        assert.equal(await slider.evaluate(e => getComputedStyle(e).accentColor), 'rgb(8, 117, 68)');
+        assert.ok(centers[0] < row.x + 32 && centers[2] > row.x + row.width - 32);
+        assert.ok(Math.abs(centers[1] - row.x - row.width / 2) < 2);
+        const y = b.y + b.height / 2, x = i => centers[i];
         if (mobile && engine === chromium) {
           const cdp = await page.context().newCDPSession(page);
           const touch = (type, x) => cdp.send('Input.dispatchTouchEvent', {
@@ -92,11 +103,12 @@ async function verify(engine, mobile) {
           await cdp.detach();
         }
         if (!mobile) {
-          if (!k) {
-            await page.locator('.role-speech-heading').focus();
-            await page.keyboard.press('Tab');
-            assert.ok(await slider.evaluate(e => document.activeElement === e && getComputedStyle(e).outlineStyle !== 'none'));
-          }
+          const previous = k ? page.locator('.role-speech-scale').first().locator('.speech-choice').last()
+            : page.locator('.role-speech-heading');
+          await previous.focus();
+          await page.keyboard.press('Tab');
+          assert.ok(await slider.evaluate(e => document.activeElement === e && getComputedStyle(e).outlineStyle === 'solid'
+            && parseFloat(getComputedStyle(e).outlineWidth) >= 3));
           await slider.press('ArrowLeft'); await check(0);
           await slider.press('ArrowLeft'); await check(0);
           await slider.press('ArrowRight'); await check(1);
@@ -111,9 +123,16 @@ async function verify(engine, mobile) {
           }
           await page.mouse.move(x(1), y);
           await page.mouse.down();
-          await page.mouse.move(b.x+b.width+20, y,{steps: 10});
+          await page.mouse.move(row.x + row.width + 20, y, { steps: 10 });
           await page.mouse.up();
           await slider.dispatchEvent('click', { clientX: x(0), clientY: y });
+          await check(2);
+        }
+        if (mobile && engine === webkit) {
+          await page.mouse.move(x(1), y);
+          await page.mouse.down();
+          await page.mouse.move(x(2), y, { steps: 10 });
+          await page.mouse.up();
           await check(2);
         }
         for (const i of [0, 1, 2]) {
@@ -158,6 +177,20 @@ async function verify(engine, mobile) {
       await open();
       assert.ok(await sliders.first().isDisabled());
       const detail = response => new URL(response.url()).pathname === '/v1/ai/roles/r';
+      async function saveAndReopen() {
+        // Wait for the React draft to enable Save before timing the network.
+        await page.locator('.role-nav-save[aria-disabled="false"]').waitFor();
+        const [put] = await Promise.all([
+          page.waitForResponse(r => detail(r) && r.request().method() === 'PUT'),
+          save.click(),
+        ]);
+        await page.getByText('角色已保存').first().waitFor();
+        const [get] = await Promise.all([
+          page.waitForResponse(r => detail(r) && r.request().method() === 'GET'),
+          open(),
+        ]);
+        return [put.request().postDataJSON().service_config.config, (await get.json()).data.service_config.config];
+      }
       async function verifySingleEdit(voice, k, untouched) {
         const seed = voice.model === 'seed-tts-2.0';
         role = structuredClone(legacy);
@@ -169,17 +202,14 @@ async function verify(engine, mobile) {
           role.service_config.config.tts = { provider: 've-seed-tts-2', provider_params: { model: voice.model, audio } };
         }
         await open();
-        await page.locator('input.role-speech-slider:enabled').nth(k).waitFor();
-        await sliders.nth(k).press('ArrowRight');
-        const put = page.waitForResponse(r => detail(r) && r.request().method() === 'PUT');
-        await save.click();
-        const submitted = (await put).request().postDataJSON().service_config.config;
-        await page.getByText('角色已保存').first().waitFor();
+        const control = page.locator('input.role-speech-slider:enabled').nth(k);
+        await control.scrollIntoViewIfNeeded();
+        await control.focus();
+        assert.equal(await control.inputValue(), '1');
+        await page.keyboard.press('ArrowRight');
+        assert.equal(await control.inputValue(), '2');
         const before = writes;
-        const get = page.waitForResponse(r => detail(r) && r.request().method() === 'GET');
-        await open();
-        const fetched = (await (await get).json()).data.service_config.config;
-        for (const config of [submitted, fetched]) {
+        for (const config of await saveAndReopen()) {
           assert.deepEqual(config.asr, legacy.service_config.config.asr);
           const params = config.tts.provider_params;
           assert.deepEqual(params, seed
@@ -190,11 +220,53 @@ async function verify(engine, mobile) {
         assert.equal(await sliders.nth(1 - k).inputValue(), '1');
         for (const selected of await page.locator('.speech-choice.selected').all()) await selected.click();
         assert.equal(await save.getAttribute('aria-disabled'), 'true');
-        assert.equal(writes, before);
+        assert.equal(writes, before + 1);
       }
       for (const k of [0, 1]) {
         for (const voice of catalog) await verifySingleEdit(voice, k);
         for (const value of [0, 1]) await verifySingleEdit(catalog[0], k, value);
+      }
+      // Seed model/audio without a provider must read exactly like explicit Seed.
+      // Both 13 and 20 display Fast. Editing pitch must keep the raw 13.
+      async function verifyStoredVoice(provider, rate, pitch, k, standard = false) {
+        const seed = provider !== 'ali-tts';
+        const model = seed ? 'seed-tts-2.0' : 'cosyvoice-v3';
+        const parameters = (r, p) => seed
+          ? { model, audio: { voice_type: 'v', speech_rate: r, pitch_rate: p } }
+          : { model, voice: 'v', rate: r, pitch: p };
+        role = structuredClone(legacy);
+        if (!standard) delete role.user_params;
+        voices = standard ? [catalog[0]] : [];
+        role.service_config.config.tts = { provider, provider_params: parameters(rate, pitch) };
+        await open();
+        async function checkLabels(expected) {
+          assert.deepEqual(await sliders.evaluateAll(nodes => nodes.map(n => n.getAttribute('aria-valuetext'))), expected);
+          assert.deepEqual(await page.locator('.speech-choice.selected').allInnerTexts(), expected);
+        }
+        const initial = rate === 0 ? ['标准', '标准'] : ['快', '低'];
+        await checkLabels(initial);
+        const before = writes;
+        await page.locator('.speech-choice.selected').nth(k).click();
+        assert.equal(await save.getAttribute('aria-disabled'), 'true');
+        assert.equal(writes, before);
+        const index = standard ? 1 : (k || rate === 0 ? 2 : 0);
+        await page.locator('.role-speech-scale').nth(k).locator('.speech-choice').nth(index).click();
+        const rates = seed ? [-20, 0, 20] : [0.8, 1, 1.2];
+        const pitches = seed ? [-2, 0, 2] : [0.8, 1, 1.2];
+        const expected = parameters(k ? rate : rates[index], k ? pitches[index] : pitch);
+        for (const config of await saveAndReopen()) assert.deepEqual(config.tts.provider_params, expected);
+        initial[k] = (k ? ['低', '标准', '高'] : ['慢', '标准', '快'])[index];
+        await checkLabels(initial);
+        for (const selected of await page.locator('.speech-choice.selected').all()) await selected.click();
+        assert.equal(await save.getAttribute('aria-disabled'), 'true');
+        assert.equal(writes, before + 1);
+      }
+      for (const k of [0, 1]) {
+        await verifyStoredVoice(undefined, 13, -2, k, true);
+        await verifyStoredVoice(undefined, 13, -2, k);
+        await verifyStoredVoice(undefined, 0, 0, k);
+        await verifyStoredVoice('ve-seed-tts-2', 13, -2, k, true);
+        await verifyStoredVoice('ali-tts', 1.15, 0.8, k);
       }
     }
     console.log(engine.name(), mobile ? 'touch' : 'desktop', 'passed');

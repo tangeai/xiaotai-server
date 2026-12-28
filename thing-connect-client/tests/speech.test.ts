@@ -89,3 +89,17 @@ test('single-field edits preserve explicit Seed zero, non-level values and absen
     }
   }
 });
+
+test('Seed model with no provider preserves raw audio overrides without guessing other providers', () => {
+  const model = 'seed-tts-2.0';
+  const params = { model, audio: { voice_type: 'v', speech_rate: 13, pitch_rate: -2 } };
+  const role = { id: 'r', name: '角色', service_config: { name: 'default', type: 'custom-compose', config: { tts: { provider_params: params } } } };
+  const draft = draftOf(role);
+  assert.deepEqual([draft.voice, draft.rate, draft.pitch], ['v', 13, -2]);
+  assert.equal(speechLevelIndex(draft.rate, speechLevelValues(model, 'rate')), 2);
+  assert.deepEqual(rolePayload(role, draft, []).service_config, role.service_config);
+  const saved = rolePayload(role, { ...draft, pitch: 2 }, []);
+  assert.deepEqual(saved.service_config?.config?.tts?.provider_params?.audio, { ...params.audio, pitch_rate: 2 });
+  const other = { ...role, service_config: { config: { tts: { provider: 'custom', provider_params: params } } } };
+  assert.equal(editableVoice(other, draftOf(other), []), undefined);
+});

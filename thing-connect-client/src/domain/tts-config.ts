@@ -3,7 +3,10 @@ import type { ComponentConfig, Voice } from './roles.ts';
 export function supportedVoiceModel(model: string): boolean {
   return model === 'cosyvoice-v3' || model === 'cosyvoice-v3-flash' || model === 'seed-tts-2.0';
 }
-export function seedTTS(tts?: ComponentConfig): boolean { return tts?.provider === 've-seed-tts-2'; }
+export function seedTTS(tts?: ComponentConfig): boolean {
+  // Legacy roles can carry Seed audio overrides with only the model specified.
+  return tts?.provider ? tts.provider === 've-seed-tts-2' : tts?.provider_params?.model === 'seed-tts-2.0';
+}
 // Keep absent overrides absent. Only the slider displays a default, so resolving
 // a legacy voice from the catalog never mutates the draft or its dirty baseline.
 export function voiceSettings(tts?: ComponentConfig) {
