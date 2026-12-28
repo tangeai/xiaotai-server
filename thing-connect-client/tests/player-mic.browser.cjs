@@ -2,6 +2,143 @@ const { chromium, devices } = require(process.env.PLAYWRIGHT_MODULE || 'playwrig
 const assert = require('node:assert/strict');
 const { app, routePlayer } = require('./player-transport.cjs');
 
+async function slideAndTrack(browser, mini) {
+  const page = await browser.newPage(devices['Pixel 7']);
+  page.setDefaultTimeout(8000);
+  await page.context().route('**/*', route => route.abort());
+  await routePlayer(page.context(), { up_video_mt: [] });
+  await page.addInitScript(() => {
+    localStorage.setItem('token', 'fixture');
+    window.packets = [];
+    window.tracks = [];
+    window.moves = [];
+    window.requests = 0;
+    const capture = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+    navigator.mediaDevices.getUserMedia = async options => {
+      window.requests++;
+      if (window.delay) await new Promise(resolve => { window.grant = resolve; });
+      const stream = await capture(options);
+      window.tracks.push(...stream.getTracks());
+      return stream;
+    };
+    addEventListener('pointermove', e => {
+      if (e.target.hasPointerCapture(e.pointerId)) {
+        window.moves.push([e.pointerType, e.clientX, e.clientY, window.packets.length]);
+      }
+    }, true);
+  });
+  await page.goto(app + '/player?device_id=one' + (mini ? '&source=miniprogram#mini_token=native' : ''));
+  await page.waitForFunction(() => !!window.feed);
+  await page.evaluate(() => window.feed(10, 2, new Uint8Array(320)));
+  await page.getByText('开启对讲', { exact: true }).click();
+  const ready = page.getByText('按住说话', { exact: true });
+  const held = page.getByText('按住中', { exact: true });
+  const inspect = async label => {
+    const result = await page.evaluate(() => {
+      const button = document.querySelector('.player-controls button');
+      return {
+        requests: window.requests, packets: window.packets.length,
+        live: window.tracks.filter(t => t.readyState === 'live').length,
+        last: window.tracks.at(-1).readyState, moves: window.moves,
+        label: button.innerText, pressed: button.getAttribute('aria-pressed'),
+        status: document.querySelector('[role=status]').textContent,
+        description: document.getElementById(button.getAttribute('aria-describedby')).textContent,
+      };
+    });
+    console.log(mini ? 'mini' : 'h5', label, JSON.stringify(result));
+    return result;
+  };
+  const packets = () => page.evaluate(() => window.packets.length);
+  const more = n => page.waitForFunction(n => window.packets.length >= n + 4, n);
+  const cdp = await page.context().newCDPSession(page);
+  const touch = (type, point) => cdp.send('Input.dispatchTouchEvent', {
+    type, touchPoints: point ? [{ ...point, id: 1 }] : [],
+  });
+  const center = async locator => {
+    const box = await locator.boundingBox();
+    return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  };
+  for (const kind of ['mouse', 'touch']) {
+    const move = p => kind === 'touch' ? touch('touchMove', p) : page.mouse.move(p.x, p.y);
+    const down = async p => {
+      if (kind === 'touch') return touch('touchStart', p);
+      await move(p);
+      await page.mouse.down();
+    };
+    const up = () => kind === 'touch' ? touch('touchEnd') : page.mouse.up();
+    for (const pending of [true, false]) {
+      await ready.waitFor();
+      const inside = await center(ready);
+      const outside = await center(page.locator('.player-stage'));
+      const before = await packets();
+      await page.evaluate(delay => {
+        window.delay = delay;
+        window.grant = undefined;
+        window.moves = [];
+      }, pending);
+      await down(inside);
+      if (pending) await page.waitForFunction(() => !!window.grant);
+      else await more(before);
+      await move(outside);
+      await page.waitForFunction(() => window.moves.length > 0);
+      const exit = await inspect(kind + (pending ? ' pending exit' : ' active exit'));
+      assert.equal(exit.moves[0][0], kind);
+      assert.equal(exit.pressed, 'false');
+      assert.equal(exit.live, 0);
+      if (pending) {
+        assert.equal(exit.packets, before);
+        await page.evaluate(() => { window.delay = false; window.grant(); });
+      }
+      await ready.waitFor();
+      await move(inside);
+      await page.waitForTimeout(650);
+      await up();
+      await page.waitForTimeout(220);
+      const back = await inspect(kind + ' back and released');
+      assert.equal(back.packets, exit.moves[0][3]);
+      assert.equal(back.live, 0);
+      assert.equal(back.requests, exit.requests);
+      await down(await center(ready));
+      await more(back.packets);
+      await up();
+      await ready.waitFor();
+      assert.equal((await inspect(kind + ' new press released')).live, 0);
+    }
+  }
+  for (const ended of [false, true]) {
+    await ready.focus();
+    const n = await packets();
+    await page.keyboard.down('Space');
+    await more(n);
+    await page.evaluate(ended => {
+      const track = window.tracks.at(-1);
+      track.stop();
+      if (ended) track.dispatchEvent(new Event('ended'));
+    }, ended);
+    await page.waitForTimeout(820);
+    const lost = await inspect(ended ? 'stop + ended' : 'stop only');
+    assert.equal(lost.last, 'ended');
+    assert.equal(lost.live, 0);
+    assert.equal(lost.label, '按住中');
+    assert.equal(lost.status, '对讲键已按下');
+    assert.match(lost.description, /无法确认/);
+    await page.keyboard.up('Space');
+    await ready.waitFor();
+    await page.keyboard.down('Space');
+    await more(lost.packets);
+    await held.waitFor();
+    await page.evaluate(() => { window.tracks.at(-1).enabled = false; });
+    await page.waitForTimeout(820);
+    const silent = await inspect('new press, silent input');
+    assert.equal(silent.live, 1);
+    assert.equal(silent.pressed, 'true');
+    await page.keyboard.up('Space');
+    await ready.waitFor();
+    assert.equal((await inspect('release')).live, 0);
+  }
+  await page.close();
+}
+
 async function check(browser, mini) {
   const page = await browser.newPage(devices['Pixel 7']);
   page.setDefaultTimeout(10000);
@@ -35,7 +172,7 @@ async function check(browser, mini) {
   });
   await page.goto(app + '/player?device_id=one' + (mini ? '&source=miniprogram#mini_token=native' : ''));
   const entry = mini ? 'mini' : 'h5';
-  const shot = (name) => page.screenshot({ path: '../output/playwright/' + entry + '-' + name + '.png' });
+  const shot = (name) => page.screenshot({ path: '../output/playwright/press2/' + entry + '-' + name + '.png' });
   const enable = page.getByText('开启对讲', { exact: true });
   const talk = page.getByText('按住说话');
   const frame = async () => {
@@ -123,14 +260,15 @@ async function check(browser, mini) {
     window.delay = false;
   });
   await talk.waitFor();
-  await page.getByText('麦克风占用中 · 关闭对讲').waitFor();
+  await page.getByText(/授权检查已通过/).waitFor();
   await page.waitForTimeout(300);
   assert.equal(await page.evaluate(() => window.packets.length), 0);
   await touch('touchEnd');
   await shot('ready');
   await page.waitForTimeout(350);
   const ready = await snapshot('ready');
-  assert.deepEqual([ready.requests, ready.tracks, ready.packets], [1, ['live'], 0]);
+  assert.deepEqual([ready.requests, ready.tracks, ready.packets], [1, ['ended'], 0]);
+  let requests = 1;
   for (const end of ['keyup', 'blur', 'cancel']) {
     const count = await page.evaluate(() => window.packets.length);
     if (end === 'cancel') {
@@ -155,7 +293,7 @@ async function check(browser, mini) {
     if (end === 'blur') await page.keyboard.up('Space');
     await page.waitForTimeout(400);
     const idle = await snapshot('idle');
-    assert.deepEqual([idle.requests, idle.tracks, idle.packets], [1, ['live'], stopped.packets]);
+    assert.deepEqual([idle.requests, idle.tracks, idle.packets], [++requests, Array(requests).fill('ended'), stopped.packets]);
   }
   assert.ok(await page.evaluate(() => window.packets.every(([, id, size]) => id === 14 && size > 12)));
   const ended = () => page.waitForFunction(() => window.tracks.every((t) => t.readyState === 'ended'));
@@ -167,7 +305,7 @@ async function check(browser, mini) {
   });
   await enable.tap();
   await page.getByText(/权限被拒绝/).waitFor();
-  assert.equal((await snapshot('denied')).requests, 2);
+  assert.equal((await snapshot('denied')).requests, 5);
   await page.locator('[data-control=k3]').press('Enter');
   assert.equal(await page.evaluate(() => window.commands.at(-1).control), 'k3');
   await page.evaluate(() => {
@@ -195,7 +333,7 @@ async function check(browser, mini) {
   await page.keyboard.up('Space');
   await enable.waitFor();
   const foreground = await snapshot('foreground');
-  assert.equal(foreground.requests, 3);
+  assert.equal(foreground.requests, 7);
   await page.evaluate(() => {
     window.delay = true;
     window.grant = undefined;
@@ -212,11 +350,11 @@ async function check(browser, mini) {
     window.grant();
     window.delay = false;
   });
-  await page.waitForFunction(() => window.tracks.length === 3);
+  await page.waitForFunction(() => window.tracks.length === 7);
   await ended();
   await enable.waitFor();
   const late = await snapshot('late');
-  assert.equal(late.requests, 4);
+  assert.equal(late.requests, 8);
   assert.equal(late.packets, foreground.packets);
   assert.equal(await page.getByRole('status').textContent(), '收听中');
   await enable.tap();
@@ -228,7 +366,7 @@ async function check(browser, mini) {
   await ended();
   await page.getByText('重新连接', { exact: true }).click();
   await frame();
-  assert.equal((await snapshot('reconnected')).requests, 5);
+  assert.equal((await snapshot('reconnected')).requests, 9);
   await page.evaluate(() => {
     window.delay = true;
     window.grant = undefined;
@@ -239,10 +377,10 @@ async function check(browser, mini) {
     window.dispatchEvent(new Event('pagehide'));
     window.grant();
   });
-  await page.waitForFunction(() => window.tracks.length === 5);
+  await page.waitForFunction(() => window.tracks.length === 9);
   await ended();
   const left = await snapshot('pagehide');
-  assert.equal(left.requests, 6);
+  assert.equal(left.requests, 10);
   assert.equal(left.packets, foreground.packets);
   assert.deepEqual(errors, []);
   await page.close();
@@ -363,7 +501,7 @@ async function recovery(browser, mini, outcome) {
     assert.equal(await page.evaluate(() => sessionStorage.getItem('settled')), null);
     console.log(entry, outcome, 'native still unsettled');
   }
-  await page.screenshot({ path: '../output/playwright/' + entry + '-recovery-' + outcome + '.png' });
+  await page.screenshot({ path: '../output/playwright/press2/' + entry + '-recovery-' + outcome + '.png' });
   if (nativePending || outcome.startsWith('never')) {
     await alert.getByRole('button', { name: '返回设备列表' }).tap();
     await page.waitForURL(app + '/devices');
@@ -383,7 +521,7 @@ async function recovery(browser, mini, outcome) {
   await page.getByText('按住说话').waitFor();
   await page.clock.fastForward(31000);
   const old = outcome === 'grant' ? ['ended'] : [];
-  await verify('manual retry', 2, old.length + 1 + Number(nativePending), [...old, 'live']);
+  await verify('manual retry', 2, old.length + 1 + Number(nativePending), [...old, 'ended']);
   await page.getByText('按住说话').focus();
   await page.keyboard.down('Space');
   await page.waitForFunction(() => window.packets.length >= 4);
@@ -391,7 +529,7 @@ async function recovery(browser, mini, outcome) {
   const released = await page.evaluate(() => window.packets.length);
   await page.waitForTimeout(400);
   await page.locator('.mic-close').tap();
-  await verify('closed', 2, old.length + 1 + Number(nativePending), [...old, 'ended'], released);
+  await verify('closed', 3, old.length + 2 + Number(nativePending), [...old, 'ended', 'ended'], released);
   assert.deepEqual(errors, []);
   await page.close();
 }
@@ -459,7 +597,7 @@ async function lateAfterReentry(browser, mini, denied) {
   await old.evaluate(() => window.deliver());
   await old.getByRole('alert').waitFor({ state: 'detached' });
   assert.deepEqual(await read(old), denied ? [1, 0, [], 0] : [1, 1, ['ended'], 0]);
-  assert.deepEqual(await read(next), [1, 1, ['live'], 0]);
+  assert.deepEqual(await read(next), [1, 1, ['ended'], 0]);
   assert.equal(await next.getByRole('status').textContent(), '已连接 · 静音');
   await talk.focus();
   await next.keyboard.down('Space');
@@ -476,7 +614,7 @@ async function lateAfterReentry(browser, mini, denied) {
     released,
   );
   await next.locator('.mic-close').tap();
-  assert.deepEqual(await read(next), [1, 1, ['ended'], released[3]]);
+  assert.deepEqual(await read(next), [2, 2, ['ended', 'ended'], released[3]]);
   await context.close();
 }
 
@@ -500,6 +638,7 @@ async function lateAfterReentry(browser, mini, denied) {
   });
   try {
     for (const mini of [false, true]) {
+      await slideAndTrack(browser, mini);
       for (const outcome of ['never', 'never-cancel', 'never-disconnect', 'grant', 'deny'])
         await recovery(browser, mini, outcome);
       for (const denied of [false, true]) await lateAfterReentry(browser, mini, denied);

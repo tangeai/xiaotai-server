@@ -525,7 +525,7 @@ async function run(browser, mini, guest, labels = '') {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.clock.install();
   for (const end of ['blur', 'hidden', 'confirm', 'drawer', 'collapse', 'talk', 'disconnect']) {
-    if (end === 'talk') await page.getByText('开启对讲').click();
+    if (end === 'talk') await enableTalk(page);
     await page.keyboard.down('ArrowLeft');
     assert.equal((await cmds()).at(-1).action, 'hold_start');
     if (end === 'blur') await page.evaluate(() => window.dispatchEvent(new Event('blur')));
@@ -555,6 +555,17 @@ async function run(browser, mini, guest, labels = '') {
   }
   await page.close();
 }
+async function enableTalk(page) {
+  await page.evaluate(() => {
+    navigator.mediaDevices.getUserMedia = async () => {
+      const track = { kind: 'audio', readyState: 'live', stop() { this.readyState = 'ended'; } };
+      return { getTracks: () => [track] };
+    };
+  });
+  await page.getByText('开启对讲').click();
+  await page.getByText('按住说话').waitFor();
+}
+
 async function disabledGestures(browser, mini) {
   const page = await browser.newPage({ viewport: { width: 390, height: 700 }, hasTouch: true });
   page.setDefaultTimeout(5000);
@@ -565,7 +576,7 @@ async function disabledGestures(browser, mini) {
   await loadFrame(page, mini);
   await (await checkToggle(page, false)).click();
   const key = id => page.locator('[data-control="' + id + '"]');
-  await page.getByText('开启对讲').click();
+  await enableTalk(page);
   const talk = page.getByText('按住说话');
   const commands = () => page.evaluate(() => window.commands);
   const dialog = page.locator('dialog[open]');
@@ -587,7 +598,7 @@ async function disabledGestures(browser, mini) {
     'center', 'k6', 'k7', 'k1', 'k2', 'k3']) {
     await talk.focus();
     await page.keyboard.down('Space');
-    await page.getByText('说话中').waitFor();
+    await page.getByText('按住中').waitFor();
     assert.equal(await page.locator('[data-control]:disabled').count(), 12);
     const r = await key(id).boundingBox();
     await page.mouse.move(r.x + r.width / 2, r.y + r.height / 2);
@@ -634,7 +645,7 @@ async function disabledGestures(browser, mini) {
   };
   await talk.focus();
   await page.keyboard.down('Space');
-  await page.getByText('说话中').waitFor();
+  await page.getByText('按住中').waitFor();
   await page.keyboard.press('Tab');
   await talk.waitFor();
   assert.equal(await page.getByRole('button', { name: /静音中/ }).evaluate(el => el === document.activeElement), true);
@@ -643,7 +654,7 @@ async function disabledGestures(browser, mini) {
 
   await talk.focus();
   await page.keyboard.down('Space');
-  await page.getByText('说话中').waitFor();
+  await page.getByText('按住中').waitFor();
   await page.evaluate(() => window.dispatchEvent(new Event('blur')));
   await talk.waitFor();
   await page.keyboard.up('Space');
@@ -652,7 +663,7 @@ async function disabledGestures(browser, mini) {
   const mic = await point(talk, 1);
   const skill = await point(key('k1'), 2);
   await touch('touchStart', mic);
-  await page.getByText('说话中').waitFor();
+  await page.getByText('按住中').waitFor();
   await touch('touchStart', mic, skill);
   await page.clock.fastForward(280);
   assert.equal(await page.locator('[data-control]:disabled').count(), 12);
@@ -709,6 +720,42 @@ async function hardwareInput(browser, mini, mode) {
       const r = await el.boundingBox();
       return { x: r.x + r.width / 2, y: r.y + r.height / 2, id };
     };
+    if (mode === 'hold') {
+      const shot = name => page.locator('.wheel').screenshot({
+        path: path.join(evidence, [engine, mini ? 'mini' : 'web', name].join('-') + '.png'),
+      });
+      // Chromium touch can lose :active before the first ping. WebKit only exposes taps.
+      const cdp = engine === 'chromium' ? await page.context().newCDPSession(page) : null;
+      for (const id of ids.filter(id => id.startsWith('dpad_'))) {
+        const el = key(id);
+        const p = await point(el, 1);
+        if (cdp) await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [p] });
+        else {
+          await page.mouse.move(p.x, p.y);
+          await page.mouse.down();
+        }
+        await page.waitForFunction(() => window.commands.at(-1)?.action === 'hold_ping');
+        assert.deepEqual(await el.evaluate(node => {
+          const css = getComputedStyle(node);
+          return [css.webkitTapHighlightColor, css.backgroundColor, css.clipPath.startsWith('polygon(')];
+        }), ['rgba(0, 0, 0, 0)', 'rgb(7, 133, 71)', true]);
+        await shot(id);
+        if (cdp) await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+        else await page.mouse.up();
+        await page.waitForTimeout(320);
+        const packets = await drain();
+        assert.deepEqual(packets[0], [id, 'hold_start']);
+        assert.deepEqual(packets.at(-1), [id, 'hold_stop']);
+        assert.ok(packets.slice(1, -1).every(([key, action]) => key === id && action === 'hold_ping'));
+        assert.notEqual(await el.evaluate(node => getComputedStyle(node).backgroundColor), 'rgb(7, 133, 71)');
+      }
+      await shot('dpad-released');
+      await page.keyboard.press('Tab');
+      await key('dpad_up').focus();
+      assert.ok(await key('dpad_up').evaluate(node =>
+        node.matches(':focus-visible') && getComputedStyle(node, '::after').outlineStyle === 'solid'));
+      await shot('dpad-focus');
+    }
     for (const input of ['touch', 'mouse', 'Enter', 'Space']) {
       const activate = async el => {
         if (input === 'touch') return el.tap();
@@ -745,7 +792,7 @@ async function hardwareInput(browser, mini, mode) {
     });
     assert.deepEqual(await drain(), Array(3).fill(['k3', 'click']));
 
-    await page.getByText('开启对讲').click();
+    await enableTalk(page);
     const talk = page.locator('.player-controls button').first();
     const startTalk = async () => {
       await talk.focus();

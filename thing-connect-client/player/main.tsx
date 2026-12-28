@@ -28,7 +28,7 @@ function ConnectionStatus({ state }: { state: PlayerState }) {
     if (!listening) setHidden(false);
   }, [listening]);
   const message = state.connecting ? '正在连接设备…' : error ||
-    (talking ? '对讲中…' : state.muted ? '已连接 · 静音' : '收听中');
+    (talking ? '对讲键已按下' : state.muted ? '已连接 · 静音' : '收听中');
   const style = error ? 'warning' : talking ? 'speaking' :
     listening ? (hidden ? 'faded' : 'fading') : '';
   return <p role="status" className={style} onAnimationEnd={() => setHidden(true)}>{t(message)}</p>;
@@ -36,6 +36,8 @@ function ConnectionStatus({ state }: { state: PlayerState }) {
 
 function TalkButton({ state, media }: { state: PlayerState; media?: MediaSession }) {
   const talking = state.microphone === 'sending';
+  const starting = state.microphone === 'starting';
+  const releasing = state.microphone === 'releasing';
   const owner = useRef<number | string>();
   const release = (source: number | string) => {
     if (source !== owner.current) return;
@@ -51,13 +53,22 @@ function TalkButton({ state, media }: { state: PlayerState; media?: MediaSession
     </button>;
   }
   return <button key="hold" type="button" className={talking ? 'danger talking' : 'primary'}
-    aria-pressed={talking}
+    aria-pressed={talking || starting} aria-disabled={releasing} aria-describedby="talk-hint"
     onPointerDown={event => {
-      if (event.button !== 0 || talking) return;
+      if (event.button !== 0 || talking || starting || releasing) return;
       event.preventDefault();
       event.currentTarget.setPointerCapture(event.pointerId);
       owner.current = event.pointerId;
       void media?.startTalk();
+    }}
+    onPointerMove={event => {
+      if (event.pointerId !== owner.current) return;
+      // Pointer capture keeps the button as target even outside its bounds.
+      const { left, right, top, bottom } = event.currentTarget.getBoundingClientRect();
+      const outside = ({ clientX: x, clientY: y }: PointerEvent) =>
+        x < left || x >= right || y < top || y >= bottom;
+      if (outside(event.nativeEvent) || event.nativeEvent.getCoalescedEvents?.().some(outside))
+        release(event.pointerId);
     }}
     onPointerUp={event => release(event.pointerId)}
     onPointerCancel={event => release(event.pointerId)}
@@ -65,14 +76,14 @@ function TalkButton({ state, media }: { state: PlayerState; media?: MediaSession
     onKeyDown={event => {
       if (event.key !== ' ' && event.key !== 'Enter') return;
       event.preventDefault();
-      if (event.repeat || talking) return;
+      if (event.repeat || talking || starting || releasing) return;
       owner.current = event.key;
       void media?.startTalk();
     }}
     onKeyUp={event => release(event.key)}
     onBlur={() => media?.stopTalk()}
     onContextMenu={event => event.preventDefault()}>
-    {t(talking ? '说话中…' : '按住说话')}
+    {t(starting ? '请保持按住…' : releasing ? '请稍候，松开后重按' : talking ? '按住中' : '按住说话')}
   </button>;
 }
 
@@ -145,7 +156,7 @@ function Player() {
       <button type="button" onClick={() => window.MiniProgramPage.goBack()}>{t('返回设备列表')}</button>
     </div>}
     {state.microphone !== 'off' && <button className="mic-close" onClick={() => session.current?.disableMicrophone()}>
-      {t(state.microphone === 'requesting' ? '取消申请' : '麦克风占用中 · 关闭对讲')}
+      {t(state.microphone === 'requesting' ? '取消申请' : '关闭对讲')}
     </button>}
     <div className="player-controls"><TalkButton state={state} media={session.current}/>
     <button type="button" disabled={!state.connected} className={state.muted ? 'sound-toggle' : 'sound-toggle listening'}
@@ -162,6 +173,8 @@ function Player() {
       <span>{t(state.muted ? '静音中' : '收听中')}</span>
     </button>
     <button aria-expanded={!collapsed} onClick={()=>{session.current?.holds.clear();collapse(!collapsed)}}>{t(collapsed?'显示按键':'隐藏按键')}</button></div>
+    {state.microphone !== 'off' && state.microphone !== 'requesting' &&
+      <small id="talk-hint">{t('授权检查已通过。移出即取消。无法确认麦克风是否正常或对方是否听到。')}</small>}
     </div></section>
     {!collapsed && <Panel key={device+'-'+state.epoch} device={device} media={session.current} state={state}/>}
     </div>

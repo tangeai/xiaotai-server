@@ -68,6 +68,6 @@ test('substitute type previews and saves its catalog voice, and repairing a stal
   assert.equal(typeVoiceLabel(type, voice), '替代音色 · 邻家女孩 2.0');
   assert.equal(reopened.voice, voice.id);
   assert.equal(reopened.voiceModel, voice.model);
-  const stale = { ...reopened, voice: 'old', voiceModel: first.voice_model, pitch: 1, rate: 1 };
+  const stale = { ...reopened, voice: 'old', voiceProvider: 'ali-tts', voiceModel: first.voice_model, pitch: 1, rate: 1 };
   assert.deepEqual({ ...stale, ...typeVoicePatch(stale, type) }, reopened);
 });

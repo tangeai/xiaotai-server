@@ -116,10 +116,10 @@ async function check(browser, embedded, expiry, revokeOnRetry = false, name = '�
       assert.equal(await page.evaluate(()=>window.mic),undefined);
       await talk.press('Space',{delay:100});
       assert.equal(await page.evaluate(()=>window.mic),false);
-      assert.equal(await page.evaluate(()=>window.capture),true);
+      assert.equal(await page.evaluate(()=>window.capture),false);
       await talk.focus();
       await page.keyboard.down('Space');
-      await page.getByText('对讲中…', {exact:true}).waitFor();
+      await page.getByText('对讲键已按下', {exact:true}).waitFor();
       await page.keyboard.up('Space');
       const sound = page.locator('.sound-toggle');
       async function checkSound(english, listening) {
@@ -176,7 +176,7 @@ async function check(browser, embedded, expiry, revokeOnRetry = false, name = '�
   } finally {await page.close();}
 }
 (async()=>{
- const browser=await chromium.launch({executablePath:process.env.PLAYWRIGHT_CHROMIUM || undefined,args:['--no-sandbox']});
+ const browser=await chromium.launch({executablePath:process.env.PLAYWRIGHT_CHROMIUM || undefined,args:['--no-sandbox','--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream']});
  try {
    for (const embedded of [false, true]) {
      await check(browser, embedded, false, false, '   ');

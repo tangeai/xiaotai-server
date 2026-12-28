@@ -216,7 +216,10 @@ export default function Roles() {
         else await showRole(saved);
         return;
       }
-      const result = await request<Role>('/v1/ai/roles' + (selected.id ? '/' + encodeURIComponent(selected.id) : ''), selected.id ? 'PUT' : 'POST', payload);
+      const result = await request<Role>('/v1/ai/roles' + (selected.id ? '/' + encodeURIComponent(selected.id) : ''), selected.id ? 'PUT' : 'POST', payload).catch(error => {
+        if (w.alive.current) void Taro.showToast({ title: tr('保存失败，修改已保留，请重试'), icon: 'none' });
+        throw error;
+      });
       const id = result.id || selected.id;
       if (!id) throw new Error('保存结果暂不可用，请重新加载角色列表');
       const saved: Entry = { ...selected, ...payload, ...result, id };

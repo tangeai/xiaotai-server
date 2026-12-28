@@ -28,7 +28,7 @@ export function Panel({
   const [editing, edit] = useState(false);
   const [pending, confirm] = useState<Command>();
   const dialog = useRef<HTMLDialogElement>(null);
-  const blocked = !state.connected || state.connecting || state.microphone === 'sending' || !!state.inCall;
+  const blocked = !state.connected || state.connecting || state.microphone === 'sending' || state.microphone === 'starting' || !!state.inCall;
   const holds = media?.holds;
   const unavailable = blocked || editing || !!pending;
   const spaceTarget = useRef<HTMLButtonElement>();
@@ -151,7 +151,7 @@ export function Panel({
         type="button"
         className={className}
         data-control={id}
-        data-held={id.startsWith('dpad_') && holds?.isHeld(id) || undefined}
+        data-held={id.startsWith('dpad_') && hold ? holds?.isHeld(id) : undefined}
         disabled={blocked}
         aria-label={id.startsWith('dpad_') ? id : label}
         aria-pressed={!!state.active?.[id]}
