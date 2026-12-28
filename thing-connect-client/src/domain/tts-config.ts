@@ -31,6 +31,10 @@ export function speechLevelValues(model: string, setting: 'rate' | 'pitch'): rea
   if (model === 'seed-tts-2.0') return setting === 'rate' ? [-20, 0, 20] : [-2, 0, 2];
   return [0.8, 1, 1.2];
 }
+export function speechLevelValue(levels: readonly number[], position: number): number | undefined {
+  if (!Number.isFinite(position)) return;
+  return levels[Math.max(0, Math.min(levels.length - 1, Math.round(position)))];
+}
 export function speechLevelIndex(value: number, levels: readonly number[]): number {
   return levels.reduce((closest, next, index) => Math.abs(next - value) < Math.abs(levels[closest] - value) ? index : closest, 1);
 }

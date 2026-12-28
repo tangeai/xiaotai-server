@@ -170,6 +170,10 @@ page,.h5-body,body{margin:0;background:#f7f7f7;color:#191919;font-family:-apple-
 @media (max-width:350px){.role-identity>.field{flex-basis:100%}
 }
 .role-speech-heading{display:flex;align-items:center;gap:16px;min-height:80px;border-top:1px solid #edf0ee;color:#333}
+.page .role-speech-scale .speech-choice{margin:0;padding:0;min-width:88px;min-height:88px;background:transparent;color:inherit;font-size:inherit;line-height:88px;border:0}
+.page .role-speech-scale .speech-choice:after{border:0}
+.page .role-speech-scale .speech-choice.selected{font-weight:700;color:#087544}
+.page .role-speech-scale .speech-choice[disabled=true]{color:#78847d}
 .role-speech-hover{opacity:.65}
 .role-speech-chevron{width:12px;height:12px;box-sizing:border-box;border-right:2px solid #888;border-bottom:2px solid #888;transform:rotate(-45deg);margin:0 4px}
 .role-speech-chevron.is-open{transform:rotate(45deg)}

@@ -1,4 +1,4 @@
-import { configureVoice, voiceSettings } from './tts-config.ts';
+import { configureVoice, supportedVoiceModel, voiceSettings } from './tts-config.ts';
 export const llmModels = [
   { id: 'qwen3.5-flash', provider: 'ali-llm' },
   { id: 'qwen3.7-flash', provider: 'ali-llm' },
@@ -38,6 +38,19 @@ export function editableProviders(role: Role) {
   const config = role.service_config?.config;
   return { custom, llm: custom && (!config?.llm?.provider || config.llm.provider === 'ali-llm' || config.llm.provider === 'doubao'), tts: custom && (!config?.tts?.provider || config.tts.provider === 'ali-tts' || config.tts.provider === 've-seed-tts-2') };
 }
+// A saved voice/model pair remains usable while the voice catalog is unavailable.
+export function editableVoice(role: Role, draft: RoleDraft, voices: Voice[]): Voice | undefined {
+  if (!editableProviders(role).tts || !draft.voice) return;
+  const old = role.service_config?.config?.tts;
+  const model = draft.voiceModel || old?.provider_params?.model;
+  const match = findVoice(voices, draft.voice, model);
+  if (match && supportedVoiceModel(match.model)) return match;
+  const saved = voiceSettings(old).voice || role.user_params?.voice;
+  if (draft.voice === saved && model && model === old?.provider_params?.model && supportedVoiceModel(model)) {
+    return { id: draft.voice, name: '', model };
+  }
+}
+
 // Preserve fields this editor does not own, including service credentials and
 // inherited providers. Clearing an override is different from a blank provider.
 export function rolePayload(previous: Role, draft: RoleDraft, voices: Voice[]): Role {
@@ -47,7 +60,6 @@ export function rolePayload(previous: Role, draft: RoleDraft, voices: Voice[]): 
   if (!previous.id && !['cn01', 'sg01'].includes(draft.region)) throw new Error('请选择国内或海外地域');
   if (draft.welcomeMode === 'ai' && !draft.welcomePrompt.trim()) throw new Error('请输入 AI 欢迎语提示词');
   const edits = editableProviders(previous), old = previous.service_config?.config || {};
-  const voice = findVoice(voices, draft.voice, draft.voiceModel || old.tts?.provider_params?.model);
   const previousVoice = voiceSettings(old.tts);
   const previousVoiceID = previousVoice.voice || previous.user_params?.voice || '';
   const config = { ...old };
@@ -62,10 +74,13 @@ export function rolePayload(previous: Role, draft: RoleDraft, voices: Voice[]): 
     }
   }
   if (edits.tts) {
+    if (!draft.voice && !previousVoiceID && (draft.rate !== previousVoice.rate || draft.pitch !== previousVoice.pitch)) {
+      throw new Error('请先选择带有支持音色的角色类型，再调整语速和语调。');
+    }
     if (!draft.voice) { if (previousVoiceID) delete config.tts; }
-    else if (!previous.service_config || draft.voice !== previousVoiceID || (draft.voiceModel && draft.voiceModel !== old.tts?.provider_params?.model) || draft.rate !== previousVoice.rate || draft.pitch !== previousVoice.pitch) {
-      const target = voice || (draft.voice === previousVoiceID ? { id: draft.voice, name: '', model: old.tts?.provider_params?.model || '' } : undefined);
-      if (!target || (draft.voiceModel && target.model !== draft.voiceModel)) throw new Error('音色信息暂不可用，请重新加载音色列表');
+    else if (draft.voice !== previousVoiceID || (draft.voiceModel && draft.voiceModel !== old.tts?.provider_params?.model) || draft.rate !== previousVoice.rate || draft.pitch !== previousVoice.pitch) {
+      const target = editableVoice(previous, draft, voices);
+      if (!target) throw new Error('音色信息暂不可用，请重新加载音色列表');
       config.tts = configureVoice(old.tts, target, draft.rate, draft.pitch);
     }
   }

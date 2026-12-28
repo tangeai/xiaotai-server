@@ -1,13 +1,14 @@
 import { tr } from '../../platform/translate';
 import Taro, { useDidHide } from '@tarojs/taro';
+import { SpeechSlider } from '../../platform/speech-slider';
 import { Button } from '../../platform/button';
-import { Checkbox, CheckboxGroup, Picker, Slider, Switch, Text, Textarea, View } from '@tarojs/components';
+import { Checkbox, CheckboxGroup, Picker, Switch, Text, Textarea, View } from '@tarojs/components';
 import { useEffect, useRef, useState } from 'react';
 import { Action, Field, Notice, SearchField, Sheet } from '../../components/ui';
 import { request, errorText } from '../../services/api';
-import { resetWelcomeMode, editableProviders, findVoice, llmModels, roleRegionLabel, type Role, type RoleDraft, type Voice } from '../../domain/roles';
+import { resetWelcomeMode, editableProviders, editableVoice, findVoice, llmModels, roleRegionLabel, type Role, type RoleDraft, type Voice } from '../../domain/roles';
 import { availableRoleTypes, typeVoiceLabel, typeVoicePatch, roleTypePatch, selectedRoleType, type RoleType } from '../../domain/role-types';
-import { speechLevelIndex, speechLevelValues } from '../../domain/tts-config';
+import { speechLevelIndex, speechLevelValue, speechLevelValues } from '../../domain/tts-config';
 
 import type { PluginSnapshot } from './role-file';
 import { ConfigDetails } from './config-details';
@@ -24,6 +25,10 @@ export function RoleEditor({ role, draft, voices, busy, patch, filePlugins }: {
   const alive = useRef(true), choosing = useRef(false), reading = useRef(false), player = useRef<ReturnType<typeof Taro.createInnerAudioContext>>();
   const providers = editableProviders(role), readonly = !!role.preset, disabled = busy || readonly;
   const chosen = selectedRoleType(draft, types), voice = findVoice(voices, draft.voice, draft.voiceModel);
+  const target = editableVoice(role, draft, voices);
+  const speechHint = readonly ? tr('默认角色不可编辑') : !providers.tts ? tr('当前服务不支持编辑语音设置。')
+    : !target ? tr('请先选择带有支持音色的角色类型，再调整语速和语调。') : '';
+  const speechDisabled = disabled || !target;
   const typeVoice = chosen && findVoice(voices, chosen.voice_id, chosen.voice_model);
   const differentVoice = chosen && (chosen.voice_id !== draft.voice || chosen.voice_model !== (draft.voiceModel || voice?.model));
   const custom = draft.customPrompt || !chosen || draft.prompt !== chosen.prompt;
@@ -102,16 +107,26 @@ export function RoleEditor({ role, draft, voices, busy, patch, filePlugins }: {
       {readonly ? <ReadonlyRoleText label={tr('角色设定')} value={draft.prompt} /> :
         <Textarea className='textarea' maxlength={-1} value={draft.prompt} disabled={disabled || !custom} placeholder={tr("选择角色类型带入默认设定，或填写自定义角色设定")} onInput={e => patch({ prompt: e.detail.value, customPrompt: true })} />}
       <Button className='role-speech-heading' ariaLabel={speech ? tr("收起语音设置") : tr("展开语音设置")} onClick={() => { stop(); setSpeech(!speech); }}><View className={'role-speech-chevron' + (speech ? ' is-open' : '')} /><Text>{tr("语音设置")}</Text></Button>
-      {speech && <><View className='row between'><Text>{tr("当前声音：")}{voice?.name || draft.voice || tr("沿用基础配置")}</Text>{voice?.sample_url && <Action disabled={busy} onClick={() => preview(voice, 'current')}>{playing === 'current' ? tr("停止") : tr("试听")}</Action>}</View>{(['rate', 'pitch'] as const).map(setting => {
-        const levels = speechLevelValues(draft.voiceModel || voice?.model || '', setting), labels = setting === 'rate' ? ['慢', '标准', '快'] : ['低', '标准', '高'];
-        const label = tr(setting === 'rate' ? '回复速度' : '回复音调');
+      {speech && <><View className='row between'><Text>{tr("当前声音：")}{voice?.name || draft.voice || tr("沿用基础配置")}</Text>{voice?.sample_url && <Action disabled={busy} onClick={() => preview(voice, 'current')}>{playing === 'current' ? tr("停止") : tr("试听")}</Action>}</View>
+      {speechHint && <Text className='muted'>{speechHint}</Text>}
+      {(['rate', 'pitch'] as const).map(setting => {
+        const levels = speechLevelValues(target?.model || draft.voiceModel || '', setting);
+        const labels = (setting === 'rate' ? ['慢', '标准', '快'] : ['低', '标准', '高']).map(item => tr(item));
+        const label = tr(setting === 'rate' ? '语速' : '语调');
         const index = speechLevelIndex(draft[setting], levels);
+        function select(value: number) {
+          const next = speechLevelValue(levels, value);
+          if (!speechDisabled && next !== undefined) patch({ [setting]: next });
+        }
         return <View className='field' key={setting}>
-          <Text className='label'>{label}</Text>
-          <RoleEditControl readonly={readonly} label={label} value={tr(labels[index])}>
-            <Slider className='role-speech-slider' min={0} max={2} step={1} value={index} disabled={disabled || !providers.tts} activeColor={disabled || !providers.tts ? '#b8bfbb' : '#07c160'} backgroundColor='#e5e9e7' blockSize={20} onChange={e => patch({ [setting]: levels[e.detail.value] })} />
+          <Text className='label'>{label} · {labels[index]}</Text>
+          <RoleEditControl readonly={readonly} label={label} value={labels[index]}>
+            <SpeechSlider label={label} valueText={labels[index]} index={index} disabled={speechDisabled} select={select} />
           </RoleEditControl>
-          <View className='role-speech-scale'>{labels.map(label => <Text key={label}>{tr(label)}</Text>)}</View>
+          <View className='role-speech-scale'>{labels.map((text, i) =>
+            <Button key={i} className={'speech-choice' + (index === i ? ' selected' : '')}
+              disabled={speechDisabled} ariaLabel={label + ' · ' + text} aria-pressed={index === i}
+              onClick={() => select(i)}>{text}</Button>)}</View>
         </View>;
       })}</>}
     </View>}

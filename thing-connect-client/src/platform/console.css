@@ -235,3 +235,6 @@ body,.taro_page { background:#f4f6f5 }
   .discard-confirmation-button:hover {background:#e1ebe6}
   .discard-confirmation-discard:hover {background:#fde3e3}
 }
+.page input.role-speech-slider {display:block;width:100%;margin:0;height:44px;accent-color:#087544;cursor:pointer;touch-action:pan-y}
+.page input.role-speech-slider:disabled {cursor:default}
+.page input.role-speech-slider:focus-visible,.page .speech-choice:focus-visible {outline:3px solid #087544;outline-offset:2px}
