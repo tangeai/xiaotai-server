@@ -84,7 +84,12 @@ export class MediaSession {
     this.changed = changed;
     this.shouldPrepareAudio = shouldPrepareAudio;
   }
-  readonly holds = new Holds((...args) => this.sendControl(...args));
+  readonly holds = new Holds(
+    (...args) => this.sendControl(...args),
+    (control) => {
+      if (control.startsWith('dpad_')) this.emit({});
+    },
+  );
   private sequence = 0;
   private latest = new Map<string, string>();
   private toastTimer?: ReturnType<typeof setTimeout>;
