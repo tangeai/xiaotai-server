@@ -260,6 +260,7 @@
   "海外": "International",
   "语音设置": "Voice settings",
   "保存失败，修改已保留，请重试": "Save failed. Your edits are still here. Please try again.",
+  "语音引擎与音色模型不匹配，请在角色类型中重新选择支持的音色。": "The speech engine and voice model do not match. Select a supported voice again under Role type.",
   "语速": "Speech rate",
   "语调": "Pitch",
   "当前服务不支持编辑语音设置。": "This service does not support editing speech settings.",

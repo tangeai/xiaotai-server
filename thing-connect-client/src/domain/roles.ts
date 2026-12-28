@@ -1,4 +1,4 @@
-import { configureVoice, supportedVoiceModel, voiceSettings } from './tts-config.ts';
+import { configureVoice, supportedVoiceModel, voiceConflict, voiceSettings } from './tts-config.ts';
 export const llmModels = [
   { id: 'qwen3.5-flash', provider: 'ali-llm' },
   { id: 'qwen3.7-flash', provider: 'ali-llm' },
@@ -19,7 +19,7 @@ export function findVoice(voices: Voice[], id: string, model?: string): Voice | 
   const matches = voices.filter(voice => voice.id === id && (!model || voice.model === model));
   return matches.length === 1 ? matches[0] : undefined;
 }
-export interface RoleDraft { video: boolean | undefined; region: string; typeId: string; typeRevision: number; voiceModel?: string; customPrompt: boolean | undefined; name: string; description: string; prompt: string; welcome: string; welcomeMode: 'static' | 'ai'; welcomePrompt: string; voice: string; model: string; rate?: number; pitch?: number; memory: boolean; knowledge: string; mcp: string[]; plugins: string[] }
+export interface RoleDraft { video: boolean | undefined; region: string; typeId: string; typeRevision: number; voiceModel?: string; voiceProvider?: string; customPrompt: boolean | undefined; name: string; description: string; prompt: string; welcome: string; welcomeMode: 'static' | 'ai'; welcomePrompt: string; voice: string; model: string; rate?: number; pitch?: number; memory: boolean; knowledge: string; mcp: string[]; plugins: string[] }
 export const defaultWelcomeText = '你好呀，今天过得怎么样？';
 export const defaultWelcomePrompt = '请用温暖自然的语气向用户打招呼，控制在20字以内，每次尽量换一种表达。';
 export function resetWelcomeMode(ai: boolean): Pick<RoleDraft, 'welcomeMode' | 'welcome' | 'welcomePrompt'> {
@@ -30,7 +30,7 @@ export function draftOf(role: Role): RoleDraft {
   const component = role.service_config?.config?.tts;
   const tts = voiceSettings(component);
   return { video: role.agent_config?.video?.enable, region: role.region || (role.id ? '' : 'cn01'), typeId: role.user_params?.role_type_id || '', typeRevision: role.user_params?.role_type_revision || 0, customPrompt: role.user_params?.role_type_custom, name: role.name || '', description: role.user_params?.description || '', prompt: role.agent_config?.prompt || '', welcome: role.agent_config?.welcome_text ?? (role.id ? '' : defaultWelcomeText), welcomeMode: role.agent_config?.welcome_prompt?.trim() ? 'ai' : 'static', welcomePrompt: role.agent_config?.welcome_prompt || '',
-    voiceModel: component?.provider_params?.model || '', voice: tts.voice || role.user_params?.voice || '', model: role.service_config?.config?.llm?.provider_params?.model || (role.id ? '' : 'qwen3.5-flash'), rate: tts.rate, pitch: tts.pitch,
+    voiceProvider: component?.provider, voiceModel: component?.provider_params?.model || '', voice: tts.voice || role.user_params?.voice || '', model: role.service_config?.config?.llm?.provider_params?.model || (role.id ? '' : 'qwen3.5-flash'), rate: tts.rate, pitch: tts.pitch,
     memory: role.agent_config?.ali_memory?.enable === true, knowledge: role.agent_config?.ali_rag?.index_id || '', mcp: [...(role.agent_config?.mcp_tools || [])], plugins: [...(role.agent_config?.device_plugins || [])] };
 }
 export function editableProviders(role: Role) {
@@ -44,6 +44,9 @@ export function editableVoice(role: Role, draft: RoleDraft, voices: Voice[]): Vo
   const old = role.service_config?.config?.tts;
   const model = draft.voiceModel || old?.provider_params?.model;
   const match = findVoice(voices, draft.voice, model);
+  // Only an explicit voice selection changes the draft provider. Catalog
+  // resolution alone must never switch engines and drop provider settings.
+  if (voiceConflict(draft.voiceProvider, model || match?.model)) return;
   if (match && supportedVoiceModel(match.model)) return match;
   const saved = voiceSettings(old).voice || role.user_params?.voice;
   if (draft.voice === saved && model && model === old?.provider_params?.model && supportedVoiceModel(model)) {
@@ -78,7 +81,7 @@ export function rolePayload(previous: Role, draft: RoleDraft, voices: Voice[]): 
       throw new Error('请先选择带有支持音色的角色类型，再调整语速和语调。');
     }
     if (!draft.voice) { if (previousVoiceID) delete config.tts; }
-    else if (draft.voice !== previousVoiceID || (draft.voiceModel && draft.voiceModel !== old.tts?.provider_params?.model) || draft.rate !== previousVoice.rate || draft.pitch !== previousVoice.pitch) {
+    else if (draft.voiceProvider !== old.tts?.provider || draft.voice !== previousVoiceID || (draft.voiceModel && draft.voiceModel !== old.tts?.provider_params?.model) || draft.rate !== previousVoice.rate || draft.pitch !== previousVoice.pitch) {
       const target = editableVoice(previous, draft, voices);
       if (!target) throw new Error('音色信息暂不可用，请重新加载音色列表');
       config.tts = configureVoice(old.tts, target, draft.rate, draft.pitch);
@@ -88,7 +91,7 @@ export function rolePayload(previous: Role, draft: RoleDraft, voices: Voice[]): 
     agent_config: { ...previous.agent_config, ...(edits.custom && draft.video !== undefined ? { video: { ...previous.agent_config?.video, enable: draft.video } } : {}), prompt: draft.prompt.trim(), welcome_text: draft.welcomeMode === 'ai' ? '' : draft.welcome.trim(), welcome_prompt: draft.welcomeMode === 'ai' ? draft.welcomePrompt.trim() : '', ali_memory: { ...previous.agent_config?.ali_memory, enable: draft.memory },
       ali_rag: draft.knowledge ? { ...previous.agent_config?.ali_rag, index_id: draft.knowledge } : null, mcp_tools: [...draft.mcp], device_plugins: [...draft.plugins] },
     service_config: edits.custom ? { ...previous.service_config, ...(previous.service_config ? {} : { name: 'default' }), type: 'custom-compose', config } : previous.service_config,
-    user_params: { ...previous.user_params, description: draft.description.trim(), voice: draft.voice || undefined, role_type_id: draft.typeId || undefined, role_type_revision: draft.typeId ? draft.typeRevision : undefined, role_type_custom: draft.typeId ? draft.customPrompt : undefined } };
+    user_params: { ...previous.user_params, description: draft.description.trim(), ...(config.tts !== old.tts ? { voice: draft.voice || undefined } : {}), role_type_id: draft.typeId || undefined, role_type_revision: draft.typeId ? draft.typeRevision : undefined, role_type_custom: draft.typeId ? draft.customPrompt : undefined } };
 }
 
 export function roleRegionLabel(region?: string): string {

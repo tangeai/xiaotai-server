@@ -18,6 +18,10 @@ async function verify(engine, mobile) {
       if (!p.startsWith('/v1/')) return route.fulfill({ path: path.join(build, 'index.html') });
       let data = { items: [] };
       if (p === '/v1/ai/voices') data = { items: voices };
+      if (p === '/v1/ai/role-types') data = { items: voices.map(voice => ({
+        id: voice.model, name: '类型', voice_id: voice.id, voice_model: voice.model,
+        prompt: '设定', revision: 1, sort_order: 0,
+      })) };
       if (p === '/v1/user/device/list') data = [{ device_id: 'fixture', device_name: '客厅', status: 1 }];
       if (p === '/v1/user/device/shares') data = [];
       if (p === '/v1/ai/roles') data = { items: [{ id: 'r', name: role.name }] };
@@ -268,6 +272,38 @@ async function verify(engine, mobile) {
         await verifyStoredVoice('ve-seed-tts-2', 13, -2, k, true);
         await verifyStoredVoice('ali-tts', 1.15, 0.8, k);
       }
+      // A catalog match is not permission to discard an explicit provider.
+      const model = 'seed-tts-2.0';
+      const conflict = { provider: 'ali-tts', provider_params: { model, voice: 'v', rate: 1, pitch: 1, volume: 70 } };
+      role = structuredClone(legacy);
+      delete role.user_params;
+      role.service_config.config.tts = conflict;
+      voices = [catalog[0]];
+      await open();
+      const hint = page.getByText(/语音引擎与音色模型不匹配/);
+      await hint.waitFor();
+      for (const control of await sliders.all()) assert.ok(await control.isDisabled());
+      for (const choice of await page.locator('.speech-choice').all()) assert.ok(await choice.isDisabled());
+      assert.equal(await save.getAttribute('aria-disabled'), 'true');
+      await page.locator('.role-form input:not([type=range])').first().fill('改名保留配置');
+      for (const config of await saveAndReopen()) {
+        assert.deepEqual(config.tts, conflict);
+        assert.deepEqual(config.asr, legacy.service_config.config.asr);
+      }
+      assert.equal(role.name, '改名保留配置');
+      await hint.waitFor();
+      await page.locator('.role-form .role-select').first().click();
+      await page.locator('.role-type-name').click();
+      await hint.waitFor({ state: 'detached' });
+      await page.locator('.role-speech-scale').first().locator('.speech-choice').last().click();
+      for (const config of await saveAndReopen()) {
+        assert.deepEqual(config.tts, { provider: 've-seed-tts-2', provider_params: {
+          model, audio: { voice_type: 'v', speech_rate: 20, pitch_rate: 0 },
+        } });
+        assert.deepEqual(config.asr, legacy.service_config.config.asr);
+      }
+      assert.equal(await sliders.first().getAttribute('aria-valuetext'), '快');
+      assert.equal(await sliders.last().getAttribute('aria-valuetext'), '标准');
     }
     console.log(engine.name(), mobile ? 'touch' : 'desktop', 'passed');
   } finally { await browser.close(); }

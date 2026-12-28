@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { typeVoicePatch } from '../src/domain/role-types.ts';
 import { draftOf, editableVoice, rolePayload, type Role } from '../src/domain/roles.ts';
 import { speechLevelIndex, speechLevelValue, speechLevelValues } from '../src/domain/tts-config.ts';
 
@@ -102,4 +103,36 @@ test('Seed model with no provider preserves raw audio overrides without guessing
   assert.deepEqual(saved.service_config?.config?.tts?.provider_params?.audio, { ...params.audio, pitch_rate: 2 });
   const other = { ...role, service_config: { config: { tts: { provider: 'custom', provider_params: params } } } };
   assert.equal(editableVoice(other, draftOf(other), []), undefined);
+});
+
+test('an explicit provider conflict requires a new voice selection even with a unique catalog match', () => {
+  for (const [provider, model] of [['ali-tts', 'seed-tts-2.0'], ['ve-seed-tts-2', 'cosyvoice-v3']]) {
+    const params = provider === 'ali-tts' ? { model, voice: 'v', rate: 1, pitch: 1, volume: 70 }
+      : { model, audio: { voice_type: 'v', speech_rate: 0, pitch_rate: 0, volume: 70 } };
+    const config = { tts: { provider, provider_params: params }, asr: { provider: 'custom' } };
+    const role = { id: 'r', name: '角色', service_config: { name: 'default', type: 'custom-compose', config } };
+    const draft = draftOf(role);
+    const voices = [{ id: 'v', model, name: '音色' }];
+    for (const catalog of [voices, []]) {
+      assert.equal(editableVoice(role, draft, catalog), undefined);
+      const renamed = rolePayload(role, { ...draft, name: '改名' }, catalog);
+      assert.deepEqual(renamed.service_config, role.service_config);
+      assert.equal(renamed.user_params?.voice, undefined);
+      assert.throws(() => rolePayload(role, { ...draft, rate: 20 }, catalog), /音色/);
+    }
+    const type = { id: 'type', name: '类型', voice_id: 'v', voice_model: model, prompt: '', sort_order: 0, revision: 1 };
+    const selected = { ...draft, ...typeVoicePatch(draft, type) };
+    assert.equal(editableVoice(role, selected, voices)?.model, model);
+    const repaired = rolePayload(role, selected, voices);
+    assert.equal(repaired.service_config?.config?.tts?.provider, model === 'seed-tts-2.0' ? 've-seed-tts-2' : 'ali-tts');
+    assert.deepEqual(repaired.service_config?.config?.asr, config.asr);
+  }
+});
+
+test('reselecting the same Seed model on a providerless role retains its raw values', () => {
+  const model = 'seed-tts-2.0';
+  const type = { id: 'type', name: '类型', voice_id: 'v', voice_model: model, prompt: '', sort_order: 0, revision: 1 };
+  const draft = { ...draftOf({}), voice: 'v', voiceModel: model, rate: 13, pitch: -2 };
+  const selected = { ...draft, ...typeVoicePatch(draft, type) };
+  assert.deepEqual([selected.rate, selected.pitch], [13, -2]);
 });

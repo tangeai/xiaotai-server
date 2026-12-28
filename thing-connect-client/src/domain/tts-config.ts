@@ -1,7 +1,15 @@
 import type { ComponentConfig, Voice } from './roles.ts';
 
+export function voiceProvider(model: string) {
+  if (model === 'seed-tts-2.0') return 've-seed-tts-2';
+  if (model === 'cosyvoice-v3' || model === 'cosyvoice-v3-flash') return 'ali-tts';
+}
 export function supportedVoiceModel(model: string): boolean {
-  return model === 'cosyvoice-v3' || model === 'cosyvoice-v3-flash' || model === 'seed-tts-2.0';
+  return !!voiceProvider(model);
+}
+export function voiceConflict(provider: string | undefined, model: string | undefined): boolean {
+  const expected = model && voiceProvider(model);
+  return !!provider && !!expected && provider !== expected;
 }
 export function seedTTS(tts?: ComponentConfig): boolean {
   // Legacy roles can carry Seed audio overrides with only the model specified.
@@ -18,11 +26,11 @@ export function voiceSettings(tts?: ComponentConfig) {
 // Keep provider-specific fields on same-provider edits; never carry credentials
 // or model options into another provider's configuration.
 export function configureVoice(old: ComponentConfig | undefined, voice: Voice, rate?: number, pitch?: number): ComponentConfig {
-  if (!supportedVoiceModel(voice.model)) throw new Error('当前音色模型暂不支持，请重新选择音色');
-  const seed = voice.model === 'seed-tts-2.0', provider = seed ? 've-seed-tts-2' : 'ali-tts';
+  const provider = voiceProvider(voice.model);
+  if (!provider) throw new Error('当前音色模型暂不支持，请重新选择音色');
   const same = !old?.provider || old.provider === provider;
   const previous = same ? old?.provider_params : undefined;
-  if (seed) {
+  if (provider === 've-seed-tts-2') {
     if ((rate !== undefined && (!Number.isInteger(rate) || rate < -50 || rate > 100)) ||
         (pitch !== undefined && (!Number.isInteger(pitch) || pitch < -12 || pitch > 12))) throw new Error('语速应为 -50 至 100、音调应为 -12 至 12 的整数');
     return { ...(same ? old : {}), provider, provider_params: { ...previous, model: voice.model, audio: { ...previous?.audio, voice_type: voice.id,
