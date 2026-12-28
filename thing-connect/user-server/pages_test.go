@@ -4,6 +4,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -28,6 +29,9 @@ func TestDefaultUserPagesServeClientEntriesWithoutAPIFallback(t *testing.T) {
 	for _, path := range []string{"/login", "/register", "/forgot-password", "/devices", "/bind", "/player", "/contacts", "/agent", "/room", "/account", "/legal", "/history", "/recognition", "/notifications"} {
 		w := httptest.NewRecorder()
 		r.ServeHTTP(w, httptest.NewRequest("GET", path+"?device_id=old-device", nil))
+		if path == "/bind" && w.Header().Get("Referrer-Policy") != "no-referrer" {
+			t.Fatal("bind referrer policy")
+		}
 		want := "console"
 		if path == "/player" {
 			want = "player"
@@ -60,6 +64,7 @@ func TestDefaultUserPagesServeClientEntriesWithoutAPIFallback(t *testing.T) {
 			}
 		}
 	}
+	checkBindQR(t, r)
 	for old, target := range map[string]string{
 		"/static/public-guide.html": "/getting-started",
 		"/static/app/index.html":    "/devices",
@@ -79,7 +84,7 @@ func TestDefaultUserPagesServeClientEntriesWithoutAPIFallback(t *testing.T) {
 			t.Fatalf("legacy page %s: %d %s", old, w.Code, w.Header().Get("Location"))
 		}
 	}
-	for _, path := range []string{"/v1/missing", "/v1/internal/missing", "/missing", "/device-share/qr/other"} {
+	for _, path := range []string{"/v1/missing", "/v1/internal/missing", "/missing", "/device-share/qr/other", "/bind/qr/other"} {
 		w := httptest.NewRecorder()
 		r.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
 		if w.Code != 404 {
@@ -90,5 +95,37 @@ func TestDefaultUserPagesServeClientEntriesWithoutAPIFallback(t *testing.T) {
 func TestUserPagesRequireBuildArtifact(t *testing.T) {
 	if err := registerUserPages(gin.New(), t.TempDir()); err == nil {
 		t.Fatal("missing frontend build must be detected")
+	}
+}
+
+func checkBindQR(t *testing.T, r *gin.Engine) {
+	t.Helper()
+	const entry = "/bind/qr/open"
+	check := func(method, query string, status int) *httptest.ResponseRecorder {
+		t.Helper()
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(method, entry+query, nil))
+		h := w.Header()
+		if w.Code != status || (status != 404 && (h.Get("Cache-Control") != "no-store" || h.Get("Referrer-Policy") != "no-referrer" || h.Get("X-Robots-Tag") != "noindex, nofollow")) {
+			t.Fatalf("%s %s: %d %v", method, query, w.Code, h)
+		}
+		return w
+	}
+	check("POST", "", 404)
+	w := check("HEAD", "?code=123456", 204)
+	if w.Body.Len() != 0 || w.Header().Get("X-ThingConnect-Bind-QR") != "1" {
+		t.Fatal("bind probe", w.Header())
+	}
+	for query, want := range map[string]string{
+		"": "", "?code=123456": "?code=123456", "?device_id=tirz00000001": "?device_id=TIRZ00000001",
+		"?code=123456&utm=1": "?code=123456", "?device_id=TIRZ00000001&code=000001": "?code=000001",
+		"?code=bad&device_id=TIRZ00000001": "", "?code&code=123456": "", "?code=123456&code=654321": "",
+		"?device_id=TIRZ00000001&device_id": "", "?code": "", "?device_id=sn_TIRZ00000001": "",
+		"?code=%31%32%33%34%35%36": "", "?code=123456%0d%0a": "", "?device_id=//example.org": "",
+		"?code=123456&" + strings.Repeat("a", 2037): "",
+	} {
+		if got := check("GET", query, 302).Header().Get("Location"); got != "/bind"+want {
+			t.Errorf("%s: %q", query, got)
+		}
 	}
 }

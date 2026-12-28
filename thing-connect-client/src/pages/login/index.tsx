@@ -1,4 +1,5 @@
-import { activeScannedShare } from '../../platform/share-scan';
+import { bindPage } from '../../domain/device-bind';
+import { activeScannedShare, peekPendingBind } from '../../platform/share-scan';
 import { sharePage } from '../../domain/device-sharing';
 import { afterBrowserLogin, browserAuthQuery } from '../../platform/console-session';
 import { pageLanguage, translateAuth as translate, useAuthLanguage } from '../../platform/auth-language';
@@ -37,6 +38,7 @@ export default function Login() {
 
 export function AuthPage({ initialMode }: { initialMode?: Mode } = {}) {
   const notification = useRef('');
+  const pendingBind = useRef(false);
   const pendingShare = useRef(false);
   const [mode, setMode] = useState<Mode>(() => initialMode ?? (process.env.TARO_ENV !== 'h5' && !hasSuccessfulLogin() ? 'register' : 'login'));
   const [step, setStep] = useState<RegistrationStep>('account');
@@ -93,12 +95,15 @@ export function AuthPage({ initialMode }: { initialMode?: Mode } = {}) {
     if (options.notification && /^[0-9a-f-]{36}$/.test(options.notification)) notification.current = options.notification;
     pendingShare.current = process.env.TARO_ENV === 'weapp' && activeScannedShare() &&
       (String(options.device_share) === '1' || initialMode === 'reset');
+    pendingBind.current = process.env.TARO_ENV === 'weapp' && Boolean(peekPendingBind()) &&
+      (options.device_bind === '1' || initialMode === 'reset' || initialMode === 'register');
     const nextMode = initialMode === 'reset' || options.mode === 'reset' ? 'reset'
-      : options.tab === 'login' ? 'login' : options.tab === 'register' ? 'register' : pendingShare.current ? 'login' : mode;
+      : options.tab === 'login' ? 'login'
+      : options.tab === 'register' || initialMode === 'register' ? 'register'
+      : pendingShare.current || pendingBind.current ? 'login' : mode;
     if (nextMode !== 'reset' && token()) {
       if (process.env.TARO_ENV === 'h5') location.replace(afterBrowserLogin());
-      else if (pendingShare.current) void returnToShare();
-      else void Taro.switchTab({ url: '/pages/devices/index' });
+      else void completeWeappAuth(true);
       return;
     }
     setMode(nextMode);
@@ -113,6 +118,19 @@ export function AuthPage({ initialMode }: { initialMode?: Mode } = {}) {
     if (options.expired) setNotice(tr("登录状态已过期，请重新登录"));
     void loadConfig();
   });
+
+  async function completeWeappAuth(alreadySignedIn = false) {
+    if (pendingShare.current && activeScannedShare()) return returnToShare();
+    if (pendingBind.current && peekPendingBind()) return returnToBind();
+    if (alreadySignedIn) return Taro.switchTab({ url: '/pages/devices/index' });
+    return Taro.reLaunch({ url: notification.current ? '/pages/notifications/index?ref=' + encodeURIComponent(notification.current) : '/pages/devices/index' });
+  }
+
+  async function returnToBind() {
+    const pages = Taro.getCurrentPages();
+    if (pages[pages.length - 2]?.route === bindPage.slice(1)) await Taro.navigateBack();
+    else await Taro.reLaunch({ url: bindPage });
+  }
 
   async function returnToShare() {
     const pages = Taro.getCurrentPages();
@@ -176,12 +194,14 @@ export function AuthPage({ initialMode }: { initialMode?: Mode } = {}) {
     if (lock.current) return;
     if (account) passAuthAccount(next, account);
     const page = next === 'reset' ? 'forgot-password' : next;
-    const query = notification.current && next !== 'reset' ? '?notification=' + encodeURIComponent(notification.current) : '';
+    let query = notification.current && next !== 'reset' ? '?notification=' + encodeURIComponent(notification.current) : '';
+    const marker = pendingBind.current ? 'device_bind=1' : pendingShare.current ? 'device_share=1' : '';
+    if (marker) query += (query ? '&' : '?') + marker;
     if (process.env.TARO_ENV === 'h5') {
       location.assign('/' + page + browserAuthQuery(query));
     } else if (next === 'login') {
       const pages = Taro.getCurrentPages();
-      if (pendingShare.current && pages[pages.length - 2]?.route === 'pages/login/index') void Taro.navigateBack();
+      if ((pendingShare.current || pendingBind.current) && pages[pages.length - 2]?.route === 'pages/login/index') void Taro.navigateBack();
       else void Taro.reLaunch({ url: '/pages/login/index?tab=login' + (query ? '&' + query.slice(1) : '') });
     } else {
       void Taro.navigateTo({ url: '/pages/' + page + '/index' + query });
@@ -276,8 +296,7 @@ export function AuthPage({ initialMode }: { initialMode?: Mode } = {}) {
             location.replace(notification.current ? '/notifications?ref=' + encodeURIComponent(notification.current) : afterBrowserLogin());
             return;
           }
-          if (pendingShare.current && activeScannedShare()) await returnToShare();
-          else await Taro.reLaunch({ url: notification.current ? '/pages/notifications/index?ref=' + encodeURIComponent(notification.current) : '/pages/devices/index' });
+          await completeWeappAuth();
         }
       }
     } catch (e) {

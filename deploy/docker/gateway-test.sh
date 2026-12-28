@@ -14,7 +14,10 @@ if [[ -n ${COMPOSE_BIN:-} ]]; then compose=("$COMPOSE_BIN"); fi
 stack="$scratch/deploy/docker"
 mkdir -p "$stack" "$scratch/thing-connect/deploy/emqx"
 cp ../../thing-connect/deploy/emqx/acl.conf "$scratch/thing-connect/deploy/emqx/"
-cp -R docker-compose.yml init-configs.sh nginx templates emqx "$stack/"
+cp -R docker-compose.yml init-configs.sh templates emqx "$stack/"
+mkdir -p "$stack/nginx/wechat-verify/bind/qr"
+cp nginx/default.conf "$stack/nginx/"
+echo synthetic > "$stack/nginx/wechat-verify/bind/qr/MP_verify_test.txt"
 cd "$stack"
 cat > isolated.yml <<'YAML'
 services:
@@ -81,6 +84,49 @@ for round in 1 2; do
     done
     dc exec -T user-server curl -fsS -o /dev/null http://nginx/login
     dc exec -T user-server sh -ec 'test "$(grep -Ec "^(ai|voip|call):" /etc/thing-connect/user-server.yaml)" = 0'
+    dc exec -T user-server sh -es <<'SH'
+check_qr() {
+    headers=$(curl --max-time 5 -sS -D - -o /dev/null "$@" | tr -d '\r')
+    echo "$headers" | grep -Fxi 'Cache-Control: no-store'
+    echo "$headers" | grep -Fxi 'Referrer-Policy: no-referrer'
+    echo "$headers" | grep -Fxi 'X-Robots-Tag: noindex, nofollow'
+}
+for host in nginx user-server:9002; do
+    entry=http://$host/bind/qr/open
+    check_qr -I "$entry"
+    echo "$headers" | grep ' 204 '
+    echo "$headers" | grep -Fxi 'X-ThingConnect-Bind-QR: 1'
+    redirect() {
+        check_qr "$entry$1"
+        echo "$headers" | grep ' 302 '
+        echo "$headers" | grep -Fx "Location: /bind$2"
+    }
+    redirect '' ''
+    redirect '?code=123456&utm=x' '?code=123456'
+    redirect '?device_id=tirz00000001&x=1' '?device_id=TIRZ00000001'
+    redirect '?device_id=TIRZ00000001' '?device_id=TIRZ00000001'
+    redirect '?device_id=abCdEfGhIjKl' '?device_id=ABCDEFGHIJKL'
+    redirect '?device_id=TIRZ00000001&code=123456' '?code=123456'
+    for args in 'code=bad&device_id=TIRZ00000001' 'code&code=123456' 'code=123456&a&code' \
+        'device_id=TIRZ00000001&device_id' 'device_id=sn_TIRZ00000001' 'code=%31%32%33%34%35%36'; do
+        redirect "?$args" ''
+    done
+    redirect "?code=123456&$(printf '%02050d' 0)" ''
+    test "$(curl -sS -X POST -o /dev/null -w '%{http_code}' "$entry")" = 404
+    test "$(curl -sS -o /dev/null -w '%{http_code}' "http://$host/bind/qr/other")" = 404
+    curl -fsS -D - -o /dev/null "http://$host/bind" | grep -Fi 'Referrer-Policy: no-referrer'
+    check_qr -I "http://$host/device-share/qr/open"
+    echo "$headers" | grep ' 204 '
+    echo "$headers" | grep -Fxi 'X-ThingConnect-Share-QR: 1'
+    check_qr "http://$host/device-share/qr/open?code=123456"
+    echo "$headers" | grep ' 302 '
+    echo "$headers" | grep -Fx 'Location: /device-share'
+done
+verify=http://nginx/bind/qr/MP_verify_test.txt
+test "$(curl -fsS "$verify")" = synthetic
+test "$(curl -sS -o /dev/null -w '%{http_code} %{content_type}' "$verify")" = '200 text/plain'
+test "$(curl -sS -o /dev/null -w '%{http_code}' http://nginx/bind/qr/missing.txt)" = 404
+SH
     previous=$(dc ps -q user-server)
     ./init-configs.sh --full
     up

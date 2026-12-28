@@ -17,7 +17,8 @@ test('小程序页面请求短信、注册、密码登录、找回并用新密�
   const sessions = new Map<string, string>();
   const calls: { path: string; body: any; status: number; language?: string }[] = [];
   const departures: string[] = [];
-  const app: { pendingDeviceShare?: string } = {};
+  const app: { pendingDeviceShare?: string; pendingDeviceBind?: unknown } = {};
+  let previousRoute = '';
   let password = '';
   let now = Date.now();
   let accountStatus: 'registered' | 'missing' | 'disabled' | undefined;
@@ -37,7 +38,8 @@ test('小程序页面请求短信、注册、密码登录、找回并用新密�
     getStorageSync: (key: string) => sessions.get(key) || '',
     setStorageSync: (key: string, value: string) => sessions.set(key, value),
     removeStorageSync: (key: string) => sessions.delete(key),
-    getCurrentPages: () => [{ selectComponent: () => miniWrapper }],
+    getCurrentPages: () => [{ route: previousRoute }, { selectComponent: () => miniWrapper }],
+    navigateBack: async () => { departures.push('back'); },
     setNavigationBarTitle() {},
     redirectTo: async ({ url }: { url: string }) => { departures.push(url); },
     navigateTo: async ({ url }: { url: string }) => { departures.push(url); },
@@ -441,5 +443,39 @@ test('小程序页面请求短信、注册、密码登录、找回并用新密�
     input('password', 'new-password'); input('confirm', 'new-password');
     input('code', '012345'); button('auth-submit');
     await see('帐号已停用，请联系管理员');
+  }
+
+  accountStatus = undefined;
+  const bind = { device_bind: '1' };
+  app.pendingDeviceBind = { prefill: { kind: 'code', code: '001234' }, createdAt: now };
+  previousRoute = 'pages/bind/index';
+  await open(bind);
+  consent(); input('identifier', 'legacy@example.test'); input('password', 'legacy-password');
+  button('auth-submit');
+  await until(() => departures.at(-1) === 'back');
+  previousRoute = 'pages/forgot-password/index';
+  for (const identity of ['bind@example.test', '19900000109', 'reset-bind@example.test']) {
+    if (identity.startsWith('reset')) {
+      accountStatus = 'missing';
+      await open(bind);
+      input('identifier', identity); follow('忘记密码？');
+      assert.equal(departures.at(-1), '/pages/forgot-password/index?device_bind=1');
+      await open({ ...bind, mode: 'reset' });
+      input('password', 'reset-password'); input('confirm', 'reset-password');
+      input('code', '012345'); button('auth-submit');
+      await see('该帐号尚未注册，请先注册');
+      follow('去注册');
+      assert.equal(departures.at(-1), '/pages/register/index?device_bind=1');
+      accountStatus = undefined;
+    }
+    const before = departures.length;
+    await open({ ...bind, tab: 'register' });
+    input('identifier', identity); consent(); button('auth-submit');
+    await see('验证账号');
+    input('code', '012345'); button('auth-submit');
+    await see('设置密码');
+    input('password', 'bind-password'); input('confirm', 'bind-password'); button('auth-submit');
+    await until(() => departures.length > before);
+    assert.equal(departures.at(-1), '/pages/bind/index');
   }
 });

@@ -205,6 +205,7 @@ services:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/login"]
     ports: ["127.0.0.1:${HTTP_PORT:-8080}:80"]
     volumes:
+      - ./nginx/wechat-verify:/etc/nginx/wechat-verify:ro
       - ./nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
       - site-data:/data:ro
 
