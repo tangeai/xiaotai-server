@@ -53,7 +53,9 @@ function microphoneError(error: unknown) {
   return '无法开启对讲，请检查麦克风后重试';
 }
 
-export interface PlayerState { microphone: 'off' | 'requesting' | 'ready' | 'sending'; controls?:ControlsView; inCall?:boolean; epoch?:number; active?:Record<string,boolean>; toast?:{message:string;warning:boolean}; connected: boolean; connecting: boolean; muted: boolean; message: string; deviceName?: string; profile?: StreamProfile }
+export interface PlayerState {
+  microphoneRecovery?: 'timeout' | 'cancelled';
+  microphone: 'off' | 'requesting' | 'ready' | 'sending'; controls?:ControlsView; inCall?:boolean; epoch?:number; active?:Record<string,boolean>; toast?:{message:string;warning:boolean}; connected: boolean; connecting: boolean; muted: boolean; message: string; deviceName?: string; profile?: StreamProfile }
 interface Resources { connection: Connection; audio: Output; video?: Output; createInput: () => Input; ids: ReturnType<typeof streamIds>; audioPrepared: boolean; audioSubscribed: boolean; videoSubscribed: boolean; removeListeners?: () => void }
 const safely = (action: () => unknown) => { try { Promise.resolve(action()).catch(() => {}); } catch { /* Release the remaining resources even if one SDK operation fails. */ } };
 
@@ -72,7 +74,7 @@ export class MediaSession {
   private timeout?: ReturnType<typeof setTimeout>;
   private input?: Input;
   // Recorder shares one stream per page. Never overlap opens, even on reconnect.
-  private opening = false;
+  private finishWait?: () => void;
   private press = 0;
   private state: PlayerState = {
     connected: false,
@@ -319,32 +321,50 @@ export class MediaSession {
   }
   async enableMicrophone() {
     const r = this.resources;
-    if (!r || !this.state.connected || this.state.microphone !== 'off' || globalThis.document?.hidden) return;
-    if (this.opening) {
-      this.emit({ message: '请先处理上一次麦克风授权提示，再点击开启对讲' });
-      return;
-    }
+    if (!r || !this.state.connected || this.state.microphone !== 'off' ||
+        this.state.microphoneRecovery || globalThis.document?.hidden) return;
     this.holds.clear();
-    this.opening = true;
     this.emit({ microphone: 'requesting', message: '' });
+    // Limit the UI wait, not Recorder ownership. stop() cannot dismiss the
+    // browser prompt. Only the original start() settling permits another open.
+    const wait = new Promise<void>(resolve => {
+      const timer = setTimeout(() => {
+        if (this.finishWait === finish) this.disableMicrophone('timeout');
+      }, 30_000);
+      const finish = () => {
+        clearTimeout(timer);
+        this.finishWait = undefined;
+        resolve();
+      };
+      this.finishWait = finish;
+    });
+    void this.openMicrophone(r);
+    return wait;
+  }
+  private async openMicrophone(r: Resources) {
     let input: Input | undefined;
     try {
       input = this.input = r.createInput();
       input.setOptions({ sampleRate: 8000 });
       await input.start();
       if (this.input !== input || this.resources !== r || globalThis.document?.hidden) {
-        if (this.input === input) this.disableMicrophone();
-        else safely(() => input?.stop());
+        safely(() => input?.stop());
+        if (this.input === input) {
+          this.input = undefined;
+          this.emit({ microphone: 'off' });
+        }
         return;
       }
       this.emit({ microphone: 'ready' });
     } catch (error) {
       if (this.resources === r && this.input === input) {
-        this.disableMicrophone();
-        this.emit({ message: microphoneError(error) });
+        this.input = undefined;
+        safely(() => input?.stop());
+        this.emit({ microphone: 'off', message: microphoneError(error) });
       }
     } finally {
-      this.opening = false;
+      this.finishWait?.();
+      if (this.state.microphoneRecovery) this.emit({ microphoneRecovery: undefined });
     }
   }
   private isSending(input: Input) {
@@ -379,14 +399,19 @@ export class MediaSession {
     };
     try { Promise.resolve(input.detach()).catch(failed); } catch { failed(); }
   }
-  disableMicrophone() {
+  disableMicrophone(reason: 'timeout' | 'cancelled' = 'cancelled') {
     const input = this.input;
     this.input = undefined;
     if (input) {
       safely(() => input.detach());
       safely(() => input.stop());
     }
-    if (this.state.microphone !== 'off') this.emit({ microphone: 'off' });
+    if (this.state.microphone === 'requesting') {
+      this.finishWait?.();
+      this.emit({ microphone: 'off', microphoneRecovery: reason });
+    } else if (this.state.microphone !== 'off') {
+      this.emit({ microphone: 'off' });
+    }
   }
   close() {
     this.holds.clear();

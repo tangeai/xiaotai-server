@@ -346,6 +346,7 @@ test('cancelled grants cannot revive or replace a reconnected session', async ()
     assert.equal(p.calls.filter(c => c === 'stop mic').length, 1);
     await p.session.start();
     settle();
+    await new Promise<void>(resolve => setImmediate(resolve));
     await pending;
     assert.equal(p.state().microphone, 'off');
     assert.equal(p.state().message, '');
@@ -400,5 +401,76 @@ test('only known cancellation is silent, failure is actionable and retryable', a
     assert.equal(p.state().message, '');
     assert.equal(p.state().microphone, 'ready');
     p.session.close();
+  }
+});
+
+test('a hung start has a bounded UI wait without unlocking Recorder on timeout or reconnect', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  for (const end of ['timeout', 'cancel', 'disconnect']) {
+    const p = player();
+    await p.session.start();
+    p.mic.open = new Promise(() => {});
+    const waiting = p.session.enableMicrophone();
+    t.mock.timers.tick(29_999);
+    assert.equal(p.state().microphone, 'requesting');
+    if (end === 'cancel') p.session.disableMicrophone();
+    if (end === 'disconnect') p.session.close();
+    t.mock.timers.tick(1);
+    await waiting;
+    assert.equal(p.state().microphoneRecovery, end === 'timeout' ? 'timeout' : 'cancelled');
+    assert.equal(p.state().microphone, 'off');
+    p.session.disableMicrophone();
+    await p.session.start();
+    t.mock.timers.tick(90_000);
+    assert.equal(p.state().connected, true);
+    assert.equal(p.state().microphoneRecovery, end === 'timeout' ? 'timeout' : 'cancelled');
+    await p.session.enableMicrophone();
+    await p.session.enableMicrophone();
+    await p.session.startTalk();
+    p.session.holds.press('center', defaults.center, 'test');
+    assert.equal(p.sent.at(-1)?.control, 'center');
+    assert.deepEqual(p.calls.filter(c => c.endsWith('mic')), ['start mic', 'detach mic', 'stop mic']);
+    p.session.close();
+  }
+});
+
+test('only SDK settlement enables another manual open, stale outcomes leave the new session alone', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  for (const end of ['timeout', 'cancel', 'disconnect']) {
+    for (const denied of [false, true]) {
+      const p = player();
+      await p.session.start();
+      let settle!: () => void;
+      p.mic.open = new Promise((resolve, reject) => {
+        settle = denied ? () => reject(new Error('NotAllowedError')) : resolve;
+      });
+      const waiting = p.session.enableMicrophone();
+      t.mock.timers.tick(100);
+      if (end === 'cancel') p.session.disableMicrophone();
+      if (end === 'disconnect') p.session.close();
+      if (end === 'timeout') t.mock.timers.tick(29_900);
+      await waiting;
+      await p.session.start();
+      await p.session.enableMicrophone();
+      assert.equal(p.calls.filter(c => c === 'start mic').length, 1);
+      p.failures.add('attach audio');
+      p.session.toggleMute();
+      const message = p.state().message;
+      assert.ok(message);
+      settle();
+      await new Promise<void>(resolve => setImmediate(resolve));
+      assert.equal(p.state().message, message);
+      assert.equal(p.state().microphoneRecovery, undefined);
+      assert.equal(p.state().microphone, 'off');
+      assert.equal(p.calls.filter(c => c === 'stop mic').length, denied ? 1 : 2);
+      p.mic.open = undefined;
+      await p.session.enableMicrophone();
+      t.mock.timers.tick(90_000);
+      assert.equal(p.state().microphone, 'ready');
+      assert.equal(p.calls.filter(c => c === 'start mic').length, 2);
+      assert.equal(p.calls.filter(c => c === 'stop mic').length, denied ? 1 : 2);
+      assert.ok(!p.calls.includes('attach mic'));
+      p.session.close();
+    }
   }
 });

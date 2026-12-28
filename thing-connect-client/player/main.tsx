@@ -44,7 +44,7 @@ function TalkButton({ state, media }: { state: PlayerState; media?: MediaSession
   };
   const requesting = state.microphone === 'requesting';
   if (requesting || state.microphone === 'off') {
-    return <button key="enable" type="button" className="primary" disabled={!state.connected || requesting}
+    return <button key="enable" type="button" className="primary" disabled={!state.connected || requesting || !!state.microphoneRecovery}
       onKeyDown={event => { if (event.repeat) event.preventDefault(); }}
       onClick={() => void media?.enableMicrophone()}>
       {t(requesting ? '申请麦克风中…' : '开启对讲')}
@@ -139,6 +139,11 @@ function Player() {
       <canvas id="jpeg422" style={style.nativeCanvas} hidden/>
     </div></div>
     <div className="player-toolbar"><div className="player-connection"><ConnectionStatus state={state}/>{!state.connected && !state.connecting && device && <button onClick={() => void session.current?.start()}>{t('重新连接')}</button>}</div>
+    {state.microphoneRecovery && <div className="mic-recovery" role="alert">
+      {t(state.microphoneRecovery === 'timeout' ? '麦克风申请已超时。' : '已取消对讲。')}
+      {t('请处理麦克风授权弹窗。若开启按钮仍不可用，请返回设备列表重新进入，再点击开启对讲。')}
+      <button type="button" onClick={() => window.MiniProgramPage.goBack()}>{t('返回设备列表')}</button>
+    </div>}
     {state.microphone !== 'off' && <button className="mic-close" onClick={() => session.current?.disableMicrophone()}>
       {t(state.microphone === 'requesting' ? '取消申请' : '麦克风占用中 · 关闭对讲')}
     </button>}

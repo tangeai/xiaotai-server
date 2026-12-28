@@ -44,6 +44,8 @@ canvas{position:absolute;left:50%;top:50%}
 .player-placeholder{z-index:1;color:white}
 .player-toolbar,.player-controls,.player-connection{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .player-toolbar{justify-content:space-between;padding:14px}
+.mic-recovery{font-size:14px;overflow-wrap:anywhere;color:#953a24}
+.mic-recovery button{margin:4px;min-height:44px}
 .mic-close{color:#953a24;background:#fff1e9;min-height:44px;padding:4px 8px;font-size:14px}
 .player-controls button{min-height:44px;touch-action:none;user-select:none}
 .primary{background:#078547;color:white}.talking{background:#b33434;color:white}
