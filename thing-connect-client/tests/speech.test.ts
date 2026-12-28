@@ -133,6 +133,8 @@ test('reselecting the same Seed model on a providerless role retains its raw val
   const model = 'seed-tts-2.0';
   const type = { id: 'type', name: '类型', voice_id: 'v', voice_model: model, prompt: '', sort_order: 0, revision: 1 };
   const draft = { ...draftOf({}), voice: 'v', voiceModel: model, rate: 13, pitch: -2 };
-  const selected = { ...draft, ...typeVoicePatch(draft, type) };
-  assert.deepEqual([selected.rate, selected.pitch], [13, -2]);
+  for (const settings of [{ rate: 13, pitch: -2 }, { rate: 0, pitch: 0 }, { rate: undefined, pitch: undefined }]) {
+    const original = { ...draft, ...settings };
+    assert.deepEqual({ ...original, ...typeVoicePatch(original, type) }, original);
+  }
 });

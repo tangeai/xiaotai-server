@@ -9,9 +9,13 @@ export function typeVoiceLabel(type: RoleType, voice?: Voice): string {
 }
 export function typeVoicePatch(draft: RoleDraft, type: RoleType): Partial<RoleDraft> {
   const provider = voiceProvider(type.voice_model);
+  const sameEngine = !draft.voiceProvider || draft.voiceProvider === provider;
+  // A matching legacy pair can omit its provider. Reapplying it is a no-op,
+  // while choosing the same pair with a conflicting provider repairs it.
+  if (sameEngine && draft.voiceModel === type.voice_model && draft.voice === type.voice_id) return {};
   const standard = provider === 've-seed-tts-2' ? 0 : 1;
   return { voice: type.voice_id, voiceModel: type.voice_model, voiceProvider: provider,
-    ...(draft.voiceModel !== type.voice_model || (draft.voiceProvider && draft.voiceProvider !== provider) ? { rate: standard, pitch: standard } : {}) };
+    ...(draft.voiceModel !== type.voice_model || !sameEngine ? { rate: standard, pitch: standard } : {}) };
 }
 // A template is copied into a draft once. Catalog refreshes never reapply it.
 export function roleTypePatch(draft: RoleDraft, next: RoleType, previous: RoleType | undefined, keepPrompt: boolean): Partial<RoleDraft> {

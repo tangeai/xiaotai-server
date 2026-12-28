@@ -272,6 +272,39 @@ async function verify(engine, mobile) {
         await verifyStoredVoice('ve-seed-tts-2', 13, -2, k, true);
         await verifyStoredVoice('ali-tts', 1.15, 0.8, k);
       }
+      // Reapplying the identical template must not materialize a provider or
+      // quantize a legacy override, even on an eventual unrelated save.
+      async function verifySameVoice(overrides) {
+        const model = 'seed-tts-2.0';
+        const tts = { provider_params: { model, audio: { voice_type: 'v', volume: 70, ...overrides } } };
+        role = structuredClone(legacy);
+        role.service_config.config.tts = tts;
+        role.agent_config = { prompt: '设定' };
+        role.user_params = { voice: 'v', role_type_id: model, role_type_revision: 1, role_type_custom: false };
+        voices = [catalog[0]];
+        await open();
+        const before = writes;
+        await page.locator('.role-form .role-select').first().click();
+        await page.locator('.role-type-name').click();
+        await page.locator('.role-type-name').waitFor({ state: 'hidden' });
+        assert.equal(await save.getAttribute('aria-disabled'), 'true');
+        assert.equal(writes, before);
+        const rate = page.locator('.role-speech-scale').first().locator('.speech-choice');
+        const original = overrides.speech_rate === 13 ? 2 : 1;
+        await rate.nth(original === 2 ? 1 : 2).click();
+        assert.equal(await save.getAttribute('aria-disabled'), 'false');
+        await rate.nth(original).click();
+        assert.equal(await save.getAttribute('aria-disabled'), 'true');
+        assert.equal(writes, before);
+        await page.locator('.role-form input:not([type=range])').first().fill('仅改名');
+        for (const config of await saveAndReopen()) assert.deepEqual(config.tts, tts);
+        assert.equal(writes, before + 1);
+        assert.equal(await sliders.first().inputValue(), String(original));
+        assert.equal(await save.getAttribute('aria-disabled'), 'true');
+      }
+      await verifySameVoice({ speech_rate: 13, pitch_rate: -2 });
+      await verifySameVoice({ speech_rate: 0, pitch_rate: 0 });
+      await verifySameVoice({});
       // A catalog match is not permission to discard an explicit provider.
       const model = 'seed-tts-2.0';
       const conflict = { provider: 'ali-tts', provider_params: { model, voice: 'v', rate: 1, pitch: 1, volume: 70 } };
