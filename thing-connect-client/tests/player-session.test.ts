@@ -6,6 +6,7 @@ import { MediaSession, streamIds, type MediaSDK, type PlayerState } from '../pla
 function player(connect: () => Promise<void> = async () => {}, autoFrame = true, audioOnly: boolean | Record<string, unknown> = false, in_call = false, apple = false) {
   const calls: string[] = [];
   const failures = new Set<string>();
+  const mic: { open?: Promise<void>; attach?: Promise<void> } = {};
   function record(call: string) {
     calls.push(call);
     if (failures.delete(call)) throw new Error(call);
@@ -70,9 +71,9 @@ function player(connect: () => Promise<void> = async () => {}, autoFrame = true,
     TiRtcVideoOutput: () => output('video'),
     TiRtcAudioInput: class {
       setOptions() {}
-      async start() { record('start mic'); }
+      async start() { record('start mic'); await mic.open; }
       stop() { calls.push('stop mic'); }
-      attach() { calls.push('attach mic'); }
+      attach() { record('attach mic'); return mic.attach; }
       detach() { calls.push('detach mic'); }
     },
   };
@@ -80,7 +81,7 @@ function player(connect: () => Promise<void> = async () => {}, autoFrame = true,
     signals.push(signal);
     return { token: 'test', app_id: 'app', in_call, player_controls:{can_edit:true,has_override:false,effective:defaults}, ...(audioOnly && { profiles: { stream: audioOnly === true ? { up_video_mt: [] } : audioOnly } }) };
   }, next => { state = next; }, () => apple);
-  return { session, calls, failures, sent, fail:()=>fail(), connection:()=>connection, signals, emit, frame, state: () => state };
+  return { mic, session, calls, failures, sent, fail:()=>fail(), connection:()=>connection, signals, emit, frame, state: () => state };
 }
 
 test('disconnect releases subscriptions, stops talk and aborts the credential request', async () => {
@@ -88,14 +89,15 @@ test('disconnect releases subscriptions, stops talk and aborts the credential re
   await p.session.start();
   assert.equal(p.state().connected, true);
   p.session.toggleMute();
+  await p.session.enableMicrophone();
   await p.session.startTalk();
-  assert.equal(p.state().talking, true);
+  assert.equal(p.state().microphone, 'sending');
   p.session.close();
   p.session.close();
   assert.equal(p.signals[0].aborted, true);
   assert.deepEqual(p.calls, ['attach video', 'subscribe video', 'attach audio', 'subscribe audio',
-    'start mic', 'attach mic', 'stop mic', 'unsubscribe video', 'unsubscribe audio',
-    'detach audio', 'detach video', 'detach mic', 'disconnect']);
+    'start mic', 'attach mic', 'detach mic', 'stop mic', 'unsubscribe video', 'unsubscribe audio',
+    'detach audio', 'detach video', 'disconnect']);
 });
 
 test('a failed connection releases resources and can be retried', async () => {
@@ -294,11 +296,109 @@ test('successful click without preparation and talk start clear transient errors
   p.session.prepareAudio();
   assert.deepEqual(p.calls, []);
   p.failures.add('start mic');
-  await p.session.startTalk();
-  assert.equal(p.state().message, '麦克风失败');
+  await p.session.enableMicrophone();
+  assert.equal(p.state().message, '无法开启对讲，请检查麦克风后重试');
+  await p.session.enableMicrophone();
   const talk = p.session.startTalk();
   assert.equal(p.state().message, '');
   await talk;
-  assert.equal(p.state().talking, true);
+  assert.equal(p.state().microphone, 'sending');
   p.session.close();
+});
+
+test('one open per foreground session, no attach across a grant or after release', async () => {
+  const p = player();
+  await p.session.start();
+  let grant!: () => void;
+  p.mic.open = new Promise(resolve => { grant = resolve; });
+  const opening = p.session.enableMicrophone();
+  await p.session.enableMicrophone();
+  await p.session.startTalk();
+  p.session.stopTalk();
+  assert.equal(p.state().microphone, 'requesting');
+  grant();
+  await opening;
+  assert.equal(p.state().microphone, 'ready');
+  assert.equal(p.state().message, '');
+  assert.deepEqual(p.calls.filter(c => c.endsWith('mic')), ['start mic']);
+  for (let i = 0; i < 2; i++) {
+    await p.session.startTalk();
+    p.session.stopTalk();
+    assert.equal(p.state().microphone, 'ready');
+  }
+  assert.deepEqual(p.calls.filter(c => c.endsWith('mic')),
+    ['start mic', 'attach mic', 'detach mic', 'attach mic', 'detach mic']);
+  p.session.disableMicrophone();
+  assert.equal(p.calls.at(-1), 'stop mic');
+  p.session.close();
+});
+
+test('cancelled grants cannot revive or replace a reconnected session', async () => {
+  for (const denied of [false, true]) {
+    const p = player();
+    await p.session.start();
+    let settle!: () => void;
+    p.mic.open = new Promise((resolve, reject) => {
+      settle = denied ? () => reject(new Error('open被取消')) : resolve;
+    });
+    const pending = p.session.enableMicrophone();
+    p.emit('connectionStateChange', { state: 'disconnected' });
+    assert.equal(p.calls.filter(c => c === 'stop mic').length, 1);
+    await p.session.start();
+    settle();
+    await pending;
+    assert.equal(p.state().microphone, 'off');
+    assert.equal(p.state().message, '');
+    assert.ok(!p.calls.includes('attach mic'));
+    assert.equal(p.calls.filter(c => c === 'stop mic').length, denied ? 1 : 2);
+    p.mic.open = undefined;
+    await p.session.enableMicrophone();
+    assert.equal(p.state().microphone, 'ready');
+    p.session.close();
+  }
+});
+
+test('late attach completion cannot restart sending or interrupt a new press', async () => {
+  const p = player();
+  await p.session.start();
+  await p.session.enableMicrophone();
+  let attach!: () => void;
+  p.mic.attach = new Promise(resolve => { attach = resolve; });
+  const pending = p.session.startTalk();
+  p.session.stopTalk();
+  assert.equal(p.calls.at(-1), 'detach mic');
+  attach();
+  await pending;
+  assert.deepEqual(p.calls.slice(-2), ['detach mic', 'detach mic']);
+  let fail!: () => void;
+  p.mic.attach = new Promise((_, reject) => { fail = reject; });
+  const old = p.session.startTalk();
+  p.session.stopTalk();
+  p.mic.attach = undefined;
+  await p.session.startTalk();
+  fail();
+  await old;
+  assert.equal(p.state().microphone, 'sending');
+  assert.equal(p.state().message, '');
+  p.session.close();
+});
+
+test('only known cancellation is silent, failure is actionable and retryable', async () => {
+  for (const [error, expected] of [
+    ['用户拒绝了录音权限', /权限/], ['此浏览器不支持录音', /不支持/],
+    ['无法录音：NotReadableError', /被占用/], ['open被取消', /重试/], ['AbortError', /重试/],
+  ] as const) {
+    const p = player();
+    await p.session.start();
+    p.mic.open = Promise.reject(error);
+    await p.session.enableMicrophone();
+    assert.match(p.state().message, expected);
+    assert.equal(p.state().connected, true);
+    assert.equal(p.state().microphone, 'off');
+    p.mic.open = undefined;
+    await p.session.enableMicrophone();
+    assert.equal(p.state().message, '');
+    assert.equal(p.state().microphone, 'ready');
+    p.session.close();
+  }
 });

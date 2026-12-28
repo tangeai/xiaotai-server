@@ -614,17 +614,15 @@ await TiRtc.videoOutputReady();                       // 等待视频输出就�
 const conn = new TiRtcConn();
 const audioOutput = TiRtcAudioOutput({ connection: conn, streamId: 10 });      // 设备音频
 const videoOutput = TiRtcVideoOutput({ connection: conn, streamId: 11 });      // 设备视频
-const talkback    = new TiRtcAudioInput({ connection: conn, streamId: 14 });   // 按住说话
-talkback.setOptions({ sampleRate: 8000 });
 
 await conn.connect({ deviceId, token: rtcToken });   // 触发设备 on_conn_accepted
 videoOutput.attach(); audioOutput.attach();
 conn.subscribeVideo({ streamId: 11 });
 conn.subscribeAudio({ streamId: 10 });
-/* 离开页面：conn.disconnect() + 两个输出对象 detach() + talkback.stop()/detach() */
+/* 离开页面：conn.disconnect() + 两个输出对象 detach() */
 ```
 
-跑通后，页面能够播放设备的画面和声音；按住说话按钮时，设备端能够收到音频。
+跑通后，页面能够播放设备的画面和声音；按[开启对讲与按住说话](device-h5-live.md#h5-按住说话)的步骤操作，设备端能够收到音频。
 
 更多接入细节见 [device-h5-live.md](device-h5-live.md#h5-端接入)。
 

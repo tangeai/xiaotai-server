@@ -20,24 +20,67 @@ function SoundIcon({ muted }: { muted: boolean }) {
 }
 
 function ConnectionStatus({ state }: { state: PlayerState }) {
+  const talking = state.microphone === 'sending';
   const error = !state.connecting && state.message;
-  const listening = state.connected && !error && !state.talking && !state.muted;
+  const listening = state.connected && !error && !talking && !state.muted;
   const [hidden, setHidden] = useState(false);
   useEffect(() => {
     if (!listening) setHidden(false);
   }, [listening]);
   const message = state.connecting ? '正在连接设备…' : error ||
-    (state.talking ? '对讲中…' : state.muted ? '已连接 · 静音' : '收听中');
-  const style = error ? 'warning' : state.talking ? 'speaking' :
+    (talking ? '对讲中…' : state.muted ? '已连接 · 静音' : '收听中');
+  const style = error ? 'warning' : talking ? 'speaking' :
     listening ? (hidden ? 'faded' : 'fading') : '';
   return <p role="status" className={style} onAnimationEnd={() => setHidden(true)}>{t(message)}</p>;
+}
+
+function TalkButton({ state, media }: { state: PlayerState; media?: MediaSession }) {
+  const talking = state.microphone === 'sending';
+  const owner = useRef<number | string>();
+  const release = (source: number | string) => {
+    if (source !== owner.current) return;
+    owner.current = undefined;
+    media?.stopTalk();
+  };
+  const requesting = state.microphone === 'requesting';
+  if (requesting || state.microphone === 'off') {
+    return <button key="enable" type="button" className="primary" disabled={!state.connected || requesting}
+      onKeyDown={event => { if (event.repeat) event.preventDefault(); }}
+      onClick={() => void media?.enableMicrophone()}>
+      {t(requesting ? '申请麦克风中…' : '开启对讲')}
+    </button>;
+  }
+  return <button key="hold" type="button" className={talking ? 'danger talking' : 'primary'}
+    aria-pressed={talking}
+    onPointerDown={event => {
+      if (event.button !== 0 || talking) return;
+      event.preventDefault();
+      event.currentTarget.setPointerCapture(event.pointerId);
+      owner.current = event.pointerId;
+      void media?.startTalk();
+    }}
+    onPointerUp={event => release(event.pointerId)}
+    onPointerCancel={event => release(event.pointerId)}
+    onLostPointerCapture={event => release(event.pointerId)}
+    onKeyDown={event => {
+      if (event.key !== ' ' && event.key !== 'Enter') return;
+      event.preventDefault();
+      if (event.repeat || talking) return;
+      owner.current = event.key;
+      void media?.startTalk();
+    }}
+    onKeyUp={event => release(event.key)}
+    onBlur={() => media?.stopTalk()}
+    onContextMenu={event => event.preventDefault()}>
+    {t(talking ? '说话中…' : '按住说话')}
+  </button>;
 }
 
 function Player() {
   const language = useSyncExternalStore(subscribeLanguage, () => window.WebI18n?.getLanguage() || 'zh-CN');
   const device = new URLSearchParams(location.search).get('device_id') ?? '';
 
-  const [state, setState] = useState<PlayerState>({ connected: false, connecting: false, talking: false, muted: true, message: '正在连接设备…' });
+  const [state, setState] = useState<PlayerState>({ connected: false, connecting: false, microphone: 'off', muted: true, message: '正在连接设备…' });
   const [collapsed, collapse] = useState(true);
   const session = useRef<MediaSession | undefined>(undefined);
   useEffect(() => {
@@ -61,7 +104,7 @@ function Player() {
     session.current = media;
     const close = () => media.close();
     const blur = () => { media.holds.clear(); media.stopTalk(); };
-    const visibility = () => { if (document.hidden) blur(); };
+    const visibility = () => { if (document.hidden) { media.holds.clear(); media.disableMicrophone(); } };
     const accountChanged = (event: StorageEvent) => {
       if (window.MiniProgramPage.embedded || (event.key !== 'token' && event.key !== null)) return;
       const next = sessionToken();
@@ -96,7 +139,10 @@ function Player() {
       <canvas id="jpeg422" style={style.nativeCanvas} hidden/>
     </div></div>
     <div className="player-toolbar"><div className="player-connection"><ConnectionStatus state={state}/>{!state.connected && !state.connecting && device && <button onClick={() => void session.current?.start()}>{t('重新连接')}</button>}</div>
-    <div className="player-controls"><button type="button" disabled={!state.connected} className={state.talking ? 'danger talking' : 'primary'} aria-pressed={state.talking} onPointerDown={event => { if (event.button !== 0) return; event.preventDefault(); event.currentTarget.setPointerCapture(event.pointerId); void session.current?.startTalk(); }} onPointerUp={() => session.current?.stopTalk()} onPointerCancel={() => session.current?.stopTalk()} onLostPointerCapture={() => session.current?.stopTalk()} onKeyDown={event => { if ([' ', 'Enter'].includes(event.key) && !event.repeat) { event.preventDefault(); void session.current?.startTalk(); } }} onBlur={() => session.current?.stopTalk()} onKeyUp={event => { if ([' ', 'Enter'].includes(event.key)) { event.preventDefault(); session.current?.stopTalk(); } }} onContextMenu={event => event.preventDefault()}>{t(state.talking ? '说话中…' : '按住说话')}</button>
+    {state.microphone !== 'off' && <button className="mic-close" onClick={() => session.current?.disableMicrophone()}>
+      {t(state.microphone === 'requesting' ? '取消申请' : '麦克风占用中 · 关闭对讲')}
+    </button>}
+    <div className="player-controls"><TalkButton state={state} media={session.current}/>
     <button type="button" disabled={!state.connected} className={state.muted ? 'sound-toggle' : 'sound-toggle listening'}
       aria-pressed={!state.muted} aria-label={t(state.muted ? '静音中，点击开启声音' : '收听中，点击静音')}
       onPointerDown={event => {

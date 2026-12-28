@@ -525,6 +525,7 @@ async function run(browser, mini, guest, labels = '') {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.clock.install();
   for (const end of ['blur', 'hidden', 'confirm', 'drawer', 'collapse', 'talk', 'disconnect']) {
+    if (end === 'talk') await page.getByText('开启对讲').click();
     await page.keyboard.down('ArrowLeft');
     assert.equal((await cmds()).at(-1).action, 'hold_start');
     if (end === 'blur') await page.evaluate(() => window.dispatchEvent(new Event('blur')));
@@ -564,6 +565,7 @@ async function disabledGestures(browser, mini) {
   await loadFrame(page, mini);
   await (await checkToggle(page, false)).click();
   const key = id => page.locator('[data-control="' + id + '"]');
+  await page.getByText('开启对讲').click();
   const talk = page.getByText('按住说话');
   const commands = () => page.evaluate(() => window.commands);
   const dialog = page.locator('dialog[open]');
@@ -743,6 +745,7 @@ async function hardwareInput(browser, mini, mode) {
     });
     assert.deepEqual(await drain(), Array(3).fill(['k3', 'click']));
 
+    await page.getByText('开启对讲').click();
     const talk = page.locator('.player-controls button').first();
     const startTalk = async () => {
       await talk.focus();

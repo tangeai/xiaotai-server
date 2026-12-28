@@ -67,7 +67,12 @@ export class Holds {
     { sources: Set<string>; timer: ReturnType<typeof setInterval>; button: ButtonConfig }
   >();
   private send: Send;
-  constructor(send: Send) {
+  private changed?: () => void;
+  isHeld(control: string) {
+    return this.held.has(control);
+  }
+  constructor(send: Send, changed?: () => void) {
+    this.changed = changed;
     this.send = send;
   }
   press(control: string, b: ButtonConfig, source: string) {
@@ -83,6 +88,7 @@ export class Holds {
     }
     const timer = setInterval(() => this.send(control, 'hold_ping', b.field, b.value), 250);
     this.held.set(control, { sources: new Set([source]), button: b, timer });
+    this.changed?.();
     this.send(control, 'hold_start', b.field, b.value);
   }
   release(source: string) {
@@ -93,6 +99,7 @@ export class Holds {
     if (!h) return;
     this.held.delete(id);
     clearInterval(h.timer);
+    this.changed?.();
     if (notify) this.send(id, 'hold_stop', h.button.field, h.button.stop_value || 'stop');
   }
   clear(notify = true) {
