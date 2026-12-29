@@ -30,7 +30,7 @@ async function inspect(page, data) {
       red++;
     }
     let green = 0, badgeInk = 0;
-    const badge = document.querySelector('#on-air')?.getBoundingClientRect();
+    const badge = document.querySelector('#on-air')?.getBoundingClientRect().toJSON();
     if (badge) {
       for (let y=Math.ceil(badge.top); y<badge.bottom; y++) for (let x=Math.ceil(badge.left); x<badge.right; x++) {
         const i = (y*width+x)*4;
@@ -38,7 +38,7 @@ async function inspect(page, data) {
         if (x>badge.left+30 && pixels[i]>210 && pixels[i+1]>210 && pixels[i+2]>210) badgeInk++;
       }
     }
-    if (!red) return {width,height,red,green,badgeInk};
+    if (!red) return {width,height,red,green,badgeInk,badge};
     const ink = [0,0,0];
     for (let y=top; y<=bottom; y++) for (let x=left; x<=right; x++) {
       const i = (y*width+x)*4;
@@ -49,7 +49,7 @@ async function inspect(page, data) {
       const r = el.getBoundingClientRect();
       return r.left<=right && r.right>left && r.top<=bottom && r.bottom>top;
     });
-    return {width,height,red,green,badgeInk,ink,left,top,w:right-left+1,h:bottom-top+1,collisions};
+    return {width,height,red,green,badgeInk,badge,ink,left,top,w:right-left+1,h:bottom-top+1,collisions};
   }, data);
 }
 
@@ -78,7 +78,7 @@ async function run(browser, mini, language, width, height, mode, build) {
       const style = getComputedStyle(stage,'::after');
       const r = document.querySelector('.resize').getBoundingClientRect();
       return {
-        native:document.fullscreenElement===stage, denied:!!window.refused,
+        dpr:devicePixelRatio, native:document.fullscreenElement===stage, denied:!!window.refused,
         missing:typeof stage.requestFullscreen!=='function',
         label:style.content, pointer:style.pointerEvents,
         hit:!!document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)?.closest('.resize'),
@@ -91,7 +91,15 @@ async function run(browser, mini, language, width, height, mode, build) {
     const file = id+'-'+phase+'.png';
     fs.writeFileSync(path.join(output,file),Buffer.from(data,'base64'));
     const pixels = await inspect(page,data);
-    console.log(JSON.stringify({file,...state,pixels}));
+    let fonts = [];
+    if (active && pixels.badge) {
+      const {root} = await cdp.send('DOM.getDocument');
+      const {nodeId} = await cdp.send('DOM.querySelector',{nodeId:root.nodeId,selector:'#on-air'});
+      fonts = (await cdp.send('CSS.getPlatformFontsForNode',{nodeId})).fonts;
+    }
+    const diagnostic = JSON.stringify({file,...state,pixels,fonts});
+    fs.writeFileSync(path.join(output,file+'.json'),diagnostic);
+    console.log(diagnostic);
     const landscape = ['rotated','landscape','again'].includes(phase);
     assert.deepEqual([pixels.width,pixels.height],landscape ? [height,width] : [width,height]);
     assert.equal(state.native,native);
@@ -113,6 +121,10 @@ async function run(browser, mini, language, width, height, mode, build) {
     }
   };
   try {
+    if (active) {
+      await cdp.send('DOM.enable');
+      await cdp.send('CSS.enable');
+    }
     const device_name = language==='en'?'Living room · Camera 01234567890123456789':'客厅 · 摄像头 01234567890123456789';
     await routePlayer(page.context(),{aspect_ratio:'4:3'},{device_name},language,build);
     await page.addInitScript(mode=>{
