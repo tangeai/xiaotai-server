@@ -34,7 +34,7 @@ export function Panel({
   const holds = media?.holds;
   const unavailable = blocked || editing || !!pending;
   const spaceTarget = useRef<HTMLButtonElement>();
-  const starts = useRef(new Map<number, HTMLButtonElement>());
+  const starts = useRef(new Map<number, { target: HTMLButtonElement; x: number; y: number }>());
   useEffect(() => {
     const reset = () => {
       starts.current.clear();
@@ -42,11 +42,14 @@ export function Panel({
     };
     // Clean up outside releases after the button's pointerup handler.
     const finish = (e: PointerEvent) => starts.current.delete(e.pointerId);
+    const scroll = () => starts.current.clear();
+    window.addEventListener('scroll', scroll, { passive: true, capture: true });
     window.addEventListener('pointerup', finish);
     window.addEventListener('pointercancel', finish, true);
     window.addEventListener('blur', reset);
     document.addEventListener('visibilitychange', reset);
     return () => {
+      window.removeEventListener('scroll', scroll, true);
       window.removeEventListener('pointerup', finish);
       window.removeEventListener('pointercancel', finish, true);
       window.removeEventListener('blur', reset);
@@ -110,7 +113,7 @@ export function Panel({
     };
   });
   function validRelease(e: React.PointerEvent<HTMLButtonElement>) {
-    const start = starts.current.get(e.pointerId);
+    const start = starts.current.get(e.pointerId)?.target;
     starts.current.delete(e.pointerId);
     return e.button === 0 && start === e.currentTarget && !start.disabled && !document.hidden &&
       document.elementFromPoint(e.clientX, e.clientY) === start;
@@ -130,10 +133,10 @@ export function Panel({
         onPointerDown={(e) => {
           // The opening tap can generate a click here, but never a new pointerdown.
           if (e.button === 0 && dialog.current?.open && !e.currentTarget.disabled && !document.hidden)
-            starts.current.set(e.pointerId, e.currentTarget);
+            starts.current.set(e.pointerId, { target: e.currentTarget, x: e.clientX, y: e.clientY });
         }}
         onPointerMove={(e) => {
-          if (starts.current.get(e.pointerId) === e.currentTarget &&
+          if (starts.current.get(e.pointerId)?.target === e.currentTarget &&
             document.elementFromPoint(e.clientX, e.clientY) !== e.currentTarget)
             starts.current.delete(e.pointerId);
         }}
@@ -155,6 +158,7 @@ export function Panel({
         type="button"
         className={className}
         data-control={id}
+        data-mode={b.mode}
         title={id.startsWith('dpad_') ? undefined : label}
         data-held={id.startsWith('dpad_') && hold ? holds?.isHeld(id) : undefined}
         disabled={blocked}
@@ -164,11 +168,14 @@ export function Panel({
         onPointerDown={(e) => {
           if (!hold || e.button !== 0) return;
           e.preventDefault();
-          if (starts.current.get(e.pointerId) !== e.currentTarget) return;
+          if (starts.current.get(e.pointerId)?.target !== e.currentTarget) return;
           e.currentTarget.setPointerCapture(e.pointerId);
           invoke(id, b, 'p' + e.pointerId);
         }}
         onPointerMove={(e) => {
+          const start = starts.current.get(e.pointerId);
+          if (!hold && start && Math.hypot(e.clientX - start.x, e.clientY - start.y) > 10)
+            starts.current.delete(e.pointerId);
           if (hold && e.currentTarget.hasPointerCapture(e.pointerId) &&
             document.elementFromPoint(e.clientX, e.clientY) !== e.currentTarget) release(e);
         }}
@@ -222,7 +229,7 @@ export function Panel({
         const target = e.target;
         if (e.button === 0 && !unavailable && !document.hidden &&
           target instanceof HTMLButtonElement && target.dataset.control && !target.disabled)
-          starts.current.set(e.pointerId, target);
+          starts.current.set(e.pointerId, { target, x: e.clientX, y: e.clientY });
       }}
     >
       {(state.controls?.can_edit || state.offlineLayout?.showEdit) && (

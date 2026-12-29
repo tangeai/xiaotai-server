@@ -6,13 +6,13 @@ const { defaults } = require('../player/controls.ts');
 const { app, routePlayer } = require('./player-transport.cjs');
 
 const runtime = fs.readFileSync(path.resolve(__dirname, '../../thing-connect/internal/webui/runtime.js'), 'utf8');
-const output = path.resolve(__dirname, '../../output/256-r5');
+const output = path.resolve(__dirname, '../../output/playwright/player-256');
 const text = suffix => 'W'.repeat(152) + 'END-' + suffix;
 
 async function check(browser, mini, language) {
   const id = [browser.browserType().name(), mini ? 'mini' : 'h5', language].join('-');
   const page = await browser.newPage({ hasTouch: true, viewport: { width: 320, height: 568 } });
-  page.setDefaultTimeout(6000);
+  page.setDefaultTimeout(10000);
   const key = page.keyboard;
   const toast = page.locator('.control-toast');
   const origin = page.locator(mini ? '.resize' : '.language');
@@ -141,6 +141,17 @@ async function check(browser, mini, language) {
     assert.deepEqual(fresh.events.slice(focused.events.length).map(e => e.slice(1)), [
       ['dpad_down', 'hold_start', 'down'], ['dpad_down', 'hold_stop', 'stop'],
     ]);
+    for (const action of ['Escape', 'click']) {
+      await page.locator('[data-control=k1]').tap();
+      await page.evaluate(() => window.receipt({ ...window.commands.at(-1), ok: true, message: 'OK' }));
+      await toast.waitFor();
+      if (action === 'Escape') {
+        await toast.focus();
+        await key.press('Escape');
+      } else await toast.tap();
+      assert.ok(await toast.evaluate(el => !el.contains(document.activeElement)));
+      await toast.waitFor({ state: 'detached', timeout: 5000 });
+    }
   } finally { await page.close(); }
 }
 

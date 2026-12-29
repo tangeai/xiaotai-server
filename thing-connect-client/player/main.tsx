@@ -1,4 +1,4 @@
-import { Actions, Icon, Notices, releaseWarning, TalkHint, TalkStop } from './player-actions';
+import { Actions, Icon, Notices, TalkHint, TalkStop } from './player-actions';
 import { Panel } from './control-panel';
 import { presentation } from './presentation';
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
@@ -54,6 +54,7 @@ function Player() {
     };
     window.addEventListener('storage', accountChanged);
     window.addEventListener('pagehide', close);
+    window.addEventListener('beforeunload', close);
     window.addEventListener('blur', blur);
     document.addEventListener('visibilitychange', visibility);
     void media.start();
@@ -62,6 +63,7 @@ function Player() {
       media.close();
       window.removeEventListener('storage', accountChanged);
       window.removeEventListener('pagehide', close);
+      window.removeEventListener('beforeunload', close);
       window.removeEventListener('blur', blur);
       document.removeEventListener('visibilitychange', visibility);
     };
@@ -104,7 +106,7 @@ function Player() {
   const connection = state.connecting ? '正在连接设备…' : state.connected ? '已连接' : '未连接';
   const media = session.current;
   const notices = <Notices state={state} media={media} device={device}/>;
-  const showBeforePanel = !!releaseWarning(state);
+  const showBeforePanel = !!state.microphoneRecovery;
   return <main className={large ? 'player-layout large' : 'player-layout'}>
     {!embedded && <header>
       <button aria-label={t('返回设备列表')} onClick={() => window.MiniProgramPage.goBack()}>{t('返回')}</button>
@@ -125,6 +127,10 @@ function Player() {
           </button>}
         <div className="player-feedback">
           {state.toast && <div ref={receipt} role="status" tabIndex={0}
+            onKeyDown={event => {
+              if (event.key === 'Escape' && event.target instanceof HTMLElement) event.target.blur();
+            }}
+            onClick={event => { if (event.detail) event.currentTarget.blur(); }}
             onFocusCapture={() => media?.setReadingReceipt(true)}
             onBlurCapture={event => {
               if (!event.currentTarget.contains(event.relatedTarget)) media?.setReadingReceipt(false);

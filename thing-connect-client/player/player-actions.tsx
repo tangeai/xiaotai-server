@@ -100,7 +100,7 @@ export function Actions({ state, media, collapsed, toggle }: Props & { collapsed
   </div>;
 }
 
-export function releaseWarning(state: PlayerState) {
+function releaseWarning(state: PlayerState) {
   if (state.microphoneRecovery === 'failed') return '麦克风释放失败，对讲已锁定。';
   if (state.microphoneRecovery === 'pending') return '尚未确认麦克风释放。';
 }
@@ -111,18 +111,24 @@ export function TalkHint({state}: Props) {
   return <div id="talk-hint" aria-live="polite" data-phase={state.microphone}>{t(hint)}</div>;
 }
 
-export function Notices({ state, media, device }: Props & { device: string }) {
+export function RecoveryNotice({ state }: Props) {
+  if (!state.microphoneRecovery) return null;
   const warning = releaseWarning(state);
+  const title = warning ?? (state.microphoneRecovery === 'timeout' ? '麦克风申请已超时。' : '已取消对讲。');
+  const action = warning ? '请退出页面并检查系统麦克风指示灯和权限。'
+    : '请处理麦克风授权弹窗。若仍在关闭中，请返回设备列表重新进入。';
+  return <div className="notice mic-recovery" role="alert">
+    <span>{t(title).trimEnd()}{window.WebI18n?.getLanguage() === 'en' && ' '}{t(action)}</span>
+    <button onClick={() => window.MiniProgramPage.goBack()}>{t('返回设备列表')}</button>
+  </div>;
+}
+
+export function Notices({ state, media, device }: Props & { device: string }) {
   return <>
     {!state.connecting && state.message && <div className="notice" role="alert">
       <span>{t(state.message)}</span>
       {!state.connected && device && <button onClick={() => void media?.start()}>{t('重新连接')}</button>}
     </div>}
-    {state.microphoneRecovery && <div className="notice mic-recovery" role="alert">
-      {warning ? <span>{t(warning)} {t('请退出页面并检查系统麦克风指示灯和权限。')}</span> :
-        <span>{t(state.microphoneRecovery === 'timeout' ? '麦克风申请已超时。' : '已取消对讲。')}
-          {t('请处理麦克风授权弹窗。若仍在关闭中，请返回设备列表重新进入。')}</span>}
-      <button onClick={() => window.MiniProgramPage.goBack()}>{t('返回设备列表')}</button>
-    </div>}
+    <RecoveryNotice state={state}/>
   </>;
 }

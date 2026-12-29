@@ -71,3 +71,24 @@ test('a document detached by a language redirect does not start observing its bo
   vm.runInNewContext(fs.readFileSync(require.resolve('./runtime.js'), 'utf8'), { window, MutationObserver });
   assert.doesNotThrow(onReady);
 });
+
+test('only embedded /player accepts a supported per-visit language', () => {
+  for (const [embedded, pathname, search, saved, expected] of [
+    [true, '/player', '?lang=en', 'zh-CN', 'en'],
+    [true, '/player', '?lang=zh-CN', 'en', 'zh-CN'],
+    [false, '/player', '?lang=en', 'zh-CN', 'zh-CN'],
+    [true, '/devices', '?lang=en', 'zh-CN', 'zh-CN'],
+    [true, '/player', '?lang=fr', 'en', 'en'],
+    [true, '/player', '', 'en', 'en'],
+  ]) {
+    const window = {
+      MiniProgramPage: { embedded }, location: { pathname, search },
+      WebLanguageConfig: { default: 'zh-CN', allow_switch: true },
+      localStorage: { getItem: () => saved },
+      document: { documentElement: {}, addEventListener() {}, querySelectorAll: () => [] },
+      addEventListener() {},
+    };
+    vm.runInNewContext(fs.readFileSync(require.resolve('./runtime.js'), 'utf8'), { window, URLSearchParams });
+    assert.equal(window.WebI18n.getLanguage(), expected);
+  }
+});

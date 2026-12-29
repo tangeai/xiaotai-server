@@ -10,7 +10,7 @@ const transportFixture = `
   export * from './shipping-tirtc.es.min.js';
   export function TiRtcAudioInput(options) {
     if (window.packets) {
-      const input = new sdk.TiRtcAudioInput(options);
+      const input = window.testAudioInput ?? new sdk.TiRtcAudioInput(options);
       return Object.fromEntries(Object.keys(input).map(key => [key, (...args) => {
         (window.inputCalls ??= []).push(key);
         if (key === 'start' && window.holdStart) return window.holdStart(() => input.start());

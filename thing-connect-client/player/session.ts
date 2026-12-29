@@ -72,7 +72,6 @@ interface TalkAttempt {
   interruption?: string;
   timer: ReturnType<typeof setTimeout>;
   release?: Promise<void>;
-  watchdog?: ReturnType<typeof setTimeout>;
 }
 interface Resources { connection: Connection; audio: Output; video?: Output; createInput: () => TalkInput; ids: ReturnType<typeof streamIds>; audioPrepared: boolean; audioSubscribed: boolean; videoSubscribed: boolean; removeListeners?: () => void }
 const safely = (action: () => unknown) => { try { Promise.resolve(action()).catch(() => {}); } catch { /* Release the remaining resources even if one SDK operation fails. */ } };
@@ -425,7 +424,7 @@ export class MediaSession {
     await this.finishTalk(attempt, failure);
   }
   private async releaseInput(attempt: TalkAttempt, retryStop: boolean) {
-    attempt.watchdog ??= setTimeout(() => {
+    const watchdog = setTimeout(() => {
       if (this.talk === attempt && this.state.microphoneRecovery !== 'failed')
         this.emit({ microphoneRecovery: 'pending' });
     }, 5000);
@@ -434,11 +433,14 @@ export class MediaSession {
         // A late release belongs only to the connection that opened the input.
         if (this.talk === attempt) this.emit({ microphoneRecovery: 'failed' });
         if (this.resources?.connection === attempt.connection) this.close();
-      }, retryStop);
+      }, retryStop, () => {
+        if (this.talk === attempt) this.emit({ microphoneRecovery: 'failed' });
+      });
     } catch (error) {
-      clearTimeout(attempt.watchdog);
       if (this.talk === attempt) this.emit({ microphoneRecovery: 'failed' });
       throw error;
+    } finally {
+      clearTimeout(watchdog);
     }
   }
   private async finishTalk(attempt: TalkAttempt, failure?: string) {
@@ -460,7 +462,6 @@ export class MediaSession {
       // Retain the attempt and interlock even across disconnect and retry.
       return;
     }
-    clearTimeout(attempt.watchdog);
     if (this.talk !== attempt) return;
     this.talk = undefined;
     // Cleanup owns the page-wide interlock, but only the originating

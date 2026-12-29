@@ -29,7 +29,7 @@ canvas{position:absolute;left:50%;top:50%}
 .connection[data-connected=true]:before{background:#63efae}
 .resize{bottom:8px;right:8px;display:grid;place-items:center;padding:0}
 .player-feedback{position:absolute;z-index:2;inset:max(48px,env(safe-area-inset-top) + 44px) 8px max(52px,env(safe-area-inset-bottom) + 44px);pointer-events:none;display:flex;flex-direction:column;gap:4px}
-.control-toast{margin:auto;min-height:0;overflow:auto;overflow-wrap:anywhere;pointer-events:auto;overscroll-behavior:contain;white-space:pre-wrap;background:#11241fea;border-radius:8px;font-size:13px;line-height:16px;padding:4px 8px}
+.control-toast{margin:auto;min-height:0;overflow:auto;overflow-wrap:anywhere;pointer-events:auto;white-space:pre-wrap;background:#11241fea;border-radius:8px;font-size:13px;line-height:16px;padding:4px 8px}
 @container (max-height:135px){.control-toast{padding-block:0;line-height:14px}}
 .control-toast:focus-visible{outline:2px solid white;outline-offset:-2px}
 .control-toast.warning{background:#a13028}
@@ -54,7 +54,10 @@ button.talk-stop{display:flex;align-items:center;gap:7px;background:#087a41;colo
 .consent p{font-size:14px;color:#475652;margin:12px 0 20px}
 .consent div{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .consent button{font-size:14px;padding:4px}
-.notice{display:flex;align-items:center;justify-content:space-between;gap:6px;background:var(--soft);font-size:13px;padding-inline:12px;overflow-wrap:anywhere;min-height:44px}
+.notice{display:flex;align-items:center;justify-content:space-between;gap:6px;background:var(--soft);font-size:13px;padding:6px 12px;border-bottom:1px solid #dde7e2;overflow-wrap:anywhere;min-height:44px}
+@media(min-height:420px){
+ .notice.mic-recovery{position:sticky;top:env(safe-area-inset-top,0);z-index:4}
+}
 .notice[role=alert]{color:#943923}
 .notice button{font-weight:600;flex:none;max-width:45%;padding:4px 6px}
 .primary{background:var(--green);color:white}
@@ -68,7 +71,8 @@ button.talk-stop{display:flex;align-items:center;gap:7px;background:#087a41;colo
 .hardware-title .primary{color:white}
 .wheel-row:not(:empty),.main-keys:not(:empty){margin-top:10px}
 .wheel-row>div:not(.wheel,.hub){flex:1;display:grid;align-content:center;gap:12px;min-width:0}
-[data-control]{flex:1;min-width:44px;min-height:44px;overflow-wrap:anywhere;font-size:14px;line-height:16px;padding:2px;touch-action:none;user-select:none;-webkit-touch-callout:none;background:var(--soft);font-weight:500;color:#191919;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+[data-control]{flex:1;min-width:44px;min-height:44px;overflow-wrap:anywhere;font-size:14px;line-height:16px;padding:2px;touch-action:pan-y;user-select:none;-webkit-touch-callout:none;background:var(--soft);font-weight:500;color:#191919;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+[data-control][data-mode=hold]{touch-action:none}
 .wheel,.hub{display:grid;place-items:center;position:relative}
 .wheel{width:var(--diameter);height:var(--diameter);outline:1px solid #dde7e2;outline-offset:-1px;border-radius:50%;overflow:hidden;background:#fff}
 .wheel button:not(.center){-webkit-tap-highlight-color:transparent;appearance:none}
@@ -82,7 +86,7 @@ button.talk-stop{display:flex;align-items:center;gap:7px;background:#087a41;colo
 .wheel-row>div:not(.wheel,.hub) button,.main-keys button{height:44px;white-space:normal;overflow-wrap:anywhere}
 .hardware dialog{border:0;border-radius:16px;color:inherit;width:min(360px,92vw);overflow-wrap:anywhere}
 .hardware dialog::backdrop{background:#0d211a80}
-.hardware .drawer[open]{display:flex;flex-direction:column;gap:12px;margin:0 0 0 auto;height:100dvh;max-height:100dvh;width:min(430px,100vw);max-width:100vw;border-radius:16px 0 0 16px;padding-bottom:max(16px,env(safe-area-inset-bottom))}
+.hardware .drawer[open]{display:flex;flex-direction:column;gap:12px;margin:0 0 0 auto;height:100dvh;max-height:100dvh;width:min(430px,100vw);max-width:100vw;border-radius:16px 0 0 16px;padding:12px;padding-bottom:max(12px,env(safe-area-inset-bottom))}
 .fields{overflow:auto;flex:1}
 .fields summary,.fields label{padding:10px 0;display:block;cursor:pointer}
 .fields summary{display:list-item;border-top:1px solid #dee9e2;font-weight:600}
@@ -108,6 +112,8 @@ button.talk-stop{display:flex;align-items:center;gap:7px;background:#087a41;colo
 }
 @media(max-width:350px){
  :lang(en) .player-controls button{font-size:12px}
+ .drawer .hardware-title:first-child{font-size:13px}
+ .drawer button.talk-stop{gap:4px;padding:0 6px;font-size:12px}
  :root{--gap:4px}
 }
 @media(max-height:500px){

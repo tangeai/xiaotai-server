@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { directions, type ButtonConfig, type Config, type ControlsView } from './controls';
 import { playerRequest } from './api';
 import { centerLabel, t } from './i18n';
-import { TalkStop, releaseWarning } from './player-actions';
+import { TalkStop, RecoveryNotice } from './player-actions';
 import type { MediaSession, PlayerState } from './session';
 
 function changed(obj: object, base: object) {
@@ -161,13 +161,8 @@ export function Drawer({
         <TalkStop state={state} media={media} drawer/>
         <button onClick={close}>{t('关闭')}</button>
       </div>
-      {state.microphone === 'releasing' && <div role="alert">
-        {t(releaseWarning(state) ?? '已请求关闭，请稍候。')}
-        {releaseWarning(state) && <>
-          {window.WebI18n?.getLanguage() === 'en' && ' '}
-          {t('请退出页面并检查系统麦克风指示灯和权限。')}
-        </>}
-      </div>}
+      {state.microphoneRecovery ? <RecoveryNotice state={state}/> :
+        state.microphone === 'releasing' && <div role="alert">{t('已请求关闭，请稍候。')}</div>}
       <div className="fields">
         <label>
           <input
