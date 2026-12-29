@@ -60,6 +60,7 @@ export interface PlayerState {
   microphoneRecovery?: 'timeout' | 'cancelled' | 'pending' | 'failed';
   microphoneNotice?: string;
   microphone: 'off' | 'starting' | 'releasing' | 'sending';
+  offlineLayout?: { config: ControlsView['effective']; showEdit: boolean };
   controls?:ControlsView; inCall?:boolean; epoch?:number; active?:Record<string,boolean>; toast?:{message:string;warning:boolean}; connected: boolean; connecting: boolean; muted: boolean; message: string; deviceName?: string; profile?: StreamProfile }
 interface TalkAttempt {
   connection: Connection;
@@ -204,6 +205,7 @@ export class MediaSession {
       const hasVideo = hasUplinkVideo(profile);
       this.emit({
         epoch: generation,
+        offlineLayout: undefined,
         controls: credential.player_controls,
         inCall: credential.in_call,
         profile,
@@ -486,6 +488,7 @@ export class MediaSession {
     }
     this.emit({
       epoch: undefined,
+      offlineLayout: this.state.controls ? { config: this.state.controls.effective, showEdit: this.state.controls.can_edit } : this.state.offlineLayout,
       controls: undefined,
       active: {},
       toast: undefined,

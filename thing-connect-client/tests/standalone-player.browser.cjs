@@ -92,13 +92,14 @@ async function check(browser, embedded, expiry, revokeOnRetry = false, name = '�
       await page.waitForFunction(()=>document.querySelector('.talk')?.disabled===false);
       const status = page.getByRole('status');
       assert.equal(await status.textContent(), '已连接');
-      assert.equal(await page.locator('h1').count(), 1);
-      assert.equal(await page.locator('header button:last-child').count(), allow ? 1 : 0);
+      assert.equal(await page.locator('h1').count(), embedded ? 0 : 1);
+      assert.equal(await page.locator('.player-stage .language').count(), !embedded && allow ? 1 : 0);
       assert.equal(await page.getByText('one', {exact:true}).count(), 0);
       async function title(fallback) {
         const expected = name.trim() || fallback;
         await page.waitForFunction(value => document.title === value, expected);
 
+        if (embedded) return;
         const heading = page.locator('header h1.header-title');
         assert.equal(await heading.textContent(), expected);
         assert.equal(await heading.getAttribute('title'), expected);
@@ -107,7 +108,7 @@ async function check(browser, embedded, expiry, revokeOnRetry = false, name = '�
             getComputedStyle(el).textOverflow === 'ellipsis' && document.documentElement.scrollWidth <= innerWidth));
           assert.ok(await page.locator('header button').evaluateAll((nodes, count) => nodes.length === count &&
             nodes.every(el => getComputedStyle(el).flexShrink === '0' && getComputedStyle(el).whiteSpace === 'nowrap' &&
-              el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth), embedded ? 1 : 2));
+              el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth), 1));
         }
       }
       await title('实时查看');
@@ -142,15 +143,14 @@ async function check(browser, embedded, expiry, revokeOnRetry = false, name = '�
       }
       await sound.click();
       if(embedded){
-        assert.equal(await page.locator('header').count(),1);
+        assert.equal(await page.locator('header').count(),0);
         assert.equal(await page.getByRole('button',{name:/返回设备列表/}).count(),0);
-        if (allow) await page.locator('header').getByRole('button',{name:'English'}).waitFor();
       }else{
         assert.equal(await page.getByRole('button',{name:/返回设备列表/}).count(),1);
       }
-      if (allow) {
+      if (allow && !embedded) {
         await page.getByRole('button',{name:'English'}).click();
-        if (embedded) await page.locator('header').getByRole('button',{name:'简体中文'}).waitFor();
+        await page.locator('.player-stage').getByRole('button',{name:'简体中文'}).waitFor();
         await title('Live view');
         await checkSound(true, false);
         assert.equal(await status.textContent(), 'Connected');

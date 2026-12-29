@@ -1,4 +1,4 @@
-import { Actions, Icon, Notices, TalkHint } from './player-actions';
+import { Actions, Icon, Notices, TalkHint, TalkStop } from './player-actions';
 import { Panel } from './control-panel';
 import { presentation } from './presentation';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
@@ -100,14 +100,10 @@ function Player() {
   const connection = state.connecting ? '正在连接设备…' : state.connected ? '已连接' : '未连接';
   const media = session.current;
   return <main className={large ? 'player-layout large' : 'player-layout'}>
-    <header>
-      {!embedded && <button aria-label={t('返回设备列表')} onClick={() => window.MiniProgramPage.goBack()}>{t('返回')}</button>}
+    {!embedded && <header>
+      <button aria-label={t('返回设备列表')} onClick={() => window.MiniProgramPage.goBack()}>{t('返回')}</button>
       <h1 className="header-title" title={title}>{title}</h1>
-      {window.WebLanguageConfig?.allow_switch &&
-        <button onClick={() => window.WebI18n?.setLanguage(language === 'en' ? 'zh-CN' : 'en')}>
-          {language === 'en' ? '简体中文' : 'English'}
-        </button>}
-    </header>
+    </header>}
     <section className="player-body" aria-label={t('实时查看')}>
       <div ref={stage} className="player-stage" style={{ aspectRatio: style.box.aspectRatio }}>
         {!state.connected && <div className="player-placeholder">{t('暂无实时画面')}</div>}
@@ -116,9 +112,11 @@ function Player() {
           <canvas id="jpeg422" style={style.nativeCanvas} hidden/>
         </div>
         <span role="status" className="connection" data-connected={state.connected}>{t(connection)}</span>
-        {state.microphone === 'sending' && <span id="on-air" aria-live="polite">
-          <Icon name="mic"/>{t('对讲中')}
-        </span>}
+        <TalkStop state={state} media={media}/>
+        {!embedded && window.WebLanguageConfig?.allow_switch &&
+          <button className="language" onClick={() => window.WebI18n?.setLanguage(language === 'en' ? 'zh-CN' : 'en')}>
+            <Icon name="globe"/>{language === 'en' ? '简体中文' : 'English'}
+          </button>}
         <TalkHint state={state}/>
         <button className="resize" aria-label={t(large ? '还原画面' : '放大画面')}
           onClick={toggleFullscreen}>

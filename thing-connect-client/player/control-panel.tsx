@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { defaults, directions, directionButton, type Direction, type ButtonConfig } from './controls';
 import { Drawer } from './control-drawer';
-import { t } from './i18n';
+import { centerLabel, t } from './i18n';
 import type { MediaSession, PlayerState } from './session';
 
 const shortcuts: Record<string, Direction> = {
@@ -25,7 +25,7 @@ export function Panel({
   media?: MediaSession;
   device: string;
 }) {
-  const config = state.controls?.effective ?? defaults;
+  const config = state.controls?.effective ?? state.offlineLayout?.config ?? defaults;
   const [editing, edit] = useState(false);
   const [pending, confirm] = useState<Command>();
   const dialog = useRef<HTMLDialogElement>(null);
@@ -59,7 +59,7 @@ export function Panel({
     }
   }, [unavailable, blocked, pending]);
   function invoke(id: string, b: ButtonConfig, source: string) {
-    if (unavailable || document.hidden || !b.visible) return;
+    if (unavailable || document.hidden || document.querySelector('dialog[open]') || !b.visible) return;
     if (b.mode === 'confirm') {
       holds?.clear();
       confirm({ id, b });
@@ -80,6 +80,8 @@ export function Panel({
   useEffect(() => {
     const down = (e: KeyboardEvent) => {
       if (
+        !document.hasFocus() ||
+        document.querySelector('dialog[open]') ||
         blocked ||
         pending ||
         editing ||
@@ -142,7 +144,7 @@ export function Panel({
       </button>
     );
   }
-  function button(id: string, b: ButtonConfig, label = t(b.label), className = '') {
+  function button(id: string, b: ButtonConfig, label = b.label, className = '') {
     if (!b.visible) return null;
     const hold = b.mode === 'hold';
     const release = (e: React.PointerEvent) => holds?.release('p' + e.pointerId);
@@ -178,6 +180,7 @@ export function Panel({
         onPointerCancel={release}
         onLostPointerCapture={release}
         onKeyDown={(e) => {
+          if (e.key === 'Enter' && e.repeat) e.preventDefault();
           if (!e.repeat && !unavailable && e.code === 'Space') spaceTarget.current = e.currentTarget;
           if (hold && ['Space', 'Enter'].includes(e.code)) {
             e.preventDefault();
@@ -202,7 +205,7 @@ export function Panel({
           if (!hold && e.detail === 0) invoke(id, b, 'click');
         }}
       >
-        {label}
+        {id === 'center' ? <span>{label}</span> : label}
       </button>
     );
   }
@@ -221,9 +224,10 @@ export function Panel({
           starts.current.set(e.pointerId, target);
       }}
     >
-      {state.controls?.can_edit && (
+      {(state.controls?.can_edit || state.offlineLayout?.showEdit) && (
         <div className="hardware-title">
           <button
+            disabled={!state.connected}
             onClick={() => {
               holds?.clear();
               edit(true);
@@ -239,7 +243,7 @@ export function Panel({
             <div>{keys.slice(3, 5)}</div>
             <div className={config.dpad.visible ? 'wheel' : 'hub'}>
               {directions.map((d) => button('dpad_' + d, directionButton(config, d), '▲', d))}
-              {button('center', config.center, t(config.center.label), 'center')}
+              {button('center', config.center, centerLabel(config.center.label), 'center')}
             </div>
             <div>{keys.slice(5)}</div>
           </>
@@ -250,6 +254,8 @@ export function Panel({
       <div className="main-keys">{keys.slice(0, 3)}</div>
       {editing && state.controls?.can_edit && (
         <Drawer
+          state={state}
+          media={media}
           device={device}
           view={state.controls}
           close={() => edit(false)}
@@ -259,7 +265,7 @@ export function Panel({
       {pending && (
         <dialog ref={dialog} aria-labelledby="question" onCancel={() => confirm(undefined)}>
           <p id="question">
-            {pending.b.confirm_text || t('确定执行「{p0}」吗？').replace('{p0}', t(pending.b.label))}
+            {pending.b.confirm_text || t('确定执行「{p0}」吗？').replace('{p0}', pending.id === 'center' ? centerLabel(pending.b.label) : pending.b.label)}
           </p>
           <div className="hardware-title">
             {answerButton()}

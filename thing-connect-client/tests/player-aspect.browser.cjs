@@ -92,7 +92,7 @@ async function mobileLayout(browser, embedded) {
     await routePlayer(page.context(), { object_fit: 'cover' });
     await page.goto(app + '/player?device_id=one' + (embedded ? '&source=miniprogram#mini_token=fixture' : ''));
     await page.waitForFunction(() => !!window.feed);
-    assert.equal(await page.locator('header').count(), 1);
+    assert.equal(await page.locator('header').count(), embedded ? 0 : 1);
     for (const [width, height] of [[390, 840], [840, 390]]) {
       await page.setViewportSize({ width, height });
       const stage = await page.locator('.player-stage').boundingBox();

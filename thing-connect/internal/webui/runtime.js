@@ -8,7 +8,11 @@
   let saved;
   try { saved = root.localStorage.getItem(storageKey); } catch (_) { /* Storage is optional. */ }
   const valid = value => value === 'en' || value === 'zh-CN';
+  // The native player and its WebView share the WeChat language for this visit.
+  const nativeLanguage = root.MiniProgramPage?.embedded && root.location.pathname === '/player'
+    ? new URLSearchParams(root.location.search).get('lang') : null;
   function effectiveLanguage() {
+    if (valid(nativeLanguage)) return nativeLanguage;
     if (config.allow_switch && valid(saved)) return saved;
     if (valid(config.default)) return config.default;
     return /^zh(?:[-_]|$)/i.test(root.navigator?.language || root.navigator?.languages?.[0] || '') ? 'zh-CN' : 'en';
@@ -83,7 +87,7 @@
     listeners.forEach(listener => listener(language));
   }
   function setLanguage(next) {
-    if (!config.allow_switch || !valid(next)) return;
+    if (valid(nativeLanguage) || !config.allow_switch || !valid(next)) return;
     saved = next;
     try { root.localStorage.setItem(storageKey, saved); } catch (_) { /* Storage may be disabled. */ }
     updateLanguage();

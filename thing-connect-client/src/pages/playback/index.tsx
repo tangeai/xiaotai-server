@@ -1,4 +1,6 @@
-import { tr, usePageLanguage } from '../../platform/translate';
+import { tr } from '../../platform/translate';
+import { pageLanguage } from '../../platform/auth-language';
+import { isEnglish } from '../../domain/language';
 import Taro, { useLoad } from '@tarojs/taro';
 import { WebView, View } from '@tarojs/components';
 import { useEffect, useRef, useState } from 'react';
@@ -7,7 +9,7 @@ import { request, token, ApiError, errorText } from '../../services/api';
 import type { Device } from '../../domain/devices';
 import { shareApi, type SharedDevice } from '../../domain/device-sharing';
 export default function Playback() {
-  usePageLanguage();
+  const language = isEnglish(pageLanguage()) ? 'en' : 'zh-CN';
   const [src, setSrc] = useState(''), [error, setError] = useState('');
   const alive = useRef(true);
   useEffect(() => () => { alive.current = false; }, []);
@@ -21,11 +23,11 @@ export default function Playback() {
 
         if (!device) throw new ApiError(40300, '设备不属于当前账号');
         if (!alive.current) return;
-        void Taro.setNavigationBarTitle({ title: device.device_name?.trim() || tr('实时查看') }).catch(() => {});
+        void Taro.setNavigationBarTitle({ title: device.device_name?.trim() || (language === 'en' ? 'Live view' : '实时查看') }).catch(() => {});
         if (!device.online) throw new ApiError(-1, '设备离线，请返回设备列表刷新');
         const origin = API_ORIGIN.replace(/\/$/, '');
         if (!/^https:\/\/[a-z0-9.-]+(?::\d+)?$/i.test(origin)) throw new ApiError(-1, '播放服务地址不可用');
-        if (alive.current) setSrc(`${origin}/player?device_id=${encodeURIComponent(id)}&source=miniprogram#mini_token=${encodeURIComponent(token())}`);
+        if (alive.current) setSrc(`${origin}/player?device_id=${encodeURIComponent(id)}&source=miniprogram&lang=${language}#mini_token=${encodeURIComponent(token())}`);
       } catch (e) { if (alive.current) setError(errorText(e)); }
     })();
   });
