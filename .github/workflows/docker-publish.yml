@@ -13,14 +13,10 @@ on:
         description: Publish to GHCR
         type: boolean
         default: false
-  pull_request:
-    paths:
-      - Dockerfile
-      - .dockerignore
-      - deploy/docker/**
-      - .github/workflows/docker-publish.yml
-      - thing-connect/**
-      - thing-connect-client/**
+
+concurrency:
+  group: docker-publish-${{ github.event_name == 'workflow_dispatch' && inputs.version || github.ref_name }}
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -30,6 +26,7 @@ env:
 
 jobs:
   version:
+    timeout-minutes: 5
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.validate.outputs.version }}
@@ -40,16 +37,13 @@ jobs:
         env:
           VERSION: ${{ github.event_name == 'workflow_dispatch' && inputs.version || github.ref_name }}
         run: |
-          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
-            echo "version=dev" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
           [[ ${#VERSION} -le 128 && "$VERSION" =~ ^(v[0-9]+\.[0-9]+)\.[0-9]+(-[a-zA-Z0-9]+([.-][a-zA-Z0-9]+)*)?$ ]] || exit 1
           echo "minor=${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           if [[ "$VERSION" != *-* ]]; then echo "stable=true" >> "$GITHUB_OUTPUT"; fi
 
   smoke:
+    timeout-minutes: 25
     needs: version
     runs-on: ubuntu-latest
     steps:
@@ -79,7 +73,7 @@ jobs:
           docker compose --profile full --profile init config -q
 
   release:
-    if: github.event_name != 'pull_request'
+    timeout-minutes: 45
     needs: [version, smoke]
     runs-on: ubuntu-latest
     permissions:

@@ -17,6 +17,9 @@ import (
 func TestVoipCancellationBrokerChannels(t *testing.T) {
 	address := os.Getenv("THING_CONNECT_VOIP_TEST_MQTT")
 	if address == "" {
+		if os.Getenv("CI") != "" {
+			t.Fatalf("THING_CONNECT_VOIP_TEST_MQTT is required in CI")
+		}
 		t.Skip("set THING_CONNECT_VOIP_TEST_MQTT to an isolated MQTT broker")
 	}
 	id := fmt.Sprintf("test-voip-%d", time.Now().UnixNano())

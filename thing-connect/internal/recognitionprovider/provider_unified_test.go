@@ -204,6 +204,9 @@ func TestMeasureAudioOverTenMinutesAndCorruptCRC(t *testing.T) {
 
 func TestMeasureAudioCrossCheckRealFFmpegSamples(t *testing.T) {
 	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		if os.Getenv("CI") != "" {
+			t.Fatalf("ffmpeg is required in CI")
+		}
 		t.Skip("ffmpeg not installed; skipping real-encoder cross-check")
 	}
 	c := New()
