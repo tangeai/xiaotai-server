@@ -144,7 +144,9 @@ async function withMic(mini, name, test, {manualPermission=false, language='zh-C
     await page.waitForFunction(()=>!!window.feed);
     await page.evaluate(()=>window.feed(10,2,new Uint8Array(320)));
     let round = -1;
+    let priorCalls = [];
     async function open(confirmed=false) {
+      if (confirmed && round===-1) priorCalls = await page.evaluate(()=>window.inputCalls.slice());
       if (++round) {
         writeTone(file,1000);
         await page.evaluate(()=>{window.secondRound=true;});
@@ -205,7 +207,7 @@ async function withMic(mini, name, test, {manualPermission=false, language='zh-C
       assert.ok(at.count>0 && at.count===after.count);
       assert.equal(after.track,'ended');
       assert.equal(after.badge,false);
-      assert.deepEqual(after.calls,Array(round+1).fill(['setOptions','start','attach','detach','stop']).flat());
+      assert.deepEqual(after.calls,priorCalls.concat(Array(round+1).fill(['setOptions','start','attach','detach','stop']).flat()));
     }
     const shot = phase=>page.screenshot({path:path.join(output,(mini?'mini':'h5')+'-'+name+'-'+phase+'.png')});
     await test({page,open,sample,state,stopped,shot,cdp,log,talk});
