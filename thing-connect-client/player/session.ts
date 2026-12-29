@@ -42,11 +42,13 @@ function hasUplinkVideo(profile?: StreamProfile) {
   if (Array.isArray(codecs)) return codecs.some(codec => codec !== 'none');
   return codecs !== 'none';
 }
+const permissionDenied = '麦克风权限被拒绝，请在系统和微信或浏览器设置中允许后重试';
+
 // TiRTC wraps DOMExceptions in Recorder strings, sometimes dropping the name.
 function microphoneError(error: unknown) {
   const reason = String(error);
   if (/NotAllowedError|PermissionDenied|拒绝了录音权限|无权录音/i.test(reason))
-    return '麦克风权限被拒绝，请在系统和微信或浏览器设置中允许后重试';
+    return permissionDenied;
   if (/NotSupportedError|不支持|不安全页面|安全环境/i.test(reason))
     return '当前环境不支持录音，请使用新版微信或支持麦克风的 HTTPS 浏览器';
   if (/NotFoundError|NotReadableError|OverconstrainedError|TrackStartError|无可用麦克风|无音频流/i.test(reason))
@@ -86,6 +88,7 @@ export class MediaSession {
   private timeout?: ReturnType<typeof setTimeout>;
   // Keep the page-wide lock through cancellation, late grants and cleanup.
   private talk?: TalkAttempt;
+  private denialWatch?: AbortController;
 
   private state: PlayerState = {
     connected: false,
@@ -339,13 +342,34 @@ export class MediaSession {
     }
     if (this.resources === r) this.emit({ muted, message: '' });
   }
+  // Observe only a settled denial. Permission changes never settle a release.
+  private async watchDenial() {
+    if (this.state.microphoneNotice !== permissionDenied || !this.state.connected) return;
+    const watch = this.denialWatch = new AbortController();
+    try {
+      const status = await navigator.permissions.query({ name: 'microphone' as PermissionName });
+      if (watch.signal.aborted) return;
+      const check = () => {
+        if (watch.signal.aborted || status.state !== 'granted') return;
+        watch.abort();
+        if (!this.talk && this.state.microphoneNotice === permissionDenied)
+          this.emit({ microphoneNotice: undefined });
+      };
+      status.addEventListener('change', check, { signal: watch.signal });
+      check();
+    } catch {
+      // Without an observable grant, keep the actionable permission notice.
+    }
+  }
   async enableMicrophone() {
     if (!this.resources || !this.state.connected || this.talk || globalThis.document?.hidden) return;
+    this.denialWatch?.abort();
     let input: TalkInput;
     try {
       input = this.resources.createInput();
     } catch (error) {
       this.emit({ microphoneNotice: microphoneError(error) });
+      void this.watchDenial();
       return;
     }
     const attempt: TalkAttempt = {
@@ -413,11 +437,12 @@ export class MediaSession {
     if (this.talk !== attempt) return;
     this.talk = undefined;
     this.emit({ microphone: 'off', microphoneRecovery: undefined, microphoneNotice: attempt.interruption ?? failure });
+    if (this.resources?.connection === attempt.connection) void this.watchDenial();
   }
   disableMicrophone(reason: 'timeout' | 'cancelled' | 'lost' | 'permission' = 'cancelled') {
     const attempt = this.talk;
     if (!attempt || attempt.cancelled) return;
-    const failure = reason === 'permission' ? microphoneError('NotAllowedError') :
+    const failure = reason === 'permission' ? permissionDenied :
       reason === 'lost' ? '对讲中断，请检查麦克风后重试' : undefined;
     attempt.interruption = failure;
     if (this.state.microphone === 'starting') {
@@ -431,6 +456,7 @@ export class MediaSession {
     return this.finishTalk(attempt, failure);
   }
   close() {
+    this.denialWatch?.abort();
     this.holds.clear();
     this.latest.clear();
     clearTimeout(this.toastTimer);

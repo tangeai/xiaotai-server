@@ -35,6 +35,7 @@ async function revoke({page,cdp,open,sample,state,shot,stopped,log}, language) {
   await permission('restored','granted');
   await page.waitForTimeout(800);
   const restored = await state('no-auto-open');
+  assert.equal(restored.hint,'');
   assert.equal(restored.count,late.count);
   assert.deepEqual(restored.calls,late.calls);
   await open();

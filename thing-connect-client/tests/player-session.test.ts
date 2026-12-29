@@ -1,3 +1,4 @@
+import { getEventListeners } from 'node:events';
 import { defaults } from '../player/controls.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -550,4 +551,93 @@ test('late acquisition waits for the cancellation release and cleans up once mor
     assert.ok(!p.calls.includes('attach mic'));
     p.session.close();
   }
+});
+
+test('only a current, settled microphone denial follows permission recovery', async t => {
+  const previous = Object.getOwnPropertyDescriptor(navigator, 'permissions');
+  t.after(() => {
+    if (previous) Object.defineProperty(navigator, 'permissions', previous);
+    else Reflect.deleteProperty(navigator, 'permissions');
+  });
+  class Permission extends EventTarget {
+    state: PermissionState = 'denied';
+    update(state: PermissionState) {
+      this.state = state;
+      this.dispatchEvent(new Event('change'));
+    }
+  }
+  const status = new Permission();
+  let query = async () => status;
+  Object.defineProperty(navigator, 'permissions', { configurable: true, value: {
+    query: () => query(),
+  }});
+  const tick = () => new Promise(resolve => setImmediate(resolve));
+  const p = player();
+  await p.session.start();
+  const deny = async (reason='NotAllowedError') => {
+    p.mic.start = Promise.reject(Error(reason));
+    await p.session.enableMicrophone();
+    await tick();
+  };
+  await deny();
+  const denial = p.state().microphoneNotice;
+  assert.match(denial!, /麦克风权限/);
+  status.update('prompt');
+  assert.equal(p.state().microphoneNotice,denial);
+  p.failures.add('attach audio');
+  await p.session.toggleMute();
+  const message = p.state().message;
+  assert.ok(message);
+  const calls = [...p.calls];
+  status.update('granted');
+  assert.equal(p.state().microphoneNotice,undefined);
+  assert.equal(p.state().message,message);
+  assert.deepEqual(p.calls,calls);
+  assert.equal(getEventListeners(status,'change').length,0);
+
+  await deny('NotReadableError');
+  assert.match(p.state().microphoneNotice!,/不可用/);
+  query = async () => {throw Error('permission query unavailable')};
+  await deny();
+  assert.equal(p.state().microphoneNotice,denial);
+
+  let resolveOld!: (v:Permission) => void;
+  query = () => new Promise(resolve => { resolveOld=resolve; });
+  await deny();
+  const current = new Permission();
+  query = async () => current;
+  await deny();
+  resolveOld(status);
+  await tick();
+  assert.equal(p.state().microphoneNotice,denial);
+  assert.equal(getEventListeners(status,'change').length,0);
+  const oldListener = getEventListeners(current,'change')[0];
+  query = async () => new Permission();
+  await deny();
+  assert.equal(getEventListeners(current,'change').length,0);
+  current.update('granted');
+  oldListener();
+  assert.equal(p.state().microphoneNotice,denial);
+  status.update('denied');
+  query = async () => status;
+  await deny();
+  p.session.close();
+  assert.equal(getEventListeners(status,'change').length,0);
+  status.update('granted');
+  assert.equal(p.state().microphoneNotice,denial);
+
+  await p.session.start();
+  let fail!: () => void;
+  p.mic.release = new Promise((_,reject) => { fail=()=>reject(Error('stop failed')); });
+  p.mic.start = Promise.reject(Error('NotAllowedError'));
+  const pending = p.session.enableMicrophone();
+  await tick();
+  status.update('granted');
+  assert.equal(p.state().microphone,'releasing');
+  fail();
+  await pending;
+  status.update('granted');
+  assert.equal(p.state().microphoneRecovery,'failed');
+  assert.equal(p.state().microphone,'releasing');
+  p.session.close();
 });
