@@ -15,8 +15,8 @@ async function run(browser, mini, language, mode) {
   const cdp = await page.context().newCDPSession(page);
   const shot = async phase => {
     const { data } = await cdp.send('Page.captureScreenshot',{format:'png'});
-    fs.mkdirSync('../output/inc239/viewport',{recursive:true});
-    fs.writeFileSync('../output/inc239/viewport/'+id+'-'+phase+'.png',Buffer.from(data,'base64'));
+    fs.mkdirSync('../output/talk239/viewport',{recursive:true});
+    fs.writeFileSync('../output/talk239/viewport/'+id+'-'+phase+'.png',Buffer.from(data,'base64'));
   };
   try {
     await routePlayer(page.context(),{aspect_ratio:'4:3'},{player_controls:{effective,can_edit:false}},language);

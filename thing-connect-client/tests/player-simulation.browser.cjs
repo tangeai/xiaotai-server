@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const frame = fs.readFileSync(path.join(__dirname, 'fixtures/640x480.h264')).toString('base64');
-const dir = path.resolve(__dirname, '../../output/inc239/simulation');
+const dir = path.resolve(__dirname, '../../output/talk239/simulation');
 
 const { fixture } = require('./player-input-fixture.cjs');
 
@@ -104,7 +104,7 @@ async function check(browser, mini, language, width, height, simulated) {
       assert.equal(counts.starting,1);
       await page.evaluate(()=>window.grant());
       await page.locator('#talk-hint[data-phase=off]').waitFor();
-      await record('unverified');
+      await record('attach-failed');
       const actual = await page.evaluate(()=>({calls:window.inputCalls,tracks:window.tracks.map(t=>t.readyState),packets:window.packets.length}));
       assert.deepEqual(actual,{calls:['setOptions','start','detach','stop'],tracks:['ended'],packets:0});
       console.log(id, JSON.stringify(actual));

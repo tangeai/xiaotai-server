@@ -6,7 +6,7 @@ import { MediaSession, streamIds, type MediaSDK, type PlayerState } from '../pla
 function player(connect: () => Promise<void> = async () => {}, autoFrame = true, audioOnly: boolean | Record<string, unknown> = false, in_call = false, apple = false) {
   const calls: string[] = [];
   const failures = new Set<string>();
-  const mic: { proof?: { capturedSamples: number; sentAudioBytes: number }; start?: Promise<void>; release?: Promise<void>; lost?: () => void } = {};
+  const mic: { attach?: Promise<void>; start?: Promise<void>; release?: Promise<void>; lost?: () => void } = {};
   function record(call: string) {
     calls.push(call);
     if (failures.delete(call)) throw new Error(call);
@@ -85,7 +85,10 @@ function player(connect: () => Promise<void> = async () => {}, autoFrame = true,
       record('start mic');
       mic.lost = lost;
       await mic.start;
-      return mic.proof ?? { capturedSamples: 320, sentAudioBytes: 160 };
+    },
+    async attach() {
+      record('attach mic');
+      await mic.attach;
     },
     async release() {
       record('detach mic');
@@ -107,7 +110,7 @@ test('disconnect releases subscriptions, stops talk and aborts the credential re
   p.session.close();
   assert.equal(p.signals[0].aborted, true);
   assert.deepEqual(p.calls, ['attach video', 'subscribe video', 'attach audio', 'subscribe audio',
-    'start mic', 'detach mic', 'stop mic', 'unsubscribe video', 'unsubscribe audio',
+    'start mic', 'attach mic', 'detach mic', 'stop mic', 'unsubscribe video', 'unsubscribe audio',
     'detach audio', 'detach video', 'disconnect']);
 });
 
@@ -315,7 +318,7 @@ test('successful click without preparation and talk start clear transient errors
   p.session.close();
 });
 
-test('only confirmed local capture and transmission allow continuous talk, controls remain independent', async () => {
+test('start and attach enable local talk, controls remain independent', async () => {
   const p = player();
   await p.session.start();
   const opening = p.session.enableMicrophone();
@@ -407,6 +410,7 @@ for (const end of ['timeout', 'cancel', 'disconnect']) {
       settle();
       await pending;
       assert.equal(p.state().message, message);
+      assert.ok(!p.calls.includes('attach mic'));
       assert.equal(p.state().microphoneRecovery, undefined);
       assert.equal(p.state().microphone, 'off');
       assert.equal(p.calls.filter(c => c === 'stop mic').length, 2);
@@ -418,17 +422,37 @@ for (const end of ['timeout', 'cancel', 'disconnect']) {
   });
 }
 
-test('both capture and packet evidence must be positive', async () => {
-  for (const [capturedSamples, sentAudioBytes] of [[0, 160], [320, 0], [320, Infinity]]) {
-    const p = player();
-    p.mic.proof = { capturedSamples, sentAudioBytes };
-    await p.session.start();
-    await p.session.enableMicrophone();
-    assert.equal(p.state().microphone, 'off');
-    assert.match(p.state().microphoneNotice!, /无法确认/);
-    assert.ok(p.calls.includes('stop mic'));
-    p.session.close();
-  }
+test('attach failure requests cleanup and allows an explicit retry', async () => {
+  const p = player();
+  p.failures.add('attach mic');
+  await p.session.start();
+  await p.session.enableMicrophone();
+  assert.equal(p.state().microphone, 'off');
+  assert.match(p.state().microphoneNotice!, /重试/);
+  assert.deepEqual(p.calls.slice(-4), ['start mic', 'attach mic', 'detach mic', 'stop mic']);
+  await p.session.enableMicrophone();
+  assert.equal(p.state().microphone, 'sending');
+  p.session.close();
+});
+
+test('a cancelled attach cannot enable the next connection', async () => {
+  const p = player();
+  await p.session.start();
+  let settle!: () => void;
+  p.mic.attach = new Promise(resolve => { settle = resolve; });
+  const pending = p.session.enableMicrophone();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(p.calls.at(-1), 'attach mic');
+  assert.equal(p.state().microphone, 'starting');
+  await p.session.start();
+  await p.session.enableMicrophone();
+  assert.equal(p.state().microphone, 'releasing');
+  settle();
+  await pending;
+  assert.equal(p.state().microphone, 'off');
+  assert.equal(p.calls.filter(c => c === 'start mic').length, 1);
+  assert.equal(p.calls.filter(c => c === 'stop mic').length, 2);
+  p.session.close();
 });
 
 test('release timeout stays locked across reconnect and only verified release unlocks', async t => {

@@ -7,7 +7,7 @@ async function check(browser, mini, language) {
   const page = await browser.newPage({viewport:{width:390,height:844},hasTouch:true});
   const id = (mini ? 'mini-' : 'h5-') + language;
   const en = language === 'en';
-  const shot = phase => page.screenshot({path:'../output/inc239/release/'+id+'-'+phase+'.png',fullPage:true});
+  const shot = phase => page.screenshot({path:'../output/talk239/release/'+id+'-'+phase+'.png',fullPage:true});
   page.setDefaultTimeout(9000);
   try {
     await routePlayer(page.context(), {up_video_mt:[]}, {}, language, 'player-release');

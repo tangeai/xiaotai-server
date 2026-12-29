@@ -18,7 +18,7 @@
     "postbuild:h5": "node scripts/check-build.cjs h5",
     "build:player": "tsc -p player/tsconfig.json && vite build --config player/vite.config.mjs",
     "test:talk-positive": "node tests/player-positive.browser.cjs",
-    "test:browser": "node tests/taro-console.browser.cjs && node tests/speech.browser.cjs && node tests/standalone-player.browser.cjs && node tests/player-four-viewers.browser.cjs && node tests/player-layout.browser.cjs && node tests/player-simulation.browser.cjs && node tests/player-aspect.browser.cjs && node tests/player-controls.browser.cjs && node tests/player-audio.browser.cjs && node tests/player-mic.browser.cjs && node tests/player-release.browser.cjs && node tests/player-viewport.browser.cjs && npm run test:talk-positive"
+    "test:browser": "node tests/taro-console.browser.cjs && node tests/speech.browser.cjs && node tests/standalone-player.browser.cjs && node tests/player-four-viewers.browser.cjs && node tests/player-layout.browser.cjs && node tests/player-simulation.browser.cjs && node tests/player-aspect.browser.cjs && node tests/player-controls.browser.cjs && node tests/player-audio.browser.cjs && node tests/player-mic.browser.cjs && node tests/player-release.browser.cjs && node tests/player-viewport.browser.cjs && node tests/player-watermark.browser.cjs && node tests/player-continuity.browser.cjs && npm run test:talk-positive"
   },
   "dependencies": {
     "@tarojs/components": "4.3.2",

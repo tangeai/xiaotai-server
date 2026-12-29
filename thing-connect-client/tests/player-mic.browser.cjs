@@ -120,7 +120,7 @@ async function recovery(browser, mini, outcome) {
     assert.equal(await page.evaluate(() => sessionStorage.getItem('settled')), null);
     console.log(entry, outcome, 'native still unsettled');
   }
-  await page.screenshot({ path: '../output/inc239/recovery/' + entry + '-recovery-' + outcome + '.png' });
+  await page.screenshot({ path: '../output/talk239/recovery/' + entry + '-recovery-' + outcome + '.png' });
   if (nativePending || outcome.startsWith('never')) {
     await alert.getByRole('button', { name: '返回设备列表' }).tap();
     await page.waitForURL(app + '/devices');

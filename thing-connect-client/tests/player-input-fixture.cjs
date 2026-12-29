@@ -8,7 +8,9 @@ const recorder = `
       async start() {
         input.setOptions({sampleRate:8000});
         await input.start();
-        throw new UnverifiedTalk();
+      },
+      async attach() {
+        throw new Error('fixture attach failure');
       },
       async release() {
         await Promise.all([Promise.resolve(input.detach()), Promise.resolve(input.stop())]);
@@ -20,8 +22,8 @@ const simulated = `
     return {
       async start(loss) {
         window.lose = loss;
-        return { capturedSamples: 320, sentAudioBytes: 160 };
       },
+      async attach() {},
       async release() { window.stops = (window.stops || 0) + 1; }
     };
   }`;
@@ -36,7 +38,7 @@ async function fixture(name, mockSuccess = false) {
       enforce: 'pre',
       resolveId(id) { if (id === './talk-input.ts') return '\0test-talk'; },
       load(id) {
-        if (id === '\0test-talk') return 'export class UnverifiedTalk extends Error {}\n' + (mockSuccess ? simulated : recorder);
+        if (id === '\0test-talk') return mockSuccess ? simulated : recorder;
       },
       transformIndexHtml(html) {
         // Native fullscreen promotes only the stage. Keep one non-interactive

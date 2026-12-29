@@ -5,7 +5,7 @@ const { chromium } = require('playwright');
 const { fixture } = require('./player-input-fixture.cjs');
 const { app, routePlayer } = require('./player-transport.cjs');
 
-const output = path.resolve(__dirname, '../../output/wm239/screens');
+const output = path.resolve(__dirname, '../../output/talk239/watermark');
 const frame = fs.readFileSync(path.join(__dirname, 'fixtures/640x480.h264')).toString('base64');
 
 // Decode the actual composited PNG, including the fullscreen top layer.
@@ -153,8 +153,9 @@ async function run(browser, mini, language, width, height, mode, build) {
       assert.equal(await page.evaluate(()=>window.stops),1);
     } else if (!simulated) {
       await talk.tap();
-      await page.getByText(/当前播放器不支持对讲|Talkback unavailable/).waitFor();
-      assert.equal(await page.locator('.consent,#on-air').count(),0);
+      await page.locator('.consent[open]').waitFor();
+      await page.locator('.consent button').first().tap();
+      assert.equal(await page.locator('.consent[open],#on-air').count(),0);
     }
     await page.locator('[aria-expanded]').tap();
     await page.locator('[data-control=k1]').tap();

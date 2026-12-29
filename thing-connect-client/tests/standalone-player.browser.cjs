@@ -112,11 +112,12 @@ async function check(browser, embedded, expiry, revokeOnRetry = false, name = '�
       }
       await title('实时查看');
       await talk.press('Space');
-      await page.getByText(/当前播放器不支持对讲/).waitFor();
-      assert.equal(await page.locator('.consent').count(), 0);
-      assert.equal(await page.evaluate(()=>window.mic),undefined);
-      assert.equal(await page.evaluate(()=>window.capture),undefined);
-      assert.equal(await page.locator('#on-air').count(),0);
+      await page.locator('.consent .primary').click();
+      await page.locator('#on-air').waitFor();
+      assert.equal(await page.evaluate(()=>window.mic && window.capture),true);
+      await talk.press('Space');
+      await page.locator('#on-air').waitFor({state:'detached'});
+      assert.deepEqual(await page.evaluate(()=>[window.mic,window.capture]),[false,false]);
       const sound = page.locator('.sound-toggle');
       async function checkSound(english, listening) {
         const label = english ? listening ? 'Mute' : 'Unmute'
@@ -163,7 +164,7 @@ async function check(browser, embedded, expiry, revokeOnRetry = false, name = '�
     if (!expiry) {
       await page.evaluate(()=>window.dispatchEvent(new Event('pagehide')));
       assert.equal(await page.evaluate(()=>window.released),true);
-      assert.equal(await page.evaluate(()=>window.capture),undefined);
+      assert.equal(await page.evaluate(()=>window.capture),false);
       assert.equal(requests.length,1);
     }
     assert.equal(new URL(page.url()).hash,'');
