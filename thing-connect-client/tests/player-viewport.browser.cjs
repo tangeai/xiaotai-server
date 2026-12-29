@@ -84,7 +84,7 @@ async function run(browser, mini, language, mode) {
       const button=page.locator('[data-control='+key+']');
       const measured=await button.evaluate(el=>{
         const range=document.createRange();
-        range.selectNodeContents(el);
+        range.selectNodeContents(el.querySelector('span'));
         const box=el.getBoundingClientRect();
         const lines=[...range.getClientRects()];
         return {label:el.innerText,title:el.title,lines:lines.length,height:box.height,

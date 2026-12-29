@@ -167,6 +167,8 @@ async function check(browser, apple, audioOnly, mini, cancel = false) {
         window.feed = undefined;
         window.remoteClose();
       });
+      await page.locator('.sound-toggle:disabled[aria-pressed=false]').waitFor();
+      if (audioOnly) assert.equal(await page.locator('.frozen').count(), 0);
       if (i === 0 && apple && !audioOnly) await page.getByRole('button', { name: '重新连接' }).tap();
     }
     assert.deepEqual(errors, []);

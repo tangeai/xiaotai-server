@@ -15,7 +15,7 @@ async function check(browser, mini, language) {
   page.setDefaultTimeout(10000);
   const key = page.keyboard;
   const toast = page.locator('.control-toast');
-  const origin = page.locator(mini ? '.resize' : '.language');
+  const origin = page.locator(mini ? '.resize' : 'header .language');
   const tab = () => key.press(mini ? 'Shift+Tab' : 'Tab');
   const snap = async phase => {
     const data = await page.evaluate(() => ({

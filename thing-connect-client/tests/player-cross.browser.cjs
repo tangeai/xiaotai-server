@@ -21,9 +21,18 @@ async function run(browser,mini,mode) {
       window.holdStart=start=>new Promise((resolve,reject)=>{
         window.deliver=()=>start().then(resolve,reject);
       });
-      if(mode==='notice') window.observeOutput=key=>{
-        if(key==='attach') throw Error('speaker unavailable');
-      };
+      if(mode==='notice') {
+        window.observeOutput=key=>{
+          if(key==='attach') throw Error('speaker unavailable');
+        };
+        // An unsettled permission prompt alone does not start the release watchdog.
+        // Hold the actual first stop acknowledgement through the next connection.
+        window.holdStop=async stop=>{
+          window.holdStop=undefined;
+          await stop();
+          await new Promise(resolve=>{ window.ack=resolve; });
+        };
+      }
       if(mode==='failed') {
         window.failDetach=()=>Promise.reject(Error('detach'));
         window.holdStop=stop=>{
@@ -42,7 +51,7 @@ async function run(browser,mini,mode) {
         permission:(await navigator.permissions.query({name:'microphone'})).state,
         time:performance.now(),connected:document.querySelector('.connection').dataset.connected,
         hint:document.querySelector('#talk-hint')?.innerText,
-        message:document.querySelector('.notice:not(.mic-recovery)')?.innerText,
+        message:document.querySelector('.audio-error')?.innerText,
         locked:document.querySelector('.talk').disabled,exit:!!document.querySelector('.mic-recovery button'),
         warning:document.querySelector('.mic-recovery')?.innerText,
         calls:window.inputCalls,packets:window.packets.length,badge:!!document.querySelector('#on-air'),
@@ -68,15 +77,18 @@ async function run(browser,mini,mode) {
     await page.getByText('重新连接',{exact:true}).tap();
     await feed();
     await set('granted');
-    if(mode==='notice') await page.locator('.sound-toggle').tap();
-    await page.waitForTimeout(mode==='notice'?5200:400);
+    if(mode==='notice') {
+      await page.locator('.mic-recovery').getByText(/尚未确认/).waitFor();
+      await page.locator('.sound-toggle').tap();
+      await page.locator('.audio-error').waitFor();
+    } else await page.waitForTimeout(400);
     const before=await sample('pending');
     assert.ok(before.locked && before.exit);
     if(mode==='notice') {
       assert.match(before.message,/声音暂不可用/);
       assert.match(before.warning,/尚未确认/);
     }
-    await page.evaluate(()=>window.deliver());
+    await page.evaluate(()=>{ window.ack?.(); window.deliver(); });
     await page.waitForTimeout(1100);
     const late=await sample('settled');
     if(mode==='failed') await page.evaluate(()=>window.cleanup());

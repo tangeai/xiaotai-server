@@ -2,7 +2,12 @@ import { createTalkInput, type TalkFactory, type TalkInput } from './talk-input.
 import {Holds,type ControlsView,type Action} from './controls.ts';
 import { selectVideoOutput } from './mjpeg422.ts';
 
-export class WatchPermissionError extends Error {}
+export class WatchFatalError extends Error {
+  constructor(message = '未找到设备，请返回设备列表重新打开') { super(message); }
+}
+export class WatchPermissionError extends WatchFatalError {
+  constructor() { super('当前账号无权查看该设备'); }
+}
 
 export interface StreamProfile {
   controls?: { center?: { label?: string } };
@@ -26,7 +31,11 @@ export interface Connection {
   subscribeVideo(options: { streamId: number }): unknown;
   unsubscribeVideo(options: { streamId: number }): unknown;
 }
-export interface Output { attach(): unknown; detach(): unknown }
+export interface Output {
+  attach(): unknown;
+  detach(): unknown;
+  takeSnapshot?(): Promise<{ blob: Blob; native?: boolean } | null> | undefined;
+}
 interface Input extends Output { setOptions(options: { sampleRate: number }): void; start(): Promise<void>; stop(): unknown }
 export interface MediaSDK {
   TiRtc: { initialize(options: unknown): void; videoOutputReady(): Promise<void> };
@@ -60,6 +69,9 @@ function microphoneError(error: unknown) {
 }
 
 export interface PlayerState {
+  fatal?: boolean;
+  reconnecting?: boolean;
+  frozen?: { url: string; native?: boolean; profile?: StreamProfile };
   microphoneRecovery?: 'timeout' | 'cancelled' | 'pending' | 'failed';
   microphoneNotice?: string;
   microphone: 'off' | 'starting' | 'releasing' | 'sending';
@@ -113,7 +125,9 @@ export class MediaSession {
     changed: (state: PlayerState) => void,
     shouldPrepareAudio = isAppleTouchDevice,
     makeInput: TalkFactory = createTalkInput,
+    retryDelays: readonly number[] = [1000, 2000, 4000],
   ) {
+    this.retryDelays = retryDelays;
     this.makeInput = makeInput;
     this.device = device;
     this.loadSDK = loadSDK;
@@ -129,6 +143,7 @@ export class MediaSession {
   );
   private sequence = 0;
   private latest = new Map<string, string>();
+  private audioErrorTimer?: ReturnType<typeof setTimeout>;
   private toastTimer?: ReturnType<typeof setTimeout>;
   private readingReceipt = false;
 
@@ -200,22 +215,81 @@ export class MediaSession {
   }
   private emit(patch: Partial<PlayerState>) {
     this.state = { ...this.state, ...patch };
+    if (patch.microphoneRecovery && this.state.reconnecting) {
+      this.close();
+      return;
+    }
     this.changed(this.state);
   }
+  private readonly retryDelays: readonly number[];
+  private retryTimer?: ReturnType<typeof setTimeout>;
+  private retries = 0;
+  // A freeze spans multiple transport generations, but never a manual restart.
+  private freezeGeneration = 0;
+
+  private clearFrame() {
+    this.freezeGeneration++;
+    if (this.state.frozen) URL.revokeObjectURL(this.state.frozen.url);
+  }
+
+  private async freeze(video: Output) {
+    const generation = ++this.freezeGeneration;
+    const profile = this.state.profile;
+    try {
+      const frame = await video.takeSnapshot?.();
+      if (!frame?.blob.size || generation !== this.freezeGeneration || !this.state.reconnecting) return;
+      this.emit({ frozen: { url: URL.createObjectURL(frame.blob), native: frame.native, profile } });
+    } catch { /* A dark stage is safe when the renderer has no readable frame. */ }
+  }
+
+  background() {
+    if (this.state.reconnecting) this.close();
+    else {
+      this.holds.clear();
+      this.disableMicrophone();
+    }
+  }
+
+  private interrupted(message = '连接已结束，请重新连接', fatal = false) {
+    const { connected, reconnecting, microphoneRecovery } = this.state;
+    const delay = this.retryDelays[this.retries];
+    if ((!connected && !reconnecting) || fatal || globalThis.document?.hidden ||
+        microphoneRecovery || delay === undefined || this.retries >= 3) {
+      this.close();
+      this.emit({ message, fatal });
+      return;
+    }
+    this.disableMicrophone();
+    if (this.state.microphoneRecovery) return this.close();
+    if (connected && this.resources?.video) void this.freeze(this.resources.video);
+    this.teardown(true);
+    const generation = this.generation;
+    this.retryTimer = setTimeout(() => {
+      if (generation !== this.generation) return;
+      if (globalThis.document?.hidden || this.state.microphoneRecovery) return this.close();
+      this.retries++;
+      void this.connect();
+    }, delay);
+  }
+
   async start() {
-    if (this.state.connecting) return;
+    if (this.state.connecting && !this.state.reconnecting) return;
     this.close();
+    if (!this.device) return this.emit({ fatal: true, message: new WatchFatalError().message });
+    this.emit({ connecting: true, fatal: false, message: '正在连接设备…' });
+    await this.connect();
+  }
+
+  private async connect() {
     const generation = this.generation;
     const controller = (this.controller = new AbortController());
-    this.emit({ connecting: true, message: '正在连接设备…' });
     this.timeout = setTimeout(() => {
       if (generation !== this.generation) return;
       const subscribed = this.resources?.videoSubscribed || this.resources?.audioSubscribed;
       const message = subscribed
         ? '未收到实时媒体，请检查设备是否允许网页查看后重试'
         : '连接超时，请检查设备和手机网络后重试';
-      this.close();
-      this.emit({ message });
+      this.interrupted(message);
     }, 20000);
     let connection: Connection | undefined;
     const allocated: Output[] = [];
@@ -225,14 +299,16 @@ export class MediaSession {
       if (generation !== this.generation) return;
       const profile = credential.profiles?.stream;
       const hasVideo = hasUplinkVideo(profile);
-      this.emit({
+      const layout = {
         epoch: generation,
         offlineLayout: undefined,
         controls: credential.player_controls,
         inCall: credential.in_call,
         profile,
         deviceName: credential.device_name,
-      });
+      };
+      // Preserve the disabled layout and frozen frame geometry until new media arrives.
+      if (!this.state.reconnecting) this.emit(layout);
       sdk.TiRtc.initialize(sdk.TiRtcInitOptions({ appId: credential.app_id }));
       if (hasVideo) await sdk.TiRtc.videoOutputReady();
       else safely(() => sdk.TiRtc.videoOutputReady());
@@ -270,11 +346,16 @@ export class MediaSession {
         resources.connection.off(mediaEvent, onMedia);
         if (video) resources.video = selectVideoOutput(video, resources.connection, ids.upVideo, data);
         clearTimeout(this.timeout);
-        this.emit({ connected: true, connecting: false, message: '', microphoneNotice: undefined });
+        this.retries = 0;
+        this.clearFrame();
+        this.emit({
+          ...layout, frozen: undefined, reconnecting: false,
+          connected: true, connecting: false, message: '', microphoneNotice: undefined,
+        });
       };
       const onState = ({ state }: ConnectionState) => {
         if (generation === this.generation && ['disconnected', 'failed', 'closed'].includes(state))
-          this.close();
+          this.interrupted();
       };
       resources.removeListeners = () => {
         resources.connection.off(mediaEvent, onMedia);
@@ -317,14 +398,12 @@ export class MediaSession {
         if (connection) safely(() => connection?.disconnect());
         return;
       }
-      this.close();
-      this.emit({
-        message:
-          error instanceof WatchPermissionError
-            ? '当前账号无权查看该设备'
-            : '暂时无法连接，请确认设备在线后重试',
-      });
+      if (error instanceof WatchFatalError) this.interrupted(error.message, true);
+      else this.interrupted('暂时无法连接，请确认设备在线后重试');
     }
+  }
+  cancelConsent() {
+    this.emit({ microphoneNotice: '已取消对讲。' });
   }
   prepareAudio() {
     const r = this.resources;
@@ -361,7 +440,13 @@ export class MediaSession {
       }
     } catch {
       if (!muted) safely(() => r.audio.detach());
-      if (this.resources === r) this.emit({ message: '声音暂不可用，请重试' });
+      if (this.resources === r) {
+        clearTimeout(this.audioErrorTimer);
+        this.emit({ message: '声音暂不可用，请重试' });
+        this.audioErrorTimer = setTimeout(() => {
+          if (this.resources === r) this.emit({ message: '' });
+        }, 4000);
+      }
       return;
     }
     if (this.resources === r) this.emit({ muted, message: '' });
@@ -490,6 +575,13 @@ export class MediaSession {
     return this.finishTalk(attempt, failure);
   }
   close() {
+    this.retries = 0;
+    this.clearFrame();
+    this.teardown(false);
+  }
+  private teardown(reconnecting: boolean) {
+    clearTimeout(this.retryTimer);
+    clearTimeout(this.audioErrorTimer);
     this.denialWatch?.abort();
     this.holds.clear();
     this.latest.clear();
@@ -523,8 +615,12 @@ export class MediaSession {
       active: {},
       toast: undefined,
       connected: false,
-      connecting: false,
-      message: '连接已结束，请重新连接',
+      muted: true,
+      inCall: false,
+      connecting: reconnecting,
+      reconnecting,
+      frozen: reconnecting ? this.state.frozen : undefined,
+      message: reconnecting ? '网络波动，正在重连…' : '连接已结束，请重新连接',
     });
   }
 }

@@ -20,14 +20,17 @@ export function Panel({
   state,
   media,
   device,
+  editing,
+  edit,
 }: {
+  editing: boolean;
+  edit: (open: boolean) => void;
   state: PlayerState;
   media?: MediaSession;
   device: string;
 }) {
   const config = state.controls?.effective ?? state.offlineLayout?.config ?? defaults;
   const centerName = centerLabel(state, config.center.label);
-  const [editing, edit] = useState(false);
   const [pending, confirm] = useState<Command>();
   const dialog = useRef<HTMLDialogElement>(null);
   const blocked = !state.connected || state.connecting || !!state.inCall;
@@ -213,7 +216,7 @@ export function Panel({
           if (!hold && e.detail === 0) invoke(id, b, 'click');
         }}
       >
-        {id === 'center' ? <span>{label}</span> : label}
+        {!id.startsWith('dpad_') ? <span>{label}</span> : label}
       </button>
     );
   }
@@ -232,34 +235,37 @@ export function Panel({
           starts.current.set(e.pointerId, { target, x: e.clientX, y: e.clientY });
       }}
     >
-      {(state.controls?.can_edit || state.offlineLayout?.showEdit) && (
+      <div className="hardware-card">
         <div className="hardware-title">
-          <button
-            disabled={!state.connected}
-            onClick={() => {
-              holds?.clear();
-              edit(true);
-            }}
-          >
-            ⚙ {t('自定义')}
-          </button>
+          <strong>{t('设备控制')}</strong>
+          {(state.controls?.can_edit || state.offlineLayout?.showEdit) && (
+            <button
+              disabled={!state.connected}
+              onClick={() => {
+                holds?.clear();
+                edit(true);
+              }}
+            >
+              ⚙ {t('自定义')}
+            </button>
+          )}
         </div>
-      )}
-      <div className="wheel-row">
-        {pad ? (
-          <>
-            <div>{keys.slice(3, 5)}</div>
-            <div className={config.dpad.visible ? 'wheel' : 'hub'}>
-              {directions.map((d) => button('dpad_' + d, directionButton(config, d), '▲', d))}
-              {button('center', config.center, centerName, 'center')}
-            </div>
-            <div>{keys.slice(5)}</div>
-          </>
-        ) : (
-          keys.slice(3)
-        )}
+        <div className="wheel-row">
+          {pad ? (
+            <>
+              <div>{keys.slice(3, 5)}</div>
+              <div className={config.dpad.visible ? 'wheel' : 'hub'}>
+                {directions.map((d) => button('dpad_' + d, directionButton(config, d), '▲', d))}
+                {button('center', config.center, centerName, 'center')}
+              </div>
+              <div>{keys.slice(5)}</div>
+            </>
+          ) : (
+            keys.slice(3)
+          )}
+        </div>
+        <div className="main-keys">{keys.slice(0, 3)}</div>
       </div>
-      <div className="main-keys">{keys.slice(0, 3)}</div>
       {editing && state.controls?.can_edit && (
         <Drawer
           state={state}

@@ -30,7 +30,7 @@ async function check(browser, mini) {
     await page.evaluate(() => { window.feed = null; window.remoteClose(); });
     await loc('.center:disabled').waitFor();
     assert.equal(await loc('.center').textContent(), expected);
-    await tap('.notice button');
+    await tap('.player-placeholder button');
     await connect();
   };
   const verify = async english => {
@@ -43,7 +43,7 @@ async function check(browser, mini) {
       await tap('.hardware dialog .primary');
       assert.equal(await page.evaluate(() => window.commands.pop().control), id);
     }
-    await tap('.hardware > .hardware-title button');
+    await tap('.hardware-card > .hardware-title button');
     for (const [index, name] of [[2, '重置'], [7, '$&']]) {
       const section = loc('.drawer details:nth-of-type(' + index + ')');
       assert.ok((await section.locator('summary').textContent()).endsWith(' · ' + name));
@@ -86,7 +86,7 @@ async function check(browser, mini) {
         const rect = el.getBoundingClientRect();
         const clear = [...document.querySelectorAll('.connection,.talk-stop,.language,.resize')].every(button => {
           const b = button.getBoundingClientRect();
-          return (rect.top >= b.bottom || rect.bottom <= b.top) &&
+          return (rect.top >= b.bottom || rect.bottom <= b.top || rect.right <= b.left || rect.left >= b.right) &&
             button.contains(document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2));
         });
         el.scrollTop = el.scrollHeight;
@@ -116,7 +116,7 @@ async function check(browser, mini) {
     delete view.device_default;
     await reconnect('Reset');
     assert.equal(await loc('.center').textContent(), '重置');
-    assert.equal(await loc('.hardware-title').count(), 0);
+    assert.equal(await loc('.hardware-title button').count(), 0);
     console.log(tag, 'PASS');
   } finally { await page.close(); }
 }

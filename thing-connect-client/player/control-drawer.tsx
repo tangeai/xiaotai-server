@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { directions, type ButtonConfig, type Config, type ControlsView } from './controls';
 import { playerRequest } from './api';
 import { centerLabel, t } from './i18n';
-import { TalkStop, RecoveryNotice } from './player-actions';
+import { TalkStop, RecoveryNotice, DeviceName } from './player-actions';
 import type { MediaSession, PlayerState } from './session';
 
 function changed(obj: object, base: object) {
@@ -107,7 +107,8 @@ export function Drawer({
     return (
       <details key={name}>
         <summary>
-          {name} · {'label' in b ? (b === config.center ? centerLabel(state, b.label) : b.label) : b.field}
+          {!('label' in b) ? name : b === config.center ? name + ' · ' + centerLabel(state, b.label)
+            : name === b.label ? t('按键 {p0}').replace('{p0}', name) : name + ' · ' + b.label}
         </summary>
         <label>
           <input
@@ -157,11 +158,11 @@ export function Drawer({
   return (
     <dialog aria-label={t('自定义')} ref={dialog} className="drawer" onCancel={close}>
       <div className="hardware-title">
-        <strong>{t('自定义')}</strong>
+        <strong>{t('自定义')}<small><DeviceName title={state.deviceName?.trim() || t('实时查看')}/></small></strong>
         <TalkStop state={state} media={media} drawer/>
         <button onClick={close}>{t('关闭')}</button>
       </div>
-      {state.microphoneRecovery ? <RecoveryNotice state={state}/> :
+      {state.microphoneRecovery ? <RecoveryNotice state={state} media={media}/> :
         state.microphone === 'releasing' && <div role="alert">{t('已请求关闭，请稍候。')}</div>}
       <div className="fields">
         <label>

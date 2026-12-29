@@ -2,9 +2,10 @@ import { getEventListeners } from 'node:events';
 import { defaults } from '../player/controls.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { MediaSession, streamIds, type MediaSDK, type PlayerState } from '../player/session.ts';
+import { WatchFatalError, WatchPermissionError, MediaSession, streamIds, type MediaSDK, type PlayerState } from '../player/session.ts';
 
-function player(connect: () => Promise<void> = async () => {}, autoFrame = true, audioOnly: boolean | Record<string, unknown> = false, in_call = false, apple = false) {
+function player(connect: () => Promise<void> = async () => {}, autoFrame = true, audioOnly: boolean | Record<string, unknown> = false, in_call = false, apple = false,
+  options: { device?: string; snapshot?: () => Promise<{ blob: Blob }>; watch?: () => void } = {}) {
   const calls: string[] = [];
   const failures = new Set<string>();
   const mic: { detachFailure?: () => void; stopFailure?: () => void; attach?: Promise<void>; start?: Promise<void>; release?: Promise<void>; lost?: (reason?: 'permission') => void } = {};
@@ -69,7 +70,7 @@ function player(connect: () => Promise<void> = async () => {}, autoFrame = true,
     TiRtcInitOptions: value => value,
     TiRtcConn: Connection,
     TiRtcAudioOutput: () => output('audio'),
-    TiRtcVideoOutput: () => output('video'),
+    TiRtcVideoOutput: () => ({ ...output('video'), takeSnapshot: options.snapshot }),
     TiRtcAudioInput: class {
       setOptions() {}
       async start() { record('start mic'); await mic.start; }
@@ -78,8 +79,9 @@ function player(connect: () => Promise<void> = async () => {}, autoFrame = true,
       detach() { calls.push('detach mic'); }
     },
   };
-  const session = new MediaSession('device', async () => sdk, async signal => {
+  const session = new MediaSession(options.device ?? 'device', async () => sdk, async signal => {
     signals.push(signal);
+    options.watch?.();
     return { token: 'test', app_id: 'app', in_call, player_controls:{can_edit:true,has_override:false,effective:defaults}, ...(audioOnly && { profiles: { stream: audioOnly === true ? { up_video_mt: [] } : audioOnly } }) };
   }, next => { state = next; }, () => apple, () => ({
     async start(lost) {
@@ -98,7 +100,7 @@ function player(connect: () => Promise<void> = async () => {}, autoFrame = true,
       record('stop mic');
       await mic.release;
     },
-  }));
+  }), [10, 20, 40]);
   return { mic, session, calls, failures, sent, fail:()=>fail(), connection:()=>connection, signals, emit, frame, state: () => state };
 }
 
@@ -174,6 +176,7 @@ test('only the selected video stream makes the player ready', async () => {
   assert.equal(p.state().connecting, false);
   p.emit('connectionStateChange', { state: 'failed' });
   assert.equal(p.state().connected, false);
+  p.session.close();
 });
 
 test('an audio-only device uses the first audio frame and stays muted until requested', async () => {
@@ -732,4 +735,135 @@ test('first stop rejection immediately locks across a pending retry and reconnec
   assert.equal(p.state().microphoneRecovery, 'failed');
   assert.equal(p.calls.filter(c => c === 'start mic').length, 1);
   p.session.close();
+});
+
+const settleRetry = () => new Promise<void>(resolve => setImmediate(resolve));
+
+test('only a live transport gets three retries, preserving a single freeze until exhaustion', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const revoke = t.mock.method(URL, 'revokeObjectURL');
+  const p = player(undefined, false, false, false, false, {
+    async snapshot() {
+      assert.ok(!p.calls.includes('detach video'));
+      return { blob: new Blob(['fixture']) };
+    },
+  });
+  await p.session.start();
+  p.frame();
+  p.session.toggleMute();
+  await p.session.enableMicrophone();
+  p.emit('connectionStateChange', { state: 'failed' });
+  await settleRetry();
+  const url = p.state().frozen?.url;
+  assert.ok(url);
+  assert.equal(p.state().muted, true);
+  assert.equal(p.state().microphone, 'off');
+  assert.ok(p.state().offlineLayout);
+  let count = 1;
+  for (const delay of [10, 20, 40]) {
+    assert.equal(p.state().reconnecting, true);
+    assert.equal(p.state().frozen?.url, url);
+    t.mock.timers.tick(delay - 1);
+    assert.equal(p.signals.length, count);
+    t.mock.timers.tick(1);
+    await settleRetry();
+    assert.equal(p.signals.length, ++count);
+    assert.ok(p.state().offlineLayout);
+    assert.equal(p.state().controls, undefined);
+    assert.equal(p.state().muted, true);
+    p.emit('connectionStateChange', { state: 'closed' });
+  }
+  t.mock.timers.tick(100000);
+  assert.equal(p.signals.length, 4);
+  assert.equal(p.state().reconnecting, false);
+  assert.equal(p.state().frozen, undefined);
+  assert.deepEqual(revoke.mock.calls.map(c => c.arguments), [[url]]);
+  assert.equal(p.calls.filter(c => c === 'start mic').length, 1);
+});
+
+test('a new first frame clears the freeze and resets the retry budget, late snapshots stay discarded', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let resolve!: (frame: { blob: Blob }) => void;
+  const p = player(undefined, true, false, false, false, {
+    snapshot: () => new Promise(done => { resolve = done; }),
+  });
+  await p.session.start();
+  for (const late of [false, true]) {
+    p.emit('connectionStateChange', { state: 'disconnected' });
+    if (!late) resolve({ blob: new Blob(['first']) });
+    await settleRetry();
+    assert.equal(!!p.state().frozen, !late);
+    t.mock.timers.tick(10);
+    await settleRetry();
+    if (late) resolve({ blob: new Blob(['old']) });
+    await settleRetry();
+    assert.ok(p.state().connected);
+    assert.equal(p.state().frozen, undefined);
+  }
+  p.session.toggleMute();
+  p.session.close();
+  assert.equal(p.state().muted, true);
+});
+
+test('manual retry, close, background and fatal watch cancel the whole retry chain', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  for (const mode of ['manual', 'close', 'background', '401', '40300', '404', 'missing', 'initial', 'hidden', 'detach', 'starting', 'pending']) {
+    let calls = 0;
+    const p = player(undefined, mode !== 'initial', false, false, false, {
+      device: mode === 'missing' ? '' : 'device',
+      watch() {
+        if (++calls === 1) return;
+        if (mode === '401') throw new WatchFatalError('请重新登录');
+        if (mode === '40300') throw new WatchPermissionError();
+        if (mode === '404') throw new WatchFatalError();
+      },
+    });
+    await p.session.start();
+    if (mode === 'starting') {
+      p.mic.start = new Promise(() => {});
+      void p.session.enableMicrophone();
+    }
+    if (mode === 'pending' || mode === 'detach') {
+      await p.session.enableMicrophone();
+      p.mic.release = new Promise(() => {});
+      void p.session.disableMicrophone();
+      if (mode === 'pending') t.mock.timers.tick(5000);
+      else p.mic.detachFailure!();
+    }
+    if (mode === 'hidden') Object.defineProperty(globalThis, 'document', { configurable: true, value: { hidden: true } });
+    try { p.emit('connectionStateChange', { state: 'closed' }); }
+    finally { if (mode === 'hidden') Reflect.deleteProperty(globalThis, 'document'); }
+    if (mode === 'manual') await p.session.start();
+    if (mode === 'close') p.session.close();
+    if (mode === 'background') p.session.background();
+    for (const delay of [10, 20, 40, 100000]) {
+      t.mock.timers.tick(delay);
+      await settleRetry();
+    }
+    const fatal = ['401', '40300', '404', 'missing'].includes(mode);
+    assert.equal(!!p.state().fatal, fatal, mode);
+    assert.equal(calls, mode === 'missing' ? 0 : mode === 'manual' || fatal ? 2 : 1, mode);
+    assert.equal(!!p.state().reconnecting, false, mode);
+    p.session.close();
+  }
+});
+
+test('a late microphone stop failure cancels a pending retry and discards the frozen frame', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const p = player(undefined, true, false, false, false, {
+    snapshot: async () => ({ blob: new Blob(['fixture']) }),
+  });
+  await p.session.start();
+  await p.session.enableMicrophone();
+  p.mic.release = new Promise(() => {});
+  p.emit('connectionStateChange', { state: 'disconnected' });
+  await settleRetry();
+  assert.ok(p.state().frozen);
+  p.mic.stopFailure!();
+  assert.equal(p.state().microphoneRecovery, 'failed');
+  assert.equal(p.state().reconnecting, false);
+  assert.equal(p.state().frozen, undefined);
+  t.mock.timers.tick(10000);
+  assert.equal(p.signals.length, 1);
+  assert.equal(p.calls.filter(c => c === 'stop mic').length, 1);
 });

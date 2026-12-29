@@ -82,7 +82,7 @@ async function recovery(browser, mini, outcome) {
   };
   const blocked = async () => {
     await alert.waitFor();
-    assert.match(await alert.innerText(), /返回设备列表重新进入|尚未确认麦克风释放/);
+    assert.match(await alert.innerText(), /返回设备列表重新进入|请处理授权弹窗|尚未确认麦克风释放/);
     assert.equal(await enable.isDisabled(), true);
     await enable.tap({ force: true });
   };
@@ -122,7 +122,7 @@ async function recovery(browser, mini, outcome) {
   }
   await page.screenshot({ path: '../output/talk239/recovery/' + entry + '-recovery-' + outcome + '.png' });
   if (nativePending || outcome.startsWith('never')) {
-    await alert.getByRole('button', { name: '返回设备列表' }).tap();
+    await alert.getByRole('button', { name: '退出' }).tap();
     await page.waitForURL(app + '/devices');
     if (mini) assert.equal(await page.evaluate(() => sessionStorage.bridge), 'back');
     if (nativePending) await page.context().grantPermissions(['microphone'], { origin: app });

@@ -93,6 +93,18 @@ export function selectVideoOutput(video: Output, connection: Connection, streamI
   onFrame({ data: first });
   return {
     attach: () => video.attach(),
+    takeSnapshot() {
+      if (!native) return video.takeSnapshot?.();
+      // detach resets the native canvas synchronously.
+      const copy = document.createElement('canvas');
+      copy.width = canvas.width;
+      copy.height = canvas.height;
+      const context = copy.getContext('2d');
+      if (!context) return;
+      context.drawImage(canvas, 0, 0);
+      return new Promise<{ blob: Blob; native: true } | null>(resolve =>
+        copy.toBlob(blob => resolve(blob && { blob, native: true })));
+    },
     detach() {
       reset();
       connection.off(event, onFrame);

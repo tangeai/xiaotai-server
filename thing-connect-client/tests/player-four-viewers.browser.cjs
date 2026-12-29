@@ -114,5 +114,7 @@ async function checkJpeg422(page, codec, listening) {
     await Promise.all([checkJpeg422(viewers[3], 65, false), checkJpeg422(viewers[2], 79, true)]);
     await Promise.all(viewers.map(page => page.evaluate(() => window.remoteClose())));
     await Promise.all(viewers.map(page => page.getByRole('button', { name: '重新连接' }).waitFor()));
+    await Promise.all(viewers.slice(2).map(page => page.waitForFunction(() =>
+      document.querySelector('.frozen img')?.naturalWidth === 32)));
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

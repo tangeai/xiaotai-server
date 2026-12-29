@@ -1,5 +1,5 @@
 import { browserToken } from '../src/platform/browser-token';
-import { WatchPermissionError } from './session';
+import { WatchFatalError, WatchPermissionError } from './session';
 
 declare global {
   interface Window {
@@ -33,7 +33,7 @@ export async function playerRequest<T>(
   const token = sessionToken();
   if (!token) {
     window.MiniProgramPage.requireLogin();
-    throw new Error('请重新登录');
+    throw new WatchFatalError('请重新登录');
   }
   const response = await fetch('/v1/user/device/' + path, {
     method,
@@ -42,14 +42,17 @@ export async function playerRequest<T>(
     cache: 'no-store',
     signal,
   });
-  const result = response.status === 401 ? { code: 401 } : await response.json();
-  if (signal.aborted || sessionToken() !== token) throw new Error('会话已结束');
+  if (signal.aborted || sessionToken() !== token) throw new WatchFatalError('会话已结束');
+  if (response.status >= 500) throw new Error('请求失败');
+  const result = [401, 404].includes(response.status) ? { code: response.status } : await response.json();
+  if (signal.aborted || sessionToken() !== token) throw new WatchFatalError('会话已结束');
   if (result.code === 401) {
     if (!window.MiniProgramPage.embedded) localStorage.removeItem('token');
     window.MiniProgramPage.requireLogin();
-    throw new Error('请重新登录');
+    throw new WatchFatalError('请重新登录');
   }
   if (result.code === 40300) throw new WatchPermissionError();
+  if ([404, 40000, 40400, 4040].includes(result.code)) throw new WatchFatalError();
   if (!response.ok || result.code !== 200) throw new Error('请求失败');
   return result.data;
 }

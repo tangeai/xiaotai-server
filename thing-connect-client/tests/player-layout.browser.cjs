@@ -53,7 +53,7 @@ async function check(browser, mini, language, width, height, fault) {
     await page.evaluate(data => window.feed(11, 66, Uint8Array.from(atob(data), c => c.charCodeAt(0))), frame);
     await page.evaluate(() => document.fonts.ready);
     await page.locator('.talk:enabled').waitFor();
-    assert.deepEqual(await actions.allTextContents(), en ? ['Unmute', 'Start talk', 'Show buttons'] : ['开启声音', '开启对讲', '显示按键']);
+    assert.deepEqual(await actions.allTextContents(), en ? ['Unmute', 'Talk', 'Keys'] : ['开启声音', '开启对讲', '显示按键']);
     assert.equal(await page.getByRole('status').textContent(), en ? 'Connected' : '已连接');
     await checkMic(false);
     const collapsed = await row();
