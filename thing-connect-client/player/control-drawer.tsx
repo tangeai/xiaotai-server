@@ -163,7 +163,10 @@ export function Drawer({
       </div>
       {state.microphone === 'releasing' && <div role="alert">
         {t(releaseWarning(state) ?? '已请求关闭，请稍候。')}
-        {releaseWarning(state) && t('请退出页面并检查系统麦克风指示灯和权限。')}
+        {releaseWarning(state) && <>
+          {window.WebI18n?.getLanguage() === 'en' && ' '}
+          {t('请退出页面并检查系统麦克风指示灯和权限。')}
+        </>}
       </div>}
       <div className="fields">
         <label>
