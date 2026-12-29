@@ -1,4 +1,4 @@
-import { Actions, Icon, Notices, TalkHint, TalkStop } from './player-actions';
+import { Actions, Icon, Notices, releaseWarning, TalkHint, TalkStop } from './player-actions';
 import { Panel } from './control-panel';
 import { presentation } from './presentation';
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
@@ -103,6 +103,8 @@ function Player() {
   const embedded = window.MiniProgramPage.embedded;
   const connection = state.connecting ? '正在连接设备…' : state.connected ? '已连接' : '未连接';
   const media = session.current;
+  const notices = <Notices state={state} media={media} device={device}/>;
+  const showBeforePanel = !!releaseWarning(state);
   return <main className={large ? 'player-layout large' : 'player-layout'}>
     {!embedded && <header>
       <button aria-label={t('返回设备列表')} onClick={() => window.MiniProgramPage.goBack()}>{t('返回')}</button>
@@ -141,8 +143,9 @@ function Player() {
         media?.holds.clear();
         collapse(!collapsed);
       }}/>
+      {showBeforePanel && notices}
       {!large && !collapsed && <Panel key={device+'-'+state.epoch} device={device} media={media} state={state}/>}
-      <Notices state={state} media={media} device={device}/>
+      {!showBeforePanel && notices}
     </section>
   </main>;
 }
