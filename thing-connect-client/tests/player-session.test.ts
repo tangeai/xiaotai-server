@@ -522,3 +522,32 @@ test('a detach failure from an old connection cannot close its replacement', asy
   assert.equal(p.calls.filter(c => c === 'start mic').length, 1);
   p.session.close();
 });
+
+test('late acquisition waits for the cancellation release and cleans up once more', async () => {
+  for (const rejectFirst of [false,true]) {
+    const p = player();
+    await p.session.start();
+    let grant!: () => void;
+    let settle!: () => void;
+    p.mic.start = new Promise(resolve => { grant = resolve; });
+    p.mic.release = new Promise((resolve,reject) => {
+      settle = rejectFirst ? () => reject(Error('stop failed')) : resolve;
+    });
+    const opening = p.session.enableMicrophone();
+    p.session.disableMicrophone();
+    await p.session.start();
+    grant();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(p.calls.filter(x=>x==='stop mic').length,1);
+    assert.equal(p.state().microphone,'releasing');
+    p.mic.release = undefined;
+    settle();
+    await opening;
+    assert.equal(p.calls.filter(x=>x==='stop mic').length,2);
+    assert.equal(p.state().connected,true);
+    assert.equal(p.state().microphone,rejectFirst?'releasing':'off');
+    assert.equal(p.state().microphoneRecovery,rejectFirst?'failed':undefined);
+    assert.ok(!p.calls.includes('attach mic'));
+    p.session.close();
+  }
+});

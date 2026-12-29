@@ -13,6 +13,7 @@ const transportFixture = `
       const input = new sdk.TiRtcAudioInput(options);
       return Object.fromEntries(Object.keys(input).map(key => [key, (...args) => {
         (window.inputCalls ??= []).push(key);
+        if (key === 'start' && window.holdStart) return window.holdStart(() => input.start());
         if (key === 'detach' && window.failDetach) return window.failDetach();
         if (key === 'stop' && window.holdStop) return window.holdStop(() => input.stop());
         return input[key](...args);

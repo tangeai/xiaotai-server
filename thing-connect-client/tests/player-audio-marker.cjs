@@ -124,7 +124,7 @@ function audible(stats, round, packets) {
 }
 
 async function withMic(mini, name, test, {manualPermission=false, language='zh-CN'}={}) {
-  const output = path.resolve(__dirname,'../../output/revoke239');
+  const output = path.resolve(__dirname,'../../output/late239');
   fs.mkdirSync(output,{recursive:true});
   const folder = fs.mkdtempSync(path.join(output,'mic-'));
   const file = path.join(folder,'source.wav');
@@ -144,14 +144,14 @@ async function withMic(mini, name, test, {manualPermission=false, language='zh-C
     await page.waitForFunction(()=>!!window.feed);
     await page.evaluate(()=>window.feed(10,2,new Uint8Array(320)));
     let round = -1;
-    async function open() {
+    async function open(confirmed=false) {
       if (++round) {
         writeTone(file,1000);
         await page.evaluate(()=>{window.secondRound=true;});
       }
       const base = await page.evaluate(()=>window.total);
       await talk.tap();
-      if (!round) await page.locator('.consent .primary').tap();
+      if (!round && !confirmed) await page.locator('.consent .primary').tap();
       await page.waitForFunction(n=>window.total>=n+6,base);
       // Retain only the observed browser track. No interception of user media.
       const {result} = await cdp.send('Runtime.evaluate',{expression:'MediaStream.prototype'});

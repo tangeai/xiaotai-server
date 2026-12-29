@@ -3,7 +3,7 @@ import type { Connection, MediaSDK } from './session.ts';
 export interface TalkInput {
   start(onLoss: (reason?: 'permission') => void): Promise<void>;
   attach(): Promise<void>;
-  release(onDetachFailure: () => void): Promise<void>;
+  release(onDetachFailure: () => void, retryStop: boolean): Promise<void>;
 }
 
 export type TalkFactory = (sdk: MediaSDK, connection: Connection, streamId: number) => TalkInput;
@@ -30,15 +30,13 @@ async function watchPermission(signal: AbortSignal, revoked: () => void) {
 export const createTalkInput: TalkFactory = (sdk, connection, streamId) => {
   const input = new sdk.TiRtcAudioInput({ connection, streamId });
   const permission = new AbortController();
-  let retried = false;
-  async function stop() {
+  async function stop(retryStop: boolean) {
     try {
       await input.stop();
     } catch (error) {
       // Do not race a pending close. After rejection, make one independent
       // best-effort attempt on this input only, retaining the original lock.
-      if (!retried) {
-        retried = true;
+      if (retryStop) {
         try { void Promise.resolve(input.stop()).catch(() => {}); } catch { /* still locked */ }
       }
       throw error;
@@ -53,7 +51,7 @@ export const createTalkInput: TalkFactory = (sdk, connection, streamId) => {
     async attach() {
       await input.attach();
     },
-    async release(onDetachFailure) {
+    async release(onDetachFailure, retryStop) {
       permission.abort();
       // The bundled SDK detaches synchronously and returns a settled promise.
       // If that acknowledgement is missing, isolate the transport before the
@@ -65,7 +63,9 @@ export const createTalkInput: TalkFactory = (sdk, connection, streamId) => {
         onDetachFailure();
         throw error;
       });
-      await Promise.all([detached, stop()]);
+      // A rejected detach must not let a second release race an unresolved stop.
+      const results = await Promise.allSettled([detached, stop(retryStop)]);
+      for (const result of results) if (result.status === 'rejected') throw result.reason;
     },
   };
 };

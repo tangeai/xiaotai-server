@@ -373,7 +373,7 @@ export class MediaSession {
     // A late open can allocate a new track after the first release request.
     await this.finishTalk(attempt, failure);
   }
-  private async releaseInput(attempt: TalkAttempt) {
+  private async releaseInput(attempt: TalkAttempt, retryStop: boolean) {
     attempt.watchdog ??= setTimeout(() => {
       if (this.talk === attempt && this.state.microphoneRecovery !== 'failed')
         this.emit({ microphoneRecovery: 'pending' });
@@ -381,8 +381,9 @@ export class MediaSession {
     try {
       await attempt.input.release(() => {
         // A late release belongs only to the connection that opened the input.
+        if (this.talk === attempt) this.emit({ microphoneRecovery: 'failed' });
         if (this.resources?.connection === attempt.connection) this.close();
-      });
+      }, retryStop);
     } catch (error) {
       clearTimeout(attempt.watchdog);
       if (this.talk === attempt) this.emit({ microphoneRecovery: 'failed' });
@@ -394,7 +395,16 @@ export class MediaSession {
     attempt.cancelled = true;
     this.emit({ microphone: 'releasing' });
     try {
-      await Promise.all([attempt.release, this.releaseInput(attempt)]);
+      if (attempt.release) {
+        // Startup cancellation owns two serial passes. The first may have
+        // closed before acquisition. The second also serves as its only retry.
+        let failed = false;
+        try { await attempt.release; } catch { failed = true; }
+        await this.releaseInput(attempt, false);
+        if (failed) return;
+      } else {
+        await this.releaseInput(attempt, true);
+      }
     } catch {
       // Retain the attempt and interlock even across disconnect and retry.
       return;
@@ -414,7 +424,7 @@ export class MediaSession {
       clearTimeout(attempt.timer);
       attempt.cancelled = true;
       this.emit({ microphone: 'releasing', microphoneRecovery: reason === 'timeout' ? reason : 'cancelled', microphoneNotice: failure });
-      attempt.release = this.releaseInput(attempt);
+      attempt.release = this.releaseInput(attempt, false);
       void attempt.release.catch(() => {});
       return;
     }
