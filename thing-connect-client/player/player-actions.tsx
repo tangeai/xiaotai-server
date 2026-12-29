@@ -3,6 +3,7 @@ import type { MediaSession, PlayerState } from './session';
 import { t } from './i18n';
 
 const paths = {
+  globe: 'M2 12h20 M12 2a10 10 0 1 1 0 20 10 10 0 1 1 0-20 M12 2a4 10 0 1 1 0 20 4 10 0 1 1 0-20',
   sound: 'M3 9h4l5-4v14l-5-4H3z M16 8a6 6 0 0 1 0 8M19 5a10 10 0 0 1 0 14',
   mic: 'M8.5 6a3.5 3.5 0 1 1 7 0v5a3.5 3.5 0 1 1-7 0z M5 11a7 7 0 0 0 14 0 M12 18v4',
   grid: 'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
@@ -23,10 +24,22 @@ type Props = { state: PlayerState; media?: MediaSession };
 const labels = { off: '开启对讲', starting: '开启中…', sending: '关闭对讲', releasing: '关闭中…' };
 const hints = {
   off: '',
-  starting: '请允许使用麦克风，再点对讲可取消。',
+  starting: '请允许使用麦克风，或点「取消」。',
   sending: '',
   releasing: '已请求关闭，请稍候。',
 };
+
+export function TalkStop({ state, media, drawer = false }: Props & { drawer?: boolean }) {
+  const sending = state.microphone === 'sending';
+  if (!sending && state.microphone !== 'starting') return null;
+  return <button type="button" className="talk-stop" aria-label={t(sending ? '关闭对讲' : '取消开启对讲')}
+    onClick={() => void media?.disableMicrophone()}>
+    <span id={sending && !drawer ? 'on-air' : undefined} aria-live="polite">
+      <Icon name="mic"/>{t(sending ? '对讲中' : '开启中…')}
+    </span>
+    {t(sending ? '停止' : '取消')}
+  </button>;
+}
 
 export function Actions({ state, media, collapsed, toggle }: Props & { collapsed: boolean; toggle: () => void }) {
   const mic = state.microphone;
@@ -60,6 +73,7 @@ export function Actions({ state, media, collapsed, toggle }: Props & { collapsed
         else {
           media?.holds.clear();
           consent.current?.showModal();
+          document.getElementById('consent-title')?.focus({ preventScroll: true });
         }
       }}>
       <Icon name="mic" off={mic !== 'sending'}/>
@@ -70,9 +84,9 @@ export function Actions({ state, media, collapsed, toggle }: Props & { collapsed
       <span>{t(collapsed ? '显示按键' : '隐藏按键')}</span>
     </button>
   </div>
-  {state.connected && <dialog className="consent" ref={consent} aria-labelledby="consent-title">
-    <strong id="consent-title">{t('允许使用麦克风？')}</strong>
-    <p>{t('开启后持续传音，点「关闭对讲」停止。')}</p>
+  {state.connected && <dialog className="consent" ref={consent} aria-labelledby="consent-title" aria-describedby="consent-info">
+    <strong id="consent-title" tabIndex={-1}>{t('开启对讲？')}</strong>
+    <p id="consent-info">{t('麦克风会持续向设备传送声音。点「关闭对讲」即可停止。')}</p>
     <div>
       <button onClick={() => consent.current?.close()}>{t('取消')}</button>
       <button className="primary" onClick={() => {
@@ -80,7 +94,7 @@ export function Actions({ state, media, collapsed, toggle }: Props & { collapsed
         consent.current.close();
         accepted.current = true;
         void media?.enableMicrophone();
-      }}>{t('确认开启')}</button>
+      }}>{t('开启对讲')}</button>
     </div>
   </dialog>}
   </div>;
@@ -97,18 +111,24 @@ export function TalkHint({state}: Props) {
   return <div id="talk-hint" aria-live="polite" data-phase={state.microphone}>{t(hint)}</div>;
 }
 
-export function Notices({ state, media, device }: Props & { device: string }) {
+export function RecoveryNotice({ state }: Props) {
+  if (!state.microphoneRecovery) return null;
   const warning = releaseWarning(state);
+  const title = warning ?? (state.microphoneRecovery === 'timeout' ? '麦克风申请已超时。' : '已取消对讲。');
+  const action = warning ? '请退出页面并检查系统麦克风指示灯和权限。'
+    : '请处理麦克风授权弹窗。若仍在关闭中，请返回设备列表重新进入。';
+  return <div className="notice mic-recovery" role="alert">
+    <span>{t(title).trimEnd()}{window.WebI18n?.getLanguage() === 'en' && ' '}{t(action)}</span>
+    <button onClick={() => window.MiniProgramPage.goBack()}>{t('返回设备列表')}</button>
+  </div>;
+}
+
+export function Notices({ state, media, device }: Props & { device: string }) {
   return <>
     {!state.connecting && state.message && <div className="notice" role="alert">
       <span>{t(state.message)}</span>
       {!state.connected && device && <button onClick={() => void media?.start()}>{t('重新连接')}</button>}
     </div>}
-    {state.microphoneRecovery && <div className="notice mic-recovery" role="alert">
-      {warning ? <span>{t(warning)} {t('请退出页面并检查系统麦克风指示灯和权限。')}</span> :
-        <span>{t(state.microphoneRecovery === 'timeout' ? '麦克风申请已超时。' : '已取消对讲。')}
-          {t('请处理麦克风授权弹窗。若仍在关闭中，请返回设备列表重新进入。')}</span>}
-      <button onClick={() => window.MiniProgramPage.goBack()}>{t('返回设备列表')}</button>
-    </div>}
+    <RecoveryNotice state={state}/>
   </>;
 }

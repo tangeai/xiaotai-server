@@ -4,7 +4,10 @@ import { selectVideoOutput } from './mjpeg422.ts';
 
 export class WatchPermissionError extends Error {}
 
-export interface StreamProfile { [key: string]: unknown }
+export interface StreamProfile {
+  controls?: { center?: { label?: string } };
+  [key: string]: unknown;
+}
 export interface Credential { player_controls?:ControlsView; in_call?:boolean; token: string; app_id: string; device_name?: string; profiles?: { stream?: StreamProfile } }
 type ConnectionState = { state: string };
 type MediaEvent = 'audioChannelMessage' | `videoChannelMessage-${number}`;
@@ -60,6 +63,7 @@ export interface PlayerState {
   microphoneRecovery?: 'timeout' | 'cancelled' | 'pending' | 'failed';
   microphoneNotice?: string;
   microphone: 'off' | 'starting' | 'releasing' | 'sending';
+  offlineLayout?: { config: ControlsView['effective']; showEdit: boolean; deviceCenterLabel?: string };
   controls?:ControlsView; inCall?:boolean; epoch?:number; active?:Record<string,boolean>; toast?:{message:string;warning:boolean}; connected: boolean; connecting: boolean; muted: boolean; message: string; deviceName?: string; profile?: StreamProfile }
 interface TalkAttempt {
   connection: Connection;
@@ -68,7 +72,6 @@ interface TalkAttempt {
   interruption?: string;
   timer: ReturnType<typeof setTimeout>;
   release?: Promise<void>;
-  watchdog?: ReturnType<typeof setTimeout>;
 }
 interface Resources { connection: Connection; audio: Output; video?: Output; createInput: () => TalkInput; ids: ReturnType<typeof streamIds>; audioPrepared: boolean; audioSubscribed: boolean; videoSubscribed: boolean; removeListeners?: () => void }
 const safely = (action: () => unknown) => { try { Promise.resolve(action()).catch(() => {}); } catch { /* Release the remaining resources even if one SDK operation fails. */ } };
@@ -127,6 +130,27 @@ export class MediaSession {
   private sequence = 0;
   private latest = new Map<string, string>();
   private toastTimer?: ReturnType<typeof setTimeout>;
+  private readingReceipt = false;
+
+  setReadingReceipt(reading: boolean) {
+    this.readingReceipt = reading;
+    this.scheduleReceiptDismissal();
+    if (reading) this.holds.clear();
+  }
+
+  private scheduleReceiptDismissal() {
+    clearTimeout(this.toastTimer);
+    this.toastTimer = undefined;
+    const toast = this.state.toast;
+    if (!toast || this.readingReceipt) return;
+    const timer = setTimeout(() => {
+      if (this.toastTimer !== timer || this.state.toast !== toast) return;
+      this.toastTimer = undefined;
+      this.emit({ toast: undefined });
+    }, toast.message.length > 40 ? 12000 : 2500);
+    this.toastTimer = timer;
+  }
+
   private sendControl(control: string, action: Action, field: string, value: string) {
     const { connected, connecting, inCall } = this.state;
     const connection = this.resources?.connection;
@@ -155,7 +179,6 @@ export class MediaSession {
       this.latest.delete(control);
       if (typeof active === 'boolean') this.emit({ active: { ...this.state.active, [control]: active } });
       if ((typeof message === 'string' && message) || typeof ok === 'boolean') {
-        clearTimeout(this.toastTimer);
         this.emit({
           toast: {
             message:
@@ -163,7 +186,7 @@ export class MediaSession {
             warning: ok === false,
           },
         });
-        this.toastTimer = setTimeout(() => this.emit({ toast: undefined }), 2500);
+        this.scheduleReceiptDismissal();
       }
     } catch {
       /* Ignore malformed optional device feedback. */
@@ -204,6 +227,7 @@ export class MediaSession {
       const hasVideo = hasUplinkVideo(profile);
       this.emit({
         epoch: generation,
+        offlineLayout: undefined,
         controls: credential.player_controls,
         inCall: credential.in_call,
         profile,
@@ -400,7 +424,7 @@ export class MediaSession {
     await this.finishTalk(attempt, failure);
   }
   private async releaseInput(attempt: TalkAttempt, retryStop: boolean) {
-    attempt.watchdog ??= setTimeout(() => {
+    const watchdog = setTimeout(() => {
       if (this.talk === attempt && this.state.microphoneRecovery !== 'failed')
         this.emit({ microphoneRecovery: 'pending' });
     }, 5000);
@@ -409,11 +433,14 @@ export class MediaSession {
         // A late release belongs only to the connection that opened the input.
         if (this.talk === attempt) this.emit({ microphoneRecovery: 'failed' });
         if (this.resources?.connection === attempt.connection) this.close();
-      }, retryStop);
+      }, retryStop, () => {
+        if (this.talk === attempt) this.emit({ microphoneRecovery: 'failed' });
+      });
     } catch (error) {
-      clearTimeout(attempt.watchdog);
       if (this.talk === attempt) this.emit({ microphoneRecovery: 'failed' });
       throw error;
+    } finally {
+      clearTimeout(watchdog);
     }
   }
   private async finishTalk(attempt: TalkAttempt, failure?: string) {
@@ -435,7 +462,6 @@ export class MediaSession {
       // Retain the attempt and interlock even across disconnect and retry.
       return;
     }
-    clearTimeout(attempt.watchdog);
     if (this.talk !== attempt) return;
     this.talk = undefined;
     // Cleanup owns the page-wide interlock, but only the originating
@@ -468,6 +494,8 @@ export class MediaSession {
     this.holds.clear();
     this.latest.clear();
     clearTimeout(this.toastTimer);
+    this.toastTimer = undefined;
+    this.readingReceipt = false;
     this.generation++;
     clearTimeout(this.timeout);
     this.controller?.abort();
@@ -486,6 +514,11 @@ export class MediaSession {
     }
     this.emit({
       epoch: undefined,
+      offlineLayout: this.state.controls ? {
+        config: this.state.controls.effective,
+        showEdit: this.state.controls.can_edit,
+        deviceCenterLabel: this.state.controls.device_default?.center.label,
+      } : this.state.offlineLayout,
       controls: undefined,
       active: {},
       toast: undefined,

@@ -46,7 +46,7 @@ async function fixture(name, mockSuccess = false) {
         const mark = `<style>
           .player-stage::after {
             content:"测试模拟 · SIMULATION";
-            position:absolute; left:50%; top:max(42px,20%); transform:translateX(-50%);
+            position:absolute; left:50%; top:max(50px,20%); transform:translateX(-50%);
             width:196px; text-align:center; white-space:nowrap;
             background:#9f2424; color:white; font:bold 14px/24px system-ui;
             pointer-events:none; z-index:10;

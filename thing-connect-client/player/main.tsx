@@ -1,7 +1,7 @@
-import { Actions, Icon, Notices, TalkHint } from './player-actions';
+import { Actions, Icon, Notices, TalkHint, TalkStop } from './player-actions';
 import { Panel } from './control-panel';
 import { presentation } from './presentation';
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { createRoot } from 'react-dom/client';
 import { MediaSession, type Credential, type MediaSDK, type PlayerState } from './session';
 import { openWatch, sessionToken } from './api';
@@ -17,6 +17,10 @@ function Player() {
   const [state, setState] = useState<PlayerState>({ connected: false, connecting: false, microphone: 'off', muted: true, message: '正在连接设备…' });
   const [large, enlarge] = useState(false);
   const stage = useRef<HTMLDivElement>(null);
+  const receipt = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (receipt.current) receipt.current.scrollTop = 0;
+  }, [state.toast]);
   const [collapsed, collapse] = useState(true);
   const session = useRef<MediaSession | undefined>(undefined);
   useEffect(() => {
@@ -50,6 +54,7 @@ function Player() {
     };
     window.addEventListener('storage', accountChanged);
     window.addEventListener('pagehide', close);
+    window.addEventListener('beforeunload', close);
     window.addEventListener('blur', blur);
     document.addEventListener('visibilitychange', visibility);
     void media.start();
@@ -58,6 +63,7 @@ function Player() {
       media.close();
       window.removeEventListener('storage', accountChanged);
       window.removeEventListener('pagehide', close);
+      window.removeEventListener('beforeunload', close);
       window.removeEventListener('blur', blur);
       document.removeEventListener('visibilitychange', visibility);
     };
@@ -99,15 +105,13 @@ function Player() {
   const embedded = window.MiniProgramPage.embedded;
   const connection = state.connecting ? '正在连接设备…' : state.connected ? '已连接' : '未连接';
   const media = session.current;
+  const notices = <Notices state={state} media={media} device={device}/>;
+  const showBeforePanel = !!state.microphoneRecovery;
   return <main className={large ? 'player-layout large' : 'player-layout'}>
-    <header>
-      {!embedded && <button aria-label={t('返回设备列表')} onClick={() => window.MiniProgramPage.goBack()}>{t('返回')}</button>}
+    {!embedded && <header>
+      <button aria-label={t('返回设备列表')} onClick={() => window.MiniProgramPage.goBack()}>{t('返回')}</button>
       <h1 className="header-title" title={title}>{title}</h1>
-      {window.WebLanguageConfig?.allow_switch &&
-        <button onClick={() => window.WebI18n?.setLanguage(language === 'en' ? 'zh-CN' : 'en')}>
-          {language === 'en' ? '简体中文' : 'English'}
-        </button>}
-    </header>
+    </header>}
     <section className="player-body" aria-label={t('实时查看')}>
       <div ref={stage} className="player-stage" style={{ aspectRatio: style.box.aspectRatio }}>
         {!state.connected && <div className="player-placeholder">{t('暂无实时画面')}</div>}
@@ -116,22 +120,38 @@ function Player() {
           <canvas id="jpeg422" style={style.nativeCanvas} hidden/>
         </div>
         <span role="status" className="connection" data-connected={state.connected}>{t(connection)}</span>
-        {state.microphone === 'sending' && <span id="on-air" aria-live="polite">
-          <Icon name="mic"/>{t('对讲中')}
-        </span>}
-        <TalkHint state={state}/>
+        <TalkStop state={state} media={media}/>
+        {!embedded && window.WebLanguageConfig?.allow_switch &&
+          <button className="language" onClick={() => window.WebI18n?.setLanguage(language === 'en' ? 'zh-CN' : 'en')}>
+            <Icon name="globe"/>{language === 'en' ? '简体中文' : 'English'}
+          </button>}
+        <div className="player-feedback">
+          {state.toast && <div ref={receipt} role="status" tabIndex={0}
+            onKeyDown={event => {
+              if (event.key === 'Escape' && event.target instanceof HTMLElement) event.target.blur();
+            }}
+            onClick={event => { if (event.detail) event.currentTarget.blur(); }}
+            onFocusCapture={() => media?.setReadingReceipt(true)}
+            onBlurCapture={event => {
+              if (!event.currentTarget.contains(event.relatedTarget)) media?.setReadingReceipt(false);
+            }}
+            className={'control-toast'+(state.toast.warning?' warning':'')}>
+            <span>{t(state.toast.message)}</span>
+          </div>}
+          <TalkHint state={state}/>
+        </div>
         <button className="resize" aria-label={t(large ? '还原画面' : '放大画面')}
           onClick={toggleFullscreen}>
           <Icon name={large ? 'restore' : 'expand'}/>
         </button>
-        {state.toast && <div role="status" className={'control-toast'+(state.toast.warning?' warning':'')}>{t(state.toast.message)}</div>}
       </div>
       <Actions key={state.epoch} state={state} media={media} collapsed={collapsed} toggle={() => {
         media?.holds.clear();
         collapse(!collapsed);
       }}/>
+      {showBeforePanel && notices}
       {!large && !collapsed && <Panel key={device+'-'+state.epoch} device={device} media={media} state={state}/>}
-      <Notices state={state} media={media} device={device}/>
+      {!showBeforePanel && notices}
     </section>
   </main>;
 }
