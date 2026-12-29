@@ -15,6 +15,37 @@ permissions:
   contents: read
 
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      docker: ${{ steps.paths.outputs.docker }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: paths
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          # Manual runs, tags and initial pushes always exercise the image.
+          docker=true
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            BASE=$(git merge-base "$BASE" "$HEAD_SHA")
+          elif [[ "$GITHUB_REF_TYPE" == tag || "$GITHUB_EVENT_NAME" == workflow_dispatch || "$BASE" =~ ^0+$ ]]; then
+            echo "docker=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if git diff --quiet --no-renames "${BASE:?}" "$HEAD_SHA" -- Dockerfile .dockerignore deploy/docker/ thing-connect/ thing-connect-client/ .github/workflows/ci.yaml; then
+            docker=false
+          else
+            status=$?
+            [[ $status == 1 ]] || exit "$status"
+          fi
+          echo "docker=$docker" >> "$GITHUB_OUTPUT"
+
   backend:
     timeout-minutes: 45
     runs-on: ubuntu-latest
@@ -45,7 +76,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version-file: thing-connect/go.mod
+          go-version: '1.23.x'
           cache-dependency-path: thing-connect/go.sum
       - uses: actions/setup-node@v4
         with:
@@ -55,9 +86,6 @@ jobs:
         with:
           version: v2.4.0
           working-directory: thing-connect
-      - name: Go vet
-        working-directory: thing-connect
-        run: go vet ./...
       - name: API documentation checks
         working-directory: thing-connect
         run: |
@@ -65,11 +93,46 @@ jobs:
           python3 -m unittest discover -s scripts -p 'test_check_api_docs.py'
           python3 -m unittest discover -s scripts -p 'test_check_public_site.py'
           python3 -m unittest discover -s tests -p 'test_scale_load.py'
-      - name: Go tests
+      - name: Build service binaries and presence probe
+        working-directory: thing-connect
+        env:
+          CGO_ENABLED: '0'
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin"
+          go build -trimpath -o "$RUNNER_TEMP/bin/" ./admin/admin-server ./device-server ./user-server ./voip-server ./ai-server ./call-server ./recognition-server ./push-server ./scripts/local-presence-ready
+      - name: Prepare real audio and MQTT dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+          ffmpeg -version
+          config="$RUNNER_TEMP/mosquitto.conf"
+          printf '%s\n' 'listener 1883' 'allow_anonymous true' > "$config"
+          chmod 644 "$config"
+          docker run -d --name ci-mqtt -p 127.0.0.1:1883:1883 \
+            -v "$config:/mosquitto/config/mosquitto.conf:ro" \
+            --health-cmd='mosquitto_pub -h 127.0.0.1 -q 1 -t ci/health -m ok' \
+            --health-interval=2s --health-timeout=3s --health-retries=10 eclipse-mosquitto:2
+          for attempt in {1..30}; do
+            if [[ $(docker inspect -f '{{.State.Health.Status}}' ci-mqtt) == healthy ]]; then exit 0; fi
+            sleep 1
+          done
+          docker logs ci-mqtt
+          exit 1
+      - name: Go tests with race detector
         working-directory: thing-connect
         env:
           THING_CONNECT_TEST_CONFIG: tests/testdata/config.yaml
-        run: go test ./... -p 1 -count=1
+          THING_CONNECT_VOIP_TEST_MQTT: tcp://127.0.0.1:1883
+        shell: bash
+        run: |
+          go version
+          go test -race ./... -p 1 -count=1 -v | tee "$RUNNER_TEMP/race.log"
+          for name in TestUnifiedAIRecognitionEndToEndIntegration TestMeasureAudioCrossCheckRealFFmpegSamples TestVoipCancellationBrokerChannels; do
+            grep -E "^--- PASS: $name " "$RUNNER_TEMP/race.log"
+          done
+      - name: Remove test broker
+        if: always()
+        run: docker rm -fv ci-mqtt || true
       - name: Deployment script tests
         working-directory: thing-connect
         run: |
@@ -139,7 +202,7 @@ jobs:
       - uses: actions/setup-go@v5
         if: matrix.suite == 'website'
         with:
-          go-version-file: thing-connect/go.mod
+          go-version: '1.23.x'
           cache-dependency-path: thing-connect/go.sum
       - name: Install browser test dependencies
         working-directory: thing-connect-client
@@ -174,26 +237,65 @@ jobs:
           name: browser-acceptance-${{ matrix.suite }}
           path: output/playwright/
           if-no-files-found: ignore
-      - name: Preserve failed client watermark screenshots and diagnostics
+      - name: Preserve failed client diagnostics
         if: failure() && matrix.suite == 'client'
         uses: actions/upload-artifact@v4
         with:
           name: client-watermark
-          path: output/talk239/watermark/
+          path: output/talk239/
           if-no-files-found: ignore
+
+  docker-smoke:
+    needs: changes
+    if: needs.changes.outputs.docker == 'true'
+    timeout-minutes: 25
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          push: false
+          tags: thingconnect:smoke
+          build-args: |
+            BUILD_VERSION=dev
+            BUILD_COMMIT=${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - run: |
+          deploy/docker/smoke.sh thingconnect:smoke
+          cd deploy/docker
+          ./init-configs-test.sh
+          ./init-configs.sh
+          docker compose config -q
+          ./init-configs.sh --full
+          docker compose --profile full --profile init config -q
+          docker compose pull mysql redis emqx nginx
+      - name: Gateway integration
+        working-directory: deploy/docker
+        run: APP_IMAGE=thingconnect:smoke ./gateway-test.sh
 
   # Keep the existing required check green only when every split job succeeds.
   test:
     if: always()
-    needs: [backend, web-build, browser]
+    timeout-minutes: 5
+    needs: [changes, backend, web-build, browser, mini-program, docker-smoke]
     runs-on: ubuntu-latest
     steps:
       - name: Check required job results
         env:
-          BACKEND: ${{ needs.backend.result }}
-          WEB_BUILD: ${{ needs.web-build.result }}
-          BROWSER: ${{ needs.browser.result }}
-        run: test "$BACKEND" = success && test "$WEB_BUILD" = success && test "$BROWSER" = success
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          jq -e '
+            ([.changes, .backend, ."web-build", .browser, ."mini-program"] | all(.result == "success")) and
+            ([.changes.outputs.docker, ."docker-smoke".result] |
+              . == ["true", "success"] or . == ["false", "skipped"])
+          ' <<< "$RESULTS"
 
   mini-program:
     runs-on: ubuntu-latest
