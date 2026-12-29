@@ -111,7 +111,7 @@ button.talk-stop{display:flex;align-items:center;gap:7px;background:#087a41;colo
  .player-controls svg{width:15px;height:15px}
 }
 @media(max-width:350px){
- :lang(en) .player-controls{grid-template-columns:.9fr 1fr 1.1fr}
+ :lang(en) .player-controls [aria-expanded]{gap:2px;letter-spacing:-.25px}
  :lang(en) .player-controls button{font-size:12px}
  .drawer .hardware-title:first-child{font-size:13px}
  .drawer button.talk-stop{gap:4px;padding:0 6px;font-size:12px}
