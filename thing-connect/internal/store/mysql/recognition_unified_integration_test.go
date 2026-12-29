@@ -255,6 +255,9 @@ func (p *fakeUnifiedProvider) ExportDocument(ctx context.Context, format string,
 func generateTestOgg(t *testing.T, seconds int) (*os.File, int64, string) {
 	t.Helper()
 	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		if os.Getenv("CI") != "" {
+			t.Fatalf("ffmpeg is required in CI")
+		}
 		t.Skip("ffmpeg not installed")
 	}
 	p := filepath.Join(t.TempDir(), "meeting.ogg")
