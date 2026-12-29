@@ -117,7 +117,7 @@ Linux C 参考实现将签名过程封装在 `hmac_sha256_b64()` 中，代码见
 
 **② H5 实时出图**（第一个设备端功能）
 
-设备调用 <a href="https://docs.tange.ai/products/tirtc/api-reference/c.html#tirtcstart" target="_blank" rel="noopener">`TiRtcStart`</a> 进入被动监听。H5 获取 `rtc-token` 后，通过 Web SDK 连接设备。设备收到 `on_conn_accepted` 回调后向固定 stream 推送音视频，H5 便可播放画面和声音，并支持按住说话。
+设备调用 <a href="https://docs.tange.ai/products/tirtc/api-reference/c.html#tirtcstart" target="_blank" rel="noopener">`TiRtcStart`</a> 进入被动监听。H5 获取 `rtc-token` 后，通过 Web SDK 连接设备。设备收到 `on_conn_accepted` 回调后向固定 stream 推送音视频，H5 便可播放画面和声音。
 
 **③ 扩展对讲**（第一个闭环跑通后，按需接入）
 
@@ -383,7 +383,7 @@ H5 使用固定的 stream，不进行协商：
 |------|-----------|------|
 | 设备 → H5 音频 | `10` | G.711 A-law（`alaw`），8kHz（320B / 40ms） |
 | 设备 → H5 视频 | `11` | H.264 裸流，首帧须关键帧 |
-| H5 → 设备 按住说话 | `14` | G.711 A-law（`alaw`），默认 8kHz |
+| H5 → 设备 对讲 | `14` | G.711 A-law（`alaw`），默认 8kHz |
 
 `on_conn_accepted` 回调只负责投递连接事件。回调返回后，设备控制任务保存句柄并启动推流线程；推流线程按时间戳节流，依次取帧、填写帧头并发送。
 
@@ -441,7 +441,7 @@ static void *push_thread(void *arg) {
 
 > 上述变量和函数只服务于伪代码。Linux C 默认适配使用 `FileMediaSource` 读取已编码文件；产品通过 `DeviceMediaSourceOps` 接入真实的采集和编码模块。连接断开及 `TIRTC_E_BUSY` 的处理见 [tirtc_stream.c](https://github.com/tangeai/xiaotai-sim/blob/main/device-sim-c/src/tirtc_stream.c) 中的 `_push_thread()`。
 
-跑通后，H5 可以播放参考实现从文件发送的音视频；按住说话时，参考实现能够记录收到的 H5 音频帧。这里记录到音频帧只说明接收成功，不代表扬声器已经播放。
+跑通后，H5 可以播放参考实现从文件发送的音视频；验证上行时，请使用支持对讲的发送端。这里记录到音频帧只说明接收成功，不代表扬声器已经播放。
 
 相关代码分在两个文件中：[tirtc_runtime.c](https://github.com/tangeai/xiaotai-sim/blob/main/device-sim-c/src/tirtc_runtime.c) 统一管理进程级 SDK 生命周期和回调分发，[tirtc_stream.c](https://github.com/tangeai/xiaotai-sim/blob/main/device-sim-c/src/tirtc_stream.c) 管理实时流会话和媒体发送。完整契约与排查方法见 [device-h5-live.md](device-h5-live.md#设备侧接入)。
 
@@ -622,7 +622,7 @@ conn.subscribeAudio({ streamId: 10 });
 /* 离开页面：conn.disconnect() + 两个输出对象 detach() */
 ```
 
-跑通后，页面能够播放设备的画面和声音；按[开启对讲与按住说话](device-h5-live.md#h5-按住说话)的步骤操作，设备端能够收到音频。
+跑通后，页面能够播放设备的画面和声音。对讲限制见[麦克风与上行音频](device-h5-live.md#h5-对讲)。
 
 更多接入细节见 [device-h5-live.md](device-h5-live.md#h5-端接入)。
 
@@ -686,7 +686,7 @@ HTTP 接口的请求和返回字段、成功码、业务错误码及微信回调
 | 文档 | 何时看 |
 |---|---|
 | [设备上线与 MQTT](device-integration.md) | 第一个功能 · 步骤 1 上线 |
-| [H5 实时查看与按住说话](device-h5-live.md) | 第一个功能 · 步骤 2 出图 / H5 开发 |
+| [H5 实时查看与对讲](device-h5-live.md) | 第一个功能 · 步骤 2 出图 / H5 开发 |
 | [AI 对讲设备接入](device-ai.md) | 扩展：AI 对讲 |
 | [微信 VoIP 对讲设备接入](device-voip.md) | 扩展：VoIP / 小程序 |
 | [设备呼设备接入](device-call.md) | 扩展：设备互呼 |

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { defaults, directions, directionButton, type Direction, type ButtonConfig } from './controls';
-import { Drawer, t } from './control-drawer';
+import { Drawer } from './control-drawer';
+import { t } from './i18n';
 import type { MediaSession, PlayerState } from './session';
 
 const shortcuts: Record<string, Direction> = {
@@ -28,7 +29,7 @@ export function Panel({
   const [editing, edit] = useState(false);
   const [pending, confirm] = useState<Command>();
   const dialog = useRef<HTMLDialogElement>(null);
-  const blocked = !state.connected || state.connecting || state.microphone === 'sending' || state.microphone === 'starting' || !!state.inCall;
+  const blocked = !state.connected || state.connecting || !!state.inCall;
   const holds = media?.holds;
   const unavailable = blocked || editing || !!pending;
   const spaceTarget = useRef<HTMLButtonElement>();
@@ -151,6 +152,7 @@ export function Panel({
         type="button"
         className={className}
         data-control={id}
+        title={id.startsWith('dpad_') ? undefined : label}
         data-held={id.startsWith('dpad_') && hold ? holds?.isHeld(id) : undefined}
         disabled={blocked}
         aria-label={id.startsWith('dpad_') ? id : label}
@@ -158,7 +160,6 @@ export function Panel({
         onContextMenu={(e) => e.preventDefault()}
         onPointerDown={(e) => {
           if (!hold || e.button !== 0) return;
-          // Even a disabled hold must not move focus away from keyboard push-to-talk.
           e.preventDefault();
           if (starts.current.get(e.pointerId) !== e.currentTarget) return;
           e.currentTarget.setPointerCapture(e.pointerId);
@@ -184,7 +185,6 @@ export function Panel({
           }
         }}
         onKeyUp={(e) => {
-          // A disabled touch can move focus here before push-to-talk Space is released.
           if (e.code === 'Space') {
             if (spaceTarget.current !== e.currentTarget) e.preventDefault();
             spaceTarget.current = undefined;
@@ -213,7 +213,7 @@ export function Panel({
       className="hardware"
       aria-label={t('硬件控制')}
       onPointerDownCapture={(e) => {
-        // Capture before focus leaves push-to-talk and re-enables the target.
+        // A release is valid only if the initial press was enabled.
         starts.current.delete(e.pointerId);
         const target = e.target;
         if (e.button === 0 && !unavailable && !document.hidden &&
