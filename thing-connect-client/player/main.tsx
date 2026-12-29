@@ -1,7 +1,7 @@
 import { Actions, Icon, Notices, TalkHint, TalkStop } from './player-actions';
 import { Panel } from './control-panel';
 import { presentation } from './presentation';
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { createRoot } from 'react-dom/client';
 import { MediaSession, type Credential, type MediaSDK, type PlayerState } from './session';
 import { openWatch, sessionToken } from './api';
@@ -17,6 +17,10 @@ function Player() {
   const [state, setState] = useState<PlayerState>({ connected: false, connecting: false, microphone: 'off', muted: true, message: '正在连接设备…' });
   const [large, enlarge] = useState(false);
   const stage = useRef<HTMLDivElement>(null);
+  const receipt = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (receipt.current) receipt.current.scrollTop = 0;
+  }, [state.toast]);
   const [collapsed, collapse] = useState(true);
   const session = useRef<MediaSession | undefined>(undefined);
   useEffect(() => {
@@ -118,10 +122,13 @@ function Player() {
             <Icon name="globe"/>{language === 'en' ? '简体中文' : 'English'}
           </button>}
         <div className="player-feedback">
-          {state.toast && <div key={state.toast.message} role="status" tabIndex={0}
-            onFocusCapture={() => media?.holds.clear()}
+          {state.toast && <div ref={receipt} role="status" tabIndex={0}
+            onFocusCapture={() => media?.setReadingReceipt(true)}
+            onBlurCapture={event => {
+              if (!event.currentTarget.contains(event.relatedTarget)) media?.setReadingReceipt(false);
+            }}
             className={'control-toast'+(state.toast.warning?' warning':'')}>
-            {t(state.toast.message)}
+            <span>{t(state.toast.message)}</span>
           </div>}
           <TalkHint state={state}/>
         </div>

@@ -645,3 +645,43 @@ test('only a current, settled microphone denial follows permission recovery', as
   assert.equal(p.state().microphone,'releasing');
   p.session.close();
 });
+
+test('receipt focus pauses expiry, replacements and new sessions get their own lifetime', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const p = player();
+  const receive = (message: string) => {
+    p.session.holds.press('k1', defaults.keys[0], 'click');
+    const data = new TextEncoder().encode(JSON.stringify({ ...p.sent.at(-1), message })).buffer;
+    p.connection().onCommand?.({ commandId: 0x18005, data });
+  };
+  await p.session.start();
+  receive('first');
+  t.mock.timers.tick(2400);
+  receive('second');
+  t.mock.timers.tick(100);
+  assert.equal(p.state().toast?.message, 'second');
+  p.session.setReadingReceipt(true);
+  t.mock.timers.tick(13000);
+  assert.equal(p.state().toast?.message, 'second');
+  const long = 'W'.repeat(160);
+  receive(long);
+  t.mock.timers.tick(13000);
+  assert.equal(p.state().toast?.message, long);
+  p.session.setReadingReceipt(false);
+  t.mock.timers.tick(11999);
+  assert.equal(p.state().toast?.message, long);
+  t.mock.timers.tick(1);
+  assert.equal(p.state().toast, undefined);
+  receive(long);
+  t.mock.timers.tick(12000);
+  assert.equal(p.state().toast, undefined);
+  receive('reading');
+  p.session.setReadingReceipt(true);
+  await p.session.start();
+  receive('reconnected');
+  t.mock.timers.tick(2499);
+  assert.equal(p.state().toast?.message, 'reconnected');
+  t.mock.timers.tick(1);
+  assert.equal(p.state().toast, undefined);
+  p.session.close();
+});

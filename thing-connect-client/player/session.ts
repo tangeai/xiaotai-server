@@ -131,6 +131,27 @@ export class MediaSession {
   private sequence = 0;
   private latest = new Map<string, string>();
   private toastTimer?: ReturnType<typeof setTimeout>;
+  private readingReceipt = false;
+
+  setReadingReceipt(reading: boolean) {
+    this.readingReceipt = reading;
+    this.scheduleReceiptDismissal();
+    if (reading) this.holds.clear();
+  }
+
+  private scheduleReceiptDismissal() {
+    clearTimeout(this.toastTimer);
+    this.toastTimer = undefined;
+    const toast = this.state.toast;
+    if (!toast || this.readingReceipt) return;
+    const timer = setTimeout(() => {
+      if (this.toastTimer !== timer || this.state.toast !== toast) return;
+      this.toastTimer = undefined;
+      this.emit({ toast: undefined });
+    }, toast.message.length > 40 ? 12000 : 2500);
+    this.toastTimer = timer;
+  }
+
   private sendControl(control: string, action: Action, field: string, value: string) {
     const { connected, connecting, inCall } = this.state;
     const connection = this.resources?.connection;
@@ -159,7 +180,6 @@ export class MediaSession {
       this.latest.delete(control);
       if (typeof active === 'boolean') this.emit({ active: { ...this.state.active, [control]: active } });
       if ((typeof message === 'string' && message) || typeof ok === 'boolean') {
-        clearTimeout(this.toastTimer);
         this.emit({
           toast: {
             message:
@@ -167,7 +187,7 @@ export class MediaSession {
             warning: ok === false,
           },
         });
-        this.toastTimer = setTimeout(() => this.emit({ toast: undefined }), typeof message === 'string' && message.length > 40 ? 12000 : 2500);
+        this.scheduleReceiptDismissal();
       }
     } catch {
       /* Ignore malformed optional device feedback. */
@@ -473,6 +493,8 @@ export class MediaSession {
     this.holds.clear();
     this.latest.clear();
     clearTimeout(this.toastTimer);
+    this.toastTimer = undefined;
+    this.readingReceipt = false;
     this.generation++;
     clearTimeout(this.timeout);
     this.controller?.abort();

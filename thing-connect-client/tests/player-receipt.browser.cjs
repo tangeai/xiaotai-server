@@ -6,8 +6,8 @@ const { defaults } = require('../player/controls.ts');
 const { app, routePlayer } = require('./player-transport.cjs');
 
 const runtime = fs.readFileSync(path.resolve(__dirname, '../../thing-connect/internal/webui/runtime.js'), 'utf8');
-const output = path.resolve(__dirname, '../../output/256-r4');
-const text = 'W'.repeat(152) + 'END-9876';
+const output = path.resolve(__dirname, '../../output/256-r5');
+const text = suffix => 'W'.repeat(152) + 'END-' + suffix;
 
 async function check(browser, mini, language) {
   const id = [browser.browserType().name(), mini ? 'mini' : 'h5', language].join('-');
@@ -21,6 +21,8 @@ async function check(browser, mini, language) {
     const data = await page.evaluate(() => ({
       ms: Math.round(performance.now()), focus: document.activeElement.className || document.activeElement.tagName,
       scroll: document.querySelector('.control-toast')?.scrollTop,
+      suffix: document.querySelector('.control-toast')?.textContent.slice(-4),
+      inFlight: window.pending.map(c => [c.control, c.req_id]),
       events: window.timeline, modal: !!document.querySelector('dialog[open]'),
     }));
     console.log(JSON.stringify({ id, phase, ...data }));
@@ -46,15 +48,53 @@ async function check(browser, mini, language) {
     await page.locator('.talk:enabled').waitFor();
     await page.locator('[aria-expanded]').tap();
     await page.locator('[data-control=k1]').tap();
-    await page.evaluate(message => {
-      window.receipt({ ...window.commands.pop(), ok: false, message });
+    await page.locator('[data-control=k2]').tap();
+    await origin.focus();
+    await page.evaluate(() => {
+      window.pending = window.commands.splice(0);
       window.timeline = [];
       window.commands.push = function (command) {
         window.timeline.push([Math.round(performance.now()), command.control, command.action, command.value]);
         return Array.prototype.push.call(this, command);
       };
-    }, text);
-    await toast.waitFor();
+    });
+    const receive = async (control, suffix) => {
+      const request = await page.evaluate(({ control, message }) => {
+        const sent = window.pending.shift();
+        if (sent.control !== control) throw Error('Unexpected receipt source');
+        window.receipt({ ...sent, ok: false, message });
+        return [sent.control, sent.req_id, sent.action];
+      }, { control, message: text(suffix) });
+      await toast.filter({ hasText: text(suffix) }).waitFor();
+      console.log(JSON.stringify({ id, request, suffix }));
+    };
+    const read = async phase => {
+      await key.down('ArrowDown');
+      await page.waitForTimeout(360);
+      await key.up('ArrowDown');
+      await key.press('Space');
+      await page.waitForTimeout(360);
+      const data = await snap(phase);
+      assert.ok(data.scroll > 0);
+      assert.equal(data.focus, 'control-toast warning');
+      return data;
+    };
+    await receive('k1', '1111');
+    assert.ok(await origin.evaluate(el => document.activeElement === el));
+    await tab();
+    await toast.evaluate(el => { window.firstToast = el; });
+    const checkReset = async phase => {
+      assert.ok(await toast.evaluate(el => el === window.firstToast && el === document.activeElement));
+      const data = await snap(phase);
+      assert.equal(data.scroll, 0);
+      await shot(phase);
+      return data;
+    };
+    await checkReset('focused');
+    assert.deepEqual((await read('first-read')).events, []);
+    await receive('k2', '2222');
+    await checkReset('k2');
+    assert.deepEqual((await read('k2-read')).events, []);
     await origin.focus();
     await key.down('ArrowLeft');
     await page.waitForFunction(() => window.commands.at(-1)?.action === 'hold_ping');
@@ -62,25 +102,25 @@ async function check(browser, mini, language) {
     const focused = await snap('tab');
     assert.equal(focused.focus, 'control-toast warning');
     assert.equal(focused.events.at(-1)[2], 'hold_stop');
-    assert.equal(focused.scroll, 0);
+    assert.equal(focused.events.filter(e => e[2] === 'hold_stop').length, 1);
     await key.down('ArrowLeft');
     await key.up('ArrowLeft');
-    await shot('focused');
-    await key.down('ArrowDown');
-    await page.waitForTimeout(360);
-    await key.up('ArrowDown');
-    await key.press('Space');
-    await page.waitForTimeout(360);
-    const scrolled = await snap('native-scroll');
-    assert.ok(scrolled.scroll > 0);
-    assert.deepEqual(scrolled.events, focused.events);
+    await page.evaluate(() => { window.pending.push(window.commands.at(-1)); });
+    await receive('dpad_left', '3333');
+    await checkReset('stop');
+    assert.deepEqual((await read('stop-read')).events, focused.events);
     await shot('scrolled');
-    // Exercise focus within nested receipt content as well as the scroll container.
-    await toast.evaluate(el => {
-      const child = document.createElement('span');
+    await key.down('ArrowDown');
+    await page.waitForTimeout(12300);
+    await key.down('ArrowDown');
+    await key.up('ArrowDown');
+    const stillReading = await snap('after-timeout');
+    assert.equal(stillReading.focus, 'control-toast warning');
+    assert.equal(stillReading.suffix, '3333');
+    assert.deepEqual(stillReading.events, focused.events);
+    assert.deepEqual((await read('fresh-reading-keys')).events, focused.events);
+    await toast.locator('span').evaluate(child => {
       child.tabIndex = -1;
-      child.textContent = el.textContent;
-      el.replaceChildren(child);
       child.focus({ preventScroll: true });
     });
     for (const code of ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'w', 'a', 's', 'd', 'Space', 'Enter']) {
@@ -90,12 +130,12 @@ async function check(browser, mini, language) {
     }
     assert.deepEqual((await snap('child')).events, focused.events);
     await key.down('ArrowDown');
-    await toast.waitFor({ state: 'detached', timeout: 14000 });
+    await page.locator('[data-control=k2]').focus();
+    await toast.waitFor({ state: 'detached', timeout: 15000 });
     await key.down('ArrowDown');
     await page.waitForTimeout(360);
     await key.up('ArrowDown');
     assert.deepEqual((await snap('expired')).events, focused.events);
-    await page.locator('[data-control=k2]').focus();
     await key.press('ArrowDown');
     const fresh = await snap('fresh');
     assert.deepEqual(fresh.events.slice(focused.events.length).map(e => e.slice(1)), [
