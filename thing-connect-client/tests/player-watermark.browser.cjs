@@ -179,7 +179,8 @@ async function run(browser, mini, language, width, height, mode, build) {
   fs.mkdirSync(output,{recursive:true});
   await fixture('wm-recorder');
   await fixture('wm-active',true);
-  const browser=await chromium.launch();
+  // Keep glyph coverage comparable across composited layers and native fullscreen.
+  const browser=await chromium.launch({args:['--disable-lcd-text']});
   try {
     for (const mode of ['native','denied','missing'])
       for (const mini of [false,true]) for (const language of ['zh-CN','en'])
