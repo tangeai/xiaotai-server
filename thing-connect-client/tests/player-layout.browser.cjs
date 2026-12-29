@@ -19,6 +19,13 @@ async function check(browser, mini, language, width, height, fault) {
   const en = language === 'en';
   const toggle = page.locator('[aria-expanded]');
   const talk = page.locator('.talk');
+  const checkMic = async sending => {
+    const paths = locator => locator.locator('svg path').evaluateAll(nodes => nodes.map(node => node.outerHTML));
+    const mic = await paths(talk);
+    assert.equal(mic.length, sending ? 1 : 2);
+    if (sending) assert.deepEqual(mic, await paths(page.locator('#on-air')));
+    else assert.equal(mic[1], (await paths(actions.first()))[1]);
+  };
   const drain = () => page.evaluate(() => window.commands.splice(0).map(
     ({control, action, field, value}) => [control, action, field, value]));
   try {
@@ -46,8 +53,9 @@ async function check(browser, mini, language, width, height, fault) {
     await page.evaluate(data => window.feed(11, 66, Uint8Array.from(atob(data), c => c.charCodeAt(0))), frame);
     await page.evaluate(() => document.fonts.ready);
     await page.locator('.talk:enabled').waitFor();
-    assert.deepEqual(await actions.allTextContents(), en ? ['Unmute', 'Start talk', 'Show keys'] : ['开启声音', '开启对讲', '展开遥控']);
+    assert.deepEqual(await actions.allTextContents(), en ? ['Unmute', 'Start talk', 'Show buttons'] : ['开启声音', '开启对讲', '显示按键']);
     assert.equal(await page.getByRole('status').textContent(), en ? 'Connected' : '已连接');
+    await checkMic(false);
     const collapsed = await row();
     const stage = await page.locator('.player-stage').boundingBox();
     assert.ok(collapsed.every((b, i) => b.width >= 44 && b.height >= 44 &&
@@ -119,6 +127,7 @@ async function check(browser, mini, language, width, height, fault) {
       await page.locator('.consent .primary').tap();
       await page.waitForFunction(()=>window.packets.length>=5);
       assert.equal(await page.locator('#on-air').innerText(),en?'Talk on':'对讲中');
+      await checkMic(true);
       assert.deepEqual(await coords(),before);
       await shot('active');
       await page.locator('[data-control=k1]').tap();
@@ -129,6 +138,7 @@ async function check(browser, mini, language, width, height, fault) {
       await page.waitForTimeout(600);
       const actual = await page.evaluate(()=>({requests:window.probes,calls:window.inputCalls,packets:window.packets.length,tracks:window.tracks.map(t=>t.readyState)}));
       assert.deepEqual(actual,{requests:1,calls:['setOptions','start','attach','detach','stop'],packets:stopped,tracks:['ended']});
+      await checkMic(false);
       assert.deepEqual(await coords(),before);
       console.log(id,'ordinary',JSON.stringify({actual,before,after:await coords()}));
       await shot('stopped');
