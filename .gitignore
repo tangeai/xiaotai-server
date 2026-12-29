@@ -17,7 +17,9 @@ Thumbs.db
 *.swp
 
 # Local documentation, deployment files, and credentials
-/docs/
+/docs/*
+!/docs/xiaotai-product.md
+!/docs/xiaotai-architecture.md
 /local/
 /.local/
 /thing-connect/local-deploy.sh
