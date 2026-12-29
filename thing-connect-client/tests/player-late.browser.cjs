@@ -103,7 +103,7 @@ async function run(browser,mini,mode) {
     await p.locator('[data-control=k1]').tap();
     await p.waitForFunction(()=>window.commands.some(c=>c.control==='k1'));
     assert.equal((await state('new-connection-control')).packets,0);
-  } finally {await p.close()}
+  } finally {await p.close();}
 }
 
 (async()=>{

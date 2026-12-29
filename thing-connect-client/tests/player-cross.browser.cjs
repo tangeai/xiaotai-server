@@ -94,7 +94,7 @@ async function run(browser,mini,mode) {
       assert.equal(late.warning,undefined);
       assert.equal(late.hint,undefined);
     }
-  } finally {await page.close()}
+  } finally {await page.close();}
 }
 
 (async()=>{
