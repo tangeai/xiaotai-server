@@ -130,7 +130,7 @@ async function withMic(mini, name, test, {manualPermission=false, language='zh-C
   const file = path.join(folder,'source.wav');
   writeTone(file,500);
   const browser = await chromium.launch({headless:!manualPermission,args:['--use-fake-device-for-media-stream',
-    ...(manualPermission?[]:['--use-fake-ui-for-media-stream']),'--use-file-for-fake-audio-capture='+file]});
+    ...(manualPermission?['--disable-gpu','--disable-dev-shm-usage']:['--use-fake-ui-for-media-stream']),'--use-file-for-fake-audio-capture='+file]});
   try {
     const page = await browser.newPage({viewport:{width:390,height:844},hasTouch:true});
     page.setDefaultTimeout(8000);

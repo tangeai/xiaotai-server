@@ -3,19 +3,24 @@ const {withMic} = require('./player-audio-marker.cjs');
 const {app} = require('./player-transport.cjs');
 
 async function revoke({page,cdp,open,sample,state,shot,stopped,log}, language) {
-  const permission = async phase => log(phase,await page.evaluate(async()=>({
-    origin:location.origin, permission:(await navigator.permissions.query({name:'microphone'})).state,
-    disabled:document.querySelector('.talk').disabled,
-  })));
+  const permission = async (phase,expected) => {
+    const status = await page.evaluate(async()=>({
+      origin:location.origin, permission:(await navigator.permissions.query({name:'microphone'})).state,
+      disabled:document.querySelector('.talk').disabled,
+    }));
+    log(phase,status);
+    assert.equal(status.permission,expected);
+  };
   const {targetInfo} = await cdp.send('Target.getTargetInfo');
   const set = setting => cdp.send('Browser.setPermission',{
     permission:{name:'microphone'},setting,origin:app,browserContextId:targetInfo.browserContextId,
   });
+  await page.bringToFront();
   await open();
   await sample('stable');
-  await permission('granted');
+  await permission('granted','granted');
   await set('denied');
-  await permission('revoked');
+  await permission('revoked','denied');
   await page.waitForTimeout(500);
   const early = await state('early');
   await page.waitForTimeout(2500);
@@ -27,7 +32,7 @@ async function revoke({page,cdp,open,sample,state,shot,stopped,log}, language) {
   assert.deepEqual(late.calls.slice(-2),['detach','stop']);
   assert.match(late.hint,language==='en'?/Allow microphone access/:/麦克风权限/);
   await set('granted');
-  await permission('restored');
+  await permission('restored','granted');
   await page.waitForTimeout(800);
   const restored = await state('no-auto-open');
   assert.equal(restored.count,late.count);

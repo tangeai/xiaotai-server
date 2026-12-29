@@ -39,7 +39,9 @@ async function check(mode,{page,open,sample,state,shot,log,talk}) {
   const held = await inspect('after1500');
   await shot('after1500');
   assert.equal(held.count,held.cut.count,'audio sent after close click');
-  assert.deepEqual(held.calls.slice(-2),['detach','stop']);
+  const initial = ['setOptions','start','attach','detach','stop'];
+  const retried = [...initial,'stop'];
+  assert.deepEqual(held.calls,['reject','sync'].includes(mode)?retried:initial);
   assert.equal(held.badge,false);
   if (mode==='normal') {
     assert.equal(held.track,'ended');
@@ -72,7 +74,7 @@ async function check(mode,{page,open,sample,state,shot,log,talk}) {
   assert.deepEqual(after.sendTimes,[]);
   assert.equal(after.locked,true);
   assert.equal(after.track,mode==='retry'?'ended':'live');
-  assert.equal(after.calls.filter(c=>c==='stop').length,2);
+  assert.deepEqual(after.calls,retried);
   assert.equal(after.calls.filter(c=>c==='start').length,1);
   await shot('locked');
   if (mode!=='retry') await page.evaluate(()=>window.cleanup());
