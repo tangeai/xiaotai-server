@@ -107,7 +107,7 @@ export function Drawer({
     return (
       <details key={name}>
         <summary>
-          {name} · {'label' in b ? (b === config.center ? centerLabel(b.label) : b.label) : b.field}
+          {name} · {'label' in b ? (b === config.center ? centerLabel(state, b.label) : b.label) : b.field}
         </summary>
         <label>
           <input

@@ -5,7 +5,7 @@ const { chromium } = require('playwright');
 const { defaults } = require('../player/controls.ts');
 const { app, routePlayer } = require('./player-transport.cjs');
 const frame = fs.readFileSync(path.join(__dirname,'fixtures/640x480.h264')).toString('base64');
-const out = path.resolve(__dirname,'../../output/256-r2');
+const out = path.resolve(__dirname,'../../output/256-r3');
 const runtime = fs.readFileSync(path.resolve(__dirname,'../../thing-connect/internal/webui/runtime.js'),'utf8');
 
 async function check(browser, mini, width, language) {

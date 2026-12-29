@@ -117,12 +117,16 @@ function Player() {
           <button className="language" onClick={() => window.WebI18n?.setLanguage(language === 'en' ? 'zh-CN' : 'en')}>
             <Icon name="globe"/>{language === 'en' ? '简体中文' : 'English'}
           </button>}
-        <TalkHint state={state}/>
+        <div className="player-feedback">
+          {state.toast && <div key={state.toast.message} role="status" className={'control-toast'+(state.toast.warning?' warning':'')}>
+            {t(state.toast.message)}
+          </div>}
+          <TalkHint state={state}/>
+        </div>
         <button className="resize" aria-label={t(large ? '还原画面' : '放大画面')}
           onClick={toggleFullscreen}>
           <Icon name={large ? 'restore' : 'expand'}/>
         </button>
-        {state.toast && <div role="status" className={'control-toast'+(state.toast.warning?' warning':'')}>{t(state.toast.message)}</div>}
       </div>
       <Actions key={state.epoch} state={state} media={media} collapsed={collapsed} toggle={() => {
         media?.holds.clear();

@@ -4,7 +4,10 @@ import { selectVideoOutput } from './mjpeg422.ts';
 
 export class WatchPermissionError extends Error {}
 
-export interface StreamProfile { [key: string]: unknown }
+export interface StreamProfile {
+  controls?: { center?: { label?: string } };
+  [key: string]: unknown;
+}
 export interface Credential { player_controls?:ControlsView; in_call?:boolean; token: string; app_id: string; device_name?: string; profiles?: { stream?: StreamProfile } }
 type ConnectionState = { state: string };
 type MediaEvent = 'audioChannelMessage' | `videoChannelMessage-${number}`;
@@ -60,7 +63,7 @@ export interface PlayerState {
   microphoneRecovery?: 'timeout' | 'cancelled' | 'pending' | 'failed';
   microphoneNotice?: string;
   microphone: 'off' | 'starting' | 'releasing' | 'sending';
-  offlineLayout?: { config: ControlsView['effective']; showEdit: boolean };
+  offlineLayout?: { config: ControlsView['effective']; showEdit: boolean; deviceCenterLabel?: string };
   controls?:ControlsView; inCall?:boolean; epoch?:number; active?:Record<string,boolean>; toast?:{message:string;warning:boolean}; connected: boolean; connecting: boolean; muted: boolean; message: string; deviceName?: string; profile?: StreamProfile }
 interface TalkAttempt {
   connection: Connection;
@@ -164,7 +167,7 @@ export class MediaSession {
             warning: ok === false,
           },
         });
-        this.toastTimer = setTimeout(() => this.emit({ toast: undefined }), 2500);
+        this.toastTimer = setTimeout(() => this.emit({ toast: undefined }), typeof message === 'string' && message.length > 40 ? 12000 : 2500);
       }
     } catch {
       /* Ignore malformed optional device feedback. */
@@ -488,7 +491,11 @@ export class MediaSession {
     }
     this.emit({
       epoch: undefined,
-      offlineLayout: this.state.controls ? { config: this.state.controls.effective, showEdit: this.state.controls.can_edit } : this.state.offlineLayout,
+      offlineLayout: this.state.controls ? {
+        config: this.state.controls.effective,
+        showEdit: this.state.controls.can_edit,
+        deviceCenterLabel: this.state.controls.device_default?.center.label,
+      } : this.state.offlineLayout,
       controls: undefined,
       active: {},
       toast: undefined,

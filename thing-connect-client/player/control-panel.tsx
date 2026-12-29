@@ -26,6 +26,7 @@ export function Panel({
   device: string;
 }) {
   const config = state.controls?.effective ?? state.offlineLayout?.config ?? defaults;
+  const centerName = centerLabel(state, config.center.label);
   const [editing, edit] = useState(false);
   const [pending, confirm] = useState<Command>();
   const dialog = useRef<HTMLDialogElement>(null);
@@ -243,7 +244,7 @@ export function Panel({
             <div>{keys.slice(3, 5)}</div>
             <div className={config.dpad.visible ? 'wheel' : 'hub'}>
               {directions.map((d) => button('dpad_' + d, directionButton(config, d), '▲', d))}
-              {button('center', config.center, centerLabel(config.center.label), 'center')}
+              {button('center', config.center, centerName, 'center')}
             </div>
             <div>{keys.slice(5)}</div>
           </>
@@ -265,7 +266,7 @@ export function Panel({
       {pending && (
         <dialog ref={dialog} aria-labelledby="question" onCancel={() => confirm(undefined)}>
           <p id="question">
-            {pending.b.confirm_text || t('确定执行「{p0}」吗？').replace('{p0}', pending.id === 'center' ? centerLabel(pending.b.label) : pending.b.label)}
+            {pending.b.confirm_text || t('确定执行「{p0}」吗？').replace('{p0}', () => pending.id === 'center' ? centerName : pending.b.label)}
           </p>
           <div className="hardware-title">
             {answerButton()}
