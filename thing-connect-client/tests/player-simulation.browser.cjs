@@ -60,7 +60,7 @@ async function check(browser, mini, language, width, height, simulated) {
         };
       }));
       const en = language === 'en';
-      assert.equal(styles[name][2].label, name === 'collapsed' ? (en ? 'Show keys' : '展开遥控') : (en ? 'Hide keys' : '收起遥控'));
+      assert.equal(styles[name][2].label, name === 'collapsed' ? (en ? 'Show buttons' : '显示按键') : (en ? 'Hide buttons' : '隐藏按键'));
       if (name === 'starting') assert.equal(styles[name][1].label, en ? 'Starting…' : '开启中…');
       if (name === 'talk') {
         const badge = page.locator('#on-air');

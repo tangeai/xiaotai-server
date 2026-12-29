@@ -111,8 +111,8 @@ async function loadFrame(page, mini, beforeWatch) {
 
 async function checkToggle(page, expanded, language = 'zh-CN') {
   const name = language === 'en'
-    ? (expanded ? 'Hide keys' : 'Show keys')
-    : (expanded ? '收起遥控' : '展开遥控');
+    ? (expanded ? 'Hide buttons' : 'Show buttons')
+    : (expanded ? '隐藏按键' : '显示按键');
   const toggle = page.getByRole('button', { name, exact: true });
   assert.equal(await toggle.getAttribute('aria-expanded'), String(expanded));
   assert.equal(await page.locator('aside.hardware').count(), Number(expanded));
@@ -418,7 +418,7 @@ async function run(browser, mini, guest, labels = '') {
     );
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     assert.ok(panel.y + panel.height <= height + 1, JSON.stringify({ panel, width, height }));
-    await page.getByText('收起遥控').click();
+    await page.getByText('隐藏按键').click();
     assert.equal(await key('center').count(), 0);
     await (await checkToggle(page, false)).click();
     assert.equal(await page.locator('[data-control]').count(), 12);
@@ -448,9 +448,9 @@ async function run(browser, mini, guest, labels = '') {
   assert.equal((await cmds()).length, 1);
   await page.getByText('确定', { exact: true }).click();
   assert.equal((await cmds()).at(-1).control, 'k2');
-  await page.getByText('收起遥控').click();
+  await page.getByText('隐藏按键').click();
   assert.equal(await key('center').count(), 0);
-  await page.getByText('展开遥控').click();
+  await page.getByText('显示按键').click();
   await edit.click();
   await page.locator('summary').filter({ hasText: '中心键' }).click();
   const centerName = page.locator('details[open]').getByLabel('名称');
@@ -540,7 +540,7 @@ async function run(browser, mini, guest, labels = '') {
       await page.keyboard.press('Escape');
       await page.locator('.hardware dialog').waitFor({ state: 'detached' });
     }
-    if (end === 'collapse') await page.getByText('收起遥控').click();
+    if (end === 'collapse') await page.getByText('隐藏按键').click();
     if (end === 'disconnect') await page.evaluate(() => window.remoteClose());
     assert.equal((await cmds()).at(-1).action, 'hold_stop', end);
     await page.keyboard.up('ArrowLeft');
@@ -548,7 +548,7 @@ async function run(browser, mini, guest, labels = '') {
     // Cross the next heartbeat deadline using the browser clock.
     await page.clock.fastForward(280);
     assert.equal((await cmds()).length, n);
-    if (end === 'collapse') await page.getByText('展开遥控').click();
+    if (end === 'collapse') await page.getByText('显示按键').click();
   }
   await page.close();
 }

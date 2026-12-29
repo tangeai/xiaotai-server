@@ -5,7 +5,7 @@ import { t } from './i18n';
 const paths = {
   sound: 'M3 9h4l5-4v14l-5-4H3z M16 8a6 6 0 0 1 0 8M19 5a10 10 0 0 1 0 14',
   mic: 'M8.5 6a3.5 3.5 0 1 1 7 0v5a3.5 3.5 0 1 1-7 0z M5 11a7 7 0 0 0 14 0 M12 18v4',
-  remote: 'M7 5h10c3 0 4 4 5 11 0 4-3 4-6 0H8c-3 4-6 4-6 0C3 9 4 5 7 5Z M6 11h4M8 9v4 M15 12h.2 M18 10h.2',
+  grid: 'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
   expand: 'M4 9V4h5 M15 4h5v5 M20 15v5h-5 M9 20H4v-5',
   restore: 'M9 4v5H4 M20 9h-5V4 M15 20v-5h5 M4 15h5v5',
 };
@@ -62,12 +62,12 @@ export function Actions({ state, media, collapsed, toggle }: Props & { collapsed
           consent.current?.showModal();
         }
       }}>
-      <Icon name="mic"/>
+      <Icon name="mic" off={mic !== 'sending'}/>
       <span>{t(labels[mic])}</span>
     </button>
     <button type="button" aria-expanded={!collapsed} onClick={toggle}>
-      <Icon name="remote"/>
-      <span>{t(collapsed ? '展开遥控' : '收起遥控')}</span>
+      <Icon name="grid"/>
+      <span>{t(collapsed ? '显示按键' : '隐藏按键')}</span>
     </button>
   </div>
   {state.connected && <dialog className="consent" ref={consent} aria-labelledby="consent-title">
