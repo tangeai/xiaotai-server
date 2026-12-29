@@ -418,7 +418,7 @@ for (const end of ['timeout', 'cancel', 'disconnect', 'revoked']) {
       assert.equal(p.state().microphoneRecovery, undefined);
       assert.equal(p.state().microphone, 'off');
       assert.equal(p.calls.filter(c => c === 'stop mic').length, 2);
-      if (end === 'revoked') assert.match(p.state().microphoneNotice!, /麦克风权限/);
+      assert.equal(p.state().microphoneNotice, undefined);
       p.mic.start = undefined;
       await p.session.enableMicrophone();
       stale('permission');
@@ -601,23 +601,27 @@ test('only a current, settled microphone denial follows permission recovery', as
   await deny();
   assert.equal(p.state().microphoneNotice,denial);
 
-  let resolveOld!: (v:Permission) => void;
-  query = () => new Promise(resolve => { resolveOld=resolve; });
-  await deny();
-  const current = new Permission();
-  query = async () => current;
-  await deny();
-  resolveOld(status);
-  await tick();
-  assert.equal(p.state().microphoneNotice,denial);
-  assert.equal(getEventListeners(status,'change').length,0);
-  const oldListener = getEventListeners(current,'change')[0];
-  query = async () => new Permission();
-  await deny();
-  assert.equal(getEventListeners(current,'change').length,0);
-  current.update('granted');
-  oldListener();
-  assert.equal(p.state().microphoneNotice,denial);
+  for (const reconnect of [false, true]) {
+    let resolveOld!: (v:Permission) => void;
+    query = () => new Promise(resolve => { resolveOld=resolve; });
+    await deny();
+    if (reconnect) await p.session.start();
+    const current = new Permission();
+    query = async () => current;
+    await deny();
+    resolveOld(status);
+    await tick();
+    assert.equal(p.state().microphoneNotice,denial);
+    assert.equal(getEventListeners(status,'change').length,0);
+    const oldListener = getEventListeners(current,'change')[0];
+    if (reconnect) await p.session.start();
+    query = async () => new Permission();
+    await deny();
+    assert.equal(getEventListeners(current,'change').length,0);
+    current.update('granted');
+    oldListener();
+    assert.equal(p.state().microphoneNotice,denial);
+  }
   status.update('denied');
   query = async () => status;
   await deny();

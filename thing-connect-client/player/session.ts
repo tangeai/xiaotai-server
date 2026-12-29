@@ -345,12 +345,14 @@ export class MediaSession {
   // Observe only a settled denial. Permission changes never settle a release.
   private async watchDenial() {
     if (this.state.microphoneNotice !== permissionDenied || !this.state.connected) return;
+    const owner = this.resources;
     const watch = this.denialWatch = new AbortController();
+    const current = () => !watch.signal.aborted && this.denialWatch === watch && this.resources === owner;
     try {
       const status = await navigator.permissions.query({ name: 'microphone' as PermissionName });
-      if (watch.signal.aborted) return;
+      if (!current()) return;
       const check = () => {
-        if (watch.signal.aborted || status.state !== 'granted') return;
+        if (!current() || status.state !== 'granted') return;
         watch.abort();
         if (!this.talk && this.state.microphoneNotice === permissionDenied)
           this.emit({ microphoneNotice: undefined });
@@ -436,8 +438,14 @@ export class MediaSession {
     clearTimeout(attempt.watchdog);
     if (this.talk !== attempt) return;
     this.talk = undefined;
-    this.emit({ microphone: 'off', microphoneRecovery: undefined, microphoneNotice: attempt.interruption ?? failure });
-    if (this.resources?.connection === attempt.connection) void this.watchDenial();
+    // Cleanup owns the page-wide interlock, but only the originating
+    // connection can publish or clear its microphone notice.
+    const current = this.resources?.connection === attempt.connection;
+    this.emit({
+      microphone: 'off', microphoneRecovery: undefined,
+      ...(current ? { microphoneNotice: attempt.interruption ?? failure } : {}),
+    });
+    if (current) void this.watchDenial();
   }
   disableMicrophone(reason: 'timeout' | 'cancelled' | 'lost' | 'permission' = 'cancelled') {
     const attempt = this.talk;
