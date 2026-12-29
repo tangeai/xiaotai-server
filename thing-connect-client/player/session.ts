@@ -1,4 +1,4 @@
-import { createTalkInput, UnverifiedTalk, type TalkFactory, type TalkInput } from './talk-input.ts';
+import { createTalkInput, type TalkFactory, type TalkInput } from './talk-input.ts';
 import {Holds,type ControlsView,type Action} from './controls.ts';
 import { selectVideoOutput } from './mjpeg422.ts';
 
@@ -44,8 +44,6 @@ function hasUplinkVideo(profile?: StreamProfile) {
 }
 // TiRTC wraps DOMExceptions in Recorder strings, sometimes dropping the name.
 function microphoneError(error: unknown) {
-  if (error instanceof UnverifiedTalk)
-    return '无法确认采集和发送，已请求释放麦克风。请检查系统麦克风指示灯。';
   const reason = String(error);
   if (/NotAllowedError|PermissionDenied|拒绝了录音权限|无权录音/i.test(reason))
     return '麦克风权限被拒绝，请在系统和微信或浏览器设置中允许后重试';
@@ -68,7 +66,7 @@ interface TalkAttempt {
   release?: Promise<void>;
   watchdog?: ReturnType<typeof setTimeout>;
 }
-interface Resources { connection: Connection; audio: Output; video?: Output; createInput?: () => TalkInput; ids: ReturnType<typeof streamIds>; audioPrepared: boolean; audioSubscribed: boolean; videoSubscribed: boolean; removeListeners?: () => void }
+interface Resources { connection: Connection; audio: Output; video?: Output; createInput: () => TalkInput; ids: ReturnType<typeof streamIds>; audioPrepared: boolean; audioSubscribed: boolean; videoSubscribed: boolean; removeListeners?: () => void }
 const safely = (action: () => unknown) => { try { Promise.resolve(action()).catch(() => {}); } catch { /* Release the remaining resources even if one SDK operation fails. */ } };
 
 export function isAppleTouchDevice() {
@@ -94,7 +92,7 @@ export class MediaSession {
     muted: true,
     message: '',
   };
-  private readonly makeInput?: TalkFactory;
+  private readonly makeInput: TalkFactory;
   private readonly device: string;
   private readonly loadSDK: () => Promise<MediaSDK>;
   private readonly credentials: (signal: AbortSignal) => Promise<Credential>;
@@ -106,7 +104,7 @@ export class MediaSession {
     credentials: (signal: AbortSignal) => Promise<Credential>,
     changed: (state: PlayerState) => void,
     shouldPrepareAudio = isAppleTouchDevice,
-    makeInput: TalkFactory | undefined = createTalkInput,
+    makeInput: TalkFactory = createTalkInput,
   ) {
     this.makeInput = makeInput;
     this.device = device;
@@ -222,7 +220,7 @@ export class MediaSession {
         connection,
         audio,
         video,
-        createInput: makeInput && (() => makeInput(sdk, deviceConnection, ids.downAudio)),
+        createInput: () => makeInput(sdk, deviceConnection, ids.downAudio),
         ids,
         audioPrepared: false,
         audioSubscribed: false,
@@ -339,15 +337,8 @@ export class MediaSession {
     }
     if (this.resources === r) this.emit({ muted, message: '' });
   }
-  get supportsTalk() {
-    return !!this.resources?.createInput;
-  }
   async enableMicrophone() {
     if (!this.resources || !this.state.connected || this.talk || globalThis.document?.hidden) return;
-    if (!this.resources.createInput) {
-      this.emit({ microphoneNotice: '当前播放器不支持对讲，请使用支持对讲的客户端。' });
-      return;
-    }
     let input: TalkInput;
     try {
       input = this.resources.createInput();
@@ -362,12 +353,14 @@ export class MediaSession {
     this.emit({ microphone: 'starting', microphoneNotice: undefined });
     let failure: string | undefined;
     try {
-      const proof = await input.start(() => {
+      await input.start(() => {
         if (this.talk === attempt && !attempt.cancelled) this.disableMicrophone('lost');
       });
-      if (!proof || ![proof.capturedSamples, proof.sentAudioBytes].every(n => Number.isSafeInteger(n) && n > 0))
-        throw new UnverifiedTalk();
-      if (!attempt.cancelled && !globalThis.document?.hidden) {
+      const current = () => this.talk === attempt && !attempt.cancelled &&
+        this.state.connected && !globalThis.document?.hidden;
+      if (current()) await input.attach();
+      // Local enablement only. Neither completion is a delivery receipt.
+      if (current()) {
         clearTimeout(attempt.timer);
         this.emit({ microphone: 'sending' });
         return;

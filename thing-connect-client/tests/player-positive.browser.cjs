@@ -1,5 +1,5 @@
 // Positive acceptance must run against dist/player, never an injected input.
-// A missing capability is a failure, even if the refusal is correctly handled.
+
 const { chromium } = require('playwright');
 const assert = require('node:assert/strict');
 const { app, routePlayer } = require('./player-transport.cjs');
@@ -25,8 +25,8 @@ async function check(browser, mini) {
     await page.evaluate(() => window.feed(10,2,new Uint8Array(320)));
     const button = page.locator('.talk:enabled');
     await button.tap();
-    await page.locator('.consent[open],#talk-hint,#on-air').first().waitFor();
-    if (await page.locator('.consent[open]').count()) await page.locator('.consent .primary').tap();
+    await page.locator('.consent .primary').tap();
+    await page.locator('#on-air').waitFor();
     const state = () => page.evaluate(() => ({
       packets:window.packets.length, valid:window.packets.filter(([,id,n])=>id===14 && n>12).length,
       tracks:window.tracks.map(t=>t.readyState), on:!!document.querySelector('#on-air'),
@@ -35,9 +35,12 @@ async function check(browser, mini) {
     await page.waitForTimeout(1500);
     const first = await state();
     await page.mouse.move(0,0);
+    await page.locator('[aria-expanded]').tap();
+    await page.locator('[data-control=k1]').tap();
+    assert.equal(await page.evaluate(()=>window.commands.at(-1).control),'k1');
     await page.waitForTimeout(1000);
     const during = await state();
-    if (during.on) await button.tap();
+    await button.tap();
     const stop = await state();
     await page.waitForTimeout(1500);
     const after = await state();
@@ -49,6 +52,19 @@ async function check(browser, mini) {
     assert.ok(stop.packets > 0 && after.packets === stop.packets, 'Expected an active stream to stop');
     assert.equal(after.on,false);
     assert.deepEqual(after.tracks,['ended']);
+    assert.deepEqual(after.calls,['setOptions','start','attach','detach','stop']);
+    await button.tap();
+    await page.waitForFunction(n=>window.packets.length>n+5,after.packets);
+    const reopened = await state();
+    assert.ok(reopened.valid>after.valid+5 && reopened.on);
+    await button.tap();
+    const secondStop = await state();
+    await page.waitForTimeout(600);
+    const final = await state();
+    console.log(JSON.stringify({mini,reopened,secondStop,final}));
+    assert.equal(final.packets,secondStop.packets);
+    assert.deepEqual(final.tracks,['ended','ended']);
+    assert.equal(final.on,false);
   } finally { await page.close(); }
 }
 

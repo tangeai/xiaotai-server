@@ -56,7 +56,7 @@ export function Actions({ state, media, collapsed, toggle }: Props & { collapsed
       onKeyDown={event => { if (event.repeat) event.preventDefault(); }}
       onClick={() => {
         if (mic !== 'off') void media?.disableMicrophone();
-        else if (!media?.supportsTalk || accepted.current) void media?.enableMicrophone();
+        else if (accepted.current) void media?.enableMicrophone();
         else {
           media?.holds.clear();
           consent.current?.showModal();
@@ -70,7 +70,7 @@ export function Actions({ state, media, collapsed, toggle }: Props & { collapsed
       <span>{t(collapsed ? '展开遥控' : '收起遥控')}</span>
     </button>
   </div>
-  {state.connected && media?.supportsTalk && <dialog className="consent" ref={consent} aria-labelledby="consent-title">
+  {state.connected && <dialog className="consent" ref={consent} aria-labelledby="consent-title">
     <strong id="consent-title">{t('允许使用麦克风？')}</strong>
     <p>{t('开启后持续传音，点「关闭对讲」停止。')}</p>
     <div>

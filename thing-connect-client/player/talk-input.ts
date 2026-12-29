@@ -1,15 +1,31 @@
 import type { Connection, MediaSDK } from './session.ts';
 
 export interface TalkInput {
-  // Both observations must belong to this input and this start attempt.
-  start(onLoss: () => void): Promise<{ capturedSamples: number; sentAudioBytes: number }>;
-  // Idempotent. Resolve only after track termination and local send shutdown.
+  start(onLoss: () => void): Promise<void>;
+  attach(): Promise<void>;
   release(): Promise<void>;
 }
 
 export type TalkFactory = (sdk: MediaSDK, connection: Connection, streamId: number) => TalkInput;
-export class UnverifiedTalk extends Error {}
 
-// The bundled TiRtcAudioInput exposes intent only. No supported adapter can
-// supply the observations above or notify loss without an ended event.
-export const createTalkInput: TalkFactory | undefined = undefined;
+export const createTalkInput: TalkFactory = (sdk, connection, streamId) => {
+  const input = new sdk.TiRtcAudioInput({ connection, streamId });
+  return {
+    async start() {
+      // The bundled input owns its tracks and has no track-loss callback.
+      input.setOptions({ sampleRate: 8000 });
+      await input.start();
+    },
+    async attach() {
+      await input.attach();
+    },
+    async release() {
+      // Issue both immediately even if one throws or never settles. stop()
+      // returns the SDK close promise, not an independent track observation.
+      await Promise.all([
+        (async () => input.detach())(),
+        (async () => input.stop())(),
+      ]);
+    },
+  };
+};
