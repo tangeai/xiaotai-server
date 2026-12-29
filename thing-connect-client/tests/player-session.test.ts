@@ -6,7 +6,7 @@ import { MediaSession, streamIds, type MediaSDK, type PlayerState } from '../pla
 function player(connect: () => Promise<void> = async () => {}, autoFrame = true, audioOnly: boolean | Record<string, unknown> = false, in_call = false, apple = false) {
   const calls: string[] = [];
   const failures = new Set<string>();
-  const mic: { attach?: Promise<void>; start?: Promise<void>; release?: Promise<void>; lost?: () => void } = {};
+  const mic: { detachFailure?: () => void; attach?: Promise<void>; start?: Promise<void>; release?: Promise<void>; lost?: () => void } = {};
   function record(call: string) {
     calls.push(call);
     if (failures.delete(call)) throw new Error(call);
@@ -90,7 +90,8 @@ function player(connect: () => Promise<void> = async () => {}, autoFrame = true,
       record('attach mic');
       await mic.attach;
     },
-    async release() {
+    async release(detachFailure) {
+      mic.detachFailure = detachFailure;
       record('detach mic');
       record('stop mic');
       await mic.release;
@@ -496,4 +497,24 @@ test('failed cancellation cannot be unlocked by a late grant, denial or successf
     assert.equal(p.state().microphone, 'releasing');
     p.session.close();
   }
+});
+
+test('a detach failure from an old connection cannot close its replacement', async () => {
+  const p = player();
+  await p.session.start();
+  await p.session.enableMicrophone();
+  let reject!: () => void;
+  p.mic.release = new Promise((_, fail) => { reject = () => fail(Error('failed')); });
+  const pending = p.session.disableMicrophone();
+  const stale = p.mic.detachFailure!;
+  await p.session.start();
+  stale();
+  reject();
+  await pending;
+  assert.equal(p.state().connected, true);
+  assert.equal(p.state().microphoneRecovery, 'failed');
+  assert.equal(p.calls.filter(c => c === 'disconnect').length, 1);
+  await p.session.enableMicrophone();
+  assert.equal(p.calls.filter(c => c === 'start mic').length, 1);
+  p.session.close();
 });

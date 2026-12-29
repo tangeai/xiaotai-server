@@ -3,7 +3,7 @@ import type { Connection, MediaSDK } from './session.ts';
 export interface TalkInput {
   start(onLoss: () => void): Promise<void>;
   attach(): Promise<void>;
-  release(): Promise<void>;
+  release(onDetachFailure: () => void): Promise<void>;
 }
 
 export type TalkFactory = (sdk: MediaSDK, connection: Connection, streamId: number) => TalkInput;
@@ -19,13 +19,18 @@ export const createTalkInput: TalkFactory = (sdk, connection, streamId) => {
     async attach() {
       await input.attach();
     },
-    async release() {
-      // Issue both immediately even if one throws or never settles. stop()
-      // returns the SDK close promise, not an independent track observation.
-      await Promise.all([
-        (async () => input.detach())(),
-        (async () => input.stop())(),
-      ]);
+    async release(onDetachFailure) {
+      // The bundled SDK detaches synchronously and returns a settled promise.
+      // If that acknowledgement is missing, isolate the transport before the
+      // next task can send another packet. Never wait for stop to do so.
+      const detached = new Promise<void>((resolve, reject) => {
+        Promise.resolve(input.detach()).then(() => resolve(), reject);
+        queueMicrotask(() => reject(new Error('Audio detach did not settle')));
+      }).catch(error => {
+        onDetachFailure();
+        throw error;
+      });
+      await Promise.all([detached, (async () => input.stop())()]);
     },
   };
 };

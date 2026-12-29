@@ -13,6 +13,7 @@ const transportFixture = `
       const input = new sdk.TiRtcAudioInput(options);
       return Object.fromEntries(Object.keys(input).map(key => [key, (...args) => {
         (window.inputCalls ??= []).push(key);
+        if (key === 'detach' && window.failDetach) return window.failDetach();
         if (key === 'stop' && window.holdStop) return window.holdStop(() => input.stop());
         return input[key](...args);
       }]));
@@ -44,6 +45,7 @@ const transportFixture = `
       if (window.packets) {
         connection.requestedAudioStreamIds.add(14);
         connection.talkChannel = { readyState: 'open', send(data) {
+          window.observeTalkPacket?.(new Uint8Array(data));
           window.packets.push([performance.now(), new Uint8Array(data)[0], data.byteLength]);
         }};
       }

@@ -60,6 +60,7 @@ export interface PlayerState {
   microphone: 'off' | 'starting' | 'releasing' | 'sending';
   controls?:ControlsView; inCall?:boolean; epoch?:number; active?:Record<string,boolean>; toast?:{message:string;warning:boolean}; connected: boolean; connecting: boolean; muted: boolean; message: string; deviceName?: string; profile?: StreamProfile }
 interface TalkAttempt {
+  connection: Connection;
   input: TalkInput;
   cancelled: boolean;
   timer: ReturnType<typeof setTimeout>;
@@ -347,7 +348,7 @@ export class MediaSession {
       return;
     }
     const attempt: TalkAttempt = {
-      input, cancelled: false, timer: setTimeout(() => this.disableMicrophone('timeout'), 30_000),
+      connection: this.resources.connection, input, cancelled: false, timer: setTimeout(() => this.disableMicrophone('timeout'), 30_000),
     };
     this.talk = attempt;
     this.emit({ microphone: 'starting', microphoneNotice: undefined });
@@ -377,7 +378,10 @@ export class MediaSession {
         this.emit({ microphoneRecovery: 'pending' });
     }, 5000);
     try {
-      await attempt.input.release();
+      await attempt.input.release(() => {
+        // A late release belongs only to the connection that opened the input.
+        if (this.resources?.connection === attempt.connection) this.close();
+      });
     } catch (error) {
       clearTimeout(attempt.watchdog);
       if (this.talk === attempt) this.emit({ microphoneRecovery: 'failed' });
