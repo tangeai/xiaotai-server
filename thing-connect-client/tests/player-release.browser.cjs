@@ -63,12 +63,12 @@ async function check(browser, mini, language) {
     const held = await sample('held');
     const disconnect = async () => {
       await page.evaluate(()=>{window.feed=undefined;window.remoteClose();});
-      await page.locator('.notice:not(.mic-recovery) button').waitFor();
+      await page.locator('.player-placeholder button').waitFor();
     };
     const reconnect = async () => {
-      await page.locator('.notice:not(.mic-recovery) button').tap();
+      await page.locator('.player-placeholder button').tap();
       await connect();
-      assert.equal(await page.locator('.notice:not(.mic-recovery)').count(),0);
+      assert.equal(await page.locator('.player-placeholder').count(),0);
     };
     await disconnect();
     await reconnect();

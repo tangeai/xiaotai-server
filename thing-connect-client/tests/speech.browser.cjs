@@ -110,7 +110,8 @@ async function verify(engine, mobile) {
           const previous = k ? page.locator('.role-speech-scale').first().locator('.speech-choice').last()
             : page.locator('.role-speech-heading');
           await previous.focus();
-          await page.keyboard.press('Tab');
+          // macOS WebKit uses Option+Tab to include sliders in keyboard navigation.
+          await page.keyboard.press(engine === webkit && process.platform === 'darwin' ? 'Alt+Tab' : 'Tab');
           assert.ok(await slider.evaluate(e => document.activeElement === e && getComputedStyle(e).outlineStyle === 'solid'
             && parseFloat(getComputedStyle(e).outlineWidth) >= 3));
           await slider.press('ArrowLeft'); await check(0);

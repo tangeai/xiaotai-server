@@ -93,7 +93,8 @@ async function check(browser, embedded, expiry, revokeOnRetry = false, name = '�
       const status = page.getByRole('status');
       assert.equal(await status.textContent(), '已连接');
       assert.equal(await page.locator('h1').count(), embedded ? 0 : 1);
-      assert.equal(await page.locator('.player-stage .language').count(), !embedded && allow ? 1 : 0);
+      assert.equal(await page.locator('.player-stage .language').count(), 0);
+      assert.equal(await page.locator('header .language').count(), !embedded && allow ? 1 : 0);
       assert.equal(await page.getByText('one', {exact:true}).count(), 0);
       async function title(fallback) {
         const expected = name.trim() || fallback;
@@ -108,7 +109,7 @@ async function check(browser, embedded, expiry, revokeOnRetry = false, name = '�
             getComputedStyle(el).textOverflow === 'ellipsis' && document.documentElement.scrollWidth <= innerWidth));
           assert.ok(await page.locator('header button').evaluateAll((nodes, count) => nodes.length === count &&
             nodes.every(el => getComputedStyle(el).flexShrink === '0' && getComputedStyle(el).whiteSpace === 'nowrap' &&
-              el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth), 1));
+              el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth), allow ? 2 : 1));
         }
       }
       await title('实时查看');
@@ -126,7 +127,7 @@ async function check(browser, embedded, expiry, revokeOnRetry = false, name = '�
         await page.getByRole('button', {name:label, exact:true, pressed:listening}).waitFor();
         assert.equal(await sound.innerText(), label);
         assert.equal(await sound.evaluate(el => getComputedStyle(el).backgroundColor),
-          listening ? 'rgb(235, 245, 239)' : 'rgb(242, 242, 242)');
+          listening ? 'rgb(235, 245, 239)' : 'rgb(255, 255, 255)');
         return sound.locator('svg[aria-hidden=true][viewBox="0 0 24 24"] path').last().getAttribute('d');
       }
       const mutedIcon = await checkSound(false, false);
@@ -149,8 +150,8 @@ async function check(browser, embedded, expiry, revokeOnRetry = false, name = '�
         assert.equal(await page.getByRole('button',{name:/返回设备列表/}).count(),1);
       }
       if (allow && !embedded) {
-        await page.getByRole('button',{name:'English'}).click();
-        await page.locator('.player-stage').getByRole('button',{name:'简体中文'}).waitFor();
+        await page.getByRole('button',{name:'EN'}).click();
+        await page.locator('header').getByRole('button',{name:'中'}).waitFor();
         await title('Live view');
         await checkSound(true, false);
         assert.equal(await status.textContent(), 'Connected');

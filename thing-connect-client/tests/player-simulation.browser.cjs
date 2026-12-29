@@ -56,11 +56,12 @@ async function check(browser, mini, language, width, height, simulated) {
           label: button.innerText, color: css.color, background: css.backgroundColor,
           active: button.matches('[aria-pressed=true],[aria-expanded=true]'),
           fits: button.scrollWidth <= button.clientWidth && button.scrollHeight <= button.clientHeight &&
-            css.whiteSpace === 'nowrap' && button.clientHeight === 44 && button.parentElement.clientHeight === 58,
+            css.whiteSpace === 'nowrap' && button.clientHeight >= 50 && css.flexDirection === 'column' &&
+            button.querySelector('svg').getBoundingClientRect().bottom <= button.querySelector('span').getBoundingClientRect().top,
         };
       }));
       const en = language === 'en';
-      assert.equal(styles[name][2].label, name === 'collapsed' ? (en ? 'Show buttons' : '显示按键') : (en ? 'Hide buttons' : '隐藏按键'));
+      assert.equal(styles[name][2].label, name === 'collapsed' ? (en ? 'Keys' : '显示按键') : (en ? 'Hide keys' : '隐藏按键'));
       if (name === 'starting') assert.equal(styles[name][1].label, en ? 'Starting…' : '开启中…');
       if (name === 'talk') {
         const badge = page.locator('#on-air');
@@ -69,8 +70,8 @@ async function check(browser, mini, language, width, height, simulated) {
       } else assert.equal(await page.locator('#on-air').count(), 0);
       for (const b of styles[name]) {
         assert.ok(b.fits, JSON.stringify(b));
-        assert.equal(b.color, b.active ? 'rgb(33, 99, 66)' : 'rgb(25, 25, 25)');
-        assert.equal(b.background, b.active ? 'rgb(235, 245, 239)' : 'rgb(242, 242, 242)');
+        assert.equal(b.color, b.active ? 'rgb(8, 122, 65)' : 'rgb(20, 44, 41)');
+        assert.equal(b.background, b.active ? 'rgb(235, 245, 239)' : 'rgb(255, 255, 255)');
       }
       if (name !== 'collapsed') assert.deepEqual(snapshots[name], snapshots.expanded);
       await shot(name + (simulated ? '-simulated' : ''));

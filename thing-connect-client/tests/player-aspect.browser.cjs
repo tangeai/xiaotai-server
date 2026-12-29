@@ -54,7 +54,8 @@ async function check(browser, [size, [width, height], aspect_ratio, object_fit, 
     await page.addStyleTag({ content: `
       header, .connection, .resize { display:none }
       .player-layout { max-width:none; padding:0 }
-      .player-stage { height:${height}px;max-height:none }
+      .player-body { display:block;padding:0 }
+      .player-stage { border-radius:0;height:${height}px;max-height:none }
     ` });
     const stage = page.locator('.player-stage');
     const toolbar = page.locator('.player-toolbar');
@@ -100,7 +101,7 @@ async function mobileLayout(browser, embedded) {
       const label = await page.locator('.player-placeholder').boundingBox();
       const x = stage.x + stage.width / 2, y = stage.y + stage.height / 2;
       assert.ok(Math.abs(label.x + label.width / 2 - x) < 1 && Math.abs(label.y + label.height / 2 - y) < 1);
-      assert.ok(await page.evaluate(([x, y]) => document.elementFromPoint(x, y).matches('.player-placeholder'), [x, y]));
+      assert.ok(await page.evaluate(([x, y]) => document.elementFromPoint(x, y).closest('.player-placeholder'), [x, y]));
       assert.ok(toolbar.x + toolbar.width <= width && toolbar.y + toolbar.height <= height);
       assert.ok(toolbar.y === stage.y + stage.height);
       const box = page.locator('.canvas-box');

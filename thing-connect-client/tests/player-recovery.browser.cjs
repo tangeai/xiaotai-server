@@ -86,7 +86,7 @@ async function check(browser, mini, mode) {
       document.querySelector('.player-stage .talk-stop').getBoundingClientRect().left));
     const drawer = mode !== 'scroll';
     if (drawer) {
-      await tap('.hardware > .hardware-title button');
+      await tap('.hardware-card > .hardware-title button');
       assert.ok(await loc('.drawer .hardware-title').first().evaluate(el =>
         el.scrollWidth <= el.clientWidth && el.lastElementChild.getBoundingClientRect().right <= innerWidth));
     }

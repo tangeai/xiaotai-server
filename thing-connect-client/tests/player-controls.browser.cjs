@@ -53,7 +53,7 @@ function measurePanel() {
   const toolbar = document.querySelector('.player-toolbar');
   const stage = document.querySelector('.player-stage').getBoundingClientRect();
   const bar = toolbar.getBoundingClientRect();
-  if (stage.bottom !== bar.top || bar.bottom > panel.getBoundingClientRect().top) issues.push('toolbar overlap');
+  if ((innerWidth >= 960 ? stage.right > bar.left : stage.bottom !== bar.top) || bar.bottom > panel.getBoundingClientRect().top) issues.push('toolbar overlap');
   for (const el of document.querySelectorAll('.hardware,.player-toolbar,.player-controls button,.hardware-title button,[data-control]')) {
     const id = el.dataset.control || el.className || el.textContent;
     // Short landscape screens scroll from the actions to the remote.
@@ -111,7 +111,7 @@ async function loadFrame(page, mini, beforeWatch) {
 
 async function checkToggle(page, expanded, language = 'zh-CN') {
   const name = language === 'en'
-    ? (expanded ? 'Hide buttons' : 'Show buttons')
+    ? (expanded ? 'Hide keys' : 'Keys')
     : (expanded ? '隐藏按键' : '显示按键');
   const toggle = page.getByRole('button', { name, exact: true });
   assert.equal(await toggle.getAttribute('aria-expanded'), String(expanded));
@@ -130,15 +130,14 @@ async function checkPanelHeader(page, guest, language = 'zh-CN') {
   const name = language === 'en' ? 'Hardware controls' : '硬件控制';
   const panel = page.getByRole('complementary', { name, exact: true });
   assert.equal(await panel.count(), 1);
-  const title = panel.locator(':scope > .hardware-title');
-  assert.equal(await title.count(), guest ? 0 : 1);
+  const title = panel.locator(':scope > .hardware-card > .hardware-title');
+  assert.equal(await title.count(), 1);
+  assert.equal(await title.locator('strong').textContent(), language === 'en' ? 'Device controls' : '设备控制');
   const controls = page.locator('.player-controls');
   const last = await controls.locator('button').last().boundingBox();
   const { width, height } = page.viewportSize();
   if (guest) {
-    const inset = await panel.evaluate(el => el.querySelector('.wheel-row').getBoundingClientRect().top
-      - el.getBoundingClientRect().top - parseFloat(getComputedStyle(el).paddingTop));
-    assert.equal(inset, 0);
+    assert.equal(await title.locator('button').count(), 0);
     if (width < height) {
       const row = await controls.boundingBox();
       const inset = await controls.evaluate(el => parseFloat(getComputedStyle(el).paddingRight));
@@ -146,7 +145,7 @@ async function checkPanelHeader(page, guest, language = 'zh-CN') {
     }
     return;
   }
-  assert.equal(await title.locator('strong').count(), 0);
+
   const edit = title.getByRole('button');
   assert.equal(await edit.count(), 1);
   if (language === 'zh-CN') assert.equal(await edit.textContent(), '⚙ 自定义');
@@ -200,7 +199,9 @@ async function hiddenOnEntry(browser, mini, width, height, bottom, legacy) {
     const body = await page.locator('.player-body').boundingBox();
     const stage = await page.locator('.player-stage').boundingBox();
     const bar = await page.locator('.player-toolbar').boundingBox();
-    assert.ok(Math.abs(body.width - stage.width) < 1 && Math.abs(body.height - stage.height - bar.height) < 1);
+    const fold = await page.locator('.fold').boundingBox();
+    if (width >= 960) assert.ok(stage.x + stage.width <= bar.x && bar.width >= 304);
+    else assert.ok(Math.abs(body.width - stage.width) < 1 && Math.abs(body.height - stage.height - bar.height - fold.height) < 1);
     assert.ok(bar.y + bar.height <= height - bottom + 1);
     assert.ok(await page.locator('.player-toolbar, .player-controls, .player-controls button').evaluateAll(nodes =>
       nodes.every(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight &&
@@ -298,7 +299,7 @@ async function initialCanvas(browser) {
           range.selectNodeContents(el.lastChild);
           const label = range.getBoundingClientRect();
           return { width: box.width, height: box.height, icon: icon.width, label: label.width,
-            fits: icon.left >= box.left && label.right <= box.right && icon.right <= label.left &&
+            fits: icon.left >= box.left && label.right <= box.right && icon.bottom <= label.top &&
               el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight };
         });
         console.log('Mute', size);
@@ -413,7 +414,7 @@ async function run(browser, mini, guest, labels = '') {
     for (const b of [effective.center, ...effective.keys])
       assert.equal(await key(b.slot || 'center').textContent(), b.label);
     assert.ok(
-      stage.height >= Math.min(stage.width * 9 / 16, Math.max(114, height > 780 ? height * 0.4 : height - 366)) - 1 && stage.y + stage.height <= panel.y,
+      stage.height >= Math.min(stage.width * 9 / 16, Math.max(114, height > 780 ? height * 0.4 : height - 390)) - 1 && (width >= 960 ? stage.x + stage.width <= panel.x : stage.y + stage.height <= panel.y),
       JSON.stringify({ stage, panel }),
     );
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
@@ -655,7 +656,7 @@ async function hardwareInput(browser, mini, mode) {
         assert.deepEqual(await el.evaluate(node => {
           const css = getComputedStyle(node);
           return [css.webkitTapHighlightColor, css.backgroundColor, css.clipPath.startsWith('polygon(')];
-        }), ['rgba(0, 0, 0, 0)', 'rgb(7, 133, 68)', true]);
+        }), ['rgba(0, 0, 0, 0)', 'rgb(8, 122, 65)', true]);
         await shot(id);
         if (cdp) await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
         else await page.mouse.up();
@@ -664,7 +665,7 @@ async function hardwareInput(browser, mini, mode) {
         assert.deepEqual(packets[0], [id, 'hold_start']);
         assert.deepEqual(packets.at(-1), [id, 'hold_stop']);
         assert.ok(packets.slice(1, -1).every(([key, action]) => key === id && action === 'hold_ping'));
-        assert.notEqual(await el.evaluate(node => getComputedStyle(node).backgroundColor), 'rgb(7, 133, 68)');
+        assert.notEqual(await el.evaluate(node => getComputedStyle(node).backgroundColor), 'rgb(8, 122, 65)');
       }
       await shot('dpad-released');
       await page.keyboard.press('Tab');

@@ -98,7 +98,7 @@ async function check(browser, mini, width, language) {
     await loc('.talk:enabled').waitFor();
     await tap('.talk');
     await active();
-    await tap('.hardware > .hardware-title button');
+    await tap('.hardware-card > .hardware-title button');
     await inspect('.drawer');
     await shot('drawer');
     await tap('.drawer details:nth-of-type(2) summary');
@@ -113,7 +113,7 @@ async function check(browser, mini, width, language) {
       await page.evaluate(()=>{window.delay=true; window.grant=null;});
       await tap('.talk');
       await page.waitForFunction(()=>!!window.grant);
-      if (selector==='.drawer') await tap('.hardware > .hardware-title button');
+      if (selector==='.drawer') await tap('.hardware-card > .hardware-title button');
       await inspect(selector);
       await shot(selector==='.drawer'?'drawer-pending':'pending');
       const packets = await page.evaluate(()=>window.packets.length);
@@ -125,14 +125,14 @@ async function check(browser, mini, width, language) {
       if (selector==='.drawer') await page.keyboard.press('Escape');
     }
     await page.evaluate(()=>{window.feed=undefined; window.remoteClose();});
-    await loc('.notice button').waitFor();
+    await loc('.player-placeholder button').waitFor();
     await shot('offline');
     assert.equal(await loc('.center').innerText(),'重置位置');
     assert.equal(await loc('[data-control]:enabled').count(),0);
     view.can_edit=false;
-    await tap('.notice button');
+    await tap('.player-placeholder button');
     await feed();
-    assert.equal(await loc('.hardware-title,.talk-stop').count(),0);
+    assert.equal(await loc('.hardware-title button,.talk-stop').count(),0);
     console.log(id,await page.evaluate(()=>({calls:window.inputCalls,tracks:window.tracks.map(t=>t.readyState),packets:window.packets.length})));
   } finally { await page.close(); }
 }
