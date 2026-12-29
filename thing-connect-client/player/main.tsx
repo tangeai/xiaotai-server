@@ -118,7 +118,9 @@ function Player() {
             <Icon name="globe"/>{language === 'en' ? '简体中文' : 'English'}
           </button>}
         <div className="player-feedback">
-          {state.toast && <div key={state.toast.message} role="status" className={'control-toast'+(state.toast.warning?' warning':'')}>
+          {state.toast && <div key={state.toast.message} role="status" tabIndex={0}
+            onFocusCapture={() => media?.holds.clear()}
+            className={'control-toast'+(state.toast.warning?' warning':'')}>
             {t(state.toast.message)}
           </div>}
           <TalkHint state={state}/>

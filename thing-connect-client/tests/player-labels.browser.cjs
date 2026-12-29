@@ -5,7 +5,7 @@ const { chromium, webkit } = require('playwright');
 const { defaults } = require('../player/controls.ts');
 const { app, routePlayer } = require('./player-transport.cjs');
 const runtime = fs.readFileSync(path.resolve(__dirname, '../../thing-connect/internal/webui/runtime.js'), 'utf8');
-const output = path.resolve(__dirname, '../../output/256-r3');
+const output = path.resolve(__dirname, '../../output/256-r4');
 
 async function check(browser, mini) {
   const engine = browser.browserType().name();

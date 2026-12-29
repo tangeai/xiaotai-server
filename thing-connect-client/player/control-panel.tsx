@@ -90,7 +90,7 @@ export function Panel({
         e.metaKey ||
         e.altKey ||
         (e.target instanceof HTMLElement &&
-          e.target.closest('input,textarea,select,[contenteditable],dialog'))
+          e.target.closest('input,textarea,select,[contenteditable],dialog,.control-toast'))
       )
         return;
       const dir = shortcuts[e.code];
