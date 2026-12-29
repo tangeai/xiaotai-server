@@ -198,14 +198,14 @@ async function lateAfterReentry(browser, mini, denied) {
       window.packets.length,
     ]);
   const old = await open(true);
-  await old.getByText('开启对讲').tap();
+  await old.locator('.talk').tap();
   await old.locator('.consent .primary').tap();
   await old.waitForFunction(() => !!window.deliver);
   await old.locator('.talk').tap();
   await old.evaluate(() => window.dispatchEvent(new Event('pagehide')));
   const next = await open(false);
   assert.deepEqual(await read(next), [0, 0, [], 0]);
-  await next.getByText('开启对讲').tap();
+  await next.locator('.talk').tap();
   await next.locator('.consent .primary').tap();
   await next.locator('#talk-hint[data-phase=off]').waitFor();
   await old.evaluate(() => window.deliver());

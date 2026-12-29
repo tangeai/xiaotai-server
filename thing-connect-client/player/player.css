@@ -61,7 +61,7 @@ button.talk-stop{display:flex;align-items:center;gap:7px;background:#087a41;colo
 .hardware-title{justify-content:space-between}
 .hardware>.hardware-title{justify-content:flex-end}
 .hardware>.wheel-row:first-child,.hardware>.wheel-row:first-child:empty+.main-keys{margin-top:0}
-.hardware-title button{font-size:14px;color:#087a41;min-height:44px}
+.hardware-title button:where(:not(.talk-stop)){font-size:14px;color:#087a41;min-height:44px}
 .hardware-title .primary{color:white}
 .wheel-row:not(:empty),.main-keys:not(:empty){margin-top:10px}
 .wheel-row>div:not(.wheel,.hub){flex:1;display:grid;align-content:center;gap:12px;min-width:0}
@@ -79,17 +79,19 @@ button.talk-stop{display:flex;align-items:center;gap:7px;background:#087a41;colo
 .wheel-row>div:not(.wheel,.hub) button,.main-keys button{height:44px;white-space:normal;overflow-wrap:anywhere}
 .hardware dialog{border:0;border-radius:16px;color:inherit;width:min(360px,92vw);overflow-wrap:anywhere}
 .hardware dialog::backdrop{background:#0d211a80}
-.hardware .drawer[open]{display:flex;flex-direction:column;gap:12px;margin:0 0 0 auto;height:100dvh;max-height:100dvh;width:min(430px,100vw);border-radius:16px 0 0 16px;padding-bottom:max(16px,env(safe-area-inset-bottom))}
+.hardware .drawer[open]{display:flex;flex-direction:column;gap:12px;margin:0 0 0 auto;height:100dvh;max-height:100dvh;width:min(430px,100vw);max-width:100vw;border-radius:16px 0 0 16px;padding-bottom:max(16px,env(safe-area-inset-bottom))}
 .fields{overflow:auto;flex:1}
 .fields summary,.fields label{padding:10px 0;display:block;cursor:pointer}
 .fields summary{display:list-item;border-top:1px solid #dee9e2;font-weight:600}
 .fields input:not([type=checkbox]),.fields select{font:inherit;color:inherit;background:#f3f7f5;padding:8px;border:1px solid #dce4de;border-radius:8px;width:100%}
+.drawer .hardware-title:first-child{white-space:nowrap}
 .drawer .hardware-title:first-child strong{margin-right:auto}
+.drawer .talk-stop{flex:none}
 .drawer [role=alert]{color:#a13028}
 
 @media(max-width:850px),(max-height:780px){
  .hardware{padding:4px var(--inset)}
- .hardware-title button{padding:2px 6px;font-size:13px}
+ .hardware-title button:where(:not(.talk-stop)){padding:2px 6px;font-size:13px}
  .wheel-row:not(:empty),.main-keys:not(:empty){margin-top:4px}
  .wheel-row>div:not(.wheel,.hub) button,.main-keys button{min-height:44px;font-size:13px;line-height:14px;padding:1px}
 }

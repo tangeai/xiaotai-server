@@ -5,7 +5,7 @@ const { chromium } = require('playwright');
 const { defaults } = require('../player/controls.ts');
 const { app, routePlayer } = require('./player-transport.cjs');
 const frame = fs.readFileSync(path.join(__dirname,'fixtures/640x480.h264')).toString('base64');
-const out = path.resolve(__dirname,'../../output/256');
+const out = path.resolve(__dirname,'../../output/256-r2');
 const runtime = fs.readFileSync(path.resolve(__dirname,'../../thing-connect/internal/webui/runtime.js'),'utf8');
 
 async function check(browser, mini, width, language) {
@@ -19,8 +19,34 @@ async function check(browser, mini, width, language) {
     path:path.join(out,id+'-'+phase+'.png'),
     style:`.player-stage::after,dialog[open]::after{content:"仿真 · SIMULATION";position:absolute;left:50%;top:26%;transform:translateX(-50%);padding:2px 8px;font:600 12px/18px system-ui;white-space:nowrap;background:#922826;color:white;pointer-events:none;z-index:9}
     dialog.consent[open]::after{display:none}
-    dialog.drawer[open]::after{top:auto;bottom:80px}`
+    dialog.drawer[open]::after{top:64px;left:auto;right:12px;transform:none;font-size:10px;padding:1px 4px}`
   });
+  const inspect = async selector => {
+    const button = loc(selector+' .talk-stop');
+    const css = await button.evaluate(el=>{
+      const style=getComputedStyle(el);
+      if (el.scrollWidth > el.clientWidth || el.parentElement.scrollWidth > el.parentElement.clientWidth) throw Error("Clipped microphone controls");
+      return [style.color, style.backgroundColor, getComputedStyle(el.querySelector('svg')).stroke];
+    });
+    assert.deepEqual(css,['rgb(255, 255, 255)','rgb(8, 122, 65)','rgb(255, 255, 255)']);
+    const image = await button.screenshot();
+    const ink = await page.evaluate(async data=>{
+      const bitmap = await createImageBitmap(new Blob([Uint8Array.from(atob(data),c=>c.charCodeAt(0))]));
+      const {width, height} = bitmap;
+      const ctx = new OffscreenCanvas(width,height).getContext('2d');
+      ctx.drawImage(bitmap,0,0);
+      const pixels = ctx.getImageData(0,0,width,height).data;
+      const counts = [0,0,0];
+      for(let y=10;y<height-10;y++) for(let x=10;x<width-10;x++){
+        const i = (y*width+x)*4;
+        if(pixels[i]>190 && pixels[i+1]>190 && pixels[i+2]>190)
+          counts[x<26?0:x<width-45?1:2]++;
+      }
+      return counts;
+    },image.toString('base64'));
+    console.log(id,selector,css,ink);
+    assert.ok(ink.every(n=>n>10));
+  };
   const feed = async () => {
     await page.waitForFunction(()=>!!window.feed);
     await page.evaluate(data=>window.feed(11,66,Uint8Array.from(atob(data),c=>c.charCodeAt(0))),frame);
@@ -38,12 +64,13 @@ async function check(browser, mini, width, language) {
       window.packets = [];
       const get = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
       navigator.mediaDevices.getUserMedia = async options=>{
+        if (window.delay) await new Promise(resolve=>{window.grant=resolve;});
         const stream = await get(options);
         window.tracks.push(...stream.getTracks());
         return stream;
       };
     });
-    await routePlayer(page.context(),{aspect_ratio:'4:3'},{device_name:'s3',player_controls:view});
+    await routePlayer(page.context(),{aspect_ratio:'4:3'},{device_name:'s3',player_controls:view},'zh-CN',process.env.PLAYER_BUILD || 'player');
     const site = mini ? (language==='en'?'zh-CN':'en') : language;
     await page.route('**/v1/config/language.js',route=>route.fulfill({contentType:'text/javascript',
       body:'window.WebLanguageConfig='+JSON.stringify({default:site,allow_switch:true})+';'+runtime}));
@@ -60,6 +87,7 @@ async function check(browser, mini, width, language) {
     await tap('.consent .primary');
     const active = () => page.waitForFunction(()=>window.packets.length>=4 && document.querySelector('#on-air'));
     await active();
+    await inspect('.player-stage');
     await shot('active');
     await tap('.resize');
     await loc('.large .player-stage').waitFor();
@@ -71,6 +99,7 @@ async function check(browser, mini, width, language) {
     await tap('.talk');
     await active();
     await tap('.hardware > .hardware-title button');
+    await inspect('.drawer');
     await shot('drawer');
     await tap('.drawer details:nth-of-type(2) summary');
     const input = loc('.drawer details:nth-of-type(2) input[maxlength]');
@@ -80,6 +109,21 @@ async function check(browser, mini, width, language) {
     assert.equal(await input.inputValue(),'编辑保留');
     await shot('edited');
     await page.keyboard.press('Escape');
+    for (const selector of ['.player-stage','.drawer']) {
+      await page.evaluate(()=>{window.delay=true; window.grant=null;});
+      await tap('.talk');
+      await page.waitForFunction(()=>!!window.grant);
+      if (selector==='.drawer') await tap('.hardware > .hardware-title button');
+      await inspect(selector);
+      await shot(selector==='.drawer'?'drawer-pending':'pending');
+      const packets = await page.evaluate(()=>window.packets.length);
+      await tap(selector+' .talk-stop');
+      await page.evaluate(()=>window.grant());
+      await page.waitForFunction(()=>!document.querySelector('.talk').disabled);
+      assert.equal(await page.evaluate(()=>window.packets.length),packets);
+      assert.ok(await page.evaluate(()=>window.tracks.every(t=>t.readyState==='ended')));
+      if (selector==='.drawer') await page.keyboard.press('Escape');
+    }
     await page.evaluate(()=>{window.feed=undefined; window.remoteClose();});
     await loc('.notice button').waitFor();
     await shot('offline');
