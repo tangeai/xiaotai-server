@@ -1,18 +1,52 @@
 import type { Connection, MediaSDK } from './session.ts';
 
 export interface TalkInput {
-  start(onLoss: () => void): Promise<void>;
+  start(onLoss: (reason?: 'permission') => void): Promise<void>;
   attach(): Promise<void>;
   release(onDetachFailure: () => void): Promise<void>;
 }
 
 export type TalkFactory = (sdk: MediaSDK, connection: Connection, streamId: number) => TalkInput;
 
+// PermissionStatus is independent of the SDK-owned track. A prompt alone
+// may be the initial request. Only a prior grant makes its removal observable.
+async function watchPermission(signal: AbortSignal, revoked: () => void) {
+  try {
+    const status = await navigator.permissions.query({ name: 'microphone' as PermissionName });
+    if (signal.aborted) return;
+    let granted = false;
+    const check = () => {
+      if (signal.aborted) return;
+      if (status.state === 'granted') granted = true;
+      else if (granted || status.state === 'denied') revoked();
+    };
+    status.addEventListener('change', check, { signal });
+    check();
+  } catch {
+    // Older WebViews may not support microphone permission queries.
+  }
+}
+
 export const createTalkInput: TalkFactory = (sdk, connection, streamId) => {
   const input = new sdk.TiRtcAudioInput({ connection, streamId });
+  const permission = new AbortController();
+  let retried = false;
+  async function stop() {
+    try {
+      await input.stop();
+    } catch (error) {
+      // Do not race a pending close. After rejection, make one independent
+      // best-effort attempt on this input only, retaining the original lock.
+      if (!retried) {
+        retried = true;
+        try { void Promise.resolve(input.stop()).catch(() => {}); } catch { /* still locked */ }
+      }
+      throw error;
+    }
+  }
   return {
-    async start() {
-      // The bundled input owns its tracks and has no track-loss callback.
+    async start(onLoss) {
+      void watchPermission(permission.signal, () => onLoss('permission'));
       input.setOptions({ sampleRate: 8000 });
       await input.start();
     },
@@ -20,6 +54,7 @@ export const createTalkInput: TalkFactory = (sdk, connection, streamId) => {
       await input.attach();
     },
     async release(onDetachFailure) {
+      permission.abort();
       // The bundled SDK detaches synchronously and returns a settled promise.
       // If that acknowledgement is missing, isolate the transport before the
       // next task can send another packet. Never wait for stop to do so.
@@ -30,7 +65,7 @@ export const createTalkInput: TalkFactory = (sdk, connection, streamId) => {
         onDetachFailure();
         throw error;
       });
-      await Promise.all([detached, (async () => input.stop())()]);
+      await Promise.all([detached, stop()]);
     },
   };
 };

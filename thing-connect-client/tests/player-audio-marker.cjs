@@ -123,21 +123,22 @@ function audible(stats, round, packets) {
   assert.ok(stats.ratios[1-round] < 0.03 && stats.hits[1-round]===0, 'foreign tone');
 }
 
-async function withMic(mini, name, test) {
-  const output = path.resolve(__dirname,'../../output/marker239');
+async function withMic(mini, name, test, {manualPermission=false, language='zh-CN'}={}) {
+  const output = path.resolve(__dirname,'../../output/revoke239');
   fs.mkdirSync(output,{recursive:true});
   const folder = fs.mkdtempSync(path.join(output,'mic-'));
   const file = path.join(folder,'source.wav');
   writeTone(file,500);
-  const browser = await chromium.launch({args:['--use-fake-device-for-media-stream',
-    '--use-fake-ui-for-media-stream','--use-file-for-fake-audio-capture='+file]});
+  const browser = await chromium.launch({headless:!manualPermission,args:['--use-fake-device-for-media-stream',
+    ...(manualPermission?[]:['--use-fake-ui-for-media-stream']),'--use-file-for-fake-audio-capture='+file]});
   try {
     const page = await browser.newPage({viewport:{width:390,height:844},hasTouch:true});
     page.setDefaultTimeout(8000);
     const cdp = await page.context().newCDPSession(page);
     const log = (phase,data) => console.log(JSON.stringify({mini,name,phase,...data}));
     const talk = page.locator('.talk:enabled');
-    await routePlayer(page.context(),{up_video_mt:[]});
+    if (manualPermission) await page.context().grantPermissions(['microphone'],{origin:app});
+    await routePlayer(page.context(),{up_video_mt:[]},{},language);
     await page.addInitScript(observe);
     await page.goto(app+'/player?device_id=one'+(mini?'&source=miniprogram#mini_token=fixture':''));
     await page.waitForFunction(()=>!!window.feed);

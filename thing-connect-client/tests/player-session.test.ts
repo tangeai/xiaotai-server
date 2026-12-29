@@ -6,7 +6,7 @@ import { MediaSession, streamIds, type MediaSDK, type PlayerState } from '../pla
 function player(connect: () => Promise<void> = async () => {}, autoFrame = true, audioOnly: boolean | Record<string, unknown> = false, in_call = false, apple = false) {
   const calls: string[] = [];
   const failures = new Set<string>();
-  const mic: { detachFailure?: () => void; attach?: Promise<void>; start?: Promise<void>; release?: Promise<void>; lost?: () => void } = {};
+  const mic: { detachFailure?: () => void; attach?: Promise<void>; start?: Promise<void>; release?: Promise<void>; lost?: (reason?: 'permission') => void } = {};
   function record(call: string) {
     calls.push(call);
     if (failures.delete(call)) throw new Error(call);
@@ -382,7 +382,7 @@ test('known failure types are actionable and retryable', async () => {
   }
 });
 
-for (const end of ['timeout', 'cancel', 'disconnect']) {
+for (const end of ['timeout', 'cancel', 'disconnect', 'revoked']) {
   test(end + ' during start prevents duplicate requests across reconnect and releases late results', async t => {
     t.mock.timers.enable({ apis: ['setTimeout'] });
     for (const denied of [false, true]) {
@@ -395,7 +395,9 @@ for (const end of ['timeout', 'cancel', 'disconnect']) {
       const pending = p.session.enableMicrophone();
       t.mock.timers.tick(29_999);
       assert.equal(p.state().microphone, 'starting');
-      if (end === 'disconnect') p.session.close();
+      const stale = p.mic.lost!;
+      if (end === 'revoked') stale('permission');
+      else if (end === 'disconnect') p.session.close();
       else if (end === 'cancel') p.session.disableMicrophone();
       else t.mock.timers.tick(1);
       assert.equal(p.state().microphone, 'releasing');
@@ -415,8 +417,10 @@ for (const end of ['timeout', 'cancel', 'disconnect']) {
       assert.equal(p.state().microphoneRecovery, undefined);
       assert.equal(p.state().microphone, 'off');
       assert.equal(p.calls.filter(c => c === 'stop mic').length, 2);
+      if (end === 'revoked') assert.match(p.state().microphoneNotice!, /麦克风权限/);
       p.mic.start = undefined;
       await p.session.enableMicrophone();
+      stale('permission');
       assert.equal(p.state().microphone, 'sending');
       p.session.close();
     }

@@ -63,6 +63,7 @@ interface TalkAttempt {
   connection: Connection;
   input: TalkInput;
   cancelled: boolean;
+  interruption?: string;
   timer: ReturnType<typeof setTimeout>;
   release?: Promise<void>;
   watchdog?: ReturnType<typeof setTimeout>;
@@ -354,8 +355,8 @@ export class MediaSession {
     this.emit({ microphone: 'starting', microphoneNotice: undefined });
     let failure: string | undefined;
     try {
-      await input.start(() => {
-        if (this.talk === attempt && !attempt.cancelled) this.disableMicrophone('lost');
+      await input.start(reason => {
+        if (this.talk === attempt && !attempt.cancelled) this.disableMicrophone(reason ?? 'lost');
       });
       const current = () => this.talk === attempt && !attempt.cancelled &&
         this.state.connected && !globalThis.document?.hidden;
@@ -401,12 +402,14 @@ export class MediaSession {
     clearTimeout(attempt.watchdog);
     if (this.talk !== attempt) return;
     this.talk = undefined;
-    this.emit({ microphone: 'off', microphoneRecovery: undefined, microphoneNotice: failure });
+    this.emit({ microphone: 'off', microphoneRecovery: undefined, microphoneNotice: attempt.interruption ?? failure });
   }
-  disableMicrophone(reason: 'timeout' | 'cancelled' | 'lost' = 'cancelled') {
+  disableMicrophone(reason: 'timeout' | 'cancelled' | 'lost' | 'permission' = 'cancelled') {
     const attempt = this.talk;
     if (!attempt || attempt.cancelled) return;
-    const failure = reason === 'lost' ? '对讲中断，请检查麦克风后重试' : undefined;
+    const failure = reason === 'permission' ? microphoneError('NotAllowedError') :
+      reason === 'lost' ? '对讲中断，请检查麦克风后重试' : undefined;
+    attempt.interruption = failure;
     if (this.state.microphone === 'starting') {
       clearTimeout(attempt.timer);
       attempt.cancelled = true;

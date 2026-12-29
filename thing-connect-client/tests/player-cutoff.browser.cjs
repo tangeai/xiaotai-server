@@ -11,6 +11,7 @@ async function check(mode,{page,open,sample,state,shot,log,talk}) {
       window.sendTimes = [];
     },{capture:true,once:true});
     if (mode!=='normal') window.holdStop = stop=>{
+      if (mode==='retry' && window.cleanup) return stop();
       window.cleanup = stop;
       if (mode==='sync') throw Error('stop');
       if (mode==='reject') return Promise.reject(Error('stop'));
@@ -70,15 +71,16 @@ async function check(mode,{page,open,sample,state,shot,log,talk}) {
   assert.equal(after.count,held.cut.count);
   assert.deepEqual(after.sendTimes,[]);
   assert.equal(after.locked,true);
-  assert.equal(after.track,'live');
+  assert.equal(after.track,mode==='retry'?'ended':'live');
+  assert.equal(after.calls.filter(c=>c==='stop').length,2);
   assert.equal(after.calls.filter(c=>c==='start').length,1);
   await shot('locked');
-  await page.evaluate(()=>window.cleanup());
+  if (mode!=='retry') await page.evaluate(()=>window.cleanup());
   assert.equal((await state('fixture-cleanup')).track,'ended');
 }
 
 (async()=>{
-  for (const mode of ['both','stop','reject','sync','hung','normal']) {
+  for (const mode of ['both','stop','reject','sync','hung','retry','normal']) {
     const runs = await Promise.allSettled([false,true].map(mini=>withMic(mini,mode,ctx=>check(mode,ctx))));
     for (const result of runs) if (result.status==='rejected') {
       console.error(mode,result.reason);
