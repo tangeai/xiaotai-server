@@ -102,10 +102,19 @@ change runs '.workflow_runs[0].conclusion="failure"'
 reject CI失败
 change runs '.workflow_runs[0] |= (.status="in_progress" | .conclusion=null)'
 reject 只有运行中CI
+change runs '.workflow_runs[0].status="queued"'
+reject 仅有queued
 change runs '.total_count=2 | .workflow_runs += [(.workflow_runs[0] | .id=8 | .run_number=8 | .status="completed" | .conclusion="failure")] | .workflow_runs[0] |= (.status="completed" | .conclusion="success")'
 reject 更新的CI失败
-change runs '.workflow_runs[1] |= (.status="in_progress" | .conclusion=null)'
-"$gate" evaluate "$dir"
+change runs '.workflow_runs[1].status="queued"'
+reject queued包含非空结论
+change runs '.workflow_runs[1] |= (.status="unknown" | .conclusion=null)'
+reject 未知CI状态
+for state in queued in_progress waiting requested pending; do
+  change runs ".workflow_runs[1].status=\"$state\""
+  "$gate" evaluate "$dir"
+  echo "已有成功记录且更新的运行处于 ${state}，放行符合预期"
+done
 change runs '.total_count=3'
 reject CI数据截断
 change runs '.total_count=2'

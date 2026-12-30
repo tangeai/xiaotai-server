@@ -54,7 +54,7 @@ for depth in {0..5}; do
 done
 [[ $sha == "$TARGET_SHA" ]] || deny '标签与构建提交不一致'
 
-# Reject incomplete pages. A concurrent tag run may still be in progress.
+# A concurrent tag run may be queued or running. Only completed runs decide.
 runs=$(response runs "actions/workflows/ci.yaml/runs?head_sha=$TARGET_SHA&per_page=100")
 run=$(jq -er --arg sha "$TARGET_SHA" '
   def positive: type == "number" and . > 0 and . == floor;
@@ -64,7 +64,8 @@ run=$(jq -er --arg sha "$TARGET_SHA" '
   | select(all(.[]; .head_sha == $sha and .path == ".github/workflows/ci.yaml"
       and (.id | positive) and (.run_number | positive)
       and has("conclusion") and ((.status == "completed" and (.conclusion | type == "string"))
-        or (.status == "in_progress" and .conclusion == null))))
+        or ((.status | IN("queued", "in_progress", "waiting", "requested", "pending"))
+          and .conclusion == null))))
   | map(select(.status == "completed")) | max_by(.run_number)
   | select(.conclusion == "success") | .id
 ' <<< "$runs") || deny '同提交 CI 资料不全或最近完成的运行未通过'
