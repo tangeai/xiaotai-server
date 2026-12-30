@@ -58,11 +58,11 @@ Redis 或 MySQL 连接预检失败时返回 `503`，`msg` 只标识失败依赖�
 
 安装状态中的顶层 `problem` 使用相同结构。`services[]` 表示安装器为七个业务服务生成基础配置的进度，不表示它们已启动。原始进程输出和依赖错误不进入状态响应。
 
-所有响应设置 `Cache-Control: no-store`。安装令牌、数据库/Redis 密码、首个管理员密码和生成密钥不出现在状态响应中。安装完成后写接口返回 `410`；重新授权只能在服务器本地执行部署流程，普通配置错误不会重新开放这些接口。
+首次安装接口的响应设置 `Cache-Control: no-store`。安装令牌、数据库/Redis 密码、首个管理员密码和生成密钥不出现在状态响应中。安装完成后写接口返回 `410`；重新授权只能在服务器本地执行部署流程，普通配置错误不会重新开放这些接口。
 
 常规管理接口使用 `Authorization: Bearer <access_token>`。登录、MFA 验证、TOTP 首次绑定、刷新和退出分别按下表传递凭证。刷新令牌保存在 HttpOnly Cookie `admin_refresh` 中；Admin Web 只在页面内存中保存短期访问令牌，页面重新加载时通过刷新 Cookie 恢复会话。
 
-Admin Web 和二次开发客户端发送 `X-Admin-Request: 1`。使用 Cookie 的刷新与退出接口缺少该请求头时会被拒绝，以阻止跨站表单触发会话操作。列表接口通常接受 `page`、`page_size` 和页面对应的筛选参数。
+仅使用 Cookie 的刷新（`refresh`）与退出（`logout`）强制校验 `X-Admin-Request: 1`，以阻止跨站表单触发会话操作。列表接口通常接受 `page`、`page_size` 和页面对应的筛选参数。
 
 ## 认证
 
@@ -258,7 +258,7 @@ Admin 按设备返回状态：
 
 ### 开发板目录
 
-开发板管理页面使用独立接口编辑官网 `/boards` 的目录内容。每条开发板资料单独存储和修改。读接口需要 `board.read` 权限，写接口需要 `board.write` 权限。所有接口均使用管理员访问令牌和 CSRF 请求头，完整路径带 `/v1/admin` 前缀。
+开发板管理页面使用独立接口编辑官网 `/boards` 的目录内容。每条开发板资料单独存储和修改。读接口需要 `board.read` 权限，写接口需要 `board.write` 权限。所有接口均使用管理员访问令牌，完整路径带 `/v1/admin` 前缀。
 
 | 方法 | 路径 | 权限码 | 说明 |
 |---|---|---|---|
@@ -326,7 +326,6 @@ Admin 按设备返回状态：
 ```http
 POST /v1/admin/boards/images
 Authorization: Bearer <access_token>
-X-Admin-Request: 1
 Content-Type: multipart/form-data; boundary=...
 ```
 
@@ -419,14 +418,16 @@ Device、User、VoIP、Call、Recognition 的 `mqtt.connection` 支持连接测�
 
 `push-server/event.delivery_policy` 为无密钥 global 配置，识别与推送服务运行时应用。`enabled` 控制来源，`event_ttl_seconds` 为 30–600 秒，`source_max_attempts` 为 1–10 次（含首次）。`source_capacity` 和 `delivery_capacity` 均为 32–1000000，`wechat_requests_per_second` 为 1–10000。已有任务沿用登记时的截止和次数上限。
 
-内部读取接口为：
+## 内部读取接口
 
-```http
-GET /v1/internal/configs/:namespace/:config_key?scope_type=global&scope_id=
-X-Internal-Key: <shared-internal-key>
-```
+仅限服务间网络访问，请求必须携带 `X-Internal-Key`，禁止经公网代理转发。响应设置 `Cache-Control: no-store`。
 
-该接口只允许服务间网络访问，响应包含有效 `value`、明文 `secrets` 和 `revision`，并设置 `Cache-Control: no-store`。数据库没有发布记录时返回注册表默认值和 `revision=0`。它不属于公网 Admin API。
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/v1/internal/configs/:namespace/:config_key` | 查询示例 `?scope_type=global&scope_id=`。鉴权失败返回 HTTP 401（`code=401`）。拒绝读取 `system/ota.storage`，返回 HTTP 403（`code=40301`） |
+| GET | `/v1/internal/ai-role-types` | AI 服务读取启用且已配置音色的条目，返回形状与角色类型列表相同。无效凭证返回 HTTP 403（`code=40301`） |
+
+配置响应包含有效 `value`、明文 `secrets` 和 `revision`。数据库没有发布记录时返回注册表默认值和 `revision=0`。
 
 ## 兼容与安全约束
 
@@ -440,7 +441,7 @@ X-Internal-Key: <shared-internal-key>
 
 ## AI识别
 
-菜单「业务管理 → AI 识别」与「服务配置 → AI 识别」采用 2 + 2 页签结构，统一管理 `recognition-server` 的识别类型（声音检测 `audio_direct` / AI 会议纪要 `audio_asr_llm` / AI 识图 `image_batch_llm`）、服务连接、设备额度与统一识别记录。以下接口均使用 Admin 鉴权、`X-Admin-Request` 和对应权限。
+菜单「业务管理 → AI 识别」与「服务配置 → AI 识别」采用 2 + 2 页签结构，统一管理 `recognition-server` 的识别类型（声音检测 `audio_direct` / AI 会议纪要 `audio_asr_llm` / AI 识图 `image_batch_llm`）、服务连接、设备额度与统一识别记录。以下接口均使用管理员访问令牌和对应权限。
 
 | 方法 | 路径 | 权限 | 用途 |
 |---|---|---|---|
@@ -507,7 +508,7 @@ X-Internal-Key: <shared-internal-key>
 
 ## AI 角色类型
 
-角色类型是用户新建或编辑 AI 角色时使用的默认模板，由名称、音色和提示词组成。接口路径统一带 `/v1/admin` 前缀，沿用管理员登录与 CSRF 校验。读取需要 `ai_role_type.read`，写入需要 `ai_role_type.write`。
+角色类型是用户新建或编辑 AI 角色时使用的默认模板，由名称、音色和提示词组成。接口路径统一带 `/v1/admin` 前缀，使用管理员访问令牌。读取需要 `ai_role_type.read`，写入需要 `ai_role_type.write`。
 
 | 方法 | 路径 | 权限码 | 行为 |
 |---|---|---|---|
@@ -529,11 +530,11 @@ X-Internal-Key: <shared-internal-key>
 
 参数错误返回 HTTP 400 + `40000`；名称重复或修订冲突为 409 + `40901`；记录不存在为 404 + `40400`；音色目录不可用为 502 + `50200`；存储失败为 500 + `50000`。冲突后读取最新记录再编辑。
 
-`GET /v1/internal/ai-role-types` 供 AI 服务读取启用且已配置音色的条目，使用 `X-Internal-Key`，不经公网代理；无效凭证返回 403 + `40301`。返回形状与列表相同，响应不缓存。
+AI 服务的读取规则见[内部读取接口](#内部读取接口)。
 
 ## 固件升级
 
-下表中的 `/v1/admin/ota` 前缀也可替换为 `/admin/v1/ota`。请求沿用 Admin Bearer Token。所有写操作须填写 `reason`。修改已有发布须传入列表中的 `expected_revision`，冲突时返回 HTTP 409、业务码 40901，请刷新并核对最新数据。
+推荐使用 `/v1/admin/ota` 前缀，服务端自动设置 `Cache-Control: no-store`。兼容前缀 `/admin/v1/ota` 默认不附加该缓存头。请求沿用 Admin Bearer Token。所有写操作须填写 `reason`。修改已有发布须传入列表中的 `expected_revision`，冲突时返回 HTTP 409、业务码 40901，请刷新并核对最新数据。
 
 | 方法及路径 | 权限 | 参数与结果 |
 |---|---|---|
@@ -551,3 +552,26 @@ X-Internal-Key: <shared-internal-key>
 列表分页默认每页 20 条，可用 page、page_size 指定页码和数量（每页最多 100）。release 必填 board_model、chip_model、firmware_version、download_url、file_size、sha256。构建号 build_number 范围为 1–4294967295，省略时使用 1，显式传 0 返回 HTTP 400。同一来源、板型、芯片和硬件修订可发布同版本的不同构建。可选 firmware_family、board_id、hw_rev、min_from_version、signature、force_upgrade、changelog、allowlist_device_ids。firmware_family 最多 128 个字符，去除首尾空白后区分大小写。设备与发布的来源标识须一致，留空只匹配默认来源。同型号、同硬件修订的不同来源可使用相同版本号。下载地址使用完整 HTTP 或 HTTPS URL，最多 255 字节，SHA-256 使用 64 位十六进制。未配置存储时可手动录入外部文件元数据。
 
 `signature` 为空表示未配置签名。配置时提供以十六进制或标准 Base64 编码的 64 字节 Ed25519 签名，由设备按产品约定验签。`force_upgrade` 作为升级提示返回给设备，是否打断用户操作以及何时安装由设备决定。
+
+## 官网公开共享接口
+
+正常模式下无需登录。默认 Nginx 的转发目标见[官网公开配置](../../api-reference.md#官网公开配置)。
+
+| 方法 | 路径 | Admin 启用条件 | 说明 |
+|---|---|---|---|
+| GET | `/v1/boards` | 始终注册 | [开发板列表](../../api-reference.md#get-v1boards) |
+| GET | `/v1/boards/:slug` | 始终注册 | [开发板详情](../../api-reference.md#get-v1boardsslug) |
+| GET | `/v1/board-images/:name` | 始终注册 | [开发板图片](../../api-reference.md#get-v1board-imagesname) |
+| GET | `/v1/config/site` | 启用官网模板目录 `website/` | [站点配置](../../api-reference.md#get-v1configsite) |
+| GET | `/v1/config/language.js` | 启用官网模板目录 `website/` | [语言脚本](../../api-reference.md#get-v1configlanguagejs) |
+
+## 健康检查
+
+直接访问 Admin 服务端口（默认 9000），无需登录或安装令牌。Admin 使用统一响应信封，[业务服务](../../api-reference.md#健康检查)使用裸 JSON。
+
+| 方法 | 路径 | 正常模式 |
+|---|---|---|
+| GET | `/health/live` | HTTP 200，`{"code":200,"msg":"ok","data":{"status":"live"}}` |
+| GET | `/health/ready` | 依次检查 MySQL、Redis，共用 2 秒超时。成功返回 HTTP 200，`{"code":200,"msg":"ok","data":{"status":"ready"}}`。任一失败返回 HTTP 503，`{"code":503,"msg":"not ready"}` |
+
+数据库迁移版本在启动时校验。首次安装（Setup）模式下，`live` 返回 HTTP 200 和 `{"code":200,"msg":"ok","data":{"status":"live","mode":"setup"}}`，`ready` 返回 HTTP 503 和 `{"code":503,"msg":"等待首次安装完成"}`。

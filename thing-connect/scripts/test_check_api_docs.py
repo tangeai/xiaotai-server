@@ -1,10 +1,11 @@
 """Regression tests: the documentation checker must reject contract drift."""
 import importlib.util
+import json
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
-from tempfile import TemporaryDirectory
 
 SPEC = importlib.util.spec_from_file_location('api_docs', Path(__file__).with_name('check-api-docs.py'))
 CHECKER = importlib.util.module_from_spec(SPEC)
@@ -14,35 +15,88 @@ SPEC.loader.exec_module(CHECKER)
 class APIDocsCheckTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.original = (CHECKER.ROOT / 'api-reference.md').read_text()
+        cls.original = (CHECKER.ROOT / 'api-reference.md').read_text(encoding='utf-8')
 
     def errors_for(self, text):
-        document = SimpleNamespace(read_text=lambda: text, parent=CHECKER.ROOT)
+        document = SimpleNamespace(read_text=lambda encoding: text, parent=CHECKER.ROOT)
         return CHECKER.check(document)[0]
 
     def test_current_contract(self):
         self.assertEqual(self.errors_for(self.original), [])
 
-    def test_legacy_voip_profile_is_registered_without_public_docs(self):
-        route = ('POST', '/v1/voip/device/profile')
-        self.assertIn(route, CHECKER.registered_routes())
-        text = self.original + '\n**接口**：`POST /v1/voip/device/profile`\n'
-        self.assertIn(f'Documented route absent from code: {route}', self.errors_for(text))
+    def test_alarm_preference_example(self):
+        table = self.original.split('**设备提醒示例**', 1)[1].split('<a id=', 1)[0]
+        self.assertIn('| 请求 | 请求体 | 成功结果 |\n|---|---|---|', table)
+        rows = [row for row in table.splitlines() if 'PUT /preferences/' in row]
+        self.assertEqual(len(rows), 1)
+        response = json.loads(rows[0].split('|')[3].strip().strip('`'))
+        self.assertEqual(set(response), {'interval_seconds', 'enabled', 'suggested_seconds', 'template_id'})
 
-    def test_redirect_registration_is_part_of_contract(self):
-        with TemporaryDirectory() as directory:
-            root = Path(directory)
-            handler = root / 'call-server/handler'
-            handler.mkdir(parents=True)
-            (root / 'user-server').mkdir()
-            (root / 'user-server/service_discovery.go').write_text('')
-            source = handler / 'pages.go'
-            source.write_text('func pages(r *gin.Engine) {\n webui.RedirectPage(r, "/legacy", "/room")\n}\n')
+    def routes_with(self, filename, before, after):
+        path = CHECKER.ROOT / filename
+        read = Path.read_text
+        self.assertIn(before, read(path, encoding='utf-8'))
+        with patch.object(Path, 'read_text', lambda p, encoding: read(p, encoding=encoding).replace(before, after)
+                          if p == path else read(p, encoding=encoding)):
+            return CHECKER.registered_routes()
+
+    def test_legacy_voip_profile_requires_detail(self):
+        text = self.original.replace('**接口**：`POST /v1/voip/device/profile`', '')
+        self.assertIn("Code route without detail: ('POST', '/v1/voip/device/profile')", self.errors_for(text))
+
+    def test_public_entries(self):
+        routes = CHECKER.registered_routes()
+        self.assertLessEqual(CHECKER.PUBLIC_PAGES, routes)
+        self.assertFalse(routes & CHECKER.USER_SERVER_NON_API_PAGE_ROUTES)
+        for path in ('/v1/ai/agent', '/v1/config/language.js', '/v1/ai/config/language.js',
+                     '/v1/call/config/language.js', '/health/live', '/health/ready'):
+            self.assertIn(('GET', path), routes)
+
+    def test_unclassified_pages(self):
+        for path in ('/player', '/login', '/plugin.wasm', '/static', '/device-share'):
+            with self.subTest(path=path), self.assertRaisesRegex(ValueError, 'Unclassified'):
+                self.routes_with('user-server/pages.go', f'"{path}"', '"/unclassified"')
+
+    def test_top_level_undocumented_chain_fails(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'internal').symlink_to(CHECKER.ROOT / 'internal', target_is_directory=True)
+            for service in CHECKER.SERVICES:
+                (root / service).mkdir()
+                (root / service / 'main.go').write_text(
+                    'func main() {\nr := gin.New()\nservicestatus.RegisterHealth(r, probes)\n}\n',
+                    encoding='utf-8')
+            source = 'func extra(r *gin.Engine) {\nr.Group("/v1").GET("/hidden", h)\n}\n'
+            (root / 'ai-server/extra.go').write_text(source, encoding='utf-8')
+            (root / 'ai-server/extra_test.go').write_text(source, encoding='utf-8')
             with patch.object(CHECKER, 'ROOT', root):
-                self.assertEqual(CHECKER.registered_routes(), {('GET', '/legacy')})
-                source.write_text('func pages(r *gin.Engine) {\n webui.RedirectPage(r, dynamicPath, "/room")\n}\n')
-                with self.assertRaises(ValueError):
-                    CHECKER.registered_routes()
+                errors = self.errors_for(self.original)
+            self.assertIn("Code route without detail: ('GET', '/v1/hidden')", errors)
+
+    def test_unknown_groups_fail_closed(self):
+        for declaration in ('r.Group(prefix).GET("/hidden", h)', 'r.Group("/v1").Unknown(h)',
+                            'g := r.Group("/v1" + suffix)', 'r.Group("/v1", auth('):
+            with self.subTest(declaration=declaration), self.assertRaisesRegex(ValueError, 'unsupported Gin'):
+                self.routes_with('ai-server/main.go', 'gin.New()', 'gin.New()\n' + declaration)
+
+    def test_main_direct_routes(self):
+        for service, engine in [('ai', 'r'), ('push', 'router')]:
+            routes = self.routes_with(service + '-server/main.go', 'gin.New()',
+                                      f'gin.Default()\n {engine}.POST("/direct", handler)')
+            self.assertIn(('POST', '/direct'), routes)
+
+    def test_redirect_requires_literal(self):
+        with self.assertRaises(ValueError):
+            self.routes_with('ai-server/main.go', '"/v1/ai/agent"', 'dynamicPath')
+
+    def test_all_services_require_health(self):
+        for service in CHECKER.SERVICES:
+            with self.subTest(service=service), self.assertRaisesRegex(ValueError, 'Missing RegisterHealth'):
+                self.routes_with(service + '/main.go', 'servicestatus.RegisterHealth', '// removed')
+
+    def test_invalid_jsonc(self):
+        errors = self.errors_for(self.original + '\n```jsonc\n{"key":1,} // invalid\n```\n')
+        self.assertTrue(any('Invalid JSONC' in error for error in errors))
 
     def test_wrong_path(self):
         text = self.original.replace('**接口**：`GET /services`', '**接口**：`GET /wrong-services`')

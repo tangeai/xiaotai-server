@@ -36,11 +36,20 @@ npm --prefix thing-connect/admin/admin-web run test:browser
 
 客户端默认浏览器套件在 320px 跑完整模拟认证。单独检查五档宽度时运行 `(cd thing-connect-client && AUTH_ONLY=1 node tests/taro-console.browser.cjs)`。使用干净环境，勿设置外部认证 fixture 地址、账号、云服务或真机凭据。
 
-Go 回归需 Go 1.23.x、C 编译器、Python 3、FFmpeg、测试字体、MySQL 8、Redis 7 和 Mosquitto 2。按 [CI backend](../../.github/workflows/ci.yaml) 准备隔离服务，核对[测试配置](../../thing-connect/tests/testdata/config.yaml)。仅使用本机可丢弃的 `_test` 库、独占 Redis 测试实例和回环 MQTT。测试会迁移和写入数据。
+文档检查只需 Python 3 标准库和 Git。在仓库根目录执行以下命令，检查业务与 Admin 路由、权限码、受版本控制的 Markdown 相对链接、锚点和 JSON/JSONC 示例。
 
 ```bash
 cd thing-connect
 python3 scripts/check-api-docs.py
+python3 scripts/check-admin-api-docs.py
+python3 scripts/check-repo-docs.py
+python3 -m unittest discover -s scripts -p 'test_check_*.py' -v
+```
+
+Go 回归需 Go 1.23.x、C 编译器、Python 3、FFmpeg、测试字体、MySQL 8、Redis 7 和 Mosquitto 2。按 [CI backend](../../.github/workflows/ci.yaml) 准备隔离服务，核对[测试配置](../../thing-connect/tests/testdata/config.yaml)。仅使用本机可丢弃的 `_test` 库、独占 Redis 测试实例和回环 MQTT。测试会迁移和写入数据。
+
+```bash
+cd thing-connect
 go vet ./...
 THING_CONNECT_TEST_CONFIG=tests/testdata/config.yaml \
 THING_CONNECT_VOIP_TEST_MQTT=tcp://127.0.0.1:1883 \
@@ -49,7 +58,8 @@ go test -race ./... -p 1 -count=1 -v
 
 | CI 作业 | 实际范围 |
 |---|---|
-| backend | Go lint、文档与 Python 检查、构建、串行 race、部署脚本。额外要求 TestUnifiedAIRecognitionEndToEndIntegration、TestMeasureAudioCrossCheckRealFFmpegSamples、TestVoipCancellationBrokerChannels 明确 PASS。PDF 分支还需可用字体 |
+| docs-check | API 与仓库文档检查、`test_check_*.py` 单元测试 |
+| backend | Go lint、压测脚本单元测试、构建、串行 race、部署脚本。额外要求 TestUnifiedAIRecognitionEndToEndIntegration、TestMeasureAudioCrossCheckRealFFmpegSamples、TestVoipCancellationBrokerChannels 明确 PASS。PDF 分支还需可用字体 |
 | mini-program | typecheck、tests 目录顶层 *.test.ts 和 *.test.mjs、微信构建与产物校验 |
 | web-build | Web UI 和官网 Node 测试、播放器和 H5 构建、Admin check |
 | browser | website、admin、client 三组。Admin 发现所有 *.browser.cjs，客户端仅跑 [package.json](../../thing-connect-client/package.json) 显式链和被调用的辅助脚本。device-load、player-cross、player-revoke、player-permission-late 不在直接命令清单 |

@@ -15,9 +15,10 @@ stack="$scratch/deploy/docker"
 mkdir -p "$stack" "$scratch/thing-connect/deploy/emqx"
 cp ../../thing-connect/deploy/emqx/acl.conf "$scratch/thing-connect/deploy/emqx/"
 cp -R docker-compose.yml init-configs.sh templates emqx "$stack/"
-mkdir -p "$stack/nginx/wechat-verify/bind/qr"
+mkdir -p "$stack/nginx/wechat-verify/"{bind,device-share}/qr
 cp nginx/default.conf "$stack/nginx/"
 echo synthetic > "$stack/nginx/wechat-verify/bind/qr/MP_verify_test.txt"
+echo synthetic-share > "$stack/nginx/wechat-verify/device-share/qr/MP_verify_share.txt"
 cd "$stack"
 cat > isolated.yml <<'YAML'
 services:
@@ -126,6 +127,10 @@ verify=http://nginx/bind/qr/MP_verify_test.txt
 test "$(curl -fsS "$verify")" = synthetic
 test "$(curl -sS -o /dev/null -w '%{http_code} %{content_type}' "$verify")" = '200 text/plain'
 test "$(curl -sS -o /dev/null -w '%{http_code}' http://nginx/bind/qr/missing.txt)" = 404
+verify=http://nginx/device-share/qr/MP_verify_share.txt
+test "$(curl -fsS "$verify")" = synthetic-share
+test "$(curl -sS -o /dev/null -w '%{http_code} %{content_type}' "$verify")" = '200 text/plain'
+test "$(curl -sS -o /dev/null -w '%{http_code}' http://nginx/device-share/qr/missing.txt)" = 404
 SH
     previous=$(dc ps -q user-server)
     ./init-configs.sh --full

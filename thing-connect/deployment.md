@@ -1056,7 +1056,7 @@ user-server 启动时检查 `static/console/index.html` 和 `static/player/index
 | 设备分享码 | `/device-share/qr/open#<43位凭证>`，凭证仅放在片段中 | `pages/device-share/index` | `/device-share` 继承片段并领取 |
 | 绑定引导码 | `/bind/qr/open`，可选查询参数 | `pages/bind/index` | `/bind` 预填后由用户确认 |
 
-1. 部署 user-server 和 Nginx 模板。精确路径 `/bind/qr/open` 的 GET 返回 302，目标仅为 `/bind`、`/bind?code=123456` 或 `/bind?device_id=TIRZ00000001` 这三种形式。HEAD 返回 204 和 `X-ThingConnect-Bind-QR: 1`。两者均带 `Cache-Control: no-store`、`Referrer-Policy: no-referrer`、`X-Robots-Tag: noindex, nofollow`。落地页也禁发来源信息。
+1. 部署 user-server 和 Nginx 模板。按[绑定引导入口](api-reference.md#get-bind-qr-open)检查 GET 的 302 目标。以 HEAD 返回 204 且带 `X-ThingConnect-Bind-QR: 1` 为准，模板的 GET 和不支持方法的 404 也带该头。
 2. 在微信公众平台「扫普通链接二维码打开小程序」添加 `https://<H5 域名>/bind/qr/`，保留末尾斜杠，功能页面填 `pages/bind/index`。下载校验文件并保留原名与内容。
 3. 常规部署将文件放在 `/opt/thing-connect/wechat-verify/bind/qr/`，Docker 使用[独立只读挂载](../deploy/docker/README.md#配置和验收)。确保 Nginx 能读取文件。官网发布会整体替换 `www/`，切勿将校验文件置于该目录。
 4. 替换下方示例域名和文件名，检查校验文件返回 200、正文一致及入口响应头，再完成微信校验并发布规则。未命中规则时，微信也进入 H5。参数限制和开发者工具联调见[客户端说明](../thing-connect-client/README.md#绑定引导码)。
@@ -1071,11 +1071,11 @@ curl -i 'https://xiaotai.chat/bind/qr/open?device_id=TIRZ00000001'
 
 在 Admin 的「服务配置 → 用户服务 → 用户策略」发布 `user-server / user.device_share_policy`。填写 `invite_ttl_minutes`，取值为 1 至 1440 的整数分钟。没有已发布值时使用 user-server YAML 的 `device_share.invite_ttl_minutes`，默认 15 分钟。发布后检查 User 服务上报的生效 revision。变更只作用于之后生成的邀请。Admin 需要先升级至包含该配置项的版本才能发布。
 
-代理将 `/device-share`、`/device-sharing` 和 `/v1/user/device/shares` 及 API 子路径交给 user-server。Nginx 模板在公网入口直接处理 `/device-share/qr/open`，因此 user-server 实例可滚动升级。直连新版 user-server 时也支持该路径。
+代理将 `/device-share`、`/device-sharing` 和 `/v1/user/device/shares` 及 API 子路径交给 user-server。Nginx 模板在公网入口直接处理 `/device-share/qr/open`，因此 user-server 实例可滚动升级。直连 user-server 时也支持该路径。
 
-1. 在所有公网网关启用精确路径 `/device-share/qr/open`。GET 返回 302，`Location` 为 `/device-share`，浏览器继承 URL 片段。HEAD 返回 204 和 `X-ThingConnect-Share-QR: 1`，客户端收到该响应才生成新路径的二维码。其他反向代理按同样约定处理，避免将探测和打开分配给新旧版本混合的后端。
+1. 在所有公网网关启用精确路径 `/device-share/qr/open`。按[分享二维码入口](api-reference.md#get-device-share-qr-open)验证跳转。以 HEAD 返回 204 且带 `X-ThingConnect-Share-QR: 1` 为准，模板的 GET 和不支持方法的 404 也带该头。其他反向代理按同样约定处理，避免将探测和打开分配给新旧版本混合的后端。
 2. 验证公网 GET、HEAD 和原领取页后，启用支持两种链接的小程序与 H5。旧小程序内的扫码入口只接受旧路径时，可以用手机相机打开 H5。旧链接继续交给原 H5 页面处理。
-3. 在微信后台给出的 URL 单独提供域名校验文件，并用指定版本验收普通链接跳转规则。小程序的分享网页域名由 `TARO_APP_SHARE_WEB_ORIGIN` 指定，使用新路径需要该域名允许小程序发起 request 探测。H5 使用当前站点域名。接入及本地扫码见 [H5 与微信小程序](../thing-connect-client/README.md#设备分享)。
+3. 在微信后台配置 `https://<H5 域名>/device-share/qr/`，将校验文件原样放在 `/opt/thing-connect/wechat-verify/device-share/qr/`，Docker 使用[独立只读挂载](../deploy/docker/README.md#配置和验收)。确认对应 URL 返回 200、`text/plain` 和原文件内容，再用指定版本验收普通链接跳转规则。小程序的分享网页域名由 `TARO_APP_SHARE_WEB_ORIGIN` 指定，使用新路径需要该域名允许小程序发起 request 探测。H5 使用当前站点域名。接入及本地扫码见 [H5 与微信小程序](../thing-connect-client/README.md#设备分享)。
 
 ### AI 识别服务
 
@@ -1091,7 +1091,7 @@ curl -i 'https://xiaotai.chat/bind/qr/open?device_id=TIRZ00000001'
 | MQTT 授权 | 发布 `device/+/notify`，单独合并时参考 `deploy/emqx/recognition-acl.conf` |
 | 代理 | Nginx 模板将 `/v1/recognition/` 转发到 9006 并拒绝内部路径；对精确路径 `/v1/recognition/requests` 设置 `client_max_body_size 25m`、`proxy_request_buffering off` 与 `proxy_read_timeout 310s` / `proxy_send_timeout 310s` 以支持大音频与多图批次流式上传。`user-server` 同步放行 `/recognition`、`/recognition-records`、`/recognition-record` H5 路由 |
 | 服务发现 | `user-server` 的 `discovery.recognition_server_url` 使 `/services` 返回 `recognition-srv`；省略时不影响原服务发现 |
-| 健康与状态 | `/health/ready` 检查 MySQL、Redis、MQTT 及队列健康。服务状态名称为 `recognition-server`，动态模型与存储配置 revision 随心跳上报 |
+| 健康与状态 | `/health/ready` 仅检查 MySQL、Redis 和 MQTT。队列积压与外部目标状态通过心跳上报给 Admin，不影响就绪结果。服务状态名称为 `recognition-server`，动态模型与存储配置 revision 随心跳上报 |
 
 #### 私有 OSS 存储、CORS、Lifecycle 与小程序域名
 

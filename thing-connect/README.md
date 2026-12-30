@@ -63,7 +63,7 @@ sequenceDiagram
 
     Note over D,U: ② H5 实时出图（第一个设备端功能）
     D->>RTC: TiRtcStart（被动监听）
-    U->>US: GET rtc-token
+    U->>US: POST /v1/user/device/watch
     US-->>U: token + app_id
     U->>RTC: Web SDK connect(deviceId, token)
     RTC-->>D: on_conn_accepted
@@ -117,7 +117,7 @@ Linux C 参考实现将签名过程封装在 `hmac_sha256_b64()` 中，代码见
 
 **② H5 实时出图**（第一个设备端功能）
 
-设备调用 <a href="https://docs.tange.ai/products/tirtc/api-reference/c.html#tirtcstart" target="_blank" rel="noopener">`TiRtcStart`</a> 进入被动监听。H5 获取 `rtc-token` 后，通过 Web SDK 连接设备。设备收到 `on_conn_accepted` 回调后向固定 stream 推送音视频，H5 便可播放画面和声音。
+设备调用 <a href="https://docs.tange.ai/products/tirtc/api-reference/c.html#tirtcstart" target="_blank" rel="noopener">`TiRtcStart`</a> 进入被动监听。H5 调用 [`POST /v1/user/device/watch`](api-reference.md#post-v1userdevicewatch) 获取票据后，通过 Web SDK 连接设备。设备收到 `on_conn_accepted` 回调后向固定 stream 推送音视频，H5 便可播放画面和声音。
 
 **③ 扩展对讲**（第一个闭环跑通后，按需接入）
 
@@ -590,7 +590,7 @@ void on_call_connected(int err, tirtc_conn_t hconn, void *user) {
 
 ### H5 开发
 
-H5 页面由 user-server 提供静态文件。用户登录并获取 RTC token 后，通过 Web SDK 直连设备。播放器源码见 [独立播放器](../thing-connect-client/player/main.tsx)，媒体连接与释放逻辑见 [session.ts](../thing-connect-client/player/session.ts)。画布根据 rtc-token 响应中的 `profiles.stream`（宽高比、缩放方式、旋转、镜像）自适应；设备未上报时保持 16:9 + contain。
+H5 页面由 user-server 提供静态文件。用户登录并获取 RTC token 后，通过 Web SDK 直连设备。播放器源码见 [独立播放器](../thing-connect-client/player/main.tsx)，媒体连接与释放逻辑见 [session.ts](../thing-connect-client/player/session.ts)。画布根据 `POST /v1/user/device/watch` 响应中的 `profiles.stream`（宽高比、缩放方式、旋转、镜像）自适应；设备未上报时保持 16:9 + contain。
 SDK 类、方法和参数以 [TiRTC Web API 参考](https://docs.tange.ai/products/tirtc/api-reference/web.html)
 为准。
 
@@ -602,12 +602,12 @@ SDK 类、方法和参数以 [TiRTC Web API 参考](https://docs.tange.ai/produc
 
 页面按以下顺序接入：
 
-1. 用户登录 user-server 拿 `user_jwt`，且 `device_id` 已绑定在该用户名下
-2. [`GET /v1/user/device/rtc-token?device_id=...`](api-reference.md#get-v1userdevicertc-token) 拿 `token`、`app_id`
+1. 用户登录 user-server 拿 `user_jwt`，确认自己是设备主人或持有效分享的访客
+2. 向 [`POST /v1/user/device/watch`](api-reference.md#post-v1userdevicewatch) 提交 `{"device_id":"TIRZ00000001"}`，获取 `token`、`app_id`
 3. 用 `app_id` 初始化 Web SDK，按固定 stream 建连、订阅
 
 ```js
-const { rtcToken, appId } = await fetchRtcToken();   // GET /v1/user/device/rtc-token
+const { token: rtcToken, app_id: appId } = await watch({ device_id: deviceId }); // POST /v1/user/device/watch
 
 TiRtc.initialize(TiRtcInitOptions({ appId }));
 await TiRtc.videoOutputReady();                       // 等待视频输出就绪

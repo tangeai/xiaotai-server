@@ -94,7 +94,7 @@ TC-DEVICE-000001,replace-with-device-secret
 ## 健康检查与排障
 
 - `/health/live`：只表示 Admin 进程存活。
-- `/health/ready`：检查 MySQL、Redis 和 Admin 数据库迁移版本。
+- `/health/ready`：正常模式下检查 MySQL 和 Redis 连通性。数据库迁移版本在启动时校验，探针响应见[健康检查](API.md#健康检查)。
 
 首次安装页面持续显示结构化失败原因和处理建议。MySQL 预检分别验证迁移账号连接和运行账号登录；运行账号失败时按页面检查密码、账号锁定、TLS、MySQL 实际识别的来源 Host 及目标库 DML 授权。Redis 失败时检查地址、认证、DB 编号、防火墙和监听地址。客户可见响应不包含 SQL、Redis、MQTT 客户端原始错误、内网连接串或凭据，详细原因只进入受保护的服务日志。
 
