@@ -20,6 +20,9 @@
 | 设备互呼、联系人管理 | [call-server](#call-server) | [设备互呼](device-call.md) |
 | 创建对讲房间、加入和续租 | [多人对讲](#多人对讲call-server) | [多人对讲接入](device-room.md) |
 | 判断请求是否成功 | [响应约定](#约定)、[错误码汇总](#错误码汇总) | [错误响应规范](error-response-policy.md) |
+| 打开二维码、加载页面资源 | [公开入口与前端资源](#公开入口与前端资源) | [微信校验](deployment.md#绑定引导码) |
+| 检查服务存活和就绪状态 | [健康检查](#健康检查) | [Admin 探针](admin/admin-server/API.md#健康检查) |
+| 维护旧固件 | [废弃兼容接口](#废弃兼容接口) | [统一能力上报](#post-v1deviceprofile) |
 
 “调用方”标明接口的接入用途：设备包括开发板和模拟器，Web 包括 H5 页面，小程序指微信小程序原生页面。共用接口列出多个调用方；小程序内嵌 Web 页面使用对应的 Web 接口。调用方标记不代替鉴权，仍须使用各接口指定的凭证。
 
@@ -165,25 +168,18 @@ HTTPS 接入使用 HTTPS 入口，返回 HTTPS 业务服务地址和 MQTT TLS �
 
 ### Web 页面语言初始化
 
-用户页面在加载时读取所属服务的语言初始化脚本，无需鉴权，响应为 `text/javascript; charset=utf-8` 并使用 `Cache-Control: no-store`：
-
-| 服务 | 脚本路径 | 页面范围 |
-|---|---|---|
-| user-server | `/v1/config/language.js` | 官网、登录注册、设备、联系人、播放及识别设置 |
-| ai-server | `/v1/ai/config/language.js` | AI 角色与资源配置 |
-| call-server | `/v1/call/config/language.js` | 多人对讲 |
-
-脚本包含本服务的有效 `default`、`allow_switch`、`revision` 和页面翻译字典，不包含服务凭证；`revision=0` 表示使用本服务 YAML 回退配置。页面使用共享的语言运行时代码，各服务独立提供配置及字典。脚本是 Web 页面的初始化资源，业务 API 仍保持原来的数值业务码和中文 `msg`；英文 Web 按业务码和操作场景展示本地化提示，不依赖中文文本判断业务。
+页面按服务加载[语言初始化脚本](#get-v1configlanguagejs)。英文 Web 按数值业务码和操作场景展示本地化提示，不依赖中文 `msg` 判断业务。
 
 ### 官网公开配置
 
-`GET /v1/config/site` 由 user-server 提供，无需鉴权，返回 HTTP 200、`application/json`，使用 `Cache-Control: no-store`：
+首页和开发板页复用内嵌的站点配置及已上架目录。静态预览或内嵌数据不可用时，页面读取[站点配置](#get-v1configsite)和[开发板列表](#get-v1boards)。
 
-```json
-{"code":200,"msg":"ok","data":{"name":"探鸽 · 小钛","name_en":"Tange · Xiaotai","public_url":"https://example.com","revision":3}}
-```
+下表中的接口由 user-server 和 admin-server 共同提供，默认 Nginx 按路径选择服务，直连 Admin 的启用条件见[官网公开共享接口](admin/admin-server/API.md#官网公开共享接口)。
 
-`name` 为站点名称，`name_en` 为空时英文界面沿用 `name`；`public_url` 为正式站点 HTTPS 根地址，未配置时为空。`revision=0` 表示 YAML 回退值。响应不包含服务凭证。首页和开发板页直接内嵌有效配置及已上架目录，浏览器复用这份数据；静态预览或内嵌数据不可用时调用此接口和 `/v1/boards`。
+| 路径 | 默认转发目标 |
+|---|---|
+| `/v1/boards`、`/v1/boards/:slug`、`/v1/board-images/:name` | admin-server |
+| `/v1/config/site`、`/v1/config/language.js` | user-server（`location /`） |
 
 ### 鉴权与业务错误
 
@@ -1519,7 +1515,7 @@ Authorization: Bearer <user_jwt>
 **调用方**：Web、小程序。
 
 **请求体**：`{"device_id":"TIRZ00000001"}`。需为当前绑定设备的主人。成功返回 `data.id`（字符串）、`data.expires_at`（整数，Unix 秒）和 `data.token`（43 字符的 Base64URL 凭证，一次返回）。
-二维码的 URL 使用用户 H5 域名。站点确认支持专用路径时使用 `/device-share/qr/open#<token>`，否则使用 `/device-share#<token>`。两种链接均可在 H5 或小程序设备列表的「扫一扫」中使用。凭证置于 URL fragment，API 在 JSON 请求体内接收凭证。微信扫码规则见[设备分享](../thing-connect-client/README.md#设备分享)。
+二维码使用用户 H5 域名，生成与回退规则见[分享二维码入口](#get-device-share-qr-open)。两种链接均可在 H5 或小程序设备列表的「扫一扫」中使用，领取 API 在 JSON 请求体内接收凭证。微信扫码规则见[设备分享](../thing-connect-client/README.md#设备分享)。
 
 <a id="post-device-share-preview"></a>
 
@@ -1652,7 +1648,7 @@ Authorization: Bearer <user_jwt>
 
 验证码绑定设备（用户输入设备 TTS 播报的 6 位码）。
 
-[绑定引导码](../thing-connect-client/README.md#绑定引导码)可使用 `/bind/qr/open` 或 `/bind/qr/open?code=123456`。出现 `code` 时仅接受单个 6 位数字值，非法或重复时显示空白表单，不回退到设备 ID。用户确认后客户端才调用绑定接口。
+[绑定引导入口](#get-bind-qr-open)可预填绑定码，用户确认后客户端才调用绑定接口。
 
 **鉴权**： ✅
 
@@ -1741,7 +1737,7 @@ Authorization: Bearer <user_jwt>
 
 按 device_id 直接绑定（无需验证码，device_id 须已存在于 `device_pool`）。
 
-[绑定引导入口](deployment.md#绑定引导码)示例为 `/bind/qr/open?device_id=TIRZ00000001`。未提供 `code` 时仅预填单个 12 位英文字母或数字组成的 ID，不带 `sn_` 前缀，统一转为大写。非法或重复时留空。
+[绑定引导入口](#get-bind-qr-open)可通过 `device_id` 预填设备编号。
 
 **鉴权**： ✅
 
@@ -1881,7 +1877,7 @@ Authorization: Bearer <user_jwt>
 
 **调用方**：Web、小程序。
 
-仅设备主人可通过此接口获取 TiRTC 连接票据。共享访客须使用[创建实时查看会话](#post-v1userdevicewatch)。
+此接口仅供设备主人兼容取票。共享访客须使用[创建实时查看会话](#post-v1userdevicewatch)。
 
 **鉴权**： ✅
 
@@ -2098,7 +2094,7 @@ TiRTC 连接票据有效期为 1 小时。播放器连接后直接订阅媒体�
 
 **调用方**：Web。
 
-返回官网开发板目录。只包含后台已上架的条目，按 `sort_order` 从小到大排列；顺序相同时按名称排列。页面首次打开时请求一次，不定时刷新。
+返回官网开发板目录。列表、详情和图片的服务归属见[官网公开配置](#官网公开配置)。只包含后台已上架的条目，按 `sort_order` 从小到大排列；顺序相同时按名称排列。页面首次打开时请求一次，不定时刷新。
 
 **鉴权**：无。
 
@@ -2319,7 +2315,7 @@ TiRTC 连接票据有效期为 1 小时。播放器连接后直接订阅媒体�
 }
 ```
 
-首页和开发板页直接内嵌有效配置，静态预览或内嵌数据不可用时才调用此接口，参见[官网公开配置](#官网公开配置)。
+响应类型为 `application/json`，不含服务凭证。调用时机与服务归属见[官网公开配置](#官网公开配置)。
 
 **请求参数**：无。
 
@@ -3474,7 +3470,7 @@ JWT 无效返回 HTTP 401、`code=401`。本接口不影响授权关系、设备
 面向 IoT 硬件设备和 H5 管理端，提供 AI 语音对话连接凭证与智能体配置。
 
 H5 智能体管理页面由 user-server 的 `GET /agent?device_id=xxx` 提供。
-兼容入口 `GET /v1/ai/agent` 返回 HTTP 302，跳转到同源 `/agent` 并保留查询参数；它不是 JSON API。
+旧页面链接使用 [AI 页面兼容入口](#get-v1aiagent)。
 同源部署时，页面路径由 user-server 承载，`/v1/ai/*` 代理到 ai-server，参见
 [`thing-connect.nginx.conf`](deploy/nginx/thing-connect.nginx.conf)。
 
@@ -6807,11 +6803,11 @@ DELETE /v1/call/device/contacts?peer_id=TIRZ00000002
 | 接口名称 | 调用方 | 方法 | 路径 | 鉴权要求与方式 |
 |---|---|---|---|---|
 | [查询设备联系人](#get-v1callusercontactsdevice_idxxx) | Web、小程序 | GET | `/v1/call/user/contacts` | 必需：用户 JWT（user_jwt） |
-| [查询账号待审批申请](#get-v1callusercontactspending) | Web | GET | `/v1/call/user/contacts/pending` | 必需：用户 JWT（user_jwt） |
-| [为设备申请联系人](#post-v1callusercontactsrequest) | Web | POST | `/v1/call/user/contacts/request` | 必需：用户 JWT（user_jwt） |
-| [审批设备联系人申请](#post-v1callusercontactsrespond) | Web | POST | `/v1/call/user/contacts/respond` | 必需：用户 JWT（user_jwt） |
+| [查询账号待审批申请](#get-v1callusercontactspending) | Web、小程序 | GET | `/v1/call/user/contacts/pending` | 必需：用户 JWT（user_jwt） |
+| [为设备申请联系人](#post-v1callusercontactsrequest) | Web、小程序 | POST | `/v1/call/user/contacts/request` | 必需：用户 JWT（user_jwt） |
+| [审批设备联系人申请](#post-v1callusercontactsrespond) | Web、小程序 | POST | `/v1/call/user/contacts/respond` | 必需：用户 JWT（user_jwt） |
 | [修改设备联系人备注](#put-v1callusercontactsremark) | Web、小程序 | PUT | `/v1/call/user/contacts/remark` | 必需：用户 JWT（user_jwt） |
-| [删除设备联系人](#delete-v1callusercontactsid) | Web | DELETE | `/v1/call/user/contacts/:id` | 必需：用户 JWT（user_jwt） |
+| [删除设备联系人](#delete-v1callusercontactsid) | Web、小程序 | DELETE | `/v1/call/user/contacts/:id` | 必需：用户 JWT（user_jwt） |
 
 <a id="get-v1callusercontactsdevice_idxxx"></a>
 
@@ -6886,7 +6882,7 @@ DELETE /v1/call/device/contacts?peer_id=TIRZ00000002
 
 **接口**：`GET /v1/call/user/contacts/pending`
 
-**调用方**：Web。
+**调用方**：Web、小程序。
 
 查询当前用户名下所有设备可以审批的联系人申请。
 
@@ -6927,7 +6923,7 @@ DELETE /v1/call/device/contacts?peer_id=TIRZ00000002
 
 **接口**：`POST /v1/call/user/contacts/request`
 
-**调用方**：Web。
+**调用方**：Web、小程序。
 
 **鉴权**：用户 JWT。
 
@@ -6972,7 +6968,7 @@ DELETE /v1/call/device/contacts?peer_id=TIRZ00000002
 
 **接口**：`POST /v1/call/user/contacts/respond`
 
-**调用方**：Web。
+**调用方**：Web、小程序。
 
 **鉴权**：用户 JWT。
 
@@ -7059,7 +7055,7 @@ DELETE /v1/call/device/contacts?peer_id=TIRZ00000002
 
 **接口**：`DELETE /v1/call/user/contacts/:id`
 
-**调用方**：Web。
+**调用方**：Web、小程序。
 
 **鉴权**：用户 JWT。
 
@@ -7161,10 +7157,10 @@ DELETE /v1/call/device/contacts?peer_id=TIRZ00000002
 | 接口名称 | 调用方 | 方法 | 路径 | 鉴权要求与方式 |
 |---|---|---|---|---|
 | [打开多人对讲页面](#get-v1callroompage) | Web | GET | `/v1/call/group/page` | 页面无需鉴权；页面操作需用户 JWT |
-| [查询设备的多人对讲房间](#get-v1callroomwebdevicedevice_id) | Web | GET | `/v1/call/group/web/device/:device_id` | 必需：用户 JWT（user_jwt） |
-| [为设备创建多人对讲房间](#post-v1callroomwebdevicedevice_idcreate) | Web | POST | `/v1/call/group/web/device/:device_id/create` | 必需：用户 JWT（user_jwt） |
-| [安排设备加入多人对讲](#post-v1callroomwebdevicedevice_idjoin) | Web | POST | `/v1/call/group/web/device/:device_id/join` | 必需：用户 JWT（user_jwt） |
-| [安排设备退出多人对讲](#post-v1callroomwebdevicedevice_idleave) | Web | POST | `/v1/call/group/web/device/:device_id/leave` | 必需：用户 JWT（user_jwt） |
+| [查询设备的多人对讲房间](#get-v1callroomwebdevicedevice_id) | Web、小程序 | GET | `/v1/call/group/web/device/:device_id` | 必需：用户 JWT（user_jwt） |
+| [为设备创建多人对讲房间](#post-v1callroomwebdevicedevice_idcreate) | Web、小程序 | POST | `/v1/call/group/web/device/:device_id/create` | 必需：用户 JWT（user_jwt） |
+| [安排设备加入多人对讲](#post-v1callroomwebdevicedevice_idjoin) | Web、小程序 | POST | `/v1/call/group/web/device/:device_id/join` | 必需：用户 JWT（user_jwt） |
+| [安排设备退出多人对讲](#post-v1callroomwebdevicedevice_idleave) | Web、小程序 | POST | `/v1/call/group/web/device/:device_id/leave` | 必需：用户 JWT（user_jwt） |
 
 <a id="get-v1callroompage"></a>
 
@@ -7188,7 +7184,7 @@ DELETE /v1/call/device/contacts?peer_id=TIRZ00000002
 
 **接口**：`GET /v1/call/group/web/device/:device_id`
 
-**调用方**：Web。
+**调用方**：Web、小程序。
 
 **鉴权**：用户 JWT，可操作自己绑定或已获共享访问的设备。
 
@@ -7210,7 +7206,7 @@ DELETE /v1/call/device/contacts?peer_id=TIRZ00000002
 
 **接口**：`POST /v1/call/group/web/device/:device_id/create`
 
-**调用方**：Web。
+**调用方**：Web、小程序。
 
 **鉴权**：用户 JWT，可操作自己绑定或已获共享访问的设备。
 
@@ -7248,7 +7244,7 @@ DELETE /v1/call/device/contacts?peer_id=TIRZ00000002
 
 **接口**：`POST /v1/call/group/web/device/:device_id/join`
 
-**调用方**：Web。
+**调用方**：Web、小程序。
 
 **鉴权**：用户 JWT，可操作自己绑定或已获共享访问的设备。
 
@@ -7286,7 +7282,7 @@ DELETE /v1/call/device/contacts?peer_id=TIRZ00000002
 
 **接口**：`POST /v1/call/group/web/device/:device_id/leave`
 
-**调用方**：Web。
+**调用方**：Web、小程序。
 
 **鉴权**：用户 JWT，可操作自己绑定或已获共享访问的设备。
 
@@ -8563,9 +8559,9 @@ Use the [same user JWT, request format, 50-device limit and omission rules](#dev
 | 接口 | 调用方 | 方法 | 路径 | 鉴权 |
 |---|---|---|---|---|
 | [查询提醒能力](#push-get-user-capabilities) | 小程序 | GET | `/v1/push/user/capabilities` | 用户 JWT |
-| [读取提醒间隔](#push-get-user-preferences-device-kind) | 小程序 | GET | `/v1/push/user/preferences/:device/:kind` | 用户 JWT |
-| [保存提醒间隔](#push-put-user-preferences-device-kind) | 小程序 | PUT | `/v1/push/user/preferences/:device/:kind` | 用户 JWT |
-| [重置提醒间隔](#push-delete-user-preferences-device-kind) | 小程序 | DELETE | `/v1/push/user/preferences/:device/:kind` | 用户 JWT |
+| [读取提醒间隔](#push-get-user-preferences-device-kind) | Web、小程序 | GET | `/v1/push/user/preferences/:device/:kind` | 用户 JWT |
+| [保存提醒间隔](#push-put-user-preferences-device-kind) | Web、小程序 | PUT | `/v1/push/user/preferences/:device/:kind` | 用户 JWT |
+| [重置提醒间隔](#push-delete-user-preferences-device-kind) | Web、小程序 | DELETE | `/v1/push/user/preferences/:device/:kind` | 用户 JWT |
 | [创建设备订阅会话](#push-post-user-device-subscriptions) | 小程序 | POST | `/v1/push/user/device-subscriptions` | 用户 JWT |
 | [创建订阅会话](#push-post-user-subscriptions) | 小程序 | POST | `/v1/push/user/subscriptions` | 用户 JWT |
 | [确认接收身份](#push-post-user-subscriptions-id-confirm) | 小程序 | POST | `/v1/push/user/subscriptions/:id/confirm` | 用户 JWT |
@@ -8578,8 +8574,8 @@ Use the [same user JWT, request format, 50-device limit and omission rules](#dev
 **设备提醒示例**（路径相对 `/v1/push/user`，响应展示 `data` 的关键字段）
 
 | 请求 | 请求体 | 成功结果 |
-|---|---|---|
-| `GET /capabilities?device_id=TIRZ00000001` | 无 | `{"alarm":true,"alarm_subscribed":false,"alarm_template_id":"<模板 ID>"}` |
+| `GET /capabilities?device_id=TIRZ00000001` | 无 | `{"device_id":"TIRZ00000001","alarm":true,"alarm_subscribed":false,"alarm_template_id":"<模板 ID>","crying":false,"quarrel":false}` |
+| `PUT /preferences/TIRZ00000001/alarm` | `{"interval_seconds":300}` | `{"interval_seconds":300,"enabled":true,"suggested_seconds":60,"template_id":"<模板 ID>"}` |
 | `PUT /preferences/TIRZ00000001/alarm` | `{"interval_seconds":300}` | `{"interval_seconds":300,"enabled":true}` |
 | `POST /device-subscriptions` | `{"device_id":"TIRZ00000001","model_id":"<型号>","app_id":"<AppID>","code":"<登录码>","event_type":"alarm"}` | `{"session_id":"<会话 ID>","replace":false,"template_id":"<模板 ID>"}` |
 | `POST /subscriptions/:id/confirm` | `{"replace":false}` | `code=200` |
@@ -8593,7 +8589,7 @@ Use the [same user JWT, request format, 50-device limit and omission rules](#dev
 
 **调用方**：小程序。
 
-`alarm` 为布尔值，表示当前渠道配置支持 AI 异常提醒。`alarm_template_id` 是当前报警模板 ID。`alarm_subscribed` 在传入查询参数 device_id 时表示当前用户、设备绑定代次、AppID 和模板的授权状态，响应同时返回设备编号。未指定设备时仅返回历史账号授权状态。`crying`、`quarrel` 供旧客户端使用。
+`alarm` 为布尔值，表示当前渠道配置支持 AI 异常提醒。`alarm_template_id` 是当前报警模板 ID。`alarm_subscribed` 在传入查询参数 device_id 时表示当前用户、设备绑定代次、AppID 和模板的授权状态，`device_id` 回显设备编号。未指定设备时 `device_id` 为空字符串，`alarm_subscribed` 表示历史账号授权状态。`crying`、`quarrel` 是供旧客户端使用的布尔能力标志。
 
 <a id="push-get-user-preferences-device-kind"></a>
 
@@ -8601,7 +8597,7 @@ Use the [same user JWT, request format, 50-device limit and omission rules](#dev
 
 **接口**：`GET /v1/push/user/preferences/:device/:kind`
 
-**调用方**：小程序。
+**调用方**：Web、小程序。
 
 | 路径参数 | 说明 |
 |---|---|
@@ -8616,14 +8612,14 @@ Use the [same user JWT, request format, 50-device limit and omission rules](#dev
 
 **接口**：`PUT /v1/push/user/preferences/:device/:kind`
 
-**调用方**：小程序。
+**调用方**：Web、小程序。
 
 | 路径参数 | 说明 |
 |---|---|
 | `device` | 设备编号 |
 | `kind` | 提醒类型，AI 异常提醒使用 alarm |
 
-提交整数 `interval_seconds`，允许 60 至 86400 秒，包含两端。未设置或历史设置低于 60 秒时按 60 秒限频。发送仍需有效订阅、剩余时效和队列容量。
+提交整数 `interval_seconds`，允许 60 至 86400 秒，包含两端。未设置或历史设置低于 60 秒时按 60 秒限频。发送仍需有效订阅、剩余时效和队列容量。成功返回保存后的 `interval_seconds` 和渠道的 `enabled`、`suggested_seconds`、`template_id`，含义见[读取提醒间隔](#push-get-user-preferences-device-kind)。
 
 <a id="push-delete-user-preferences-device-kind"></a>
 
@@ -8631,7 +8627,7 @@ Use the [same user JWT, request format, 50-device limit and omission rules](#dev
 
 **接口**：`DELETE /v1/push/user/preferences/:device/:kind`
 
-**调用方**：小程序。
+**调用方**：Web、小程序。
 
 | 路径参数 | 说明 |
 |---|---|
@@ -8895,3 +8891,192 @@ Use the [same user JWT, request format, 50-device limit and omission rules](#dev
 **调用方**：内部服务。
 
 使用 `X-Internal-Key`，向 device-server 提交 `{"device_id":"100001"}`。设备确认收到检查通知后返回 HTTP 200。解绑、离线、确认超时分别返回 410/6006、409/6002、504/5001。此接口仅通过内网访问。
+
+## 公开入口与前端资源
+
+以下入口无需登录。两个二维码入口和 `/device-share` 的 GET、HEAD 均带 `Cache-Control: no-store`、`Referrer-Policy: no-referrer`、`X-Robots-Tag: noindex, nofollow`。
+
+两个 `/qr/open` 路径由默认 Nginx 直接响应，也可直连 user-server。除 GET、HEAD 外的方法返回 404。直连时仅 HEAD 带对应探测头，Nginx 模板的 GET 和上述 404 也带该头。探测必须同时检查 HEAD 的 204 状态和对应头值。
+
+| 接口 | 调用方 | 方法 | 路径 | 鉴权 |
+|---|---|---|---|---|
+| [打开绑定引导码](#get-bind-qr-open) | Web | GET | `/bind/qr/open` | 无需登录鉴权 |
+| [探测绑定入口](#head-bind-qr-open) | Web | HEAD | `/bind/qr/open` | 无需登录鉴权 |
+| [打开分享二维码](#get-device-share-qr-open) | Web | GET | `/device-share/qr/open` | 无需登录鉴权 |
+| [探测分享入口](#head-device-share-qr-open) | Web、小程序 | HEAD | `/device-share/qr/open` | 无需登录鉴权 |
+| [打开分享领取页](#get-device-share) | Web | GET | `/device-share` | 无需登录鉴权 |
+| [检查分享领取页](#head-device-share) | Web | HEAD | `/device-share` | 无需登录鉴权 |
+| [打开 AI 页面兼容入口](#get-v1aiagent) | Web | GET | `/v1/ai/agent` | 无需登录鉴权 |
+| [加载站点语言脚本](#get-v1configlanguagejs) | Web | GET | `/v1/config/language.js` | 无需登录鉴权 |
+| [加载 AI 语言脚本](#get-v1aiconfiglanguagejs) | Web | GET | `/v1/ai/config/language.js` | 无需登录鉴权 |
+| [加载对讲语言脚本](#get-v1callconfiglanguagejs) | Web | GET | `/v1/call/config/language.js` | 无需登录鉴权 |
+
+<a id="get-bind-qr-open"></a>
+
+### 打开绑定引导码
+
+**接口**：`GET /bind/qr/open`
+
+**调用方**：Web。
+
+返回 HTTP 302。按 `&` 分隔原始查询串，只识别字面 ASCII 字段，不做百分号解码。按以下顺序确定相对 `Location`，不透传其他参数。
+
+1. 查询串超过 2048 字节时跳转至 `/bind`。
+2. 只要出现 `code`，就忽略 `device_id`。单个 6 位数字跳转至 `/bind?code=123456`。
+3. 没有 `code` 时，单个 `device_id` 须为 12 位英文字母或数字，不带 `sn_`，转大写后跳转至 `/bind?device_id=TIRZ00000001`。
+4. 所选字段为裸键、空值、非法值或重复键，或两者均缺失时，跳转至 `/bind`，不预填。
+
+微信校验见[部署指南](deployment.md#绑定引导码)，联调见[客户端说明](../thing-connect-client/README.md#绑定引导码)。
+
+<a id="head-bind-qr-open"></a>
+
+### 探测绑定入口
+
+**接口**：`HEAD /bind/qr/open`
+
+**调用方**：Web。
+
+无需查询参数。返回 HTTP 204 和 `X-ThingConnect-Bind-QR: 1`，无响应体。
+
+<a id="get-device-share-qr-open"></a>
+
+### 打开分享二维码
+
+**接口**：`GET /device-share/qr/open`
+
+**调用方**：Web。
+
+[探测分享入口](#head-device-share-qr-open)成功时生成 `/device-share/qr/open#<token>`，否则使用 `/device-share#<token>`。43 位邀请凭证只放在 URL 片段中，不进入 HTTP 请求目标。
+
+入口返回 HTTP 302 和 `Location: /device-share`，丢弃查询串。浏览器继承原片段，由[领取页](#get-device-share)读取凭证。
+
+<a id="head-device-share-qr-open"></a>
+
+### 探测分享入口
+
+**接口**：`HEAD /device-share/qr/open`
+
+**调用方**：Web、小程序。
+
+无需查询参数或凭证。返回 HTTP 204 和 `X-ThingConnect-Share-QR: 1`，无响应体。
+
+<a id="get-device-share"></a>
+
+### 打开分享领取页
+
+**接口**：`GET /device-share`
+
+**调用方**：Web。
+
+无需查询参数。user-server 返回 HTTP 200 和 H5 控制台 HTML，领取流程见[设备二维码分享](#设备二维码分享)。
+
+<a id="head-device-share"></a>
+
+### 检查分享领取页
+
+**接口**：`HEAD /device-share`
+
+**调用方**：Web。
+
+无需查询参数。页面可用时返回 HTTP 200，无响应体。
+
+<a id="get-v1aiagent"></a>
+
+### 打开 AI 页面兼容入口
+
+**接口**：`GET /v1/ai/agent`
+
+**调用方**：Web。
+
+ai-server 返回 HTTP 302 和 `Cache-Control: no-store`，`Location` 为同源 `/agent`，原样保留可选查询串。
+
+<a id="get-v1configlanguagejs"></a>
+
+### 加载站点语言脚本
+
+**接口**：`GET /v1/config/language.js`
+
+**调用方**：Web。
+
+供官网、登录注册、设备、联系人、播放及识别设置页面使用，服务归属见[官网公开配置](#官网公开配置)。
+
+三个语言脚本均无需参数，成功返回 HTTP 200、`Content-Type: text/javascript; charset=utf-8`、`Cache-Control: no-store` 和 `X-Content-Type-Options: nosniff`。脚本设置 `window.WebLanguageConfig`（`default`、`allow_switch`、`revision`），加载共享运行时和对应字典，不含服务凭证。`revision=0` 表示使用回退配置。
+
+<a id="get-v1aiconfiglanguagejs"></a>
+
+### 加载 AI 语言脚本
+
+**接口**：`GET /v1/ai/config/language.js`
+
+**调用方**：Web。
+
+ai-server 提供 AI 角色与资源配置页面的语言配置和字典，响应约定见[站点语言脚本](#get-v1configlanguagejs)。
+
+<a id="get-v1callconfiglanguagejs"></a>
+
+### 加载对讲语言脚本
+
+**接口**：`GET /v1/call/config/language.js`
+
+**调用方**：Web。
+
+call-server 提供多人对讲页面的语言配置和字典，响应约定见[站点语言脚本](#get-v1configlanguagejs)。
+
+## 健康检查
+
+七个业务服务均返回裸 JSON，无 `code/msg/data` 信封，无需参数。探针直接访问内网服务端口。默认 Nginx 的 `location /` 使 user-server 的探针也可从公网访问，生产环境按需限制。管理服务的响应见 [Admin 健康检查](admin/admin-server/API.md#健康检查)。
+
+| 接口 | 调用方 | 方法 | 路径 | 鉴权 |
+|---|---|---|---|---|
+| [探测进程存活](#get-health-live) | 运维探针 | GET | `/health/live` | 无需登录鉴权 |
+| [探测服务就绪](#get-health-ready) | 运维探针 | GET | `/health/ready` | 无需登录鉴权 |
+
+<a id="get-health-live"></a>
+
+### 探测进程存活
+
+**接口**：`GET /health/live`
+
+**调用方**：运维探针。
+
+进程存活时返回 HTTP 200 和 `{"status":"live"}`，不检查依赖。
+
+<a id="get-health-ready"></a>
+
+### 探测服务就绪
+
+**接口**：`GET /health/ready`
+
+**调用方**：运维探针。
+
+必需依赖共用 2 秒超时。全部通过时返回 HTTP 200 和 `{"status":"ready"}`。失败时返回 HTTP 503，例如 `{"status":"not_ready","failed_dependencies":["database","mqtt","redis"]}`，失败项按名称升序排列。
+
+| 服务 | 默认端口 | 必需依赖（MySQL 对应 `database`） |
+|---|---|---|
+| device-server | 9001 | MySQL、Redis、MQTT、在线状态投影（`presence`） |
+| user-server | 9002 | MySQL、Redis、MQTT |
+| voip-server | 9003 | MySQL、Redis、MQTT |
+| ai-server | 9004 | MySQL、Redis |
+| call-server | 9005 | MySQL、Redis、MQTT |
+| recognition-server | 9006 | MySQL、Redis、MQTT |
+| push-server | 9007 | MySQL、Redis |
+
+队列积压通过 Redis 心跳上报给 Admin，不参与就绪判断。
+
+## 废弃兼容接口
+
+新接入设备统一使用 [`POST /v1/device/profile`](#post-v1deviceprofile)。
+
+| 接口 | 调用方 | 方法 | 路径 | 鉴权 |
+|---|---|---|---|---|
+| [上报旧版 VoIP 能力](#post-v1voipdeviceprofile) | 设备 | POST | `/v1/voip/device/profile` | 必需：正式设备 JWT（mqtt_token） |
+
+<a id="post-v1voipdeviceprofile"></a>
+
+### 上报旧版 VoIP 能力
+
+**接口**：`POST /v1/voip/device/profile`
+
+**调用方**：设备。
+
+仅供旧固件上报 VoIP 场景能力。使用正式设备 JWT，请求体为不超过 512 字节的 JSON 对象。成功响应带 `Deprecation: true` 和 `Link: </v1/device/profile>; rel="successor-version"`。
