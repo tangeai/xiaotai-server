@@ -1,3 +1,4 @@
+import { confirmModal } from '../platform/confirm-modal';
 import Taro from '@tarojs/taro';
 import { Canvas, Image, Text, View } from '@tarojs/components';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -205,7 +206,7 @@ function ShareManagement({ device, onClose }: { device: Device; onClose(): void 
     const content = claimed ? tr('撤销后，该访客将无法继续使用这台设备。')
       : tr('取消后，这张二维码将失效。');
     try {
-      if (!(await Taro.showModal({ title, content, confirmText: title, confirmColor: '#d94b4b' })).confirm) return;
+      if (!(await confirmModal({ title, content, confirmText: title, danger: true })).confirm) return;
       await request(shareApi + (claimed ? '/grants/' : '/invites/') + row.id, 'DELETE');
       setRows(current => current?.filter(item => item.id !== row.id));
       setFeedback(tr(claimed ? '已撤销访问' : '已取消邀请'));

@@ -66,8 +66,8 @@ export class Holds {
     string,
     { sources: Set<string>; timer: ReturnType<typeof setInterval>; button: ButtonConfig }
   >();
-  // Map insertion order gives the most recently pressed direction priority.
-  private steering = new Map<string, { control: string; button: ButtonConfig }>();
+  // A new direction source permanently retires the previous one, even on the same heading.
+  private steering?: { source: string; control: string; button: ButtonConfig };
   private send: Send;
   private changed?: (control: string) => void;
   constructor(send: Send, changed?: (control: string) => void) {
@@ -84,9 +84,8 @@ export class Holds {
       return;
     }
     if (control.startsWith('dpad_')) {
-      if (this.steering.get(source)?.control === control) return;
-      this.steering.delete(source);
-      this.steering.set(source, { control, button: b });
+      if (this.steering?.source === source && this.steering.control === control) return;
+      this.steering = { source, control, button: b };
       this.updateDirection();
       return;
     }
@@ -98,7 +97,7 @@ export class Holds {
     return this.held.size > 0;
   }
   isSteering(source: string) {
-    return this.steering.has(source);
+    return this.steering?.source === source;
   }
   private start(control: string, button: ButtonConfig, sources: Set<string>, stopPrevious?: () => void) {
     const { field, value } = button;
@@ -108,7 +107,7 @@ export class Holds {
     this.changed?.(control);
   }
   private updateDirection() {
-    const next = [...this.steering.values()].at(-1);
+    const next = this.steering;
     const current = [...this.held.keys()].find(id => id.startsWith('dpad_'));
     if (current === next?.control) return;
     // A seamless handoff retires the old timer, but keeps its exact brake
@@ -117,18 +116,25 @@ export class Holds {
     if (next) this.start(next.control, next.button, new Set(), stopPrevious);
   }
   release(source: string) {
-    if (this.steering.delete(source)) this.updateDirection();
+    if (this.isSteering(source)) {
+      this.steering = undefined;
+      this.updateDirection();
+    }
     for (const [id, h] of this.held) if (h.sources.delete(source) && !h.sources.size) this.stop(id, true);
   }
   releaseKeyboard() {
-    // Remove all keyboard sources before considering a fallback direction.
-    for (const source of this.steering.keys()) if (!source.startsWith('p')) this.steering.delete(source);
-    this.updateDirection();
-    for (const h of this.held.values())
-      for (const source of h.sources) if (!source.startsWith('p')) this.release(source);
+    if (this.steering && !this.steering.source.startsWith('p')) {
+      this.steering = undefined;
+      this.updateDirection();
+    }
+    for (const [id, h] of this.held) {
+      if (id.startsWith('dpad_')) continue;
+      for (const source of [...h.sources]) if (!source.startsWith('p')) h.sources.delete(source);
+      if (!h.sources.size) this.stop(id, true);
+    }
   }
   stopControl(control: string, notify = false) {
-    if (this.isHeld(control) && control.startsWith('dpad_')) this.steering.clear();
+    if (this.isHeld(control) && control.startsWith('dpad_')) this.steering = undefined;
     this.stop(control, notify);
   }
   private stop(id: string, notify: boolean) {
@@ -143,7 +149,7 @@ export class Holds {
     return sendStop;
   }
   clear(notify = true) {
-    this.steering.clear();
+    this.steering = undefined;
     for (const id of this.held.keys()) this.stop(id, notify);
   }
 }

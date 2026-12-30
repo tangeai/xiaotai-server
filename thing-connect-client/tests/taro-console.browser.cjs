@@ -14,6 +14,8 @@ const device = { device_id: 'fixture', device_name: '客厅', status: 1, online:
 async function verifyDiscardLayout(page) {
   const dialog = page.locator('dialog.discard-confirmation:modal');
   await dialog.waitFor();
+  await dialog.locator('.discard-confirmation-title[tabindex="-1"]:focus').waitFor();
+  assert.equal(await dialog.evaluate(() => getComputedStyle(document.activeElement).outlineStyle), 'none');
   const layout = await dialog.evaluate(el => {
     const rect = el.getBoundingClientRect();
     const style = getComputedStyle(el);
@@ -207,18 +209,24 @@ async function verifyLoginLoading(page) {
   }
 }
 
-async function verifyNarrowConfirmation(page) {
-  const dialog = page.locator('.taro-modal__content');
+const danger = 'rgb(200, 51, 43)';
+const primary = 'rgb(7, 193, 96)';
+const evidence = path.join(root, 'output/playwright/issue-164');
+
+async function verifyNarrowConfirmation(page, color) {
+  const dialog = page.locator('dialog.confirm-modal:modal');
   await dialog.waitFor();
   const geometry = await dialog.evaluate(el => {
-    const buttons = [...el.querySelectorAll('.taro-model__btn')];
-    const text = [...el.querySelectorAll('.taro-modal__title, .taro-modal__text'), ...buttons];
-    // Scale the rendered font sizes, including Taro's inline px styles.
+    const buttons = [...el.querySelectorAll('.confirm-modal-button')];
+    const text = [...el.querySelectorAll('.confirm-modal-title, .confirm-modal-content'), ...buttons];
+    const title = el.querySelector('.confirm-modal-title');
     const sizes = text.map(node => parseFloat(getComputedStyle(node).fontSize));
     text.forEach((node, i) => { node.style.fontSize = sizes[i] * 1.6 + 'px'; });
     const box = el.getBoundingClientRect();
     const [a, b] = buttons.map(node => node.getBoundingClientRect());
     return {
+      title: document.activeElement === title && title.tabIndex === -1 && getComputedStyle(title).outlineStyle === 'none',
+      color: getComputedStyle(buttons[1]).backgroundColor,
       centered: Math.abs(box.left + box.right - innerWidth) <= 2 && Math.abs(box.top + box.bottom - innerHeight) <= 2,
       fits: box.left >= 0 && box.top >= 0 && box.right <= innerWidth && box.bottom <= innerHeight,
       equal: Math.abs(a.width - b.width) <= 1 && a.right <= b.left && a.top === b.top,
@@ -226,7 +234,50 @@ async function verifyNarrowConfirmation(page) {
       overflow: text.filter(n => n.scrollWidth > n.clientWidth + 1 || n.scrollHeight > n.clientHeight + 1).map(n => n.className),
     };
   });
-  assert.deepEqual(geometry, { centered: true, fits: true, equal: true, targets: true, overflow: [] });
+  assert.deepEqual(geometry, { title: true, color, centered: true, fits: true, equal: true, targets: true, overflow: [] });
+}
+
+async function verifyAccessibilityScale(page, lang) {
+  await page.addInitScript(language => localStorage.setItem('xiaotai.site.language', language), lang);
+  const name = lang === 'en' ? 'LivingRoom12😀' : '设备名称测试一二三四五六😀';
+  await page.route(site + '/v1/user/device/list', route =>
+    route.fulfill({ json: { code: 200, data: [{ ...device, device_name: name }] } }));
+  for (const route of ['devices', 'account', 'contacts', 'agent', 'room', 'recognition', 'history', 'bind', 'login']) {
+    const query = ['contacts', 'agent', 'room', 'recognition', 'history'].includes(route) ? '?device_id=fixture' : '';
+    if (route === 'login') await page.evaluate(() => localStorage.removeItem('token'));
+    await page.goto(site + '/' + route + query);
+    await page.locator('.page').first().waitFor();
+    await page.waitForLoadState('networkidle');
+    assert.equal(new URL(page.url()).pathname, '/' + route);
+    assert.equal(await page.locator('html').getAttribute('lang'), lang);
+    if (route === 'devices') {
+      await page.locator('.device-name').filter({ hasText: name }).waitFor();
+      await page.locator('.device-head .action').click();
+      await page.locator('.device-more-sheet .corner-close').waitFor();
+    }
+    const issues = await page.evaluate(() => {
+      const nodes = [...document.body.querySelectorAll('*')].filter(el => el.getClientRects().length);
+      const sizes = nodes.map(el => parseFloat(getComputedStyle(el).fontSize));
+      nodes.forEach((el, i) => { el.style.fontSize = sizes[i] * 1.6 + 'px'; });
+      const errors = [];
+      if (document.documentElement.scrollWidth > innerWidth) errors.push('page');
+      const header = document.querySelector('.console-nav').getBoundingClientRect();
+      if (header.bottom > document.querySelector('.page').getBoundingClientRect().top + scrollY + 1) errors.push('header overlap');
+      for (const el of nodes) {
+        if (!el.matches('.action,.corner-close,.device-menu-item,.device-menu-description,.device-menu-title,.device-name,.device-more-subtitle,.title,.notice,.console-nav,.console-link,.console-brand,.console-nav summary')) continue;
+        const r = el.getBoundingClientRect();
+        const button = el.matches('.action,.corner-close,.device-menu-item');
+        if (r.left < -1 || r.right > innerWidth + 1 || (button && Math.min(r.width, r.height) < 44) ||
+            (el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).textOverflow !== 'ellipsis') ||
+            el.scrollHeight > el.clientHeight + 1) {
+          errors.push([el.className, r.width, r.height, el.scrollWidth, el.scrollHeight]);
+        }
+      }
+      return errors;
+    });
+    if (route === 'devices') await page.screenshot({ path: path.join(evidence, lang + '-scale.png') });
+    assert.deepEqual(issues, [], lang + ' ' + route + ' ' + JSON.stringify(issues));
+  }
 }
 
 async function verifyAccountAndRecords(page) {
@@ -257,9 +308,28 @@ async function verifyAccountAndRecords(page) {
   await page.locator('.device-head .action').click();
   const menu = page.locator('.device-more-sheet');
   for (const label of ['分享设备', '管理分享', '解绑设备']) await menu.getByText(label, { exact: true }).waitFor();
+  const writes = [];
+  await page.route(site + '/v1/user/device/name', route => {
+    writes.push([route.request().method(), route.request().postDataJSON()]);
+    return fulfill(route, {});
+  });
+  await menu.getByText('修改设备名称', { exact: true }).click();
+  const sheet = page.getByRole('dialog', { name: '修改设备名称' });
+  const name = '设备名称测试一二三四五六😀';
+  const save = sheet.getByText('保存名称');
+  await sheet.locator('input').fill(name + '!');
+  await save.click();
+  await sheet.getByText('请输入 1–13 个字符的设备名称').waitFor();
+  assert.deepEqual(writes, []);
+  await sheet.locator('input').fill(name);
+  await save.click();
+  await page.locator('.device-name').filter({ hasText: name }).waitFor();
+  assert.deepEqual(writes, [['PUT', { device_id: device.device_id, device_name: name }]]);
+  await page.locator('.device-head .action').click();
   await menu.getByText('解绑设备', { exact: true }).click();
-  await verifyNarrowConfirmation(page);
-  await page.locator('.taro-model__cancel').click();
+  await verifyNarrowConfirmation(page, danger);
+  await page.screenshot({ path: path.join(evidence, 'unbind.png') });
+  await page.locator('.confirm-modal-cancel').click();
   await page.locator('.device-name').waitFor();
   assert.deepEqual(resets, []);
 
@@ -293,11 +363,23 @@ async function verifyAccountAndRecords(page) {
   await page.getByText('fixture@example.test').waitFor();
   const logout = page.locator('.account-page .wide .action');
   await logout.click();
-  const confirm = page.locator('.taro-model__confirm');
+  const confirm = page.locator('.confirm-modal-confirm');
   await confirm.waitFor();
-  await verifyNarrowConfirmation(page);
-  await page.locator('.taro-model__cancel').click();
+  await verifyNarrowConfirmation(page, primary);
+  await page.screenshot({ path: path.join(evidence, 'logout.png') });
+  await page.keyboard.press('Tab');
+  await page.locator('.confirm-modal-cancel:focus-visible').waitFor();
+  await page.keyboard.press('Escape');
+  await confirm.waitFor({ state: 'detached' });
+  assert.ok(await logout.evaluate(el => el === document.activeElement));
   assert.equal(await page.evaluate(() => localStorage.getItem('token')), 'fixture');
+  for (const event of ['pagehide', 'popstate']) {
+    await logout.click();
+    await confirm.waitFor();
+    await page.evaluate(type => window.dispatchEvent(new Event(type)), event);
+    await confirm.waitFor({ state: 'detached' });
+    assert.equal(await page.evaluate(() => localStorage.getItem('token')), 'fixture');
+  }
   await logout.click();
   await confirm.click();
   await page.waitForURL(site + '/login');
@@ -874,6 +956,12 @@ async function verify(browser, width, scenario = 'console') {
       return route.fulfill({ path: path.join(build, 'index.html') });
     });
     if (scenario === 'auth' || process.env.AUTH_ONLY === '1') return await verifyAuthentication();
+    if (scenario.startsWith('scale-')) {
+      unavailable = false;
+      await verifyAccessibilityScale(page, scenario.slice(6));
+      assert.deepEqual(errors, []);
+      return;
+    }
     if (scenario === 'records') {
       unavailable = false;
       await verifyAccountAndRecords(page);
@@ -1011,7 +1099,7 @@ async function verify(browser, width, scenario = 'console') {
       await page.getByText(voiceError, { exact: true }).waitFor();
       await roleExport.click();
       const download = page.waitForEvent('download');
-      await page.locator('.taro-model__confirm').click();
+      await page.locator('.confirm-modal-confirm').click();
       const file = await download;
       assert.equal(file.suggestedFilename(), 'ai-role-test-default.json');
       assert.equal(fs.readFileSync(await file.path(), 'utf8'), defaultFile);
@@ -1191,7 +1279,7 @@ async function verify(browser, width, scenario = 'console') {
       assert.equal(bindingWrites, bindingsBeforeCopies);
       assert.equal(quickCopies.length, 3);
       await page.getByRole('button', { name: '已核对，继续', exact: true }).click();
-      await page.locator('.taro-model__confirm').click();
+      await page.locator('.confirm-modal-confirm').click();
       await unconfirmed.waitFor({ state: 'hidden' });
       assert.equal(await duplicate.isDisabled(), false);
       await page.unroute(imp, loseResponse);
@@ -1235,11 +1323,12 @@ async function verify(browser, width, scenario = 'console') {
     await deleteSpare.click();
     await page.getByText(/确定删除“备用角色”？删除后不能恢复。/).waitFor();
     await page.getByText(/未保存的修改也会丢弃/).waitFor();
-    await page.locator(".taro-model__cancel").click();
+    await verifyNarrowConfirmation(page, danger);
+    await page.locator(".confirm-modal-cancel").click();
     assert.equal(deletedRoles, 0);
     assert.equal(await spareName.inputValue(),"未保存的备用名称");
     await deleteSpare.click();
-    await page.locator(".taro-model__confirm").click();
+    await page.locator(".confirm-modal-confirm").click();
     await deleteSpare.waitFor({ state: "hidden" });
     await page.getByText("备用角色",{exact:true}).waitFor({state:"hidden"});
     assert.equal(deletedRoles, 1);
@@ -1260,12 +1349,12 @@ async function verify(browser, width, scenario = 'console') {
     }
     if ([320, 390, 1440].includes(width)) {
       await roleRow.getByRole("button", { name: "切换到测试角色" }).click();
-      await page.locator(".taro-model__confirm").click();
+      await page.locator(".confirm-modal-confirm").click();
       await roleRow.getByText("✓ 使用中").waitFor();
       const previousBindings = bindingWrites;
       await exportCurrent.click();
       const downloaded = page.waitForEvent("download");
-      await page.locator(".taro-model__confirm").click();
+      await page.locator(".confirm-modal-confirm").click();
       const file = await downloaded;
       assert.equal(file.suggestedFilename(), "ai-role-test-role.json");
       assert.equal(fs.readFileSync(await file.path(), "utf8"), roleFile);
@@ -1346,13 +1435,13 @@ async function verify(browser, width, scenario = 'console') {
         await page.getByText('MCP 工具 preset-app 不可访问', {exact:true}).waitFor();
         await page.locator('.role-resource-issue taro-checkbox-core').click();
         await page.getByRole('button',{name:'从草稿移除关联'}).click();
-        await page.locator('.taro-model__confirm').click();
+        await page.locator('.confirm-modal-confirm').click();
         await page.getByText('有 1 项关联资源不可用', {exact:true}).waitFor({state:'hidden'});
         assert.equal(await nameField.inputValue(), '保留这次草稿的名字');
         assert.ok(await page.getByRole('button', {name:'保存角色'}).isEnabled());
         await page.getByRole('button', {name:'保存角色'}).click();
         await page.getByText('保存会替换现有角色的配置及关联资源，并影响正在使用它的设备。', {exact:true}).waitFor();
-        await page.locator('.taro-model__cancel').click();
+        await page.locator('.confirm-modal-cancel').click();
         assert.equal(importAttempts + overwriteAttempts, 0);
         blockedRoleDraft = false;
       }
@@ -1361,7 +1450,7 @@ async function verify(browser, width, scenario = 'console') {
       const persisted = await page.evaluate(async () => (await (await fetch("/v1/ai/roles/file-target")).json()).data);
       assert.equal(persisted.agent_config.prompt,"保存前的原始内容");
       await returnToRoles();
-      await page.locator(".taro-model__confirm").click();
+      await page.locator(".confirm-modal-confirm").click();
       await openTarget();
       assert.equal(await nameField.inputValue(),create ? "" : "待覆盖角色");
       await fillFromFile();
@@ -1544,7 +1633,7 @@ async function verify(browser, width, scenario = 'console') {
         await formAction('创建房间').click();
         await page.getByText('123456', {exact:true}).waitFor();
         await formAction('退出房间').click();
-        await page.locator('.taro-model__confirm').click();
+        await page.locator('.confirm-modal-confirm').click();
         await page.locator('.room-page .tabs .action').filter({hasText:'加入房间'}).click();
         await formAction('加入房间').click();
         await page.getByText('请输入 6 位房间号', {exact:true}).waitFor();
@@ -2092,6 +2181,7 @@ async function verifySummaryFallback(browser) {
     if (!process.env.SHARE_ONLY && !process.env.AUTH_ONLY) {
       await verify(browser, 320, 'auth');
       await verify(browser, 320, 'records');
+      for (const lang of ['zh-CN', 'en']) await verify(browser, 320, 'scale-' + lang);
       await verifySummaryFallback(browser);
     }
     if (process.env.SHARE_ONLY !== '1') for (const width of widths) await verify(browser, width);

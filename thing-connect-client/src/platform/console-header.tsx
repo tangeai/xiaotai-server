@@ -47,7 +47,7 @@ export function ConsoleHeader() {
     return () => { alive = false; };
   }, []);
   return <header className='console-nav'><a className='console-brand' href='/devices'><img src={brandRobot} alt='' />{t('小钛控制台')}</a>
-    <nav>{token() && <><a href='/devices'>{t('我的设备')}</a><a href='/account'>{t('我的账号')}</a></>}
+    <nav className='console-links'>{token() && <><a className='console-link' href='/devices'>{t('我的设备')}</a><a className='console-link' href='/account'>{t('我的账号')}</a></>}
     {(!!links.length || canSwitch) && <details><summary>{t('更多')}</summary><div>{links.map(link => <a key={link.name + ':' + link.url} href={link.url} target='_blank' rel='noopener noreferrer'>{link.name}<span aria-hidden="true">↗</span></a>)}
       {canSwitch && <button className="console-language" type="button" onClick={toggle}>{language === 'en' ? '中文' : 'English'}</button>}</div></details>}</nav>
   </header>;

@@ -1,3 +1,4 @@
+import { confirmModal } from '../../platform/confirm-modal';
 import { tr } from '../../platform/translate';
 import { Documents } from '../../platform/knowledge-documents';
 import Taro from '@tarojs/taro';
@@ -90,7 +91,7 @@ export function RoleResources({ kind, selected, change, disabled, readonly, name
     if(locked.current || disabled)return;
     locked.current=true;setBusy(true);setError('');
     try {
-      const answer=await Taro.showModal({title:tr('删除') + ' ' + title,content:tr('确定删除“') + (item.name || item.id) + tr('”？删除前请确认其他角色的引用。'),confirmText:tr("删除"),confirmColor:'#fa5151'});
+      const answer=await confirmModal({title:tr('删除') + ' ' + title,content:tr('确定删除“') + (item.name || item.id) + tr('”？删除前请确认其他角色的引用。'),confirmText:tr("删除"),danger: true});
       if(!answer.confirm || !alive.current)return;
       await request(path+'/'+encodeURIComponent(item.id),'DELETE');
       if(alive.current){setOwned(rows=>rows.filter(r=>r.id!==item.id));change(selected.filter(id=>id!==item.id));}

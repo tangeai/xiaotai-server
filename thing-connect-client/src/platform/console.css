@@ -138,8 +138,20 @@ body,.taro_page { background:#f4f6f5 }
 .taro_router .taro_page.taro_page_show:has(.content-page, .account-page, .legal) {
   background-color: #f4f6f5;
 }
+.page.account-page .action,.page.contacts-page .action,.page.room-page .action,
+.page.history-page .action,.page.bind-page .action {min-height:44PX;white-space:normal;overflow-wrap:anywhere}
+.page .device-page-heading .title,.device-menu-copy,.device-more-subtitle {overflow-wrap:anywhere}
+.page.devices-page .device-feature-links .action {white-space:normal;overflow-wrap:anywhere}
+.page .account-links .action {gap:8PX;min-height:52PX;line-height:1.4;padding-block:8PX}
+.page .account-links .settings-chevron {flex:none}
+.page.bind-page .action,.page.room-page .action {line-height:1.4;padding-block:6PX}
+@media (max-width:420PX) {
+  .console-nav {position:sticky;flex-wrap:wrap;row-gap:0}
+  .console-links {max-width:100%;margin-left:auto}
+  .console-nav .console-links .console-link {white-space:normal;overflow-wrap:anywhere;min-width:0;min-height:44PX}
+  .taro_page,.taro_page_show {padding-top:0}
+}
 .contacts-page .tabs .action {
-  min-height: 36PX;
   white-space: normal;
   line-height: 1.25;
 }
@@ -216,20 +228,27 @@ body,.taro_page { background:#f4f6f5 }
   .page .plugin-doc {max-width:none}
 }
 
-.discard-confirmation {
+.confirm-modal,.discard-confirmation {
   box-sizing:border-box;width:min(320PX,calc(100% - 32PX));max-height:calc(100dvh - 32PX);overflow:auto;
   margin:auto;padding:22PX;border:0;border-radius:12PX;color:#202824;background:#fff;box-shadow:0 18PX 60PX #10241c33
 }
-.discard-confirmation::backdrop {background:#13231b66}
-.discard-confirmation-title {margin:0;font-size:18PX}
-.discard-confirmation-message {margin:12PX 0 20PX;font-size:14PX}
+.confirm-modal::backdrop,.discard-confirmation::backdrop {background:#13231b66}
+.confirm-modal-title:focus,.discard-confirmation-title:focus {outline:none}
+.confirm-modal-title,.discard-confirmation-title {margin:0;font-size:18PX}
+.confirm-modal-content,.discard-confirmation-message {margin:12PX 0 20PX;font-size:14PX}
 .discard-confirmation-actions {display:flex;gap:12PX}
-.discard-confirmation-button {
-  box-sizing:border-box;display:flex;align-items:center;justify-content:center;flex:1;min-width:0;min-height:44PX;
-  padding:0 12PX;border:0;border-radius:8PX;background:#eff3f1;color:#202824;
+.confirm-modal-button,.discard-confirmation-button {
+  box-sizing:border-box;display:flex;align-items:center;justify-content:center;flex:1;min-width:44PX;min-height:44PX;white-space:normal;overflow-wrap:anywhere;
+  padding:8PX 12PX;border:0;border-radius:8PX;background:#eff3f1;color:#202824;
   font-family:inherit;font-size:14PX;font-weight:500;cursor:pointer;appearance:none
 }
-.discard-confirmation-button:focus-visible {outline:2PX solid #11784d;outline-offset:2PX}
+.confirm-modal-button:focus-visible,.discard-confirmation-button:focus-visible {outline:2PX solid #11784d;outline-offset:2PX}
+.confirm-modal {width:min(340PX,calc(100vw - 32PX));padding:20PX;overflow-wrap:anywhere}
+.confirm-modal-content {white-space:pre-wrap}
+.confirm-modal-actions {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10PX}
+.confirm-modal-actions.is-single {grid-template-columns:minmax(0,1fr)}
+.confirm-modal-confirm {background:#07C160;color:#fff}
+.confirm-modal-confirm.is-danger {background:#C8332B}
 .discard-confirmation-discard {color:#ad3834;background:#fff0f0}
 @media (hover:hover) {
   .discard-confirmation-button:hover {background:#e1ebe6}

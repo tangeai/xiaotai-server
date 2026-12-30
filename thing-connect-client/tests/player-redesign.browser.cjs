@@ -38,15 +38,24 @@ function geometry() {
     }
     checked++;
   }
-  scrollTo(0, scroll);
   if (fields) fields.scrollTop = 0;
+  const stage = root.querySelector('.player-stage');
+  if (stage && getComputedStyle(stage).backgroundColor !== 'rgb(16, 25, 23)') issues.push(['stage background']);
   const left = root.querySelector('.connection');
   const right = root.querySelector('.talk-stop');
   if (left && right) {
     const a = rect(left), b = rect(right);
-    if (a.right > b.left || a.top !== b.top || a.height !== 28 || b.height !== 28)
+    if (a.right > b.left || a.top !== b.top || a.height !== 44 || b.height !== 44)
       issues.push(['pills', a.toJSON(), b.toJSON()]);
+    left.scrollIntoView({ block: 'center' });
+    for (const pill of [left, right]) {
+      const box = rect(pill);
+      for (const y of [box.top + 1, box.bottom - 1]) {
+        if (!pill.contains(document.elementFromPoint(box.x + box.width / 2, y))) issues.push(['pill hit', pill.className, y]);
+      }
+    }
   }
+  scrollTo(0, scroll);
   if (document.documentElement.scrollWidth > innerWidth) issues.push(['page']);
   return { checked, issues };
 }

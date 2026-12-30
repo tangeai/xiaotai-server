@@ -1,3 +1,4 @@
+import { confirmModal } from '../platform/confirm-modal';
 import { tr } from '../platform/translate';
 import Taro from '@tarojs/taro';
 import { useEffect, useRef, useState } from 'react';
@@ -137,7 +138,7 @@ export function useAlarmSubscription(device: string, enabled = true) {
         if (work.decision !== 'accept') {
           pending.current = undefined; setNotice(tr("保留原接收微信")); return;
         }
-        const choice = await Taro.showModal({ title: tr("替换接收微信"), content: tr("当前微信将用于接收本账号的提醒。它与其他账号的接收关联、本账号原有的接收关联都将解除。本账号下其他已授权设备需要重新授权。原关联中等待发送的提醒将停止。") });
+        const choice = await confirmModal({ title: tr("替换接收微信"), content: tr("当前微信将用于接收本账号的提醒。它与其他账号的接收关联、本账号原有的接收关联都将解除。本账号下其他已授权设备需要重新授权。原关联中等待发送的提醒将停止。") });
         if (!choice.confirm) { pending.current = undefined; setNotice(tr("已保留原接收微信")); return; }
         work.replaceApproved = true;
       }

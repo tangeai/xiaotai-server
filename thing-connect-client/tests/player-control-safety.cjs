@@ -161,20 +161,50 @@ async function safety(page, language, shot, engine) {
   await held('dpad_up', false);
   await page.mouse.up();
   assert.deepEqual((await drain()).filter(([, a]) => a !== 'hold_ping'), [['dpad_up', 'hold_start'], ['dpad_up', 'hold_stop']]);
-  // Two pointers, latest released first. Synthetic pointers have no browser capture.
-  const pointer = async (id, type, pointerId, dx, dy) => key(id).dispatchEvent(type, {
+  // TC-SRV-CTRL-006. Synthetic pointers have no browser capture.
+  const pointer = (id, type, pointerId, dx, dy) => key(id).dispatchEvent(type, {
     pointerType: 'touch', pointerId, button: 0, clientX: x + dx, clientY: y + dy,
   });
-  await pointer('dpad_up', 'pointerdown', 41, 0, -40);
-  await pointer('dpad_right', 'pointerdown', 42, 40, 0);
+  const release = (pointerId, type = 'pointerup') => page.evaluate(
+    ([id, event]) => window.dispatchEvent(new PointerEvent(event, { pointerId: id })), [pointerId, type]);
+  async function takeover() {
+    await pointer('dpad_up', 'pointerdown', 41, 0, -40);
+    await pointer('dpad_right', 'pointerdown', 42, 40, 0);
+    await held('dpad_right', true);
+  }
+  const transitions = async () => (await drain()).filter(([, action]) => action !== 'hold_ping');
+  const starts = [['dpad_up', 'hold_start'], ['dpad_right', 'hold_start']];
+  for (const event of ['pointercancel', 'pointerup']) {
+    await takeover();
+    await pointer('dpad_left', 'pointermove', 41, -40, 0);
+    await release(42, event);
+    assert.deepEqual(await transitions(), [...starts, ['dpad_right', 'hold_stop']]);
+    await held('dpad_right', false);
+    await held('dpad_up', false);
+    await pointer('dpad_up', 'pointermove', 41, 0, -40);
+    await page.waitForTimeout(260);
+    await pointer('dpad_down', 'pointermove', 41, 0, 40);
+    await release(41);
+    assert.deepEqual(await drain(), []);
+  }
+  await takeover();
+  await release(41);
+  assert.deepEqual(await transitions(), starts);
   await held('dpad_right', true);
-  await page.evaluate(() => window.dispatchEvent(new PointerEvent('pointercancel', { pointerId: 42 })));
-  await held('dpad_up', true);
-  await page.evaluate(() => window.dispatchEvent(new PointerEvent('pointerup', { pointerId: 41 })));
-  await held('dpad_up', false);
-  assert.deepEqual((await drain()).filter(([, a]) => a !== 'hold_ping'), [
-    ['dpad_up', 'hold_start'], ['dpad_right', 'hold_start'], ['dpad_up', 'hold_start'], ['dpad_up', 'hold_stop'],
-  ]);
+  await ping();
+  await release(42);
+  assert.deepEqual(await transitions(), [['dpad_right', 'hold_stop']]);
+
+  await key('k1').dispatchEvent('pointerdown', { button: 0, pointerId: 45 });
+  await takeover();
+  await release(42, 'pointercancel');
+  await release(41);
+  assert.deepEqual(await transitions(), [['k1', 'hold_start'], ...starts, ['dpad_right', 'hold_stop']]);
+  await held('k1', true);
+  await ping();
+  assert.ok((await drain()).every(([id, action]) => id === 'k1' && action === 'hold_ping'));
+  await release(45);
+  assert.deepEqual(await transitions(), [['k1', 'hold_stop']]);
   await key('k1').dispatchEvent('pointerdown', { button: 0, pointerId: 51 });
   await held('k1', true);
   await key('k1').dispatchEvent('pointerout', { pointerId: 51 });

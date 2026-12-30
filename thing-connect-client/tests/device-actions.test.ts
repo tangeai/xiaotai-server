@@ -15,7 +15,7 @@ function render(state: string, online: boolean, menu = false, voip?: Record<stri
   const values = [guest ? [] : [device], false, true, '', guest ? [device, otherShare] : [], '', '', { [device.device_id]: { state, serverSynced } }, menu ? device : undefined];
   let cursor = 0;
   const navigation: string[] = [], intents: string[] = [], tabActions: string[] = [], toasts: string[] = [];
-  const confirmations: string[] = [];
+  const confirmations: { content: string; confirmColor: string }[] = [];
   const cleanups: (() => void)[] = [];
   const removed: string[][] = [], cached: string[][] = [], updates = new Map<number, unknown>(), requests: string[] = [];
   class ApiError extends Error {
@@ -33,7 +33,7 @@ function render(state: string, online: boolean, menu = false, voip?: Record<stri
       const key = cursor++;
       return [key < values.length ? values[key] : initial, (value: unknown) => { updates.set(key, value); }];
     }, useRef: (current: unknown) => ({ current }), useEffect: (fn: () => void | (() => void)) => { const cleanup = fn(); if (cleanup) cleanups.push(cleanup); } },
-    '@tarojs/taro': { __esModule: true, default: { showModal: async ({ content }: { content: string }) => { confirmations.push(content); return { confirm: leaveCode !== undefined }; }, showToast: ({ title }: { title: string }) => { toasts.push(title); }, hideTabBar: async () => { tabActions.push('hide'); }, showTabBar: async () => { tabActions.push('show'); }, navigateTo: ({ url }: { url: string }) => { navigation.push(url); } }, useDidShow() {}, usePullDownRefresh() {} },
+    '@tarojs/taro': { __esModule: true, default: { showModal: async (options: typeof confirmations[number]) => { confirmations.push(options); return { confirm: leaveCode !== undefined }; }, showToast: ({ title }: { title: string }) => { toasts.push(title); }, hideTabBar: async () => { tabActions.push('hide'); }, showTabBar: async () => { tabActions.push('show'); }, navigateTo: ({ url }: { url: string }) => { navigation.push(url); } }, useDidShow() {}, usePullDownRefresh() {} },
     '@tarojs/components': { View: 'view', Text: 'text', Button: 'button' },
     '../../components/device-sharing': { DeviceSharingPanel: 'device-sharing-panel' },
     '../../components/ui': { Action: 'action', Field: 'field', Notice: 'notice', Sheet: 'sheet' },
@@ -165,7 +165,8 @@ test('解绑菜单和确认弹窗均说明清除两种授权', () => {
   const unbind = nodes(tree).find(n => n.props?.title === '解绑设备')!;
   assert.match(unbind.props.description, /微信通话和异常提醒授权/);
   unbind.props.onClick();
-  assert.match(confirmations[0], /微信通话和异常提醒授权/);
+  assert.equal(confirmations[0].confirmColor, '#C8332B');
+  assert.match(confirmations[0].content, /微信通话和异常提醒授权/);
 });
 
 test('小程序退出分享只清理已退出或失效的分享，其他错误保留重试', async () => {
@@ -173,6 +174,7 @@ test('小程序退出分享只清理已退出或失效的分享，其他错误�
     const page = render('authorized', true, true, undefined, true, code);
     const leave = nodes(page.tree).find(n => n.props?.title === '退出分享')!;
     leave.props.onClick();
+    assert.equal(page.confirmations[0].confirmColor, '#C8332B');
     await new Promise(resolve => setImmediate(resolve));
     assert.deepEqual(page.requests, ['DELETE /v1/user/device/shares/received/share/a']);
     assert.ok([...page.updates.values()].includes(message));
