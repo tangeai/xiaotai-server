@@ -21,7 +21,7 @@ function player(connect: () => Promise<void> = async () => {}, autoFrame = true,
   };
   const frame = () => emit('videoChannelMessage-11', { data: new Uint8Array(24).buffer });
   const sent: { action: string; req_id: string; control: string }[] = [];
-  let fail!: () => void;
+  const failuresByRequest: (() => void)[] = [];
   let connection!: Connection;
   class Connection {
     constructor() {
@@ -34,7 +34,7 @@ function player(connect: () => Promise<void> = async () => {}, autoFrame = true,
       sent.push(body);
       calls.push(body.action);
       return new Promise<void>((_, reject) => {
-        fail = () => reject(new Error('closed'));
+        failuresByRequest.push(() => reject(new Error('closed')));
       });
     }
     connect = connect;
@@ -102,7 +102,7 @@ function player(connect: () => Promise<void> = async () => {}, autoFrame = true,
       await mic.release;
     },
   }), [10, 20, 40]);
-  return { mic, session, calls, failures, sent, fail:()=>fail(), connection:()=>connection, signals, emit, frame, state: () => state };
+  return { mic, session, calls, failures, sent, fail:(index = -1) => failuresByRequest.at(index)!(), connection:()=>connection, signals, emit, frame, state: () => state };
 }
 
 test('disconnect releases subscriptions, stops talk and aborts the credential request', async () => {
@@ -874,7 +874,10 @@ test('a late microphone stop failure cancels a pending retry and discards the fr
 const heldKey = { ...defaults.keys[0], mode: 'hold' as const };
 const interrupted = '操作已自动停止，请松手后重按';
 function rejectControl(p: ReturnType<typeof player>, index: number, message = '', code?: number) {
-  const body = { ...p.sent.at(index), ok: false, active: true, message, code };
+  replyControl(p, index, { ok: false, active: true, message, code });
+}
+function replyControl(p: ReturnType<typeof player>, index: number, fields: object) {
+  const body = { ...p.sent.at(index), ...fields };
   p.connection().onCommand!({ commandId: 0x18005, data: new TextEncoder().encode(JSON.stringify(body)).buffer });
 }
 
@@ -890,6 +893,8 @@ test('slow start and latest ping failures stop only their own key once', async t
     h.press('center', heldKey, 'p2');
     t.mock.timers.tick(200);
     t.mock.timers.tick(200);
+    // A settled ping is stale. Merely sending another ping does not settle it.
+    replyControl(p, 2, { active: true });
     rejectControl(p, 2, 'stale');
     assert.equal(p.state().toast, undefined);
     rejectControl(p, index, message);
@@ -1002,5 +1007,100 @@ test('only normal close with active holds yields 40ms and immediate close flushe
     p.session.close(true);
     t.mock.timers.tick(40);
     assert.equal(p.calls.filter(c => c === 'disconnect').length, 1);
+  }
+});
+
+test('310ms ping failures stop at 510ms once even while a newer ping is outstanding', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  const p = player();
+  await p.session.start();
+  const connection = p.connection();
+  const send = connection.sendCommand.bind(connection);
+  connection.sendCommand = options => {
+    const result = send(options);
+    const index = p.sent.length - 1;
+    if (p.sent[index].action === 'hold_ping')
+      setTimeout(() => rejectControl(p, index, 'hold not active'), 310);
+    return result;
+  };
+  p.session.holds.press('k1', heldKey, 'p1');
+  for (const step of [200, 200, 109]) t.mock.timers.tick(step);
+  assert.equal(p.session.holds.isHeld('k1'), true);
+  t.mock.timers.tick(1);
+  assert.equal(p.session.holds.isHeld('k1'), false);
+  const notice = p.state().toast;
+  assert.equal(notice?.message, interrupted);
+  t.mock.timers.tick(860);
+  p.session.holds.release('p1');
+  t.mock.timers.tick(500);
+  assert.equal(p.state().toast, notice);
+  assert.deepEqual(p.sent.map(c => c.action), ['hold_start', 'hold_ping', 'hold_ping']);
+  p.session.close();
+});
+
+test('newer success fences stale state but never masks live start or ping failure', async t => {
+  t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] });
+  for (const failure of [0, 1]) {
+    const p = player();
+    await p.session.start();
+    p.session.holds.press('k1', heldKey, 'p1');
+    for (let i = 0; i < 3; i++) t.mock.timers.tick(200);
+    replyControl(p, 3, { ok: true, active: true, message: 'new' });
+    replyControl(p, 2, { ok: true, active: false, message: 'old' });
+    assert.equal(p.state().active?.k1, true);
+    assert.equal(p.state().toast?.message, 'new');
+    rejectControl(p, failure, 'hold not active');
+    assert.equal(p.session.holds.hasActive(), false);
+    assert.equal(p.state().toast?.message, interrupted);
+    assert.equal(p.state().active?.k1, false);
+    p.session.close();
+  }
+});
+
+test('bounded window evicts oldest pings only and preserves unacknowledged start', async t => {
+  t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] });
+  for (const failure of [0, 70]) {
+    const p = player();
+    await p.session.start();
+    p.session.holds.press('k1', heldKey, 'p1');
+    for (let i = 0; i < 100; i++) t.mock.timers.tick(200);
+    for (let i = 1; i < 70; i++) rejectControl(p, i);
+    assert.equal(p.state().toast, undefined);
+    assert.equal(p.session.holds.hasActive(), true);
+    rejectControl(p, failure);
+    assert.equal(p.session.holds.hasActive(), false);
+    p.session.close();
+  }
+});
+
+test('old pings and transport failures cannot cross re-press, direction return, config or session', async t => {
+  t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] });
+  for (const mode of ['repress', 'turn', 'config', 'restart']) {
+    const p = player();
+    await p.session.start();
+    const h = p.session.holds;
+    h.press('dpad_up', heldKey, 'p1');
+    t.mock.timers.tick(200);
+    if (mode === 'repress') h.release('p1');
+    if (mode === 'turn') h.press('dpad_right', heldKey, 'p1');
+    if (mode === 'config') p.session.updateControls(p.state().epoch!, p.state().controls!);
+    if (mode === 'restart') await p.session.start();
+    h.press('dpad_up', heldKey, 'p1');
+    h.press('k1', heldKey, 'p2');
+    rejectControl(p, 1);
+    p.fail(0);
+    await Promise.resolve();
+    assert.equal(p.state().toast, undefined);
+    assert.equal(h.isHeld('dpad_up'), true);
+    t.mock.timers.tick(200);
+    const ping = p.sent.length - 2;
+    assert.equal(p.sent[ping].control, 'dpad_up');
+    t.mock.timers.tick(200);
+    p.fail(ping);
+    await Promise.resolve();
+    assert.equal(h.isHeld('dpad_up'), false);
+    assert.equal(h.isHeld('k1'), true);
+    assert.equal(p.state().toast?.message, interrupted);
+    p.session.close(true);
   }
 });

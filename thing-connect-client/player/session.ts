@@ -17,7 +17,14 @@ export interface Credential { player_controls?:ControlsView; in_call?:boolean; t
 type ConnectionState = { state: string };
 type MediaEvent = 'audioChannelMessage' | `videoChannelMessage-${number}`;
 
-interface RequestInfo { reqId: string; action: Action; seq: number }
+interface RequestInfo { action: Action; seq: number; holdSeq?: number }
+interface PendingControl {
+  holdSeq?: number;
+  lastAppliedSeq: number;
+  requests: Map<string, RequestInfo>;
+}
+// Firmware may omit receipts altogether. Reserve the start until it settles.
+const maxPendingRequests = 32;
 const stopped = '操作已自动停止，请松手后重按';
 
 export interface Connection {
@@ -146,7 +153,7 @@ export class MediaSession {
     },
   );
   private sequence = 0;
-  private pending = new Map<string, { start?: RequestInfo; latest?: RequestInfo }>();
+  private pending = new Map<string, PendingControl>();
   private audioErrorTimer?: ReturnType<typeof setTimeout>;
   private toastTimer?: ReturnType<typeof setTimeout>;
   private readingReceipt = false;
@@ -198,15 +205,29 @@ export class MediaSession {
       }
     }
     const seq = ++this.sequence, ts = Date.now(), req_id = 'ctl-' + seq + '-' + ts;
-    const latest = { reqId: req_id, action, seq };
-    const start = action === 'hold_start' ? latest :
-      action === 'hold_ping' ? this.pending.get(control)?.start : undefined;
-    this.pending.set(control, { start, latest });
+    let pending = this.pending.get(control);
+    if (action === 'hold_ping') {
+      if (pending?.holdSeq === undefined) return;
+      if (pending.requests.size >= maxPendingRequests) {
+        for (const [id, request] of pending.requests) {
+          if (request.action === 'hold_ping') {
+            pending.requests.delete(id);
+            break;
+          }
+        }
+      }
+    } else {
+      pending = {
+        holdSeq: action === 'hold_start' ? seq : undefined,
+        lastAppliedSeq: 0,
+        requests: new Map(),
+      };
+      this.pending.set(control, pending);
+    }
+    pending.requests.set(req_id, { action, seq, holdSeq: pending.holdSeq });
     const data = new TextEncoder().encode(JSON.stringify({ req_id, control, action, field, value, seq, ts }));
     const failed = () => {
-      const pending = this.pending.get(control);
-      if (this.resources?.connection !== connection ||
-          (pending?.start?.seq !== seq && pending?.latest?.seq !== seq)) return;
+      if (this.resources?.connection !== connection || !this.pending.get(control)?.requests.has(req_id)) return;
       this.pending.delete(control);
       if (action === 'hold_stop') return;
       if (action !== 'click') this.holds.stopControl(control);
@@ -225,11 +246,11 @@ export class MediaSession {
       const { control, req_id, active, message, ok, code } = JSON.parse(new TextDecoder().decode(data));
       const pending = this.pending.get(control);
       if (!pending || typeof req_id !== 'string') return;
-      const request = pending.start?.reqId === req_id ? pending.start : pending.latest;
-      if (!request || request.reqId !== req_id) return;
-      if (pending.start === request) delete pending.start;
-      if (pending.latest === request) delete pending.latest;
-      if (!pending.start && !pending.latest) this.pending.delete(control);
+      const request = pending.requests.get(req_id);
+      if (!request || request.holdSeq !== pending.holdSeq) return;
+      pending.requests.delete(req_id);
+      // Keep the generation even if all heartbeats have been acknowledged.
+      if (pending.holdSeq === undefined) this.pending.delete(control);
 
       const { action } = request;
       const text = typeof message === 'string' ? message.trim() : '';
@@ -241,6 +262,9 @@ export class MediaSession {
           ? stopped : text);
         return;
       }
+      // A live hold failure is terminal even after a newer successful receipt.
+      if (request.seq < pending.lastAppliedSeq) return;
+      pending.lastAppliedSeq = request.seq;
       if (action === 'hold_stop' && ok === false && (terminal || !text)) return;
       if (typeof active === 'boolean') this.emit({ active: { ...this.state.active, [control]: active } });
       if (text || typeof ok === 'boolean') this.feedback(text || (ok ? '操作成功' : '操作失败'), ok === false);

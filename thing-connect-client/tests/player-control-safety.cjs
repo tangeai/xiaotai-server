@@ -189,6 +189,69 @@ async function safety(page, language, shot, engine) {
 }
 
 module.exports = async browser => {
-  for (const language of ['zh-CN', 'en'])
+  for (const language of ['zh-CN', 'en']) {
+    await latePing(browser, language);
     for (const [w, h] of [[320, 568], [390, 844], [1280, 800]]) await check(browser, w, h, language);
+  }
 };
+
+async function latePing(browser, language) {
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  const engine = browser.browserType().name();
+  try {
+    await page.addInitScript(() => { localStorage.token = 'fixture'; });
+    await routePlayer(page.context(), { up_video_mt: [] }, {
+      player_controls: { effective: { ...defaults, default_collapsed: false } },
+    }, language);
+    await page.goto(app + '/player?device_id=one');
+    await page.waitForFunction(() => !!window.feed);
+    await page.evaluate(() => window.feed(10, 2, new Uint8Array(320)));
+    await page.locator('[data-control=dpad_up]:enabled').waitFor();
+    await page.clock.install({ time: 100000 });
+    await page.clock.pauseAt(101000);
+    await page.evaluate(() => {
+      const start = Date.now();
+      window.timeline = [];
+      window.notices = [];
+      const log = (action, seq) => window.timeline.push([Date.now() - start, action, seq]);
+      window.commands.push = function (command) {
+        log(command.action, command.seq);
+        if (command.action === 'hold_ping') setTimeout(() => {
+          log('failure', command.seq);
+          window.receipt({ ...command, ok: false, message: 'hold not active' });
+        }, 310);
+        return Array.prototype.push.call(this, command);
+      };
+      new MutationObserver(() => {
+        const toast = document.querySelector('.control-toast');
+        if (toast && toast !== window.lastToast) window.notices.push([Date.now() - start, toast.textContent]);
+        window.lastToast = toast;
+      }).observe(document.body, { childList: true, subtree: true });
+    });
+    const held = () => page.locator('[data-control=dpad_up]').getAttribute('data-held');
+    await page.keyboard.down('ArrowUp');
+    await page.clock.runFor(509);
+    assert.equal(await held(), 'true');
+    await page.clock.runFor(1);
+    const first = await held();
+    await page.clock.runFor(860);
+    const beforeRelease = await held();
+    await page.keyboard.up('ArrowUp');
+    await page.clock.runFor(500);
+    const trace = await page.evaluate(() => ({ timeline: window.timeline, notices: window.notices }));
+    const evidence = JSON.stringify({ engine, language, first, beforeRelease, ...trace });
+    console.log('late-ping', evidence);
+    const fs = require('node:fs');
+    fs.mkdirSync(output, { recursive: true });
+    fs.writeFileSync(path.join(output, engine + '-' + language + '-late-ping.json'), evidence);
+    assert.equal(first, 'false');
+    assert.equal(beforeRelease, 'false');
+    assert.deepEqual(trace.timeline, [[0, 'hold_start', 1], [200, 'hold_ping', 2], [400, 'hold_ping', 3],
+      [510, 'failure', 2], [710, 'failure', 3]]);
+    assert.deepEqual(trace.notices, [[510, language === 'en'
+      ? 'Control stopped automatically. Release and press again.' : '操作已自动停止，请松手后重按']]);
+  } finally {
+    await page.close();
+  }
+}
+module.exports.latePing = latePing;
