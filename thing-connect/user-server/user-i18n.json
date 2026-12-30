@@ -512,6 +512,8 @@
   "关闭声音": "Mute",
   "请重新登录": "Sign in again.",
   "会话已结束": "Session ended.",
+  "操作已自动停止，请松手后重按": "Control stopped automatically. Release and press again.",
+  "控制通道繁忙，请稍后重试": "Control channel busy. Try again later.",
   "操作失败": "Action failed",
   "请求失败": "Request failed.",
   "手机号": "Mobile number",

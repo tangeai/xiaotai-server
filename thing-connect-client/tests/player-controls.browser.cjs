@@ -257,8 +257,8 @@ async function ownerPreference(browser, mini) {
     await checkToggle(page, true);
     await edit.click();
     assert.equal(await checkbox.isChecked(), false);
-    page.once('dialog', dialog => dialog.accept());
     await page.getByText('恢复设备默认').click();
+    await page.locator('.control-confirm .primary').click();
     await checkbox.waitFor({ state: 'hidden' });
     assert.deepEqual(writes[1], { device_id: 'one', reset: true });
     await reenter();
@@ -472,8 +472,8 @@ async function run(browser, mini, guest, labels = '') {
   await page.getByText('保存', { exact: true }).click();
   await page.getByText('Test', { exact: true }).waitFor();
   await edit.click();
-  page.once('dialog', (dialog) => dialog.accept());
   await page.getByText('恢复设备默认').click();
+  await page.locator('.control-confirm .primary').click();
   await page.getByText('重置', { exact: true }).waitFor();
   assert.deepEqual(writes[1], { device_id: 'one', reset: true });
   const cdp = await page.context().newCDPSession(page);
@@ -853,6 +853,7 @@ async function overlappingConfirm(browser, mini, width, height, id) {
 async function hardwareMatrix(engine) {
   const browser = await engine.launch();
   try {
+    await require('./player-control-safety.cjs')(browser);
     for (const mini of [false, true]) {
       for (const [width, height, id] of [
         [640, 360, 'k2'], [568, 320, 'k2'], [568, 320, 'center'], [844, 390, 'k4'], [400, 320, 'k4'],

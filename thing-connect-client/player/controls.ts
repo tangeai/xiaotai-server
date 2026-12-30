@@ -66,6 +66,8 @@ export class Holds {
     string,
     { sources: Set<string>; timer: ReturnType<typeof setInterval>; button: ButtonConfig }
   >();
+  // Map insertion order gives the most recently pressed direction priority.
+  private steering = new Map<string, { control: string; button: ButtonConfig }>();
   private send: Send;
   private changed?: (control: string) => void;
   constructor(send: Send, changed?: (control: string) => void) {
@@ -81,18 +83,51 @@ export class Holds {
       this.send(control, 'click', b.field, b.value);
       return;
     }
-    const current = this.held.get(control);
-    if (current) {
-      current.sources.add(source);
+    if (control.startsWith('dpad_')) {
+      if (this.steering.get(source)?.control === control) return;
+      this.steering.delete(source);
+      this.steering.set(source, { control, button: b });
+      this.updateDirection();
       return;
     }
-    const timer = setInterval(() => this.send(control, 'hold_ping', b.field, b.value), 250);
-    this.held.set(control, { sources: new Set([source]), button: b, timer });
-    this.send(control, 'hold_start', b.field, b.value);
+    const current = this.held.get(control);
+    if (current) current.sources.add(source);
+    else this.start(control, b, new Set([source]));
+  }
+  hasActive() {
+    return this.held.size > 0;
+  }
+  isSteering(source: string) {
+    return this.steering.has(source);
+  }
+  private start(control: string, button: ButtonConfig, sources: Set<string>) {
+    const { field, value } = button;
+    const timer = setInterval(() => this.send(control, 'hold_ping', field, value), 200);
+    this.held.set(control, { sources, button, timer });
+    this.send(control, 'hold_start', field, value);
     this.changed?.(control);
   }
+  private updateDirection() {
+    const next = [...this.steering.values()].at(-1);
+    const current = [...this.held.keys()].find(id => id.startsWith('dpad_'));
+    if (current === next?.control) return;
+    if (current) this.stop(current, !next);
+    if (next) this.start(next.control, next.button, new Set());
+  }
   release(source: string) {
+    if (this.steering.delete(source)) this.updateDirection();
     for (const [id, h] of this.held) if (h.sources.delete(source) && !h.sources.size) this.stop(id, true);
+  }
+  releaseKeyboard() {
+    // Remove all keyboard sources before considering a fallback direction.
+    for (const source of this.steering.keys()) if (!source.startsWith('p')) this.steering.delete(source);
+    this.updateDirection();
+    for (const h of this.held.values())
+      for (const source of h.sources) if (!source.startsWith('p')) this.release(source);
+  }
+  stopControl(control: string, notify = false) {
+    if (this.isHeld(control) && control.startsWith('dpad_')) this.steering.clear();
+    this.stop(control, notify);
   }
   private stop(id: string, notify: boolean) {
     const h = this.held.get(id);
@@ -103,6 +138,7 @@ export class Holds {
     this.changed?.(id);
   }
   clear(notify = true) {
+    this.steering.clear();
     for (const id of this.held.keys()) this.stop(id, notify);
   }
 }

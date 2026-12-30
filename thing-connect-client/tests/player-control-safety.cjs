@@ -1,0 +1,194 @@
+const assert = require('node:assert/strict');
+const path = require('node:path');
+const { app, routePlayer } = require('./player-transport.cjs');
+const { defaults } = require('../player/controls.ts');
+
+const output = path.resolve(__dirname, '../../output/playwright/issue-161');
+const green = 'rgb(8, 122, 65)';
+
+async function check(browser, width, height, language) {
+  const engine = browser.browserType().name();
+  const name = [engine, language, width + 'x' + height].join('-');
+  const page = await browser.newPage({ hasTouch: true, viewport: { width, height } });
+  page.setDefaultTimeout(6000);
+  const effective = structuredClone(defaults);
+  effective.default_collapsed = false;
+  effective.center.mode = effective.keys[0].mode = 'hold';
+  effective.keys[1].mode = 'confirm';
+  const loc = selector => page.locator(selector);
+  const shot = phase => page.screenshot({ path: path.join(output, name + '-' + phase + '.png') });
+  async function modal(phase, selector, title) {
+    const dialog = loc(selector);
+    // Include the delayed compatibility mouse events after the opening touch.
+    await page.waitForTimeout(350);
+    await dialog.locator(title + ':focus').waitFor();
+    await shot(phase);
+    const result = await dialog.evaluate(el => {
+      const buttons = [...el.lastElementChild.querySelectorAll('button')];
+      const [a, b] = buttons.map(button => button.getBoundingClientRect());
+      const overflow = [...el.querySelectorAll('p, strong, button, summary, label')].filter(node =>
+        node.scrollWidth > node.clientWidth + 1 || node.scrollHeight > node.clientHeight + 1 ||
+        node.getBoundingClientRect().right > innerWidth + 1 || node.getBoundingClientRect().left < -1);
+      return {
+        outline: getComputedStyle(document.activeElement).outlineStyle,
+        equal: Math.abs(a.width - b.width) < 1 && Math.abs(b.left - a.right - 10) < 1,
+        colors: [getComputedStyle(buttons[0]).color, getComputedStyle(buttons[1]).backgroundColor, getComputedStyle(buttons[1]).color],
+        overflow: overflow.map(node => node.textContent),
+      };
+    });
+    assert.deepEqual(result, { outline: 'none', equal: true, colors: ['rgb(20, 44, 41)', green, 'rgb(255, 255, 255)'], overflow: [] });
+    // macOS WebKit uses Option+Tab to include buttons in keyboard navigation.
+    await page.keyboard.press(engine === 'webkit' && process.platform === 'darwin' ? 'Alt+Tab' : 'Tab');
+    assert.deepEqual(await dialog.evaluate(el => {
+      const target = document.activeElement, css = getComputedStyle(target);
+      return [el.contains(target), target.tagName, css.outlineStyle, css.outlineColor];
+    }), [true, 'BUTTON', 'solid', green]);
+    await shot(phase + '-tab');
+  }
+  const escape = async selector => {
+    await page.keyboard.press('Escape');
+    await loc(selector).waitFor({ state: 'hidden' });
+  };
+  try {
+    await page.addInitScript(() => { localStorage.token = 'fixture'; });
+    await routePlayer(page.context(), { up_video_mt: [] }, { player_controls: { can_edit: true, effective } }, language);
+    await page.goto(app + '/player?device_id=one');
+    await page.waitForFunction(() => !!window.feed);
+    await page.evaluate(() => window.feed(10, 2, new Uint8Array(320)));
+    await loc('.talk:enabled').tap();
+    await modal('talk', '.consent[open]', '#consent-title');
+    await escape('.consent[open]');
+    await loc('[data-control=k2]').tap();
+    await modal('key', '.control-confirm', '#question');
+    await escape('.control-confirm');
+    await loc('.hardware-card .hardware-title button').tap();
+    await modal('drawer', '.drawer', 'strong');
+    await loc('.drawer .hardware-title:last-child button:first-child').tap();
+    await modal('reset', '.control-confirm', '#reset-question');
+    await escape('.control-confirm');
+    assert.equal(await loc('.drawer[open]').count(), 1);
+    await escape('.drawer');
+    if (width === 390) await safety(page, language, shot, engine);
+    console.log(name, 'four touch titles, button geometry, Tab and Escape passed');
+  } finally {
+    await page.close();
+  }
+}
+
+async function safety(page, language, shot, engine) {
+  const key = id => page.locator('[data-control=' + id + ']');
+  const drain = () => page.evaluate(() => window.commands.splice(0).map(c => [c.control, c.action]));
+  const kb = page.keyboard;
+  const ping = () => page.waitForFunction(() => window.commands.at(-1)?.action === 'hold_ping');
+  const fail = index => page.evaluate(i => window.receipt({ ...window.commands.at(i), ok: false, message: 'hold not active' }), index);
+  const held = async (id, value) => {
+    await page.locator('[data-control=' + id + '][data-held=' + value + ']').waitFor();
+    assert.equal(await key(id).evaluate(node => getComputedStyle(node).backgroundColor), value ? green : 'rgb(242, 245, 243)');
+  };
+  const toast = page.locator('.control-toast');
+  await kb.press('ArrowUp');
+  await fail(-1);
+  assert.equal(await toast.count(), 0);
+  await drain();
+  await kb.down('ArrowUp');
+  await ping();
+  await fail(-1);
+  await held('dpad_up', false);
+  await toast.waitFor();
+  assert.equal(await toast.textContent(), language === 'en'
+    ? 'Control stopped automatically. Release and press again.' : '操作已自动停止，请松手后重按');
+  await shot('interrupted');
+  await drain();
+  await page.waitForTimeout(480);
+  await kb.up('ArrowUp');
+  assert.deepEqual(await drain(), []);
+  await kb.down('ArrowUp');
+  await kb.down('ArrowRight');
+  await kb.up('ArrowUp');
+  await held('dpad_right', true);
+  await ping();
+  await kb.up('ArrowRight');
+  const steps = (await drain()).filter(([, a]) => a !== 'hold_ping');
+  assert.deepEqual(steps, [['dpad_up', 'hold_start'], ['dpad_right', 'hold_start'], ['dpad_right', 'hold_stop']]);
+
+  const r = await page.locator('.wheel').boundingBox();
+  const x = r.x + r.width / 2, y = r.y + r.height / 2;
+  const cdp = engine === 'chromium' && await page.context().newCDPSession(page);
+  const touch = (type, x, y) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: x ? [{ x, y, id: 1 }] : [] });
+  if (cdp) await touch('touchStart', x, y - 40);
+  else { await page.mouse.move(x, y - 40); await page.mouse.down(); }
+  await held('dpad_up', true);
+  for (const [dx, dy] of [[40, -40], [52, 0]]) {
+    if (cdp) await touch('touchMove', x + dx, y + dy);
+    else await page.mouse.move(x + dx, y + dy);
+  }
+  await held('dpad_right', true);
+  await shot('slide');
+  await ping();
+  if (cdp) await touch('touchMove', x, y);
+  else await page.mouse.move(x, y);
+  await held('dpad_right', false);
+  if (cdp) await touch('touchEnd');
+  else await page.mouse.up();
+  const slide = await drain();
+  assert.deepEqual(slide.filter(([, a]) => a !== 'hold_ping'), steps);
+  console.log(engine, language, 'slide', slide);
+  for (const id of ['center', 'k1']) {
+    await key(id).focus();
+    for (const modifier of ['Meta', 'Alt', 'Control']) await kb.press(modifier + '+Enter');
+    await key(id).dispatchEvent('keydown', { code: 'Space', isComposing: true });
+    assert.deepEqual(await drain(), []);
+    await kb.down('Space');
+    await held(id, true);
+    await shot(id);
+    if (id === 'center') await kb.press('Meta');
+    else await page.evaluate(() => window.dispatchEvent(new Event('scroll')));
+    await kb.up('Space');
+    assert.equal(await key(id).getAttribute('data-held'), 'false');
+    assert.deepEqual((await drain()).filter(([, a]) => a !== 'hold_ping'), [[id, 'hold_start'], [id, 'hold_stop']]);
+  }
+  await kb.down('ArrowLeft');
+  await ping();
+  await page.evaluate(() => window.receipt({ ...window.commands[0], ok: false, message: '限位' }));
+  await held('dpad_left', false);
+  await kb.up('ArrowLeft');
+  assert.equal(await toast.textContent(), '限位');
+  assert.ok((await drain()).every(([, action]) => action !== 'hold_stop'));
+  await page.mouse.move(x, y - 40);
+  await page.mouse.down();
+  await page.mouse.move(x, y - 81);
+  await held('dpad_up', false);
+  await page.mouse.up();
+  assert.deepEqual((await drain()).filter(([, a]) => a !== 'hold_ping'), [['dpad_up', 'hold_start'], ['dpad_up', 'hold_stop']]);
+  // Two pointers, latest released first. Synthetic pointers have no browser capture.
+  const pointer = async (id, type, pointerId, dx, dy) => key(id).dispatchEvent(type, {
+    pointerType: 'touch', pointerId, button: 0, clientX: x + dx, clientY: y + dy,
+  });
+  await pointer('dpad_up', 'pointerdown', 41, 0, -40);
+  await pointer('dpad_right', 'pointerdown', 42, 40, 0);
+  await held('dpad_right', true);
+  await page.evaluate(() => window.dispatchEvent(new PointerEvent('pointercancel', { pointerId: 42 })));
+  await held('dpad_up', true);
+  await page.evaluate(() => window.dispatchEvent(new PointerEvent('pointerup', { pointerId: 41 })));
+  await held('dpad_up', false);
+  assert.deepEqual((await drain()).filter(([, a]) => a !== 'hold_ping'), [
+    ['dpad_up', 'hold_start'], ['dpad_right', 'hold_start'], ['dpad_up', 'hold_start'], ['dpad_up', 'hold_stop'],
+  ]);
+  await key('k1').dispatchEvent('pointerdown', { button: 0, pointerId: 51 });
+  await held('k1', true);
+  await key('k1').dispatchEvent('pointerout', { pointerId: 51 });
+  await held('k1', false);
+  await drain();
+  await page.evaluate(() => { window.rejectControl = true; });
+  await kb.down('ArrowUp');
+  await page.waitForTimeout(450);
+  await kb.up('ArrowUp');
+  assert.deepEqual(await drain(), [['dpad_up', 'hold_start']]);
+  assert.equal(await toast.textContent(), language === 'en'
+    ? 'Control stopped automatically. Release and press again.' : '操作已自动停止，请松手后重按');
+}
+
+module.exports = async browser => {
+  for (const language of ['zh-CN', 'en'])
+    for (const [w, h] of [[320, 568], [390, 844], [1280, 800]]) await check(browser, w, h, language);
+};

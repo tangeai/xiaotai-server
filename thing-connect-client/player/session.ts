@@ -17,7 +17,11 @@ export interface Credential { player_controls?:ControlsView; in_call?:boolean; t
 type ConnectionState = { state: string };
 type MediaEvent = 'audioChannelMessage' | `videoChannelMessage-${number}`;
 
+interface RequestInfo { reqId: string; action: Action; seq: number }
+const stopped = '操作已自动停止，请松手后重按';
+
 export interface Connection {
+  cmdChannel?: { readyState?: string; bufferedAmount?: number } | null;
   connect(options: { deviceId: string; token: string }): Promise<void>;
   disconnect(): unknown;
   sendCommand?(options: { commandId: number; data: Uint8Array }): Promise<unknown>;
@@ -138,11 +142,11 @@ export class MediaSession {
   readonly holds = new Holds(
     (...args) => this.sendControl(...args),
     (control) => {
-      if (control.startsWith('dpad_')) this.emit({});
+      this.emit(this.holds.isHeld(control) ? {} : { active: { ...this.state.active, [control]: false } });
     },
   );
   private sequence = 0;
-  private latest = new Map<string, string>();
+  private pending = new Map<string, { start?: RequestInfo; latest?: RequestInfo }>();
   private audioErrorTimer?: ReturnType<typeof setTimeout>;
   private toastTimer?: ReturnType<typeof setTimeout>;
   private readingReceipt = false;
@@ -166,43 +170,80 @@ export class MediaSession {
     this.toastTimer = timer;
   }
 
+  private feedback(message: string, warning = true) {
+    this.emit({ toast: { message: message.slice(0, 160), warning } });
+    this.scheduleReceiptDismissal();
+  }
+
   private sendControl(control: string, action: Action, field: string, value: string) {
     const { connected, connecting, inCall } = this.state;
     const connection = this.resources?.connection;
-    if (!connected || connecting || inCall || !connection?.sendCommand) {
+    const channel = connection?.cmdChannel;
+    if (!connected || connecting || inCall || !connection?.sendCommand || (channel && channel.readyState !== 'open')) {
+      this.pending.clear();
       this.holds.clear(false);
       return;
     }
-    const seq = ++this.sequence,
-      ts = Date.now(),
-      req_id = 'ctl-' + seq + '-' + ts;
-    this.latest.set(control, req_id);
+    if (action === 'hold_start' && control.startsWith('dpad_')) {
+      for (const id of this.pending.keys()) if (id.startsWith('dpad_')) this.pending.delete(id);
+    }
+    const buffered = channel?.bufferedAmount;
+    if (typeof buffered === 'number') {
+      if (action === 'hold_ping' && buffered > 16 * 1024) return;
+      if ((action === 'click' || action === 'hold_start') && buffered > 64 * 1024) {
+        this.pending.delete(control);
+        this.holds.stopControl(control);
+        this.feedback('控制通道繁忙，请稍后重试');
+        return;
+      }
+    }
+    const seq = ++this.sequence, ts = Date.now(), req_id = 'ctl-' + seq + '-' + ts;
+    const latest = { reqId: req_id, action, seq };
+    const start = action === 'hold_start' ? latest :
+      action === 'hold_ping' ? this.pending.get(control)?.start : undefined;
+    this.pending.set(control, { start, latest });
     const data = new TextEncoder().encode(JSON.stringify({ req_id, control, action, field, value, seq, ts }));
     const failed = () => {
-      if (this.resources?.connection === connection) this.holds.clear();
+      const pending = this.pending.get(control);
+      if (this.resources?.connection !== connection ||
+          (pending?.start?.seq !== seq && pending?.latest?.seq !== seq)) return;
+      this.pending.delete(control);
+      if (action === 'hold_stop') return;
+      if (action !== 'click') this.holds.stopControl(control);
+      this.feedback(action === 'click' ? '操作失败' : stopped);
     };
     try {
+      // The SDK promise may remain pending on success.
       void connection.sendCommand({ commandId: 0x18004, data }).catch(failed);
     } catch {
       failed();
     }
   }
+
   private receipt(data: ArrayBuffer) {
     try {
-      const { control, req_id, active, message, ok } = JSON.parse(new TextDecoder().decode(data));
-      if (typeof req_id !== 'string' || this.latest.get(control) !== req_id) return;
-      this.latest.delete(control);
-      if (typeof active === 'boolean') this.emit({ active: { ...this.state.active, [control]: active } });
-      if ((typeof message === 'string' && message) || typeof ok === 'boolean') {
-        this.emit({
-          toast: {
-            message:
-              typeof message === 'string' && message ? message.slice(0, 160) : ok ? '操作成功' : '操作失败',
-            warning: ok === false,
-          },
-        });
-        this.scheduleReceiptDismissal();
+      const { control, req_id, active, message, ok, code } = JSON.parse(new TextDecoder().decode(data));
+      const pending = this.pending.get(control);
+      if (!pending || typeof req_id !== 'string') return;
+      const request = pending.start?.reqId === req_id ? pending.start : pending.latest;
+      if (!request || request.reqId !== req_id) return;
+      if (pending.start === request) delete pending.start;
+      if (pending.latest === request) delete pending.latest;
+      if (!pending.start && !pending.latest) this.pending.delete(control);
+
+      const { action } = request;
+      const text = typeof message === 'string' ? message.trim() : '';
+      const terminal = code === 4001 || (code == null && /\bhold\s+not\s+active\b/i.test(text));
+      if (ok === false && (action === 'hold_start' || action === 'hold_ping')) {
+        this.pending.delete(control);
+        this.holds.stopControl(control);
+        this.feedback(terminal || !text || (action === 'hold_ping' && /[a-z]/i.test(text) && !/\p{Script=Han}/u.test(text))
+          ? stopped : text);
+        return;
       }
+      if (action === 'hold_stop' && ok === false && (terminal || !text)) return;
+      if (typeof active === 'boolean') this.emit({ active: { ...this.state.active, [control]: active } });
+      if (text || typeof ok === 'boolean') this.feedback(text || (ok ? '操作成功' : '操作失败'), ok === false);
     } catch {
       /* Ignore malformed optional device feedback. */
     }
@@ -210,7 +251,7 @@ export class MediaSession {
   updateControls(epoch: number, controls: ControlsView) {
     if (this.generation !== epoch || !this.state.controls?.can_edit) return;
     this.holds.clear();
-    this.latest.clear();
+    this.pending.clear();
     this.emit({ controls, active: {} });
   }
   private emit(patch: Partial<PlayerState>) {
@@ -274,7 +315,7 @@ export class MediaSession {
 
   async start() {
     if (this.state.connecting && !this.state.reconnecting) return;
-    this.close();
+    this.close(true);
     if (!this.device) return this.emit({ fatal: true, message: new WatchFatalError().message });
     this.emit({ connecting: true, fatal: false, message: '正在连接设备…' });
     await this.connect();
@@ -574,17 +615,27 @@ export class MediaSession {
     }
     return this.finishTalk(attempt, failure);
   }
-  close() {
+  private pendingDisconnects = new Map<Connection, ReturnType<typeof setTimeout>>();
+
+  close(immediate = false) {
+    if (immediate) {
+      for (const [connection, timer] of this.pendingDisconnects) {
+        clearTimeout(timer);
+        safely(() => connection.disconnect());
+      }
+      this.pendingDisconnects.clear();
+    }
     this.retries = 0;
     this.clearFrame();
-    this.teardown(false);
+    this.teardown(false, immediate);
   }
-  private teardown(reconnecting: boolean) {
+  private teardown(reconnecting: boolean, immediate = false) {
     clearTimeout(this.retryTimer);
     clearTimeout(this.audioErrorTimer);
     this.denialWatch?.abort();
+    const hadActiveHolds = this.holds.hasActive();
     this.holds.clear();
-    this.latest.clear();
+    this.pending.clear();
     clearTimeout(this.toastTimer);
     this.toastTimer = undefined;
     this.readingReceipt = false;
@@ -602,7 +653,13 @@ export class MediaSession {
       if (r.audioSubscribed) safely(() => r.connection.unsubscribeAudio({ streamId: r.ids.upAudio }));
       safely(() => r.audio.detach());
       safely(() => r.video?.detach());
-      safely(() => r.connection.disconnect());
+      const disconnect = () => safely(() => r.connection.disconnect());
+      if (hadActiveHolds && !reconnecting && !immediate) {
+        this.pendingDisconnects.set(r.connection, setTimeout(() => {
+          this.pendingDisconnects.delete(r.connection);
+          disconnect();
+        }, 40));
+      } else disconnect();
     }
     this.emit({
       epoch: undefined,

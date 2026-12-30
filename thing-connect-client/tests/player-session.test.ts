@@ -27,6 +27,7 @@ function player(connect: () => Promise<void> = async () => {}, autoFrame = true,
     constructor() {
       connection = this;
     }
+    cmdChannel?: { readyState?: string; bufferedAmount?: number };
     onCommand?: (command: { commandId: number; data: ArrayBuffer | null }) => void;
     sendCommand({ data }: { data: Uint8Array }) {
       const body = JSON.parse(new TextDecoder().decode(data));
@@ -204,9 +205,11 @@ test('holds stop before teardown and stale replies, writes and send failures can
   p.session.holds.press('k1', hold, 'p1');
   p.session.close();
   assert.equal(p.connection().onCommand, undefined);
-  assert.ok(p.calls.indexOf('hold_stop') < p.calls.indexOf('disconnect'));
+  assert.ok(p.calls.includes('hold_stop'));
+  assert.ok(!p.calls.includes('disconnect'));
   p.fail();
   await p.session.start();
+  assert.ok(p.calls.indexOf('hold_stop') < p.calls.indexOf('disconnect'));
   p.session.updateControls(epoch, { can_edit: true, has_override: true, effective: defaults });
   assert.equal(p.state().controls?.has_override, false);
   p.session.holds.press('k1', hold, 'p1');
@@ -220,7 +223,7 @@ test('holds stop before teardown and stale replies, writes and send failures can
   p.session.close();
   assert.deepEqual(
     p.sent.map((c) => c.action),
-    ['hold_start', 'hold_stop', 'hold_start', 'hold_stop'],
+    ['hold_start', 'hold_stop', 'hold_start'],
   );
 });
 
@@ -866,4 +869,138 @@ test('a late microphone stop failure cancels a pending retry and discards the fr
   t.mock.timers.tick(10000);
   assert.equal(p.signals.length, 1);
   assert.equal(p.calls.filter(c => c === 'stop mic').length, 1);
+});
+
+const heldKey = { ...defaults.keys[0], mode: 'hold' as const };
+const interrupted = '操作已自动停止，请松手后重按';
+function rejectControl(p: ReturnType<typeof player>, index: number, message = '', code?: number) {
+  const body = { ...p.sent.at(index), ok: false, active: true, message, code };
+  p.connection().onCommand!({ commandId: 0x18005, data: new TextEncoder().encode(JSON.stringify(body)).buffer });
+}
+
+test('slow start and latest ping failures stop only their own key once', async t => {
+  t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] });
+  for (const [index, message, expected] of [
+    [0, '限位', '限位'], [4, 'HOLD  not active', interrupted], [4, 'watchdog timeout', interrupted], [4, '', interrupted],
+  ] as const) {
+    const p = player();
+    await p.session.start();
+    const h = p.session.holds;
+    h.press('k1', heldKey, 'p1');
+    h.press('center', heldKey, 'p2');
+    t.mock.timers.tick(200);
+    t.mock.timers.tick(200);
+    rejectControl(p, 2, 'stale');
+    assert.equal(p.state().toast, undefined);
+    rejectControl(p, index, message);
+    assert.equal(h.isHeld('k1'), false);
+    assert.equal(h.isHeld('center'), true);
+    assert.equal(p.state().active?.k1, false);
+    rejectControl(p, 0, 'duplicate');
+    rejectControl(p, 4, 'duplicate');
+    h.release('p1');
+    t.mock.timers.tick(600);
+    assert.equal(p.state().toast?.message, expected);
+    assert.deepEqual(p.sent.filter(c => c.control === 'k1').map(c => c.action), ['hold_start', 'hold_ping', 'hold_ping']);
+    p.session.close(true);
+  }
+});
+
+test('stop keeps explicit business feedback, suppresses terminal states, empty replies and send failures', async () => {
+  const p = player();
+  await p.session.start();
+  for (const [message, code] of [['hold not active'], [''], ['firmware diagnostic', 4001], ['3333']] as const) {
+    p.session.holds.press('k1', heldKey, 'p1');
+    p.session.holds.release('p1');
+    rejectControl(p, -2, 'stale');
+    rejectControl(p, -1, message, code);
+    assert.equal(p.state().toast?.message, message === '3333' ? message : undefined);
+  }
+  p.session.holds.press('k1', heldKey, 'p1');
+  p.session.holds.release('p1');
+  p.fail();
+  await Promise.resolve();
+  assert.equal(p.state().toast?.message, '3333');
+  p.session.close();
+});
+
+test('channel thresholds keep the last transmitted request, allow stop and reject new work', async t => {
+  t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] });
+  const p = player();
+  await p.session.start();
+  const h = p.session.holds;
+  const channel = p.connection().cmdChannel = { readyState: 'open', bufferedAmount: 65536 };
+  h.press('k1', heldKey, 'p1');
+  channel.bufferedAmount = 16384;
+  t.mock.timers.tick(200);
+  channel.bufferedAmount++;
+  t.mock.timers.tick(200);
+  assert.equal(p.sent.length, 2);
+  rejectControl(p, 1, 'expired', 4001);
+  assert.equal(p.state().toast?.message, interrupted);
+  h.press('k1', heldKey, 'p1');
+  channel.bufferedAmount = 65537;
+  h.press('center', heldKey, 'p2');
+  h.press('k3', defaults.keys[2], 'click');
+  h.release('p1');
+  assert.equal(p.state().toast?.message, '控制通道繁忙，请稍后重试');
+  assert.equal(h.hasActive(), false);
+  assert.deepEqual(p.sent.map(c => c.action), ['hold_start', 'hold_ping', 'hold_start', 'hold_stop']);
+  channel.bufferedAmount = 0;
+  h.press('k1', heldKey, 'p1');
+  channel.readyState = 'closing';
+  t.mock.timers.tick(200);
+  h.press('k1', heldKey, 'p1');
+  assert.equal(h.hasActive(), false);
+  assert.equal(p.sent.length, 5);
+  p.session.close();
+});
+
+test('sync and async transport failures never send an orphan stop or interrupt another press', async t => {
+  t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] });
+  const p = player();
+  await p.session.start();
+  const h = p.session.holds;
+  h.press('k1', heldKey, 'p1');
+  p.fail();
+  h.release('p1');
+  h.press('k1', heldKey, 'p1');
+  await Promise.resolve();
+  assert.equal(h.isHeld('k1'), true);
+  assert.equal(p.state().toast, undefined);
+  t.mock.timers.tick(200);
+  p.fail();
+  await Promise.resolve();
+  assert.equal(h.hasActive(), false);
+  assert.equal(p.state().toast?.message, interrupted);
+  const connection = p.connection();
+  connection.sendCommand = () => { throw Error('closed'); };
+  h.press('center', heldKey, 'p2');
+  assert.equal(h.hasActive(), false);
+  assert.deepEqual(p.sent.map(c => c.action), ['hold_start', 'hold_stop', 'hold_start', 'hold_ping']);
+  p.session.close();
+});
+
+test('only normal close with active holds yields 40ms and immediate close flushes once', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  for (const mode of ['normal', 'flush', 'immediate', 'reconnect']) {
+    const p = player();
+    await p.session.start();
+    p.session.holds.press('k1', heldKey, 'p1');
+    if (mode === 'reconnect') p.emit('connectionStateChange', { state: 'failed' });
+    else p.session.close(mode === 'immediate');
+    assert.equal(p.connection().onCommand, undefined);
+    assert.ok(p.calls.includes('detach video'));
+    assert.ok(p.calls.includes('hold_stop'));
+    if (mode === 'normal' || mode === 'flush') {
+      t.mock.timers.tick(39);
+      assert.ok(!p.calls.includes('disconnect'));
+      if (mode === 'normal') t.mock.timers.tick(1);
+      else p.session.close(true);
+    }
+    assert.ok(p.calls.indexOf('hold_stop') < p.calls.indexOf('disconnect'));
+    p.session.close(true);
+    t.mock.timers.tick(40);
+    assert.equal(p.calls.filter(c => c === 'disconnect').length, 1);
+  }
 });
