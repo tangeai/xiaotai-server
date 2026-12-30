@@ -8574,9 +8574,9 @@ Use the [same user JWT, request format, 50-device limit and omission rules](#dev
 **设备提醒示例**（路径相对 `/v1/push/user`，响应展示 `data` 的关键字段）
 
 | 请求 | 请求体 | 成功结果 |
+|---|---|---|
 | `GET /capabilities?device_id=TIRZ00000001` | 无 | `{"device_id":"TIRZ00000001","alarm":true,"alarm_subscribed":false,"alarm_template_id":"<模板 ID>","crying":false,"quarrel":false}` |
 | `PUT /preferences/TIRZ00000001/alarm` | `{"interval_seconds":300}` | `{"interval_seconds":300,"enabled":true,"suggested_seconds":60,"template_id":"<模板 ID>"}` |
-| `PUT /preferences/TIRZ00000001/alarm` | `{"interval_seconds":300}` | `{"interval_seconds":300,"enabled":true}` |
 | `POST /device-subscriptions` | `{"device_id":"TIRZ00000001","model_id":"<型号>","app_id":"<AppID>","code":"<登录码>","event_type":"alarm"}` | `{"session_id":"<会话 ID>","replace":false,"template_id":"<模板 ID>"}` |
 | `POST /subscriptions/:id/confirm` | `{"replace":false}` | `code=200` |
 | `POST /subscriptions/:id/result` | `{"decision":"accept"}` | `code=200` |

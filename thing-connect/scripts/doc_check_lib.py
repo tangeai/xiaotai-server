@@ -24,7 +24,7 @@ def strip_jsonc_comments(source):
             else:
                 end = source.find('*/', i + 2)
                 if end < 0:
-                    raise ValueError("Unterminated block comment in jsonc")
+                    raise json.JSONDecodeError("Unterminated block comment in jsonc", source, i)
                 end += 2
             for j in range(i, end):
                 if out[j] not in '\r\n':
@@ -70,7 +70,7 @@ def check_markdown(document, cache=None):
     """Return prose for table checks and diagnostics with source line numbers."""
     if cache is None:
         cache = {}
-    text = document.read_text()
+    text = document.read_text(encoding='utf-8')
     errors = []
     for block in FENCE.finditer(text):
         lang = block[2].strip().lower().partition(' ')[0]
@@ -106,7 +106,7 @@ def check_markdown(document, cache=None):
                 if not fragment or target.suffix.lower() != '.md' or not target.is_file():
                     continue
                 if target not in cache:
-                    cache[target] = anchors(FENCE.sub(blank, target.read_text()))
+                    cache[target] = anchors(FENCE.sub(blank, target.read_text(encoding='utf-8')))
                 available = cache[target]
             if fragment and unquote(fragment) not in available:
                 errors.append(f"line {number}: Broken anchor: {link}")
@@ -117,6 +117,39 @@ METHODS = r"GET|POST|PUT|DELETE|PATCH|HEAD|OPTIONS"
 CALL = re.compile(rf'(\w+)\.({METHODS}|Match|Any|Handle|Static\w*)\(\s*(.*)')
 HELPER = re.compile(r'(webui\.RedirectPage|webui\.Register|servicestatus\.RegisterHealth|'
                     r'cataloghttp\.Register\w+|\w+\.registerOTA)\((.*)')
+GROUP = re.compile(r'(?:(\w+)\s*:=\s*|(\w+\.registerOTA)\()?(\w+)\.Group\(\s*"([^"]*)"\s*(?=[,)])')
+
+
+def parse_group(line, groups, error):
+    """Resolve a named group or normalize a chained call to its parent router."""
+    group = GROUP.match(line.strip())
+    if not group or group[3] not in groups:
+        raise ValueError(error)
+    name, mount, parent, prefix = group.groups()
+    tail = line.strip()[group.end():]
+    if name and re.fullmatch(r',\s*func\(\w+ \*gin.Context\)\s*\{', tail):
+        # Existing inline middleware closures continue on following lines.
+        groups[name] = groups[parent] + prefix
+        return '', ''
+    depth = 1
+    for i, char in enumerate(tail):
+        if char == '(':
+            depth += 1
+        elif char == ')':
+            depth -= 1
+        if not depth:
+            break
+    if depth or re.search(r'\bRequire\w*\s*\(', tail[:i]):
+        raise ValueError(error)
+    rest = tail[i + 1:].strip()
+    if name and not rest:
+        groups[name] = groups[parent] + prefix
+        return '', ''
+    if mount and rest == ')':
+        return f'{mount}({parent})', prefix
+    if name or mount or not CALL.fullmatch(parent + rest):
+        raise ValueError(error)
+    return parent + rest, prefix
 
 
 def gin_routes(path):
@@ -128,7 +161,7 @@ def gin_routes(path):
     groups = {}
     loops = {}
     function = ''
-    for number, raw in enumerate(path.read_text().splitlines(), 1):
+    for number, raw in enumerate(path.read_text(encoding='utf-8').splitlines(), 1):
         line = raw.split('//', 1)[0]
         error = f"{path}:{number}: unsupported Gin declaration: {line.strip()}"
         definition = re.match(r'func (?:\([^)]+\) )?(\w+)\(', line)
@@ -145,18 +178,16 @@ def gin_routes(path):
                               if re.fullmatch(r'\s*"[^"]+"\s*', v)]
             if len(loops[loop[1]]) != len(loop[2].split(',')):
                 loops[loop[1]] = []
-        group = re.search(r'(\w+)\s*:=\s*(\w+)\.Group\("([^"]*)"\s*[,)]', line)
-        if group:
-            if group[2] not in groups:
-                raise ValueError(error)
-            groups[group[1]] = groups[group[2]] + group[3]
+        inline_prefix = ''
+        if re.search(r'\.Group\s*\(', line):
+            line, inline_prefix = parse_group(line, groups, error)
         helper = HELPER.search(line)
         if helper:
             name, args = helper.groups()
-            receiver = re.match(r'(\w+)(?:\.Group\("([^"]*)")?\s*[,)]', args)
+            receiver = re.match(r'(\w+)\s*[,)]', args)
             if not receiver or receiver[1] not in groups:
                 raise ValueError(error)
-            prefix = groups[receiver[1]] + (receiver[2] or '')
+            prefix = groups[receiver[1]] + inline_prefix
             if name.startswith('webui.'):
                 literal = re.match(r'\w+,\s*"([^"]+)"\s*,', args)
                 if not literal:
@@ -195,11 +226,13 @@ def gin_routes(path):
             paths = loops.get(variable[1], [])
         else:
             paths = []
-        if not paths:
+        # A continuation can contain permission middleware. Never infer public access.
+        handlers = args[(literal or variable).end():].strip() if paths else ''
+        if not handlers or handlers.endswith(','):
             raise ValueError(error)
         for method in methods:
             for route in paths:
-                yield function, method, groups[receiver] + route, args[(literal or variable).end():]
+                yield function, method, groups[receiver] + inline_prefix + route, handlers
 
 
 def catalog_routes(root):

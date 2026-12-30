@@ -36,8 +36,7 @@ def registered_routes():
     pages = ROOT / 'user-server/pages.go'
     catalog = catalog_routes(ROOT)
     mains = sorted(ROOT.glob('*-server/main.go'))
-    files = sorted(ROOT.glob('*-server/handler/*.go')) + mains
-    files.extend([ROOT / 'user-server/service_discovery.go', pages])
+    files = sorted(ROOT.glob('*-server/handler/*.go')) + sorted(ROOT.glob('*-server/*.go'))
 
     def add(key):
         if key in routes:

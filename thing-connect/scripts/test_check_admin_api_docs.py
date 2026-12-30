@@ -1,6 +1,7 @@
 """Regression checks for the Admin route tables and middleware permissions."""
 import importlib.util
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -12,9 +13,9 @@ SPEC.loader.exec_module(CHECKER)
 
 class AdminDocsTest(unittest.TestCase):
     def errors(self, before, after):
-        source = CHECKER.DOCUMENT.read_text()
+        source = CHECKER.DOCUMENT.read_text(encoding='utf-8')
         self.assertIn(before, source)
-        document = SimpleNamespace(parent=CHECKER.DOCUMENT.parent, read_text=lambda: source.replace(before, after))
+        document = SimpleNamespace(parent=CHECKER.DOCUMENT.parent, read_text=lambda encoding: source.replace(before, after))
         return CHECKER.check(document)[0]
 
     def test_current_contract(self):
@@ -40,16 +41,16 @@ class AdminDocsTest(unittest.TestCase):
         self.assertTrue(self.errors('`/admin/v1/ota`', '`/wrong/ota`'))
         path = CHECKER.ROOT / 'internal/admin/http.go'
         read = Path.read_text
-        with patch.object(Path, 'read_text', lambda p: read(p).replace('"/admin/v1"', '"/other"')
-                          if p == path else read(p)):
+        with patch.object(Path, 'read_text', lambda p, encoding: read(p, encoding=encoding).replace('"/admin/v1"', '"/other"')
+                          if p == path else read(p, encoding=encoding)):
             self.assertTrue(CHECKER.check(CHECKER.DOCUMENT)[0])
 
     def test_setup_health_drift(self):
         path = CHECKER.ROOT / 'admin/admin-server/main.go'
         read = Path.read_text
-        with patch.object(Path, 'read_text', lambda p: read(p).replace('router.GET("/health/live"',
+        with patch.object(Path, 'read_text', lambda p, encoding: read(p, encoding=encoding).replace('router.GET("/health/live"',
                                                                      'router.GET("/health/other"')
-                          if p == path else read(p)):
+                          if p == path else read(p, encoding=encoding)):
             with self.assertRaisesRegex(ValueError, 'health routes differ'):
                 CHECKER.registered_routes()
 
@@ -62,3 +63,39 @@ class AdminDocsTest(unittest.TestCase):
     def test_duplicate(self):
         with self.assertRaisesRegex(ValueError, 'Duplicate'):
             self.errors('GET | `/health/live`', 'GET | `/health/ready`')
+
+    def test_static_mounts_are_extracted_and_exact(self):
+        path = CHECKER.ROOT / 'admin/admin-server/main.go'
+        mounts = {(method, route) for _, method, route, _ in CHECKER.gin_routes(path)
+                  if method == 'Static'}
+        self.assertEqual(mounts, {('Static', '/assets/'), ('Static', '/admin/assets/')})
+        self.assertFalse(mounts & CHECKER.registered_routes().keys())
+        for target in ('/assets/private', '/admin/assets-extra'):
+            with self.subTest(target=target), self.assertRaisesRegex(ValueError, 'Unknown Admin mount'):
+                self.extra_routes(f'r.Group("{target}", cache).Static("/", dir)')
+
+    def extra_routes(self, declaration):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            server = root / 'admin/admin-server'
+            server.mkdir(parents=True)
+            (root / 'internal').symlink_to(CHECKER.ROOT / 'internal', target_is_directory=True)
+            source = 'func routes(r *gin.Engine) {\n' + declaration + '\n}\n'
+            (server / 'extra.go').write_text(source, encoding='utf-8')
+            (server / 'extra_test.go').write_text(source, encoding='utf-8')
+            with patch.object(CHECKER, 'ROOT', root):
+                return CHECKER.registered_routes()
+
+    def test_top_level_chain_retains_permission(self):
+        routes = self.extra_routes('r.Group("/v1", auth()).POST("/hidden", s.Require("item.write"), h)')
+        self.assertEqual(routes['POST', '/v1/hidden'], ('item.write',))
+
+    def test_unresolved_permissions_fail_closed(self):
+        for declaration in (
+            'r.GET("/items",\n s.Require("item.read"), h)',
+            'r.GET("/items", auth,\n s.Require("item.read"), h)',
+            'g := r.Group("/v1", s.Require("item.read"))\ng.GET("/items", h)',
+            'r.Group("/v1", s.RequireConfigRead()).GET("/items", h)',
+        ):
+            with self.subTest(declaration=declaration), self.assertRaisesRegex(ValueError, 'unsupported Gin'):
+                self.extra_routes(declaration)

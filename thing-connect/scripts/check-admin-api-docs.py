@@ -34,7 +34,7 @@ def registered_routes():
     admin = ROOT / 'internal/admin'
     catalog = catalog_routes(ROOT)
     config = {}
-    source = (admin / 'http.go').read_text()
+    source = (admin / 'http.go').read_text(encoding='utf-8')
     for name in ('RequireConfigRead', 'RequireConfigWrite'):
         body = re.search(rf'func \([^)]+\) {name}\(\).*?^\}}', source, re.M | re.S)
         if body:
@@ -43,7 +43,7 @@ def registered_routes():
     ota = {}
     prefixes = []
     health = {'main': set(), 'runSetupServer': set()}
-    files = sorted(admin.glob('*.go')) + [server / f for f in ('main.go', 'setup_http.go', 'website.go')]
+    files = sorted(admin.glob('*.go')) + sorted(server.glob('*.go'))
     for path in files:
         if path.name.endswith('_test.go'):
             continue
@@ -53,6 +53,8 @@ def registered_routes():
             elif method in catalog:
                 for verb, suffix in catalog[method]:
                     add(routes, (verb, route + suffix), ())
+            elif method == 'Static' and route in ('/assets/', '/admin/assets/'):
+                continue
             elif method == 'StaticFile' and route in ('/favicon.svg', '/admin/favicon.svg'):
                 continue
             elif not re.fullmatch(METHODS, method):

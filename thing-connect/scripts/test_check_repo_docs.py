@@ -21,7 +21,7 @@ class RepoDocsTest(unittest.TestCase):
         self.doc = self.root / 'index.md'
 
     def errors(self, text):
-        self.doc.write_text(text)
+        self.doc.write_text(text, encoding='utf-8')
         return check_markdown(self.doc)[1]
 
     def test_git_and_fallback(self):
@@ -36,7 +36,7 @@ class RepoDocsTest(unittest.TestCase):
         self.assertEqual(CHECKER.documents(self.root), [self.doc])
 
     def test_cross_file_links(self):
-        (self.root / 'guide.md').write_text('# [文档](index.md) `ID`\n# 文档 ID\n<a id="custom"></a>')
+        (self.root / 'guide.md').write_text('# [文档](index.md) `ID`\n# 文档 ID\n<a id="custom"></a>', encoding='utf-8')
         self.assertEqual(self.errors('[a](guide.md#文档-id) [b](guide.md#文档-id-1) [c](guide.md#custom)'), [])
         errors = self.errors('[a](guide.md#absent)\n![b](missing.png)\n[c](#bad)')
         self.assertEqual(len(errors), 3)
@@ -58,3 +58,8 @@ class RepoDocsTest(unittest.TestCase):
             with self.subTest(data=data):
                 self.assertTrue(self.errors('```jsonc\n' + data + '\n```'))
         self.assertTrue(self.errors('```json\n{} // comment\n```'))
+
+    def test_unterminated_jsonc_reports_opening_line(self):
+        errors = self.errors('Heading\n\n~~~jsonc\n{\n  "value": 1\n  /* unfinished\n}\n~~~')
+        self.assertEqual(len(errors), 1)
+        self.assertIn('line 6: Invalid JSONC example: Unterminated block comment', errors[0])

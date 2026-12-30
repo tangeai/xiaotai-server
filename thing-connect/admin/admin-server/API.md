@@ -441,7 +441,7 @@ Device、User、VoIP、Call、Recognition 的 `mqtt.connection` 支持连接测�
 
 ## AI识别
 
-菜单「业务管理 → AI 识别」与「服务配置 → AI 识别」采用 2 + 2 页签结构，统一管理 `recognition-server` 的识别类型（声音检测 `audio_direct` / AI 会议纪要 `audio_asr_llm` / AI 识图 `image_batch_llm`）、服务连接、设备额度与统一识别记录。以下接口均使用 管理员访问令牌和对应权限。
+菜单「业务管理 → AI 识别」与「服务配置 → AI 识别」采用 2 + 2 页签结构，统一管理 `recognition-server` 的识别类型（声音检测 `audio_direct` / AI 会议纪要 `audio_asr_llm` / AI 识图 `image_batch_llm`）、服务连接、设备额度与统一识别记录。以下接口均使用管理员访问令牌和对应权限。
 
 | 方法 | 路径 | 权限 | 用途 |
 |---|---|---|---|
