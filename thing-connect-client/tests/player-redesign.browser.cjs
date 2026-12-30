@@ -13,7 +13,7 @@ const report = [];
 // Short landscape pages and drawer fields are scrollable. Bring each item into
 // the viewport before testing both axes. Include text nodes with inline parents.
 function geometry() {
-  const modal = document.querySelector('dialog[open]');
+  const modal = document.querySelector('.control-confirm[open]') || document.querySelector('dialog[open]');
   const root = modal || document.querySelector('main');
   const issues = [];
   const rect = el => el.getBoundingClientRect();

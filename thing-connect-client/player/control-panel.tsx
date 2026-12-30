@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { defaults, directions, directionButton, type Direction, type ButtonConfig } from './controls';
+import { ControlConfirm } from './control-confirm';
 import { Drawer } from './control-drawer';
 import { centerLabel, t } from './i18n';
 import type { MediaSession, PlayerState } from './session';
@@ -32,7 +33,6 @@ export function Panel({
   const config = state.controls?.effective ?? state.offlineLayout?.config ?? defaults;
   const centerName = centerLabel(state, config.center.label);
   const [pending, confirm] = useState<Command>();
-  const dialog = useRef<HTMLDialogElement>(null);
   const blocked = !state.connected || state.connecting || !!state.inCall;
   const holds = media?.holds;
   const unavailable = blocked || editing || !!pending;
@@ -44,8 +44,11 @@ export function Panel({
       spaceTarget.current = undefined;
     };
     // Clean up outside releases after the button's pointerup handler.
-    const finish = (e: PointerEvent) => starts.current.delete(e.pointerId);
-    const scroll = () => starts.current.clear();
+    const finish = (e: PointerEvent) => {
+      starts.current.delete(e.pointerId);
+      holds?.release('p' + e.pointerId);
+    };
+    const scroll = () => { reset(); holds?.clear(); };
     window.addEventListener('scroll', scroll, { passive: true, capture: true });
     window.addEventListener('pointerup', finish);
     window.addEventListener('pointercancel', finish, true);
@@ -58,13 +61,14 @@ export function Panel({
       window.removeEventListener('blur', reset);
       document.removeEventListener('visibilitychange', reset);
     };
-  }, []);
+  }, [holds]);
   useEffect(() => {
     if (unavailable) {
+      holds?.clear();
       starts.current.clear();
       spaceTarget.current = undefined;
     }
-  }, [unavailable, blocked, pending]);
+  }, [unavailable, holds]);
   function invoke(id: string, b: ButtonConfig, source: string) {
     if (unavailable || document.hidden || document.querySelector('dialog[open]') || !b.visible) return;
     if (b.mode === 'confirm') {
@@ -72,21 +76,15 @@ export function Panel({
       confirm({ id, b });
     } else holds?.press(id, b, source);
   }
-  useEffect(() => {
-    const modal = dialog.current;
-    if (!pending || !modal) return;
-    modal.showModal();
-    // Closing on pointerup must not retarget a compatibility click to the panel below.
-    const suppressMouse = (e: TouchEvent) => {
-      if (e.target instanceof HTMLButtonElement) e.preventDefault();
-    };
-    modal.addEventListener('touchstart', suppressMouse, { passive: false });
-    return () => modal.removeEventListener('touchstart', suppressMouse);
-  }, [pending]);
   useEffect(() => () => holds?.clear(), [holds]);
   useEffect(() => {
     const down = (e: KeyboardEvent) => {
+      if (e.key === 'Meta') {
+        spaceTarget.current = undefined;
+        holds?.releaseKeyboard();
+      }
       if (
+        e.isComposing ||
         !document.hasFocus() ||
         document.querySelector('dialog[open]') ||
         blocked ||
@@ -107,53 +105,27 @@ export function Panel({
       if (dir) invoke('dpad_' + dir, directionButton(config, dir), e.code);
       else invoke('center', config.center, e.code);
     };
-    const up = (e: KeyboardEvent) => holds?.release(e.code);
+    const up = (e: KeyboardEvent) => {
+      if (e.key === 'Meta') holds?.releaseKeyboard();
+      else holds?.release(e.code);
+    };
     window.addEventListener('keydown', down);
     window.addEventListener('keyup', up);
     return () => {
       window.removeEventListener('keydown', down);
       window.removeEventListener('keyup', up);
     };
-  });
+  }, [holds, config, blocked, pending, editing]);
   function validRelease(e: React.PointerEvent<HTMLButtonElement>) {
     const start = starts.current.get(e.pointerId)?.target;
     starts.current.delete(e.pointerId);
     return e.button === 0 && start === e.currentTarget && !start.disabled && !document.hidden &&
       document.elementFromPoint(e.clientX, e.clientY) === start;
   }
-  function answerButton(command?: Command) {
-    const answer = () => {
-      if (!dialog.current?.open || document.hidden || (command && blocked)) return;
-      starts.current.clear();
-      confirm(undefined);
-      if (command) holds?.press(command.id, command.b, 'confirm');
-    };
-    return (
-      <button
-        type="button"
-        className={command && 'primary'}
-        disabled={!!command && blocked}
-        onPointerDown={(e) => {
-          // The opening tap can generate a click here, but never a new pointerdown.
-          if (e.button === 0 && dialog.current?.open && !e.currentTarget.disabled && !document.hidden)
-            starts.current.set(e.pointerId, { target: e.currentTarget, x: e.clientX, y: e.clientY });
-        }}
-        onPointerMove={(e) => {
-          if (starts.current.get(e.pointerId)?.target === e.currentTarget &&
-            document.elementFromPoint(e.clientX, e.clientY) !== e.currentTarget)
-            starts.current.delete(e.pointerId);
-        }}
-        onPointerLeave={(e) => starts.current.delete(e.pointerId)}
-        onPointerUp={(e) => { if (validRelease(e)) answer(); }}
-        onClick={(e) => { if (e.detail === 0) answer(); }}
-      >
-        {command ? t('确定') : t('取消')}
-      </button>
-    );
-  }
   function button(id: string, b: ButtonConfig, label = b.label, className = '') {
     if (!b.visible) return null;
     const hold = b.mode === 'hold';
+    const wheel = hold && id.startsWith('dpad_');
     const release = (e: React.PointerEvent) => holds?.release('p' + e.pointerId);
     return (
       <button
@@ -163,37 +135,45 @@ export function Panel({
         data-control={id}
         data-mode={b.mode}
         title={id.startsWith('dpad_') ? undefined : label}
-        data-held={id.startsWith('dpad_') && hold ? holds?.isHeld(id) : undefined}
+        data-held={hold ? holds?.isHeld(id) : undefined}
         disabled={blocked}
         aria-label={id.startsWith('dpad_') ? id : label}
         aria-pressed={!!state.active?.[id]}
         onContextMenu={(e) => e.preventDefault()}
         onPointerDown={(e) => {
-          if (!hold || e.button !== 0) return;
+          if (!hold || wheel || e.button !== 0) return;
           e.preventDefault();
           if (starts.current.get(e.pointerId)?.target !== e.currentTarget) return;
-          e.currentTarget.setPointerCapture(e.pointerId);
+          capture(e);
           invoke(id, b, 'p' + e.pointerId);
         }}
         onPointerMove={(e) => {
           const start = starts.current.get(e.pointerId);
           if (!hold && start && Math.hypot(e.clientX - start.x, e.clientY - start.y) > 10)
             starts.current.delete(e.pointerId);
-          if (hold && e.currentTarget.hasPointerCapture(e.pointerId) &&
+          if (hold && !wheel &&
             document.elementFromPoint(e.clientX, e.clientY) !== e.currentTarget) release(e);
         }}
         onPointerUp={(e) => {
+          if (wheel) return;
           if (hold) return release(e);
           // WebKit may synthesize a mouse click with a different pointer ID.
           // Match the original pointer and hit-test through implicit touch capture.
           if (validRelease(e)) invoke(id, b, 'click');
         }}
         onPointerCancel={release}
-        onLostPointerCapture={release}
+        onLostPointerCapture={wheel ? undefined : release}
+        onPointerLeave={(e) => {
+          if (hold && !wheel && !e.currentTarget.hasPointerCapture?.(e.pointerId)) release(e);
+        }}
         onKeyDown={(e) => {
+          if (e.ctrlKey || e.metaKey || e.altKey || e.nativeEvent.isComposing) {
+            if (['Space', 'Enter', 'NumpadEnter'].includes(e.code)) e.preventDefault();
+            return;
+          }
           if (e.key === 'Enter' && e.repeat) e.preventDefault();
           if (!e.repeat && !unavailable && e.code === 'Space') spaceTarget.current = e.currentTarget;
-          if (hold && ['Space', 'Enter'].includes(e.code)) {
+          if (hold && ['Space', 'Enter', 'NumpadEnter'].includes(e.code)) {
             e.preventDefault();
             if (!e.repeat) invoke(id, b, e.code);
           }
@@ -209,6 +189,7 @@ export function Panel({
           if (hold) {
             holds?.release('Space');
             holds?.release('Enter');
+            holds?.release('NumpadEnter');
           }
         }}
         onClick={(e) => {
@@ -219,6 +200,24 @@ export function Panel({
         {!id.startsWith('dpad_') ? <span>{label}</span> : label}
       </button>
     );
+  }
+  function capture(e: React.PointerEvent) {
+    try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* Leave and window release are fallbacks. */ }
+  }
+  function steer(e: React.PointerEvent<HTMLDivElement>) {
+    const wheel = e.currentTarget;
+    const source = 'p' + e.pointerId;
+    const rect = wheel.getBoundingClientRect();
+    const x = e.clientX - rect.left - rect.width / 2;
+    const y = e.clientY - rect.top - rect.height / 2;
+    const radius = Math.hypot(x, y);
+    const center = wheel.querySelector('.center')?.getBoundingClientRect();
+    if (radius <= (center?.width ?? 0) / 2 || radius > rect.width / 2) {
+      holds?.release(source);
+      return;
+    }
+    const dir = directions[(Math.round(Math.atan2(x, -y) / (Math.PI / 2)) + 4) % 4];
+    invoke('dpad_' + dir, directionButton(config, dir), source);
   }
   const keys = config.keys.map((k) => button(k.slot, k));
   const pad = config.dpad.visible || config.center.visible;
@@ -254,7 +253,23 @@ export function Panel({
           {pad ? (
             <>
               <div>{keys.slice(3, 5)}</div>
-              <div className={config.dpad.visible ? 'wheel' : 'hub'}>
+              <div className={config.dpad.visible ? 'wheel' : 'hub'}
+                data-mode={config.dpad.mode}
+                onPointerDown={(e) => {
+                  if (!config.dpad.visible || config.dpad.mode !== 'hold' || e.button !== 0 || unavailable ||
+                    (e.target !== e.currentTarget && !starts.current.get(e.pointerId)?.target.dataset.control?.startsWith('dpad_'))) return;
+                  e.preventDefault();
+                  capture(e);
+                  steer(e);
+                }}
+                onPointerMove={(e) => { if (holds?.isSteering('p' + e.pointerId)) steer(e); }}
+                onLostPointerCapture={(e) => {
+                  if (e.target === e.currentTarget) holds?.release('p' + e.pointerId);
+                }}
+                onPointerLeave={(e) => {
+                  if (!e.currentTarget.hasPointerCapture?.(e.pointerId)) holds?.release('p' + e.pointerId);
+                }}
+              >
                 {directions.map((d) => button('dpad_' + d, directionButton(config, d), '▲', d))}
                 {button('center', config.center, centerName, 'center')}
               </div>
@@ -277,15 +292,13 @@ export function Panel({
         />
       )}
       {pending && (
-        <dialog ref={dialog} aria-labelledby="question" onCancel={() => confirm(undefined)}>
-          <p id="question">
-            {pending.b.confirm_text || t('确定执行「{p0}」吗？').replace('{p0}', () => pending.id === 'center' ? centerName : pending.b.label)}
-          </p>
-          <div className="hardware-title">
-            {answerButton()}
-            {answerButton(pending)}
-          </div>
-        </dialog>
+        <ControlConfirm id="question" blocked={blocked}
+          question={pending.b.confirm_text || t('确定执行「{p0}」吗？').replace('{p0}', () => pending.id === 'center' ? centerName : pending.b.label)}
+          answerChoice={(accept) => {
+            confirm(undefined);
+            if (accept) holds?.press(pending.id, pending.b, 'confirm');
+          }}
+        />
       )}
     </aside>
   );

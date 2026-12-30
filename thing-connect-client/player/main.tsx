@@ -47,14 +47,14 @@ function Player() {
       },
     );
     session.current = media;
-    const close = () => media.close();
+    const close = () => media.close(true);
     const blur = () => { media.holds.clear(); };
     const visibility = () => { if (document.hidden) media.background(); };
     const accountChanged = (event: StorageEvent) => {
       if (window.MiniProgramPage.embedded || (event.key !== 'token' && event.key !== null)) return;
       const next = sessionToken();
       if (owner === next) return;
-      media.close();
+      media.close(true);
       location.replace(next ? '/devices' : '/login');
     };
     window.addEventListener('storage', accountChanged);
@@ -65,7 +65,7 @@ function Player() {
     void media.start();
     return () => {
       alive = false;
-      media.close();
+      media.close(true);
       window.removeEventListener('storage', accountChanged);
       window.removeEventListener('pagehide', close);
       window.removeEventListener('beforeunload', close);
@@ -107,6 +107,7 @@ function Player() {
   useLayoutEffect(() => {
     if (large && ((!state.connected && !state.connecting) || state.microphoneRecovery)) restore();
   }, [large, state.connected, state.connecting, state.microphoneRecovery]);
+  useEffect(() => { session.current?.holds.clear(); }, [language]);
   const title = state.deviceName?.trim() || t('实时查看');
   useEffect(() => { document.title = title; }, [title]);
   const style = presentation(state.profile);

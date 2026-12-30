@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { ControlConfirm } from './control-confirm';
 import { directions, type ButtonConfig, type Config, type ControlsView } from './controls';
 import { playerRequest } from './api';
 import { centerLabel, t } from './i18n';
@@ -39,11 +40,13 @@ export function Drawer({
 }) {
   const [config, set] = useState(view.effective);
   const [error, setError] = useState('');
+  const [resetting, setResetting] = useState(false);
   const [busy, setBusy] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
   const request = useRef<AbortController>();
   useEffect(() => {
     dialog.current?.showModal();
+    dialog.current?.querySelector('strong')?.focus({ preventScroll: true });
     return () => request.current?.abort();
   }, []);
   function update(fn: (draft: Config) => void) {
@@ -52,7 +55,7 @@ export function Drawer({
     set(draft);
   }
   const save = async (reset: boolean) => {
-    if (busy || !view.can_edit || (reset && !window.confirm(t('确定恢复设备默认配置吗？')))) return;
+    if (busy || !view.can_edit) return;
     const controls = patch(config, view.device_default ?? view.effective);
     if (!reset) {
       const text = (s: string, min: number, max: number) =>
@@ -156,9 +159,10 @@ export function Drawer({
     );
   };
   return (
+    <>
     <dialog aria-label={t('自定义')} ref={dialog} className="drawer" onCancel={close}>
       <div className="hardware-title">
-        <strong>{t('自定义')}<small><DeviceName title={state.deviceName?.trim() || t('实时查看')}/></small></strong>
+        <strong tabIndex={-1}>{t('自定义')}<small><DeviceName title={state.deviceName?.trim() || t('实时查看')}/></small></strong>
         <TalkStop state={state} media={media} drawer/>
         <button onClick={close}>{t('关闭')}</button>
       </div>
@@ -179,7 +183,7 @@ export function Drawer({
       </div>
       {error && <p role="alert">{error}</p>}
       <div className="hardware-title">
-        <button disabled={busy} onClick={() => void save(true)}>
+        <button disabled={busy} onClick={() => setResetting(true)}>
           {t('恢复设备默认')}
         </button>
         <button className="primary" disabled={busy} onClick={() => void save(false)}>
@@ -187,5 +191,13 @@ export function Drawer({
         </button>
       </div>
     </dialog>
+    {resetting && <ControlConfirm id="reset-question" blocked={busy}
+      question={t('确定恢复设备默认配置吗？')}
+      answerChoice={(accept) => {
+        setResetting(false);
+        if (accept) void save(true);
+      }}
+    />}
+    </>
   );
 }

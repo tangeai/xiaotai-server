@@ -35,11 +35,13 @@ const transportFixture = `
     const cmdChannel = channel(), audioChannel = channel(), videoChannel = channel();
     connection.connect = async () => {
       connection.cmdChannel = cmdChannel;
+      window.commandChannel = cmdChannel;
       connection.peerConnection = { connectionState: "connected" };
       window.commands = [];
       const send = connection.sendCommand.bind(connection);
       connection.sendCommand = options => {
         if (options.commandId === 0x18004) window.commands.push(JSON.parse(new TextDecoder().decode(options.data)));
+        if (options.commandId === 0x18004 && window.rejectControl) return Promise.reject(Error('fixture'));
         return send(options);
       };
       window.receipt = body => connection.onCommand?.({commandId:0x18005,data:new TextEncoder().encode(JSON.stringify(body)).buffer});
