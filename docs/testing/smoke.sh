@@ -4,6 +4,7 @@ unset CDPATH
 cd "$(dirname "$0")/../.."
 unset AUTH_ONLY SHARE_ONLY PHONE_AUTH_FIXTURE_ORIGIN PHONE_AUTH_FIXTURE_NUMBER WEAPP_PHONE_FIXTURE_NUMBER
 bash docs/testing/release-version.sh
+bash docs/testing/release-gate.sh
 (cd thing-connect/admin/admin-web && node --experimental-strip-types --test src/api-client.test.ts src/pages/access/hierarchy.test.ts)
 cd thing-connect-client
 npm run build:player
