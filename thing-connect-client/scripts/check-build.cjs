@@ -13,21 +13,22 @@ if (target === 'h5') {
   const css = fs.readdirSync(path.join(root, 'css')).filter(file => file.endsWith('.css'))
     .map(file => read('css/' + file)).join('\n').replace(/\/\*[\s\S]*?\*\//g, '');
   const required = new Set(['.discard-confirmation-actions', '.discard-confirmation-button',
+    '.confirm-modal', '.confirm-modal-actions', '.confirm-modal-button',
     '.knowledge-files-input', '.knowledge-files-button']);
-  let centered = false;
+  const centered = new Set(['.discard-confirmation', '.confirm-modal']);
   for (const [, selectors, declarations] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
     for (const selector of selectors.split(',').map(value => value.trim())) {
       // Taro rewrites both descendant tags and qualified tags such as button.foo.
-      const nativeControl = selector.match(/\.(?:discard-confirmation|knowledge-files)\b/);
+      const nativeControl = selector.match(/\.(?:confirm-modal|discard-confirmation|knowledge-files)\b/);
       if (nativeControl) {
         assert.doesNotMatch(selector.slice(nativeControl.index), /[\s>]taro-[\w-]+/, selector);
         assert.doesNotMatch(selector.slice(0, nativeControl.index), /(?:^|[\s>])taro-[\w-]+$/, selector);
       }
       required.delete(selector);
-      if (selector === '.discard-confirmation' && /(?:^|;)\s*margin\s*:\s*auto\s*(?:;|$)/.test(declarations)) centered = true;
+      if (/(?:^|;)\s*margin\s*:\s*auto\s*(?:;|$)/.test(declarations)) centered.delete(selector);
     }
   }
-  assert.ok(centered, 'Native discard dialog requires margin:auto');
+  assert.deepEqual([...centered], [], 'Native dialogs require margin:auto');
   assert.deepEqual([...required], [], 'Missing native H5 control styles');
 } else {
   // Taro emits CSS without validating every WXSS selector. The WeChat compiler

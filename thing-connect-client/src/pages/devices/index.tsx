@@ -1,3 +1,4 @@
+import { confirmModal } from '../../platform/confirm-modal';
 import { tr, usePageLanguage } from '../../platform/translate';
 import { useDeviceDashboard } from '../../platform/device-dashboard';
 import Taro, { useDidShow, usePullDownRefresh } from '@tarojs/taro';
@@ -183,16 +184,16 @@ export default function Devices() {
       else setDevices(rows => rows.map(row => row.device_id === device.device_id ? { ...row, device_name: value } : row));
       setEditing(undefined);
       const snapshot = authorizations[device.device_id]?.authorizedName;
-      if (snapshot && snapshot !== value) await Taro.showModal({ title: tr("名称已保存"), content: tr("微信来电名称仍使用上次授权时的名称。请在微信中清理本小程序的授权记录后重新授权，更新来电名称。"), showCancel: false });
+      if (snapshot && snapshot !== value) await confirmModal({ title: tr("名称已保存"), content: tr("微信来电名称仍使用上次授权时的名称。请在微信中清理本小程序的授权记录后重新授权，更新来电名称。"), showCancel: false });
     }, true);
   }
   async function unbind(device: Device) {
-    const result = await Taro.showModal({ title: tr("解绑设备"), content: `解绑后无法查看或呼叫“${device.device_name || device.device_id}”，微信通话和异常提醒授权也会清除。是否继续？`, confirmText: tr("解绑"), confirmColor: '#fa5151' });
+    const result = await confirmModal({ title: tr("解绑设备"), content: `解绑后无法查看或呼叫“${device.device_name || device.device_id}”，微信通话和异常提醒授权也会清除。是否继续？`, confirmText: tr("解绑"), danger: true });
     if (!result.confirm || !alive.current) return;
     await mutate(async () => { await request('/v1/user/device/reset', 'DELETE', { device_id: device.device_id }); devicesChanged(); if (alive.current) { revision.current++; authRevision.current++; loadedRevision.current = deviceRevision(); setLoading(false); setDevices(rows => rows.filter(row => row.device_id !== device.device_id)); } });
   }
   async function leaveShare(shareID: string) {
-    const result = await Taro.showModal({ title: tr('退出分享'), content: tr('退出后需要新的分享二维码才能重新访问设备。') });
+    const result = await confirmModal({ title: tr('退出分享'), danger: true, content: tr('退出后需要新的分享二维码才能重新访问设备。') });
     if (!result.confirm || !alive.current) return;
     await mutate(async () => {
       setShareNotice('');

@@ -1,5 +1,5 @@
+import { confirmModal } from '../../platform/confirm-modal';
 import { tr, usePageLanguage } from '../../platform/translate';
-import Taro from '@tarojs/taro';
 import { Switch, Text, View } from '@tarojs/components';
 import { useState } from 'react';
 import { Action, DevicePageHeading, Field, Notice } from '../../components/ui';
@@ -20,7 +20,7 @@ export default function Room() {
     await w.run(async () => {
       const previous = w.value!.assignment;
       if (kind === 'leave') {
-        const answer = await Taro.showModal({ title: tr("退出房间"), content: tr('确定让此设备退出房间 {code}？').replace('{code}', previous.room_code || ''), confirmText: tr("退出房间") });
+        const answer = await confirmModal({ title: tr("退出房间"), content: tr('确定让此设备退出房间 {code}？').replace('{code}', previous.room_code || ''), confirmText: tr("退出房间") });
         if (!answer.confirm || !w.alive.current) return;
       }
       setNotice('');

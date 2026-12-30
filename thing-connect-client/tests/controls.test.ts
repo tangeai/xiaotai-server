@@ -25,7 +25,7 @@ test('independent holds have one stop per control even across input sources', ()
   );
 });
 
-test('direction priority, same-direction references, sliding and independent keys', t => {
+test('single direction owner, old pointer released first, sliding and independent keys', t => {
   t.mock.timers.enable({ apis: ['setInterval'] });
   const events: string[] = [];
   const h = new Holds((id, action) => events.push(id + ':' + action));
@@ -39,7 +39,7 @@ test('direction priority, same-direction references, sliding and independent key
   assert.equal(h.isHeld('dpad_up'), false);
   t.mock.timers.tick(200);
   h.release('p2');
-  assert.equal(h.isHeld('dpad_up'), true);
+  assert.equal(h.isHeld('dpad_up'), false);
   h.press('dpad_right', right, 'p4');
   h.release('ArrowUp');
   h.press('dpad_up', up, 'p4');
@@ -48,20 +48,41 @@ test('direction priority, same-direction references, sliding and independent key
   h.clear();
   assert.deepEqual(events, [
     'dpad_up:hold_start', 'k1:hold_start', 'dpad_right:hold_start', 'k1:hold_ping', 'dpad_right:hold_ping',
-    'dpad_up:hold_start', 'dpad_right:hold_start', 'dpad_up:hold_start', 'dpad_up:hold_stop', 'k1:hold_stop',
+    'dpad_right:hold_stop', 'dpad_right:hold_start', 'dpad_up:hold_start', 'dpad_up:hold_stop', 'k1:hold_stop',
   ]);
   assert.equal(h.hasActive(), false);
 });
 
-test('Meta clears stacked keys together and a failed direction cannot restart on release', () => {
+test('Meta never revives an old pointer and a failed direction cannot restart on release', () => {
   const events: string[] = [];
   const h = new Holds((id, action) => events.push(id + ':' + action));
   h.press('dpad_up', directionButton(defaults, 'up'), 'p1');
   h.press('dpad_left', directionButton(defaults, 'left'), 'KeyA');
   h.press('dpad_right', directionButton(defaults, 'right'), 'KeyD');
   h.releaseKeyboard();
+  h.release('p1');
+  assert.deepEqual(events.splice(0), ['dpad_up:hold_start', 'dpad_left:hold_start', 'dpad_right:hold_start', 'dpad_right:hold_stop']);
+  h.press('dpad_up', directionButton(defaults, 'up'), 'p1');
+  h.releaseKeyboard();
+  assert.ok(h.isSteering('p1'));
   h.stopControl('dpad_up');
   h.release('p1');
-  assert.deepEqual(events, ['dpad_up:hold_start', 'dpad_left:hold_start', 'dpad_right:hold_start', 'dpad_up:hold_start']);
+  assert.deepEqual(events, ['dpad_up:hold_start']);
   assert.equal(h.hasActive(), false);
+});
+
+test('same heading transfers ownership without restarting or falling back', t => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const events: string[] = [];
+  const h = new Holds((id, action) => events.push(id + ':' + action));
+  const up = directionButton(defaults, 'up');
+  h.press('dpad_up', up, 'p1');
+  h.press('dpad_up', up, 'p2');
+  assert.equal(h.isSteering('p1'), false);
+  assert.ok(h.isSteering('p2'));
+  h.release('p2');
+  assert.deepEqual(events.splice(0), ['dpad_up:hold_start', 'dpad_up:hold_stop']);
+  t.mock.timers.tick(400);
+  h.release('p1');
+  assert.deepEqual(events, []);
 });

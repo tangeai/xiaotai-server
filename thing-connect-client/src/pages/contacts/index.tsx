@@ -1,3 +1,4 @@
+import { confirmModal } from '../../platform/confirm-modal';
 import { tr, usePageLanguage } from '../../platform/translate';
 import Taro, { useLoad, usePullDownRefresh } from '@tarojs/taro';
 import { Button } from '../../platform/button';
@@ -92,7 +93,7 @@ export default function Contacts() {
   }
   async function remove(contact: Contact) {
     if (busy || device?.share_id || !canRemove(contact)) return;
-    const { confirm } = await Taro.showModal({ title: tr("删除联系人？"), content: tr("删除后双方都不再是好友，需要重新申请并同意后才能恢复联系。"), confirmText: tr("删除"), confirmColor: '#fa5151' });
+    const { confirm } = await confirmModal({ title: tr("删除联系人？"), content: tr("删除后双方都不再是好友，需要重新申请并同意后才能恢复联系。"), confirmText: tr("删除"), danger: true });
     if (!confirm || !alive.current) return;
     await mutate(async () => { await request('/v1/call/user/contacts/' + contact.id, 'DELETE'); if (alive.current) { setRows(items => items.filter(c => contactKey(c) !== contactKey(contact))); setEditor(undefined); } }, true);
   }

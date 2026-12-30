@@ -1,5 +1,5 @@
+import { confirmModal } from '../../platform/confirm-modal';
 import { tr, usePageLanguage } from '../../platform/translate';
-import Taro from '@tarojs/taro';
 import { Text, View } from '@tarojs/components';
 import { useState } from 'react';
 import { Button } from '../../platform/button';
@@ -33,7 +33,7 @@ export default function History() {
   async function remove() {
     if (!w.device || !entry || !w.value) return;
     await w.run(async () => {
-      const answer = await Taro.showModal({ title: tr("删除会话"), content: tr("删除后无法恢复，确定删除这条记录？"), confirmText: tr("删除"), confirmColor: '#fa5151' });
+      const answer = await confirmModal({ title: tr("删除会话"), content: tr("删除后无法恢复，确定删除这条记录？"), confirmText: tr("删除"), danger: true });
       if (!answer.confirm || !w.alive.current) return;
       await request(base(w.device!.device_id) + '/' + encodeURIComponent(entry.id), 'DELETE', undefined, { 'X-Conversation-Reference': entry.reference });
       if (!w.alive.current) return;

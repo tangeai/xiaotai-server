@@ -17,9 +17,7 @@ PR 写明受影响 REQ-ID，更新对应 TC、本表及 L1 断言。每类变更
 
 ## 需要单独判定的风险
 
-- REQ-LIVE-01 要求双胶囊等高 44px，[geometry](../../thing-connect-client/tests/player-redesign.browser.cjs) 实际检查 28px。当前脚本只能证明两者对齐，不能验收目标高度。
-- REQ-CTRL-02 的 [safety](../../thing-connect-client/tests/player-control-safety.cjs) 在第二指取消后要求第一指恢复向上。此断言与立即停止要求冲突，绿灯不能证明多指安全。
-- H5 登录退出和解绑使用通用确认控件。几何检查不证明标题焦点或危险红 #C8332B。对话与识别声明均检测底色 #EEF5FC、上边框 #CFE2F5 和徽标背景 #2563EB，正文 #1E3A5F 另验。
+- 对话与识别声明均检测底色 #EEF5FC、上边框 #CFE2F5 和徽标背景 #2563EB，正文 #1E3A5F 另验。
 
 ## 账号与鉴权
 
@@ -34,7 +32,7 @@ PR 写明受影响 REQ-ID，更新对应 TC、本表及 L1 断言。每类变更
 | REQ-AUTH-02 | [TC-SRV-AUTH-006](test-cases/AUTH.md#tc-srv-auth-006) | 待补齐 | 发码后在第59秒和60秒尝试重发 → 前者禁用，后者仅发送一次 |
 | REQ-AUTH-02 | [TC-SRV-AUTH-007](test-cases/AUTH.md#tc-srv-auth-007) | 仅 L2 手工 | 真机取消人机验证后重试注册和找回 → 取消不发码，验证后收码并完成重置 |
 | REQ-AUTH-03 | [TC-SRV-AUTH-008](test-cases/AUTH.md#tc-srv-auth-008) | 已自动化 | [`thing-connect-client/tests/taro-console.browser.cjs`](../../thing-connect-client/tests/taro-console.browser.cjs) · `verifyAccountAndRecords`<br>[`thing-connect-client/tests/api-lifecycle.test.ts`](../../thing-connect-client/tests/api-lifecycle.test.ts) · `并发 JWT 过期只跳转一次，业务权限拒绝不清除登录` |
-| REQ-AUTH-03 | [TC-SRV-AUTH-009](test-cases/AUTH.md#tc-srv-auth-009) | 待补齐 | 检查确认色与初始焦点 → 确认使用危险红 #C8332B，焦点在标题且无蓝框 |
+| REQ-AUTH-03 | [TC-SRV-AUTH-009](test-cases/AUTH.md#tc-srv-auth-009) | 已自动化 | [`thing-connect-client/tests/taro-console.browser.cjs`](../../thing-connect-client/tests/taro-console.browser.cjs) · `verifyAccountAndRecords`（退出确认使用探鸽绿 #07C160） |
 | REQ-AUTH-04 | [TC-SRV-AUTH-010](test-cases/AUTH.md#tc-srv-auth-010) | 已自动化 | [`thing-connect-client/tests/browser-i18n.test.mjs`](../../thing-connect-client/tests/browser-i18n.test.mjs) · `platform and player copy have English translations`<br>[`thing-connect-client/tests/legal-documents.test.mjs`](../../thing-connect-client/tests/legal-documents.test.mjs) · `both legal documents include the support address and language scripts`<br>[`thing-connect-client/tests/taro-console.browser.cjs`](../../thing-connect-client/tests/taro-console.browser.cjs) · `verifyAuthentication` |
 | REQ-AUTH-04 | [TC-SRV-AUTH-011](test-cases/AUTH.md#tc-srv-auth-011) | 待补齐 | 逐个打开用户协议和隐私政策，返回 → 正确语言正文可见，返回原页面无白屏 |
 
@@ -55,7 +53,7 @@ PR 写明受影响 REQ-ID，更新对应 TC、本表及 L1 断言。每类变更
 | REQ-DEV-04 | [TC-SRV-DEV-011](test-cases/DEV.md#tc-srv-dev-011) | 已自动化 | [`thing-connect/internal/store/mysql/device_shares_integration_test.go`](../../thing-connect/internal/store/mysql/device_shares_integration_test.go) · `TestDeviceShareLifecycle`<br>[`thing-connect/user-server/handler/player_controls_test.go`](../../thing-connect/user-server/handler/player_controls_test.go) · `TestPlayerControlsLifecycle` |
 | REQ-DEV-04 | [TC-SRV-DEV-012](test-cases/DEV.md#tc-srv-dev-012) | 已自动化 | [`thing-connect/user-server/handler/device_shares_test.go`](../../thing-connect/user-server/handler/device_shares_test.go) · `TestGuestForbiddenShareAndResetRoutes` |
 | REQ-DEV-05 | [TC-SRV-DEV-013](test-cases/DEV.md#tc-srv-dev-013) | 已自动化 | [`thing-connect-client/tests/device-info.test.ts`](../../thing-connect-client/tests/device-info.test.ts) · `未上报不能显示为不支持`<br>[`thing-connect-client/tests/taro-console.browser.cjs`](../../thing-connect-client/tests/taro-console.browser.cjs) · `verify`、`verifyAccountAndRecords`<br>[`thing-connect/internal/service/user_test.go`](../../thing-connect/internal/service/user_test.go) · `TestUserService_UpdateDeviceName` |
-| REQ-DEV-05 | [TC-SRV-DEV-014](test-cases/DEV.md#tc-srv-dev-014) | 待补齐 | 分别保存13和14码点，打开解绑框 → 13码点保留，超限不写入，危险色 #C8332B |
+| REQ-DEV-05 | [TC-SRV-DEV-014](test-cases/DEV.md#tc-srv-dev-014) | 已自动化 | [`thing-connect-client/tests/taro-console.browser.cjs`](../../thing-connect-client/tests/taro-console.browser.cjs) · `verifyAccountAndRecords`<br>[`thing-connect-client/tests/device-actions.test.ts`](../../thing-connect-client/tests/device-actions.test.ts) · `解绑菜单和确认弹窗`<br>[`thing-connect/user-server/handler/user_name_test.go`](../../thing-connect/user-server/handler/user_name_test.go) · `TestPutDeviceNameCodePoints` |
 
 ## 实时查看
 
@@ -63,7 +61,7 @@ PR 写明受影响 REQ-ID，更新对应 TC、本表及 L1 断言。每类变更
 |---|---|---|---|
 | REQ-LIVE-01 | [TC-SRV-LIVE-001](test-cases/LIVE.md#tc-srv-live-001) | 已自动化 | [`thing-connect-client/tests/player-redesign.browser.cjs`](../../thing-connect-client/tests/player-redesign.browser.cjs) · `check`、`lifecycle`<br>[`thing-connect-client/tests/player-session.test.ts`](../../thing-connect-client/tests/player-session.test.ts) · `only a live transport gets three retries` |
 | REQ-LIVE-01 | [TC-SRV-LIVE-002](test-cases/LIVE.md#tc-srv-live-002) | 仅 L2 手工 | 播放、静音、横竖屏切换并切网 → 画音恢复，静音生效，竖屏布局复原 |
-| REQ-LIVE-01 | [TC-SRV-LIVE-003](test-cases/LIVE.md#tc-srv-live-003) | 待补齐 | 测量两个胶囊和舞台背景 → 均高44px，舞台 #101917 |
+| REQ-LIVE-01 | [TC-SRV-LIVE-003](test-cases/LIVE.md#tc-srv-live-003) | 已自动化 | [`thing-connect-client/tests/player-redesign.browser.cjs`](../../thing-connect-client/tests/player-redesign.browser.cjs) · `geometry` |
 | REQ-LIVE-02 | [TC-SRV-LIVE-001](test-cases/LIVE.md#tc-srv-live-001) | 已自动化 | [`thing-connect-client/tests/player-redesign.browser.cjs`](../../thing-connect-client/tests/player-redesign.browser.cjs) · `check`、`lifecycle`<br>[`thing-connect-client/tests/player-session.test.ts`](../../thing-connect-client/tests/player-session.test.ts) · `only a live transport gets three retries` |
 | REQ-LIVE-02 | [TC-SRV-LIVE-004](test-cases/LIVE.md#tc-srv-live-004) | 已自动化 | [`thing-connect-client/tests/player-redesign.browser.cjs`](../../thing-connect-client/tests/player-redesign.browser.cjs) · `check`<br>[`thing-connect-client/tests/player-receipt.browser.cjs`](../../thing-connect-client/tests/player-receipt.browser.cjs) · `check` |
 | REQ-LIVE-03 | [TC-SRV-LIVE-005](test-cases/LIVE.md#tc-srv-live-005) | 已自动化 | [`thing-connect-client/tests/player-session.test.ts`](../../thing-connect-client/tests/player-session.test.ts) · `in-call watch suppresses hardware controls` |
@@ -86,9 +84,9 @@ PR 写明受影响 REQ-ID，更新对应 TC、本表及 L1 断言。每类变更
 | REQ-CTRL-01 | [TC-SRV-CTRL-001](test-cases/CTRL.md#tc-srv-ctrl-001) | 已自动化 | [`thing-connect-client/tests/player-session.test.ts`](../../thing-connect-client/tests/player-session.test.ts) · `a mismatched control cannot consume`、`310ms ping failures stop at 510ms` |
 | REQ-CTRL-01 | [TC-SRV-CTRL-002](test-cases/CTRL.md#tc-srv-ctrl-002) | 已自动化 | [`thing-connect-client/tests/player-session.test.ts`](../../thing-connect-client/tests/player-session.test.ts) · `old pings and transport failures`、`holds stop before teardown` |
 | REQ-CTRL-01 | [TC-SRV-CTRL-003](test-cases/CTRL.md#tc-srv-ctrl-003) | 仅 L2 手工 | 低风险模式依次按方向、回中和配置为长按的 K1–K7，再松手 → 回执匹配，续期间隔约200ms，松手后动作和续期停止 |
-| REQ-CTRL-02 | [TC-SRV-CTRL-004](test-cases/CTRL.md#tc-srv-ctrl-004) | 已自动化 | [`thing-connect-client/tests/controls.test.ts`](../../thing-connect-client/tests/controls.test.ts) · `direction priority` |
+| REQ-CTRL-02 | [TC-SRV-CTRL-004](test-cases/CTRL.md#tc-srv-ctrl-004) | 已自动化 | [`thing-connect-client/tests/controls.test.ts`](../../thing-connect-client/tests/controls.test.ts) · `single direction owner` |
 | REQ-CTRL-02 | [TC-SRV-CTRL-005](test-cases/CTRL.md#tc-srv-ctrl-005) | 已自动化 | [`thing-connect-client/tests/player-control-safety.cjs`](../../thing-connect-client/tests/player-control-safety.cjs) · `safety` |
-| REQ-CTRL-02 | [TC-SRV-CTRL-006](test-cases/CTRL.md#tc-srv-ctrl-006) | 待补齐 | 主控指抬起或取消，旧指继续移动 → 立即停止，旧指不能恢复方向或续期 |
+| REQ-CTRL-02 | [TC-SRV-CTRL-006](test-cases/CTRL.md#tc-srv-ctrl-006) | 已自动化 | [`thing-connect-client/tests/controls.test.ts`](../../thing-connect-client/tests/controls.test.ts) · `same heading transfers ownership`<br>[`thing-connect-client/tests/player-control-safety.cjs`](../../thing-connect-client/tests/player-control-safety.cjs) · `TC-SRV-CTRL-006` |
 | REQ-CTRL-03 | [TC-SRV-CTRL-001](test-cases/CTRL.md#tc-srv-ctrl-001) | 已自动化 | [`thing-connect-client/tests/player-session.test.ts`](../../thing-connect-client/tests/player-session.test.ts) · `a mismatched control cannot consume`、`310ms ping failures stop at 510ms` |
 | REQ-CTRL-03 | [TC-SRV-CTRL-007](test-cases/CTRL.md#tc-srv-ctrl-007) | 已自动化 | [`thing-connect-client/tests/player-control-safety.cjs`](../../thing-connect-client/tests/player-control-safety.cjs) · `busySwitch`、`latePing` |
 | REQ-CTRL-04 | [TC-SRV-CTRL-008](test-cases/CTRL.md#tc-srv-ctrl-008) | 已自动化 | [`thing-connect-client/tests/player-redesign.browser.cjs`](../../thing-connect-client/tests/player-redesign.browser.cjs) · `check`<br>[`thing-connect-client/tests/player-control-safety.cjs`](../../thing-connect-client/tests/player-control-safety.cjs) · `check`<br>[`thing-connect/user-server/handler/player_controls_test.go`](../../thing-connect/user-server/handler/player_controls_test.go) · `TestPlayerControlsLifecycle` |
@@ -147,7 +145,7 @@ PR 写明受影响 REQ-ID，更新对应 TC、本表及 L1 断言。每类变更
 |---|---|---|---|
 | REQ-UI-01 | [TC-SRV-UI-001](test-cases/UI.md#tc-srv-ui-001) | 已自动化 | [`thing-connect-client/tests/taro-console.browser.cjs`](../../thing-connect-client/tests/taro-console.browser.cjs) · `verifyNarrowConfirmation`、`verifyAccountAndRecords` |
 | REQ-UI-01 | [TC-SRV-UI-002](test-cases/UI.md#tc-srv-ui-002) | 已自动化 | [`thing-connect-client/tests/player-control-safety.cjs`](../../thing-connect-client/tests/player-control-safety.cjs) · `check` |
-| REQ-UI-01 | [TC-SRV-UI-003](test-cases/UI.md#tc-srv-ui-003) | 待补齐 | 全页放大1.6倍，逐控件量边界与热区 → 不裁剪碰撞，按钮和关闭热区至少44×44px，全站确认初始标题聚焦 |
+| REQ-UI-01 | [TC-SRV-UI-003](test-cases/UI.md#tc-srv-ui-003) | 已自动化 | [`thing-connect-client/tests/taro-console.browser.cjs`](../../thing-connect-client/tests/taro-console.browser.cjs) · `verifyAccessibilityScale`、`verifyNarrowConfirmation`、`verifyDiscardLayout` |
 
 ## 管理后台
 

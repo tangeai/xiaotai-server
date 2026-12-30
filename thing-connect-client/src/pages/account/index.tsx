@@ -1,3 +1,4 @@
+import { confirmModal } from '../../platform/confirm-modal';
 import { tr, usePageLanguage } from '../../platform/translate';
 import Taro, { useDidShow } from '@tarojs/taro';
 import { Text, View } from '@tarojs/components';
@@ -21,7 +22,7 @@ export default function Account() {
     finally { pending.current = false; if (alive.current) setLoading(false); }
   }
   async function logout() {
-    const result = await Taro.showModal({ title: tr("退出登录"), content: tr("设备绑定和已保存的设置会保留。"), confirmText: tr("退出登录") });
+    const result = await confirmModal({ title: tr("退出登录"), content: tr("设备绑定和已保存的设置会保留。"), confirmText: tr("退出登录") });
     if (!result.confirm || !alive.current) return;
     signOut();
     if (process.env.TARO_ENV === 'h5') location.replace('/login');

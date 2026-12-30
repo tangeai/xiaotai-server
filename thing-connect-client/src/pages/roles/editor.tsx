@@ -1,3 +1,4 @@
+import { confirmModal } from '../../platform/confirm-modal';
 import { tr } from '../../platform/translate';
 import Taro, { useDidHide } from '@tarojs/taro';
 import { SpeechSlider } from '../../platform/speech-slider';
@@ -61,7 +62,7 @@ export function RoleEditor({ role, draft, voices, busy, patch, filePlugins }: {
   }
   async function restore() {
     if (!chosen || disabled) return;
-    const result = await Taro.showModal({ title: tr("恢复默认设定"), content: tr("当前角色设定将替换为所选类型的默认设定。"), confirmText: tr("恢复默认") });
+    const result = await confirmModal({ title: tr("恢复默认设定"), content: tr("当前角色设定将替换为所选类型的默认设定。"), confirmText: tr("恢复默认") });
     if (result.confirm && alive.current) patch({ prompt: chosen.prompt, customPrompt: false, typeId: chosen.id, typeRevision: chosen.revision });
   }
   function preview(sample: Voice | undefined, key: string) {

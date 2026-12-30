@@ -1,3 +1,4 @@
+import { confirmModal } from '../../platform/confirm-modal';
 import { tr, usePageLanguage } from '../../platform/translate';
 import { copyAttemptKey, copyWasRejected, readCopyAttempt, writeCopyAttempt } from './copy-attempt';
 import { CopyProgress } from './copy-progress';
@@ -146,7 +147,7 @@ export default function Roles() {
 
   async function resolveCopy() {
     await w.run(async () => {
-      const answer = await Taro.showModal({ title: tr('确认已核对副本'), content: tr('请先确认此前的创建结果。若云端仍在处理，继续创建可能生成另一份副本。'), confirmText: tr('已核对') });
+      const answer = await confirmModal({ title: tr('确认已核对副本'), content: tr('请先确认此前的创建结果。若云端仍在处理，继续创建可能生成另一份副本。'), confirmText: tr('已核对') });
       if (!answer.confirm || !w.alive.current) return;
       writeCopyAttempt(attemptKey, '');
       setUnconfirmedCopy('');
@@ -179,7 +180,7 @@ export default function Roles() {
   async function closeEditor() {
     if (w.busy) return;
     if (dirty) {
-      const answer = await Taro.showModal({ title: tr("修改尚未保存"), content: tr("放弃当前修改并返回角色列表？"), confirmText: tr("放弃修改") });
+      const answer = await confirmModal({ title: tr("修改尚未保存"), content: tr("放弃当前修改并返回角色列表？"), confirmText: tr("放弃修改") });
       if (!answer.confirm || !w.alive.current) return;
     }
     setSelected(undefined); setDraft(undefined); setFileDraft(undefined); w.setError('');
@@ -196,7 +197,7 @@ export default function Roles() {
     const workspace = w.value;
     await w.run(async () => {
       if (selected.id && fileDraft?.removeResources?.length) {
-        const answer = await Taro.showModal({ title: tr('保存角色'), content: tr('保存会替换现有角色的配置及关联资源，并影响正在使用它的设备。'), confirmText: tr('保存') });
+        const answer = await confirmModal({ title: tr('保存角色'), content: tr('保存会替换现有角色的配置及关联资源，并影响正在使用它的设备。'), confirmText: tr('保存') });
         if (!answer.confirm || !w.alive.current) return;
       }
       if (fileDraft) {
@@ -233,7 +234,7 @@ export default function Roles() {
   async function useRole(role: Entry) {
     if (!w.device || !w.value || role.unavailable) return;
     await w.run(async () => {
-      const answer = await Taro.showModal({ title: tr("切换 AI 角色"), content: `为此设备使用“${role.name || '未命名角色'}”？`, confirmText: tr("切换") });
+      const answer = await confirmModal({ title: tr("切换 AI 角色"), content: `为此设备使用“${role.name || '未命名角色'}”？`, confirmText: tr("切换") });
       if (!answer.confirm || !w.alive.current) return;
       await request(url(w.device!.device_id), role.preset ? 'DELETE' : 'PUT', role.preset ? undefined : { role_id: role.id });
       w.commit({ ...w.value!, binding: { ...w.value!.binding, role_id: role.preset ? '' : role.id } }); setRecentID(''); devicesChanged();
@@ -241,7 +242,7 @@ export default function Roles() {
   }
   async function exportRole(role: Entry) {
     await w.run(async () => {
-      const answer = await Taro.showModal({
+      const answer = await confirmModal({
         title: tr('导出角色配置'),
         content: tr(roleFileScope),
         confirmText: tr('导出'),
@@ -309,7 +310,7 @@ export default function Roles() {
     if (removeSelected && !chosen.length) return;
     await w.run(async () => {
       if (chosen.length) {
-        const answer = await Taro.showModal({ title: tr('从草稿移除关联'), content: tr('仅移除已选的草稿关联。保存前，已有角色和设备配置保持原样。'), confirmText: tr('移除') });
+        const answer = await confirmModal({ title: tr('从草稿移除关联'), content: tr('仅移除已选的草稿关联。保存前，已有角色和设备配置保持原样。'), confirmText: tr('移除') });
         if (!answer.confirm || !w.alive.current) return;
       }
       const removeResources = [...(fileDraft.removeResources || []), ...chosen];
@@ -336,7 +337,7 @@ export default function Roles() {
     const previousError = w.error;
     await w.run(async () => {
       const warning = tr('确定删除“{name}”？删除后不能恢复。').replace('{name}', () => role.name || tr('未命名角色'));
-      const answer = await Taro.showModal({ title: tr("删除角色"), content: dirty ? warning + '\n' + tr('未保存的修改也会丢弃。') : warning, confirmText: tr("删除"), confirmColor: '#fa5151' });
+      const answer = await confirmModal({ title: tr("删除角色"), content: dirty ? warning + '\n' + tr('未保存的修改也会丢弃。') : warning, confirmText: tr("删除"), danger: true });
       if (!w.alive.current) return;
       if (!answer.confirm) { w.setError(previousError); return; }
       await request('/v1/ai/roles/' + encodeURIComponent(role.id), 'DELETE');

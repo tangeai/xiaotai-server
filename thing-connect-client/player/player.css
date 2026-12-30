@@ -48,14 +48,15 @@ canvas,.frozen img{position:absolute;left:50%;top:50%}
 .spinner{border-top-color:#63efae}
 .player-placeholder button{min-height:32px;background:var(--brand);color:white;border-radius:999px}
 [data-phase=fatal] .player-placeholder button{background:#ffffff30}
-.stage-top{position:absolute;top:8px;left:max(8px,env(safe-area-inset-left));right:max(8px,env(safe-area-inset-right));display:flex;align-items:center;justify-content:space-between;gap:8px;pointer-events:none}
+.stage-top{position:absolute;top:0;left:max(8px,env(safe-area-inset-left));right:max(8px,env(safe-area-inset-right));display:flex;align-items:center;justify-content:space-between;gap:8px;pointer-events:none}
 .connection,.resize,button.talk-stop{border-radius:999px;background:var(--glass);color:white}
-.connection,button.talk-stop{display:flex;align-items:center;gap:6px;font-size:12px;white-space:nowrap;padding:0 10px;height:28px;min-height:28px;pointer-events:auto}
+.connection,button.talk-stop{display:flex;align-items:center;gap:6px;font-size:12px;white-space:nowrap;padding:0 10px;height:44px;min-height:44px;border-block:8px solid transparent;border-inline:0;border-radius:14px / 22px;background-clip:padding-box;pointer-events:auto}
 .connection{overflow:hidden;text-overflow:ellipsis}
 header~section .connection{text-transform:uppercase}
 header~section .connection[data-connected=false]{display:none}
 .resize{position:absolute;bottom:8px;right:8px;display:grid;place-items:center;padding:0}
-button.talk-stop{background:var(--brand);flex:none;margin-left:auto}
+button.talk-stop{background-color:var(--brand);flex:none;margin-left:auto}
+.player-stage button.talk-stop:focus-visible{outline-offset:-6px}
 .talk-stop svg{width:16px;height:16px}
 .talk-stop span{display:flex;height:22px;align-items:center;gap:4px;border-right:1px solid #ffffff70;padding-right:7px;pointer-events:none}
 .player-stage button:focus-visible{outline-color:white}
@@ -159,7 +160,6 @@ button.talk-stop{background:var(--brand);flex:none;margin-left:auto}
  .player-placeholder{gap:3px;font-size:12px}
  .player-placeholder b{display:none}
  .spinner{width:16px;height:16px}
- .stage-top{top:4px}
 }
 @media(min-width:960px){
  .player-layout{max-width:1440px}
@@ -172,7 +172,7 @@ button.talk-stop{background:var(--brand);flex:none;margin-left:auto}
 /* Fullscreen HUD */
 .large{max-width:none}
 .large .player-stage{position:fixed;inset:0;z-index:5;height:100vh;height:100dvh;min-height:0;max-height:none;border-radius:0;--bottom:max(8px,env(safe-area-inset-bottom))}
-.large .stage-top{top:max(8px,env(safe-area-inset-top))}
+.large .stage-top{top:env(safe-area-inset-top)}
 .large .resize{bottom:var(--bottom);right:max(8px,env(safe-area-inset-right))}
 .large .player-toolbar{position:absolute;bottom:var(--bottom);left:max(8px,env(safe-area-inset-left))}
 .large .player-controls{padding:0;display:flex}
