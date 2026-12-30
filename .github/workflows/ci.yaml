@@ -48,6 +48,21 @@ jobs:
           fi
           echo "docker=$docker" >> "$GITHUB_OUTPUT"
 
+  docs-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: API and repository documentation checks
+        working-directory: thing-connect
+        run: |
+          python3 scripts/check-api-docs.py
+          python3 scripts/check-admin-api-docs.py
+          python3 scripts/check-repo-docs.py
+          python3 -m unittest discover -s scripts -p 'test_check_*.py' -v
+
   backend:
     timeout-minutes: 45
     runs-on: ubuntu-latest
@@ -88,13 +103,9 @@ jobs:
         with:
           version: v2.4.0
           working-directory: thing-connect
-      - name: API documentation checks
+      - name: Scale load script tests
         working-directory: thing-connect
-        run: |
-          python3 scripts/check-api-docs.py
-          python3 -m unittest discover -s scripts -p 'test_check_api_docs.py'
-          python3 -m unittest discover -s scripts -p 'test_check_public_site.py'
-          python3 -m unittest discover -s tests -p 'test_scale_load.py'
+        run: python3 -m unittest discover -s tests -p 'test_scale_load.py'
       - name: Build service binaries and presence probe
         working-directory: thing-connect
         env:
@@ -286,7 +297,7 @@ jobs:
   test:
     if: always()
     timeout-minutes: 5
-    needs: [changes, backend, web-build, browser, mini-program, docker-smoke]
+    needs: [changes, docs-check, backend, web-build, browser, mini-program, docker-smoke]
     runs-on: ubuntu-latest
     steps:
       - name: Check required job results
@@ -294,7 +305,7 @@ jobs:
           RESULTS: ${{ toJSON(needs) }}
         run: |
           jq -e '
-            ([.changes, .backend, ."web-build", .browser, ."mini-program"] | all(.result == "success")) and
+            ([.changes, ."docs-check", .backend, ."web-build", .browser, ."mini-program"] | all(.result == "success")) and
             ([.changes.outputs.docker, ."docker-smoke".result] |
               . == ["true", "success"] or . == ["false", "skipped"])
           ' <<< "$RESULTS"

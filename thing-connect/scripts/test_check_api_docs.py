@@ -4,7 +4,6 @@ from pathlib import Path
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
-from tempfile import TemporaryDirectory
 
 SPEC = importlib.util.spec_from_file_location('api_docs', Path(__file__).with_name('check-api-docs.py'))
 CHECKER = importlib.util.module_from_spec(SPEC)
@@ -23,26 +22,49 @@ class APIDocsCheckTest(unittest.TestCase):
     def test_current_contract(self):
         self.assertEqual(self.errors_for(self.original), [])
 
-    def test_legacy_voip_profile_is_registered_without_public_docs(self):
-        route = ('POST', '/v1/voip/device/profile')
-        self.assertIn(route, CHECKER.registered_routes())
-        text = self.original + '\n**接口**：`POST /v1/voip/device/profile`\n'
-        self.assertIn(f'Documented route absent from code: {route}', self.errors_for(text))
+    def routes_with(self, filename, before, after):
+        path = CHECKER.ROOT / filename
+        read = Path.read_text
+        self.assertIn(before, read(path))
+        with patch.object(Path, 'read_text', lambda p: read(p).replace(before, after)
+                          if p == path else read(p)):
+            return CHECKER.registered_routes()
 
-    def test_redirect_registration_is_part_of_contract(self):
-        with TemporaryDirectory() as directory:
-            root = Path(directory)
-            handler = root / 'call-server/handler'
-            handler.mkdir(parents=True)
-            (root / 'user-server').mkdir()
-            (root / 'user-server/service_discovery.go').write_text('')
-            source = handler / 'pages.go'
-            source.write_text('func pages(r *gin.Engine) {\n webui.RedirectPage(r, "/legacy", "/room")\n}\n')
-            with patch.object(CHECKER, 'ROOT', root):
-                self.assertEqual(CHECKER.registered_routes(), {('GET', '/legacy')})
-                source.write_text('func pages(r *gin.Engine) {\n webui.RedirectPage(r, dynamicPath, "/room")\n}\n')
-                with self.assertRaises(ValueError):
-                    CHECKER.registered_routes()
+    def test_legacy_voip_profile_requires_detail(self):
+        text = self.original.replace('**接口**：`POST /v1/voip/device/profile`', '')
+        self.assertIn("Code route without detail: ('POST', '/v1/voip/device/profile')", self.errors_for(text))
+
+    def test_public_entries(self):
+        routes = CHECKER.registered_routes()
+        self.assertTrue(CHECKER.PUBLIC_PAGES <= routes)
+        self.assertFalse(routes & CHECKER.USER_SERVER_NON_API_PAGE_ROUTES)
+        for path in ('/v1/ai/agent', '/v1/config/language.js', '/v1/ai/config/language.js',
+                     '/v1/call/config/language.js', '/health/live', '/health/ready'):
+            self.assertIn(('GET', path), routes)
+
+    def test_unclassified_pages(self):
+        for path in ('/player', '/login', '/plugin.wasm', '/static', '/device-share'):
+            with self.subTest(path=path), self.assertRaisesRegex(ValueError, 'Unclassified'):
+                self.routes_with('user-server/pages.go', f'"{path}"', '"/unclassified"')
+
+    def test_main_direct_routes(self):
+        for service, engine in [('ai', 'r'), ('push', 'router')]:
+            routes = self.routes_with(service + '-server/main.go', 'gin.New()',
+                                      f'gin.Default()\n {engine}.POST("/direct", handler)')
+            self.assertIn(('POST', '/direct'), routes)
+
+    def test_redirect_requires_literal(self):
+        with self.assertRaises(ValueError):
+            self.routes_with('ai-server/main.go', '"/v1/ai/agent"', 'dynamicPath')
+
+    def test_all_services_require_health(self):
+        for service in CHECKER.SERVICES:
+            with self.subTest(service=service), self.assertRaisesRegex(ValueError, 'Missing RegisterHealth'):
+                self.routes_with(service + '/main.go', 'servicestatus.RegisterHealth', '// removed')
+
+    def test_invalid_jsonc(self):
+        errors = self.errors_for(self.original + '\n```jsonc\n{"key":1,} // invalid\n```\n')
+        self.assertTrue(any('Invalid JSONC' in error for error in errors))
 
     def test_wrong_path(self):
         text = self.original.replace('**接口**：`GET /services`', '**接口**：`GET /wrong-services`')

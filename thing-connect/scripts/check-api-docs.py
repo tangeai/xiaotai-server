@@ -6,88 +6,77 @@ No network, service credentials, or third-party Python packages are required.
 This checks route coverage and documentation structure, not runtime semantics.
 """
 import argparse
-from collections import Counter
-import json
 from pathlib import Path
 import re
 import sys
 
+from doc_check_lib import METHODS, catalog_routes, check_markdown, gin_routes
+
 ROOT = Path(__file__).resolve().parents[1]
-METHODS = r"GET|POST|PUT|DELETE|PATCH|HEAD|OPTIONS"
-# Existing firmware still uses this endpoint. New integrations use the unified
-# device profile endpoint, so the legacy route stays out of the API Reference.
-UNDOCUMENTED_COMPATIBILITY_ROUTES = {("POST", "/v1/voip/device/profile")}
+SERVICES = {'ai-server', 'call-server', 'device-server', 'push-server',
+            'recognition-server', 'user-server', 'voip-server'}
+USER_SERVER_NON_API_PAGE_ROUTES = {('HEAD', '/')} | {
+    ('GET', path) for path in (
+        '/', '/player', '/login', '/register', '/forgot-password', '/devices',
+        '/device-sharing', '/bind', '/contacts', '/agent', '/room', '/account',
+        '/legal', '/history', '/recognition', '/recognition-records',
+        '/recognition-record', '/notifications'
+    )
+}
+USER_SERVER_STATIC_MOUNTS = {
+    ('Static', '/static'), ('StaticFile', '/librender.wasm'), ('StaticFile', '/plugin.wasm')
+}
+PUBLIC_PAGES = {(method, path) for method in ('GET', 'HEAD')
+                for path in ('/bind/qr/open', '/device-share/qr/open', '/device-share')}
 
 
 def registered_routes():
-    """Read literal Gin registrations; reject unrecognized route expressions.
-
-    Supported forms include literal RedirectPage registrations and suffixes
-    from a literal []string loop.
-    Fail instead of silently ignoring a new registration pattern.
-    """
     routes = set()
-    files = sorted(ROOT.glob("*-server/handler/*.go"))
-    files.extend(sorted(ROOT.glob("internal/cataloghttp/*.go")))
-    files.append(ROOT / "user-server/service_discovery.go")
+    health = set()
+    pages = ROOT / 'user-server/pages.go'
+    catalog = catalog_routes(ROOT)
+    mains = sorted(ROOT.glob('*-server/main.go'))
+    files = sorted(ROOT.glob('*-server/handler/*.go')) + mains
+    files.extend([ROOT / 'user-server/service_discovery.go', pages])
+
+    def add(key):
+        if key in routes:
+            raise ValueError(f"Duplicate route: {key}")
+        routes.add(key)
+
     for path in files:
-        if path.name.endswith("_test.go"):
+        if path.name.endswith('_test.go'):
             continue
-        groups = {}
-        loops = {}
-        for number, line in enumerate(path.read_text().splitlines(), 1):
-            if line.startswith("func "):
-                groups = dict.fromkeys(re.findall(r"(\w+) \*gin\.Engine", line), "")
-                loops = {}
-            line = line.split("//", 1)[0]
-            loop = re.search(r'for _, (\w+) := range \[\]string\{([^}]+)\}', line)
-            if loop:
-                loops[loop[1]] = re.findall(r'"([^"]+)"', loop[2])
-            group = re.search(r'(\w+) := (\w+)\.Group\("([^"]*)"', line)
-            if group:
-                if group[2] not in groups:
-                    raise ValueError(f"{path}:{number}: unknown Gin group {group[2]}")
-                groups[group[1]] = groups[group[2]] + group[3]
-            redirect = re.search(r'webui\.RedirectPage\((.*)', line)
-            if redirect:
-                args = re.fullmatch(r'(\w+),\s*"([^"]+)",\s*"([^"]+)"\s*\)\s*', redirect[1])
-                if not args or args[1] not in groups:
-                    raise ValueError(f"{path}:{number}: unsupported redirect declaration: {line.strip()}")
-                route = ("GET", groups[args[1]] + args[2])
-                if route in routes:
-                    raise ValueError(f"Duplicate route: {route}")
-                routes.add(route)
-                continue
-            call = re.search(rf'(\w+)\.({METHODS})\((.*)', line)
-            if not call:
-                continue
-            receiver, method, args = call.groups()
-            literal = re.match(r'"([^"]*)"\s*(?:\+\s*(\w+)\s*)?,', args)
-            if receiver not in groups or not literal:
-                raise ValueError(f"{path}:{number}: unsupported route declaration: {line.strip()}")
-            suffixes = [""] if not literal[2] else loops.get(literal[2])
-            if not suffixes:
-                raise ValueError(f"{path}:{number}: unresolved route suffix")
-            for suffix in suffixes:
-                route = (method, groups[receiver] + literal[1] + suffix)
-                if route in routes:
-                    raise ValueError(f"Duplicate route: {route}")
-                routes.add(route)
+        for _, method, route, _ in gin_routes(path):
+            key = method, route
+            if path == pages:
+                if key in USER_SERVER_NON_API_PAGE_ROUTES or key in USER_SERVER_STATIC_MOUNTS:
+                    continue
+                if key not in PUBLIC_PAGES:
+                    raise ValueError(f"Unclassified user page: {key}")
+            if method == 'RegisterHealth':
+                service = path.parent.name
+                if path not in mains or route or service in health:
+                    raise ValueError(f"Invalid RegisterHealth in {path}")
+                health.add(service)
+            elif method in catalog:
+                for verb, suffix in catalog[method]:
+                    add((verb, route + suffix))
+            elif re.fullmatch(METHODS, method):
+                add(key)
+            else:
+                raise ValueError(f"Unhandled mount in {path}: {key}")
+    required = SERVICES | {p.parent.name for p in mains}
+    if health != required:
+        raise ValueError(f"Missing RegisterHealth: {sorted(required - health)}")
+    for function, method, route, _ in gin_routes(ROOT / 'internal/servicestatus/status.go'):
+        if function == 'RegisterHealth':
+            add((method, route))
     return routes
 
 
 def check(document):
-    errors = []
-    text = document.read_text()
-    # Strip fenced examples before interpreting headings and tables.
-    fence = re.compile(r'^(`{3,}|~{3,})([^\n]*)\n(.*?)^\1\s*$', re.M | re.S)
-    for match in fence.finditer(text):
-        if match[2].strip() == "json":
-            try:
-                json.loads(match[3])
-            except ValueError as exc:
-                errors.append(f"Invalid JSON example: {exc}")
-    prose = fence.sub("", text)
+    prose, errors = check_markdown(document)
     indexes = {}
     for line in prose.splitlines():
         if not re.match(r'^\| \[.*\| (?:' + METHODS + r') \|', line):
@@ -122,31 +111,16 @@ def check(document):
         for param in re.findall(r':(\w+)', key[1]):
             if not re.search(r'\|\s*`?' + re.escape(param) + r'`?\s*\|', body):
                 errors.append(f"Missing path parameter table: {key}: {param}")
-    code = registered_routes() - UNDOCUMENTED_COMPATIBILITY_ROUTES
+    code = registered_routes()
     for label, left, right in [('Code route without detail', code, details),
                                ('Documented route absent from code', details, code),
                                ('Index without detail', indexes, details),
                                ('Detail without index', details, indexes)]:
         for key in sorted(set(left) - set(right)):
             errors.append(f"{label}: {key}")
-    explicit = re.findall(r'<a id="([^"]+)"', prose)
-    for anchor, count in Counter(explicit).items():
-        if count > 1:
-            errors.append(f"Duplicate anchor: {anchor}")
-    anchors = set(explicit)
-    seen = Counter()
     for heading in re.findall(r'^#{1,6} (.+)$', prose, re.M):
-        slug = re.sub(r'[^\w\- ]', '', heading.lower()).replace(' ', '-')
-        anchors.add(slug + (f'-{seen[slug]}' if seen[slug] else ''))
-        seen[slug] += 1
         if 'UserJWTAuth' in heading or '鉴权同' in heading or '成功响应' in heading:
             errors.append(f"Implementation/response text in navigation: {heading}")
-    for link in re.findall(r'\]\(([^)]+)\)', prose):
-        if link.startswith('#') and link[1:] not in anchors:
-            errors.append(f"Broken anchor: {link}")
-        elif not re.match(r'\w+:|#|/', link):
-            if not (document.parent / link.split('#', 1)[0]).exists():
-                errors.append(f"Missing linked file: {link}")
     for line in re.finditer(r'^[^\n]+\n(?:---+|===+)\s*$', prose, re.M):
         errors.append(f"Accidental Setext heading (add blank line): {line[0]}")
     return errors, len(code), len(details)
@@ -164,7 +138,7 @@ def main():
     if errors:
         print('\n'.join('FAIL: ' + error for error in errors), file=sys.stderr)
         return 1
-    print(f'PASS: {routes} registered routes, {details} endpoint details; indexes, callers, path parameters, JSON examples and links checked.')
+    print(f'PASS: {routes} registered routes, {details} endpoint details; indexes, callers, path parameters, JSON/JSONC examples and links checked.')
     print('Runtime authentication, validation and response semantics require contract tests and code review.')
     return 0
 
