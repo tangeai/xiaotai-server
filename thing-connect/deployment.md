@@ -1075,7 +1075,7 @@ curl -i 'https://xiaotai.chat/bind/qr/open?device_id=TIRZ00000001'
 
 1. 在所有公网网关启用精确路径 `/device-share/qr/open`。GET 返回 302，`Location` 为 `/device-share`，浏览器继承 URL 片段。HEAD 返回 204 和 `X-ThingConnect-Share-QR: 1`，客户端收到该响应才生成新路径的二维码。其他反向代理按同样约定处理，避免将探测和打开分配给新旧版本混合的后端。
 2. 验证公网 GET、HEAD 和原领取页后，启用支持两种链接的小程序与 H5。旧小程序内的扫码入口只接受旧路径时，可以用手机相机打开 H5。旧链接继续交给原 H5 页面处理。
-3. 在微信后台给出的 URL 单独提供域名校验文件，并用指定版本验收普通链接跳转规则。小程序的分享网页域名由 `TARO_APP_SHARE_WEB_ORIGIN` 指定，使用新路径需要该域名允许小程序发起 request 探测。H5 使用当前站点域名。接入及本地扫码见 [H5 与微信小程序](../thing-connect-client/README.md#设备分享)。
+3. 在微信后台配置 `https://<H5 域名>/device-share/qr/`，将校验文件原样放在 `/opt/thing-connect/wechat-verify/device-share/qr/`，Docker 使用[独立只读挂载](../deploy/docker/README.md#配置和验收)。确认对应 URL 返回 200、`text/plain` 和原文件内容，再用指定版本验收普通链接跳转规则。小程序的分享网页域名由 `TARO_APP_SHARE_WEB_ORIGIN` 指定，使用新路径需要该域名允许小程序发起 request 探测。H5 使用当前站点域名。接入及本地扫码见 [H5 与微信小程序](../thing-connect-client/README.md#设备分享)。
 
 ### AI 识别服务
 

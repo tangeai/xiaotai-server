@@ -82,7 +82,7 @@ git checkout v1.10.1
 
 ## 配置和验收
 
-微信[绑定引导码](../../thing-connect/deployment.md#绑定引导码)的校验文件放在 `deploy/docker/nginx/wechat-verify/bind/qr/`。Compose 将 `./nginx/wechat-verify` 只读挂载到 `/etc/nginx/wechat-verify`，未配置时可留空。请勿放入 `site-data` 的 `/data/www`，官网发布会替换整个目录。
+微信[绑定引导码](../../thing-connect/deployment.md#绑定引导码)的校验文件放在 `deploy/docker/nginx/wechat-verify/bind/qr/`，[设备分享码](../../thing-connect/deployment.md#设备二维码分享)的校验文件放在 `deploy/docker/nginx/wechat-verify/device-share/qr/`。Compose 将 `./nginx/wechat-verify` 只读挂载到 `/etc/nginx/wechat-verify`，未配置时可留空。请勿放入 `site-data` 的 `/data/www`，官网发布会替换整个目录。
 
 - 业务服务的健康检查访问各自的 `/health/ready`。Device 还运行仓库的只读探针 `local-presence-ready`，等待 Redis 中的心跳确认离线设备可判定后才启动网关。用 `docker compose logs migrate device-server` 检查迁移结果和 Broker 在线核对。核对失败时检查 Admin 发布的 `device-server/mqtt.broker_api`、EMQX API 密钥及 `http://emqx:18083` 的容器内连通性。空库启动使用本地 MQTT 账号，JWT 使用业务共享密钥，设备的 `device_id` 必须匹配 MQTT 用户名。
 - TiRTC 使用本地占位配置，仅用于启动验证。实际使用或上公网前，在 Admin 发布真实的 `common/tirtc` 替换占位配置，并重启相应服务。按[部署指南](../../thing-connect/deployment.md)配置邮件、验证码、微信、AI 等依赖。健康检查通过并不代表外部业务可用。已发布的动态配置优先于 YAML，迁移已有数据库时先核对 MQTT 地址、账号和密钥。
