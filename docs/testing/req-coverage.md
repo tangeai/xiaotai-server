@@ -19,7 +19,6 @@ PR 写明受影响 REQ-ID，更新对应 TC、本表及 L1 断言。每类变更
 
 - REQ-LIVE-01 要求双胶囊等高 44px，[geometry](../../thing-connect-client/tests/player-redesign.browser.cjs) 实际检查 28px。当前脚本只能证明两者对齐，不能验收目标高度。
 - REQ-CTRL-02 的 [safety](../../thing-connect-client/tests/player-control-safety.cjs) 在第二指取消后要求第一指恢复向上。此断言与立即停止要求冲突，绿灯不能证明多指安全。
-- REQ-REL-01 的 [Docker 发布](../../.github/workflows/docker-publish.yml) 可由标签触发，release 依赖 version 和 smoke，缺少同提交正式 Release 与 CI 成功校验。离线版本检查只覆盖格式和长度，不能作为分发许可。
 - H5 登录退出和解绑使用通用确认控件。几何检查不证明标题焦点或危险红 #C8332B。对话与识别声明均检测底色 #EEF5FC、上边框 #CFE2F5 和徽标背景 #2563EB，正文 #1E3A5F 另验。
 
 ## 账号与鉴权
@@ -54,7 +53,7 @@ PR 写明受影响 REQ-ID，更新对应 TC、本表及 L1 断言。每类变更
 | REQ-DEV-03 | [TC-SRV-DEV-009](test-cases/DEV.md#tc-srv-dev-009) | 待补齐 | 分别取消和确认撤回、退出 → 均先询问，取消零写入，确认只提交一次 |
 | REQ-DEV-04 | [TC-SRV-DEV-010](test-cases/DEV.md#tc-srv-dev-010) | 已自动化 | [`thing-connect-client/tests/taro-console.browser.cjs`](../../thing-connect-client/tests/taro-console.browser.cjs) · `verifyAccountAndRecords`、`verify`<br>[`thing-connect-client/tests/device-actions.test.ts`](../../thing-connect-client/tests/device-actions.test.ts) · `设备入口顺序和更多菜单保留当前设备` |
 | REQ-DEV-04 | [TC-SRV-DEV-011](test-cases/DEV.md#tc-srv-dev-011) | 已自动化 | [`thing-connect/internal/store/mysql/device_shares_integration_test.go`](../../thing-connect/internal/store/mysql/device_shares_integration_test.go) · `TestDeviceShareLifecycle`<br>[`thing-connect/user-server/handler/player_controls_test.go`](../../thing-connect/user-server/handler/player_controls_test.go) · `TestPlayerControlsLifecycle` |
-| REQ-DEV-04 | [TC-SRV-DEV-012](test-cases/DEV.md#tc-srv-dev-012) | 待补齐 | 访客直调创建分享、管理列表、取消邀请、撤销授权及设备解绑，主人逐次回读 → 创建与列表 HTTP 403（40300），取消与撤销 HTTP 404（40401），解绑 HTTP 404（4040）。主人回读绑定、邀请和授权均未变 |
+| REQ-DEV-04 | [TC-SRV-DEV-012](test-cases/DEV.md#tc-srv-dev-012) | 已自动化 | [`thing-connect/user-server/handler/device_shares_test.go`](../../thing-connect/user-server/handler/device_shares_test.go) · `TestGuestForbiddenShareAndResetRoutes` |
 | REQ-DEV-05 | [TC-SRV-DEV-013](test-cases/DEV.md#tc-srv-dev-013) | 已自动化 | [`thing-connect-client/tests/device-info.test.ts`](../../thing-connect-client/tests/device-info.test.ts) · `未上报不能显示为不支持`<br>[`thing-connect-client/tests/taro-console.browser.cjs`](../../thing-connect-client/tests/taro-console.browser.cjs) · `verify`、`verifyAccountAndRecords`<br>[`thing-connect/internal/service/user_test.go`](../../thing-connect/internal/service/user_test.go) · `TestUserService_UpdateDeviceName` |
 | REQ-DEV-05 | [TC-SRV-DEV-014](test-cases/DEV.md#tc-srv-dev-014) | 待补齐 | 分别保存13和14码点，打开解绑框 → 13码点保留，超限不写入，危险色 #C8332B |
 
@@ -163,4 +162,4 @@ PR 写明受影响 REQ-ID，更新对应 TC、本表及 L1 断言。每类变更
 | 需求 | 用例 | 状态 | 断言位置或待验行为 |
 |---|---|---|---|
 | REQ-REL-01 | [TC-SRV-REL-001](test-cases/REL.md#tc-srv-rel-001) | 已自动化 | [`docs/testing/release-version.sh`](release-version.sh) · `BASH_REMATCH`（本地） |
-| REQ-REL-01 | [TC-SRV-REL-002](test-cases/REL.md#tc-srv-rel-002) | 待补齐 | 依次模拟仅标签、草稿、异提交、CI失败和匹配正式发布 → 前四种禁止 GHCR 推送，仅同提交绿灯正式版可发布，镜像名及版本与来源一致 |
+| REQ-REL-01 | [TC-SRV-REL-002](test-cases/REL.md#tc-srv-rel-002) | 已自动化 | [`docs/testing/release-gate.sh`](release-gate.sh) · `TC-SRV-REL-002` |

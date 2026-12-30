@@ -25,6 +25,8 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Offline release checks
+        run: bash docs/testing/release-version.sh && bash docs/testing/release-gate.sh
       - id: paths
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
@@ -38,7 +40,7 @@ jobs:
             echo "docker=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          if git diff --quiet --no-renames "${BASE:?}" "$HEAD_SHA" -- Dockerfile .dockerignore deploy/docker/ thing-connect/ thing-connect-client/ .github/workflows/ci.yaml; then
+          if git diff --quiet --no-renames "${BASE:?}" "$HEAD_SHA" -- Dockerfile .dockerignore deploy/docker/ thing-connect/ thing-connect-client/ .github/workflows/ci.yaml .github/workflows/docker-publish.yml; then
             docker=false
           else
             status=$?
@@ -127,7 +129,7 @@ jobs:
         run: |
           go version
           go test -race ./... -p 1 -count=1 -v | tee "$RUNNER_TEMP/race.log"
-          for name in TestUnifiedAIRecognitionEndToEndIntegration TestMeasureAudioCrossCheckRealFFmpegSamples TestVoipCancellationBrokerChannels; do
+          for name in TestUnifiedAIRecognitionEndToEndIntegration TestMeasureAudioCrossCheckRealFFmpegSamples TestVoipCancellationBrokerChannels TestGuestForbiddenShareAndResetRoutes; do
             grep -E "^--- PASS: $name " "$RUNNER_TEMP/race.log"
           done
       - name: Remove test broker

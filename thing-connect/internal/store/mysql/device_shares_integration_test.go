@@ -238,6 +238,14 @@ func TestDeviceShareLifecycle(t *testing.T) {
 	if err := service.RevokeShare(ctx, winner, first.ID); !errors.Is(err, deviceshare.ErrUnavailable) {
 		t.Fatalf("guest revoked an owner grant: %v", err)
 	}
+	guestCancelTarget := newInvite()
+	if err := service.CancelInvite(ctx, winner, guestCancelTarget.ID); !errors.Is(err, deviceshare.ErrUnavailable) {
+		t.Fatalf("guest cancel invite: %v", err)
+	}
+	checkManaged(guestCancelTarget.ID, false, "")
+	if err := service.CancelInvite(ctx, owner, guestCancelTarget.ID); err != nil {
+		t.Fatal(err)
+	}
 	if ok, err := owned.UpdateDeviceName(ctx, winner, device, "访客命名"); err != nil || !ok {
 		t.Fatalf("delegate rename: %v %v", ok, err)
 	}

@@ -564,8 +564,8 @@ func TestResetNotOwned(t *testing.T) {
 	tok := dataString(t, regR, "token")
 
 	r := s.usrDELETE(t, "/v1/user/device/reset", tok, map[string]string{"device_id": "nonexistent-device"})
-	if r.HTTPStatus != 404 && r.Code != 40400 {
-		t.Errorf("reset not-owned: want 404, got HTTP=%d biz=%d", r.HTTPStatus, r.Code)
+	if r.HTTPStatus != http.StatusNotFound || r.Code != apiresp.CodeDeviceNotFound {
+		t.Errorf("reset not-owned: want HTTP=404 biz=%d, got HTTP=%d biz=%d", apiresp.CodeDeviceNotFound, r.HTTPStatus, r.Code)
 	}
 }
 
