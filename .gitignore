@@ -20,6 +20,13 @@ Thumbs.db
 /docs/*
 !/docs/xiaotai-product.md
 !/docs/xiaotai-architecture.md
+!/docs/testing/
+/docs/testing/*
+!/docs/testing/*.md
+!/docs/testing/*.sh
+!/docs/testing/test-cases/
+/docs/testing/test-cases/*
+!/docs/testing/test-cases/*.md
 /local/
 /.local/
 /thing-connect/local-deploy.sh

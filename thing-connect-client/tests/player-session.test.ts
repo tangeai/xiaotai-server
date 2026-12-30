@@ -1168,3 +1168,29 @@ test('direction handoff handles closed channel, send rejection and stale rejecti
     p.session.close(true);
   }
 });
+
+test('a mismatched control cannot consume another key’s heartbeat failure', async t => {
+  t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] });
+  const p = player();
+  await p.session.start();
+  const h = p.session.holds;
+  h.press('k1', heldKey, 'p1');
+  h.press('k7', heldKey, 'p2');
+  t.mock.timers.tick(199);
+  assert.deepEqual(p.sent.map(c => c.action), ['hold_start', 'hold_start']);
+  t.mock.timers.tick(1);
+  assert.deepEqual(p.sent.slice(2).map(c => [c.control, c.action]), [['k1', 'hold_ping'], ['k7', 'hold_ping']]);
+  assert.notEqual(p.sent[2].req_id, p.sent[3].req_id);
+  replyControl(p, 2, { control: 'k7', ok: false, message: 'hold not active' });
+  assert.equal(p.state().toast, undefined);
+  assert.ok(h.isHeld('k1') && h.isHeld('k7'));
+  rejectControl(p, 2, 'hold not active');
+  assert.equal(p.state().toast?.message, interrupted);
+  assert.equal(h.isHeld('k1'), false);
+  t.mock.timers.tick(200);
+  h.release('p1');
+  h.release('p2');
+  t.mock.timers.tick(400);
+  assert.deepEqual(p.sent.slice(4).map(c => [c.control, c.action]), [['k7', 'hold_ping'], ['k7', 'hold_stop']]);
+  p.session.close(true);
+});

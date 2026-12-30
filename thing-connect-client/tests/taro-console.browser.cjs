@@ -207,7 +207,104 @@ async function verifyLoginLoading(page) {
   }
 }
 
-async function verify(browser, width) {
+async function verifyNarrowConfirmation(page) {
+  const dialog = page.locator('.taro-modal__content');
+  await dialog.waitFor();
+  const geometry = await dialog.evaluate(el => {
+    const buttons = [...el.querySelectorAll('.taro-model__btn')];
+    const text = [...el.querySelectorAll('.taro-modal__title, .taro-modal__text'), ...buttons];
+    // Scale the rendered font sizes, including Taro's inline px styles.
+    const sizes = text.map(node => parseFloat(getComputedStyle(node).fontSize));
+    text.forEach((node, i) => { node.style.fontSize = sizes[i] * 1.6 + 'px'; });
+    const box = el.getBoundingClientRect();
+    const [a, b] = buttons.map(node => node.getBoundingClientRect());
+    return {
+      centered: Math.abs(box.left + box.right - innerWidth) <= 2 && Math.abs(box.top + box.bottom - innerHeight) <= 2,
+      fits: box.left >= 0 && box.top >= 0 && box.right <= innerWidth && box.bottom <= innerHeight,
+      equal: Math.abs(a.width - b.width) <= 1 && a.right <= b.left && a.top === b.top,
+      targets: Math.min(a.width, b.width, a.height, b.height) >= 44,
+      overflow: text.filter(n => n.scrollWidth > n.clientWidth + 1 || n.scrollHeight > n.clientHeight + 1).map(n => n.className),
+    };
+  });
+  assert.deepEqual(geometry, { centered: true, fits: true, equal: true, targets: true, overflow: [] });
+}
+
+async function verifyAccountAndRecords(page) {
+  const task = { public_id: 'sample', device_id: device.device_id, pipeline: 'audio_direct', status: 'succeeded', results: [] };
+  const fulfill = (route, data) => route.fulfill({ json: { code: 200, data } });
+  const history = site + '/v1/ai/device/fixture/conversations';
+  await page.route(history + '?*', route => fulfill(route, { page: 1, items: [{ id: 'sample', reference: 'example' }] }));
+  await page.route(history + '/sample', route => {
+    assert.equal(route.request().headers()['x-conversation-reference'], 'example');
+    return fulfill(route, { items: [{ role: 'assistant', content: '示例回答' }] });
+  });
+  await page.route(site + '/v1/recognition/records', route => fulfill(route, { items: [task] }));
+  await page.route(site + '/v1/recognition/records/sample', route => fulfill(route, { task, media: [], capabilities: {} }));
+  async function banner() {
+    const notice = page.locator('.ai-generated-banner:visible');
+    await notice.waitFor();
+    assert.match(await notice.innerText(), /人工智能.*仅供参考/);
+    assert.deepEqual(await notice.evaluate(el => [
+      getComputedStyle(el).backgroundColor, getComputedStyle(el).borderTopColor,
+      getComputedStyle(el.querySelector('.ai-generated-badge')).backgroundColor,
+    ]), ['rgb(238, 245, 252)', 'rgb(207, 226, 245)', 'rgb(37, 99, 235)']);
+  }
+  const resets = [];
+  page.on('request', req => {
+    if (new URL(req.url()).pathname === '/v1/user/device/reset') resets.push(req.method());
+  });
+  await page.goto(site + '/devices');
+  await page.locator('.device-head .action').click();
+  const menu = page.locator('.device-more-sheet');
+  for (const label of ['分享设备', '管理分享', '解绑设备']) await menu.getByText(label, { exact: true }).waitFor();
+  await menu.getByText('解绑设备', { exact: true }).click();
+  await verifyNarrowConfirmation(page);
+  await page.locator('.taro-model__cancel').click();
+  await page.locator('.device-name').waitFor();
+  assert.deepEqual(resets, []);
+
+  await page.goto(site + '/history?device_id=fixture');
+  await banner();
+  await page.locator('.history-entry').click();
+  await page.getByText('示例回答').waitFor();
+  await banner();
+  await page.goto(site + '/account');
+  const records = page.getByText('全部 AI 识别记录');
+  await records.waitFor();
+  const links = page.locator('.account-links .action');
+  assert.equal(await links.count(), 4);
+  const clipped = await links.evaluateAll(rows => rows.filter(row => {
+    const label = row.firstElementChild;
+    label.style.fontSize = parseFloat(getComputedStyle(label).fontSize) * 1.6 + 'px';
+    const box = row.getBoundingClientRect(), text = label.getBoundingClientRect();
+    const arrow = row.querySelector('.settings-chevron').getBoundingClientRect();
+    return box.left < 0 || box.right > innerWidth || box.height < 44 || text.right > arrow.left ||
+      text.top < box.top || text.bottom > box.bottom || label.scrollWidth > label.clientWidth + 1;
+  }).map(row => row.textContent));
+  assert.deepEqual(clipped, []);
+  await records.click();
+  await page.locator('.rec-card-list').waitFor();
+  await banner();
+  await page.locator('.rec-card-list > *').first().click();
+  await page.locator('.rec-detail-header').waitFor();
+  await banner();
+
+  await page.goto(site + '/account');
+  await page.getByText('fixture@example.test').waitFor();
+  const logout = page.locator('.account-page .wide .action');
+  await logout.click();
+  const confirm = page.locator('.taro-model__confirm');
+  await confirm.waitFor();
+  await verifyNarrowConfirmation(page);
+  await page.locator('.taro-model__cancel').click();
+  assert.equal(await page.evaluate(() => localStorage.getItem('token')), 'fixture');
+  await logout.click();
+  await confirm.click();
+  await page.waitForURL(site + '/login');
+  assert.ok(!await page.evaluate(() => localStorage.getItem('token')));
+}
+
+async function verify(browser, width, scenario = 'console') {
   const page = await browser.newPage({ viewport: { width, height: width === 1440 ? 900 : width === 390 ? 844 : 860 }, locale: 'zh-CN' });
   let unavailable = true;
   let deviceName = device.device_name;
@@ -373,6 +470,10 @@ async function verify(browser, width) {
     await page.goto(site + '/register');
     await toggleLanguage('中文');
     const sendCode = page.locator('.auth-field').filter({ has: page.locator('input[name="code"]') }).locator('button, taro-button-core').first();
+    await identifier.fill(local);
+    await page.locator('.auth-submit').click();
+    await page.locator('.auth-feedback').getByText('请先阅读并同意用户协议和隐私政策').waitFor();
+    assert.equal(phoneRequests.has('/login'), false);
     await page.locator('.auth-checkbox').click();
     await identifier.fill('+12025550123');
     await page.locator('.auth-submit').click();
@@ -409,6 +510,10 @@ async function verify(browser, width) {
     await page.goto(site + '/login');
     assert.equal(await page.locator('#auth-email, #auth-phone').count(), 0);
     await page.locator('input[name="password"]').fill('phone-password');
+    await identifier.fill(local);
+    await page.locator('.auth-submit').click();
+    await page.locator('.auth-feedback').getByText('请先阅读并同意用户协议和隐私政策').waitFor();
+    assert.equal(phoneRequests.has('/login'), false);
     await page.locator('.auth-checkbox').click();
     await identifier.fill('+12025550123');
     await page.locator('.auth-submit').click();
@@ -768,7 +873,13 @@ async function verify(browser, width) {
       }
       return route.fulfill({ path: path.join(build, 'index.html') });
     });
-    if (process.env.AUTH_ONLY === '1') return await verifyAuthentication();
+    if (scenario === 'auth' || process.env.AUTH_ONLY === '1') return await verifyAuthentication();
+    if (scenario === 'records') {
+      unavailable = false;
+      await verifyAccountAndRecords(page);
+      assert.deepEqual(errors, []);
+      return;
+    }
     await page.goto(site + '/devices');
     await page.getByText('设备在线状态暂不可用，请稍后刷新').waitFor();
     assert.equal(await page.locator('.device-count').count(), 0);
@@ -1614,6 +1725,14 @@ async function verify(browser, width) {
       await page.locator('.device-list-tools').getByRole('button', {name: /^(刷新|Refresh)$/}).click();
       const sharedCard = page.locator('.device-share-card').filter({hasText: guestDevice.device_name});
       await sharedCard.waitFor();
+      await sharedCard.locator('.device-head .action').click();
+      const guestMenu = page.locator('.device-more-sheet');
+      await guestMenu.locator('.device-menu-danger').waitFor();
+      assert.equal(await guestMenu.locator('.device-menu-sharing').count(), 0);
+      assert.match(await guestMenu.locator('.device-menu-danger').innerText(), /退出分享|Leave shar/i);
+      assert.doesNotMatch(await guestMenu.innerText(), /分享设备|管理分享|解绑|Share device|Manage shar|Unbind/i);
+      await page.keyboard.press('Escape');
+      await guestMenu.waitFor({ state: 'hidden' });
       await page.route('**/player?device_id=guest-device', route => route.fulfill({contentType: 'text/html', body: '<main>Player</main>'}));
       await sharedCard.getByRole('button', {name: /实时查看|Live view/i}).click();
       await page.waitForURL(site + '/player?device_id=guest-device');
@@ -1970,7 +2089,11 @@ async function verifySummaryFallback(browser) {
 (async () => {
   const browser = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_CHROMIUM || undefined, args: ['--no-sandbox'] });
   try {
-    if (!process.env.SHARE_ONLY && !process.env.AUTH_ONLY) await verifySummaryFallback(browser);
+    if (!process.env.SHARE_ONLY && !process.env.AUTH_ONLY) {
+      await verify(browser, 320, 'auth');
+      await verify(browser, 320, 'records');
+      await verifySummaryFallback(browser);
+    }
     if (process.env.SHARE_ONLY !== '1') for (const width of widths) await verify(browser, width);
     if (process.env.AUTH_ONLY !== '1') await verifyShareEntry(browser);
     if (process.env.AUTH_ONLY === '1') console.log('H5 auth: email registration and login, phone code and registration, password login, SMS reset, old password rejected, new password accepted');
