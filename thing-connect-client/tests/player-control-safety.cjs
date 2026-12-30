@@ -1,5 +1,6 @@
 const assert = require('node:assert/strict');
 const path = require('node:path');
+const fs = require('node:fs');
 const { app, routePlayer } = require('./player-transport.cjs');
 const { defaults } = require('../player/controls.ts');
 
@@ -189,26 +190,32 @@ async function safety(page, language, shot, engine) {
 }
 
 module.exports = async browser => {
+  fs.mkdirSync(output, { recursive: true });
+  for (const input of ['key', 'slide']) for (const drain of [true, false]) await busySwitch(browser, input, drain);
   for (const language of ['zh-CN', 'en']) {
     await latePing(browser, language);
     for (const [w, h] of [[320, 568], [390, 844], [1280, 800]]) await check(browser, w, h, language);
   }
 };
 
+async function openTimedPanel(page, language) {
+  await page.addInitScript(() => { localStorage.token = 'fixture'; });
+  await routePlayer(page.context(), { up_video_mt: [] }, {
+    player_controls: { effective: { ...defaults, default_collapsed: false } },
+  }, language);
+  await page.goto(app + '/player?device_id=one');
+  await page.waitForFunction(() => !!window.feed);
+  await page.evaluate(() => window.feed(10, 2, new Uint8Array(320)));
+  await page.locator('[data-control=dpad_up]:enabled').waitFor();
+  await page.clock.install({ time: 100000 });
+  await page.clock.pauseAt(101000);
+}
+
 async function latePing(browser, language) {
   const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
   const engine = browser.browserType().name();
   try {
-    await page.addInitScript(() => { localStorage.token = 'fixture'; });
-    await routePlayer(page.context(), { up_video_mt: [] }, {
-      player_controls: { effective: { ...defaults, default_collapsed: false } },
-    }, language);
-    await page.goto(app + '/player?device_id=one');
-    await page.waitForFunction(() => !!window.feed);
-    await page.evaluate(() => window.feed(10, 2, new Uint8Array(320)));
-    await page.locator('[data-control=dpad_up]:enabled').waitFor();
-    await page.clock.install({ time: 100000 });
-    await page.clock.pauseAt(101000);
+    await openTimedPanel(page, language);
     await page.evaluate(() => {
       const start = Date.now();
       window.timeline = [];
@@ -233,6 +240,7 @@ async function latePing(browser, language) {
     await page.clock.runFor(509);
     assert.equal(await held(), 'true');
     await page.clock.runFor(1);
+    await page.locator('[data-control=dpad_up][data-held=false]').waitFor();
     const first = await held();
     await page.clock.runFor(860);
     const beforeRelease = await held();
@@ -241,8 +249,6 @@ async function latePing(browser, language) {
     const trace = await page.evaluate(() => ({ timeline: window.timeline, notices: window.notices }));
     const evidence = JSON.stringify({ engine, language, first, beforeRelease, ...trace });
     console.log('late-ping', evidence);
-    const fs = require('node:fs');
-    fs.mkdirSync(output, { recursive: true });
     fs.writeFileSync(path.join(output, engine + '-' + language + '-late-ping.json'), evidence);
     assert.equal(first, 'false');
     assert.equal(beforeRelease, 'false');
@@ -254,4 +260,49 @@ async function latePing(browser, language) {
     await page.close();
   }
 }
-module.exports.latePing = latePing;
+
+async function busySwitch(browser, input, drain) {
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  const engine = browser.browserType().name();
+  try {
+    await openTimedPanel(page, 'zh-CN');
+    const box = await page.locator('.wheel').boundingBox();
+    const x = box.x + box.width / 2, y = box.y + box.height / 2;
+    if (input === 'key') await page.keyboard.down('ArrowUp');
+    else {
+      await page.mouse.move(x, y - 50);
+      await page.mouse.down();
+    }
+    await page.clock.runFor(230);
+    await page.evaluate(() => { window.commandChannel.bufferedAmount = 65537; });
+    if (input === 'key') await page.keyboard.down('ArrowRight');
+    else await page.mouse.move(x + 50, y);
+    const snapshot = () => page.evaluate(() => ({
+      events: window.commands.map(c => [c.ts - window.commands[0].ts, c.control, c.action]),
+      held: [...document.querySelectorAll('[data-held=true]')].map(el => el.dataset.control),
+      toast: document.querySelector('.control-toast')?.textContent,
+    }));
+    await page.locator('.control-toast').waitFor();
+    const switched = await snapshot();
+    if (drain) await page.evaluate(() => { window.commandChannel.bufferedAmount = 0; });
+    await page.clock.runFor(420);
+    if (input === 'key') {
+      await page.keyboard.up('ArrowRight');
+      await page.keyboard.up('ArrowUp');
+    } else {
+      await page.mouse.move(x, y - 50);
+      await page.mouse.up();
+    }
+    await page.clock.runFor(650);
+    const released = await snapshot();
+    const evidence = JSON.stringify({ engine, input, drain, switched, released });
+    console.log('busy-switch', evidence);
+    fs.writeFileSync(path.join(output, [engine, input, drain ? 'drain' : 'full'].join('-') + '.json'), evidence);
+    assert.deepEqual(switched.events, [[0, 'dpad_up', 'hold_start'], [200, 'dpad_up', 'hold_ping'], [230, 'dpad_up', 'hold_stop']]);
+    assert.deepEqual(switched.held, []);
+    assert.equal(switched.toast, '控制通道繁忙，请稍后重试');
+    assert.deepEqual(released, switched);
+  } finally {
+    await page.close();
+  }
+}

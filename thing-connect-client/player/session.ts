@@ -25,6 +25,7 @@ interface PendingControl {
 }
 // Firmware may omit receipts altogether. Reserve the start until it settles.
 const maxPendingRequests = 32;
+const channelBusy = '控制通道繁忙，请稍后重试';
 const stopped = '操作已自动停止，请松手后重按';
 
 export interface Connection {
@@ -182,13 +183,14 @@ export class MediaSession {
     this.scheduleReceiptDismissal();
   }
 
-  private sendControl(control: string, action: Action, field: string, value: string) {
+  private sendControl(control: string, action: Action, field: string, value: string, stopPrevious?: () => void) {
     const { connected, connecting, inCall } = this.state;
     const connection = this.resources?.connection;
     const channel = connection?.cmdChannel;
     if (!connected || connecting || inCall || !connection?.sendCommand || (channel && channel.readyState !== 'open')) {
       this.pending.clear();
       this.holds.clear(false);
+      if (stopPrevious) this.feedback(channelBusy);
       return;
     }
     if (action === 'hold_start' && control.startsWith('dpad_')) {
@@ -199,8 +201,9 @@ export class MediaSession {
       if (action === 'hold_ping' && buffered > 16 * 1024) return;
       if ((action === 'click' || action === 'hold_start') && buffered > 64 * 1024) {
         this.pending.delete(control);
+        stopPrevious?.();
         this.holds.stopControl(control);
-        this.feedback('控制通道繁忙，请稍后重试');
+        this.feedback(channelBusy);
         return;
       }
     }
@@ -230,8 +233,9 @@ export class MediaSession {
       if (this.resources?.connection !== connection || !this.pending.get(control)?.requests.has(req_id)) return;
       this.pending.delete(control);
       if (action === 'hold_stop') return;
+      stopPrevious?.();
       if (action !== 'click') this.holds.stopControl(control);
-      this.feedback(action === 'click' ? '操作失败' : stopped);
+      this.feedback(stopPrevious ? channelBusy : action === 'click' ? '操作失败' : stopped);
     };
     try {
       // The SDK promise may remain pending on success.

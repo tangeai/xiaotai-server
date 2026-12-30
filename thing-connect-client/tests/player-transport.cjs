@@ -35,6 +35,7 @@ const transportFixture = `
     const cmdChannel = channel(), audioChannel = channel(), videoChannel = channel();
     connection.connect = async () => {
       connection.cmdChannel = cmdChannel;
+      window.commandChannel = cmdChannel;
       connection.peerConnection = { connectionState: "connected" };
       window.commands = [];
       const send = connection.sendCommand.bind(connection);

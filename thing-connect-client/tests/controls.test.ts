@@ -4,7 +4,7 @@ import { Holds, defaults, directionButton } from '../player/controls.ts';
 
 test('independent holds have one stop per control even across input sources', () => {
   const calls: string[][] = [];
-  const h = new Holds((...args) => calls.push(args));
+  const h = new Holds((id, action, field, value) => calls.push([id, action, field, value]));
   const up = directionButton(defaults, 'up');
   h.press('up', up, 'ArrowUp');
   h.press('up', up, 'p1');

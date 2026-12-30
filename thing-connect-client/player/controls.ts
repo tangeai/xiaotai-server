@@ -60,7 +60,7 @@ export function directionButton(c: Config, d: Direction): ButtonConfig {
   };
 }
 export type Action = 'click' | 'hold_start' | 'hold_ping' | 'hold_stop';
-type Send = (control: string, action: Action, field: string, value: string) => void;
+type Send = (control: string, action: Action, field: string, value: string, stopPrevious?: () => void) => void;
 export class Holds {
   private held = new Map<
     string,
@@ -100,19 +100,21 @@ export class Holds {
   isSteering(source: string) {
     return this.steering.has(source);
   }
-  private start(control: string, button: ButtonConfig, sources: Set<string>) {
+  private start(control: string, button: ButtonConfig, sources: Set<string>, stopPrevious?: () => void) {
     const { field, value } = button;
     const timer = setInterval(() => this.send(control, 'hold_ping', field, value), 200);
     this.held.set(control, { sources, button, timer });
-    this.send(control, 'hold_start', field, value);
+    this.send(control, 'hold_start', field, value, stopPrevious);
     this.changed?.(control);
   }
   private updateDirection() {
     const next = [...this.steering.values()].at(-1);
     const current = [...this.held.keys()].find(id => id.startsWith('dpad_'));
     if (current === next?.control) return;
-    if (current) this.stop(current, !next);
-    if (next) this.start(next.control, next.button, new Set());
+    // A seamless handoff retires the old timer, but keeps its exact brake
+    // command available if the replacement cannot be submitted.
+    const stopPrevious = current ? this.stop(current, !next) : undefined;
+    if (next) this.start(next.control, next.button, new Set(), stopPrevious);
   }
   release(source: string) {
     if (this.steering.delete(source)) this.updateDirection();
@@ -134,8 +136,11 @@ export class Holds {
     if (!h) return;
     this.held.delete(id);
     clearInterval(h.timer);
-    if (notify) this.send(id, 'hold_stop', h.button.field, h.button.stop_value || 'stop');
+    const { field, stop_value } = h.button;
+    const sendStop = () => this.send(id, 'hold_stop', field, stop_value || 'stop');
+    if (notify) sendStop();
     this.changed?.(id);
+    return sendStop;
   }
   clear(notify = true) {
     this.steering.clear();

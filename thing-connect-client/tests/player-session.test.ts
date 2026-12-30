@@ -20,7 +20,7 @@ function player(connect: () => Promise<void> = async () => {}, autoFrame = true,
     for (const listener of listeners.get(name) ?? []) listener(event);
   };
   const frame = () => emit('videoChannelMessage-11', { data: new Uint8Array(24).buffer });
-  const sent: { action: string; req_id: string; control: string }[] = [];
+  const sent: { field: string; value: string; action: string; req_id: string; control: string }[] = [];
   const failuresByRequest: (() => void)[] = [];
   let connection!: Connection;
   class Connection {
@@ -1101,6 +1101,70 @@ test('old pings and transport failures cannot cross re-press, direction return, 
     assert.equal(h.isHeld('dpad_up'), false);
     assert.equal(h.isHeld('k1'), true);
     assert.equal(p.state().toast?.message, interrupted);
+    p.session.close(true);
+  }
+});
+
+test('blocked direction changes stop only the previous direction immediately, even if pressure drains', async t => {
+  t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] });
+  for (const slide of [false, true]) for (const drain of [false, true]) {
+    const p = player();
+    await p.session.start();
+    const h = p.session.holds;
+    const channel = p.connection().cmdChannel = { readyState: 'open', bufferedAmount: 0 };
+    h.press('k1', heldKey, 'p2');
+    h.press('dpad_up', { ...heldKey, field: 'move', value: 'up', stop_value: 'brake' }, 'p1');
+    t.mock.timers.tick(230);
+    channel.bufferedAmount = 65537;
+    h.press('dpad_right', heldKey, slide ? 'p1' : 'ArrowRight');
+    const commands = () => p.sent.filter(c => c.control !== 'k1').map(c => [c.control, c.action]);
+    const expected = [['dpad_up', 'hold_start'], ['dpad_up', 'hold_ping'], ['dpad_up', 'hold_stop']];
+    assert.deepEqual(commands(), expected);
+    assert.equal(p.sent.at(-1)?.field, 'move');
+    assert.equal(p.sent.at(-1)?.value, 'brake');
+    assert.equal(p.state().toast?.message, '控制通道繁忙，请稍后重试');
+    assert.equal(h.isSteering('p1'), false);
+    assert.equal(h.isSteering('ArrowRight'), false);
+    assert.equal(h.isHeld('dpad_right'), false);
+    assert.equal(h.isHeld('dpad_up'), false);
+    if (drain) channel.bufferedAmount = 0;
+    t.mock.timers.tick(420);
+    h.release('ArrowRight');
+    h.release('p1');
+    channel.bufferedAmount = 0;
+    t.mock.timers.tick(650);
+    assert.deepEqual(commands(), expected);
+    assert.equal(h.isHeld('k1'), true);
+    assert.equal(p.sent.at(-1)?.control, 'k1');
+    p.session.close(true);
+  }
+});
+
+test('direction handoff handles closed channel, send rejection and stale rejection after return', async t => {
+  t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] });
+  for (const mode of ['closed', 'throw', 'reject', 'stale']) {
+    const p = player();
+    await p.session.start();
+    const h = p.session.holds;
+    const conn = p.connection();
+    h.press('dpad_up', heldKey, 'p1');
+    t.mock.timers.tick(200);
+    if (mode === 'closed') conn.cmdChannel = { readyState: 'closed' };
+    if (mode === 'throw') {
+      const send = conn.sendCommand.bind(conn);
+      conn.sendCommand = options => {
+        if (JSON.parse(new TextDecoder().decode(options.data)).action === 'hold_start') throw Error('busy');
+        return send(options);
+      };
+    }
+    h.press('dpad_right', heldKey, 'p1');
+    if (mode === 'stale') h.press('dpad_up', heldKey, 'p1');
+    if (mode === 'reject' || mode === 'stale') p.fail(2);
+    await Promise.resolve();
+    const stops = p.sent.filter(c => c.action === 'hold_stop').map(c => c.control);
+    assert.deepEqual(stops, mode === 'closed' || mode === 'stale' ? [] : ['dpad_up']);
+    assert.equal(h.hasActive(), mode === 'stale');
+    assert.equal(p.state().toast?.message, mode === 'stale' ? undefined : '控制通道繁忙，请稍后重试');
     p.session.close(true);
   }
 });
