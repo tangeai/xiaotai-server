@@ -15,7 +15,7 @@
 | [TC-SRV-CTRL-001](test-cases/CTRL.md#tc-srv-ctrl-001) | REQ-CTRL-01、REQ-CTRL-03 | 同时按下，在199和200ms采样，注入错配及匹配失败回执，再松手 | 仅200ms发送首次续期，错配不消耗请求，匹配失败仅停对应键，另一键停止一次 |
 | [TC-SRV-CTRL-004](test-cases/CTRL.md#tc-srv-ctrl-004) | REQ-CTRL-02 | 同一输入滑切方向再释放 | 滑切直接切至新方向，中间不发停止，结束仅停当前方向 |
 | [TC-SRV-AI-004](test-cases/AI.md#tc-srv-ai-004) | REQ-AI-03 | 进入历史，点击列表项并读取回答 | 详情带引用头，示例回答可见，两页均有 AI 提示，底 #EEF5FC、边 #CFE2F5、徽标底 #2563EB |
-| [TC-SRV-REC-003](test-cases/REC.md#tc-srv-rec-003) | REQ-REC-02 | 打开全部识别记录，再进入详情 | 列表和详情均显示 AI 来源及仅供参考说明，蓝底、边、徽标底与对话一致 |
+| [TC-SRV-REC-003](test-cases/REC.md#tc-srv-rec-003) | REQ-REC-02 | 打开全部识别记录，再进入详情 | 列表和详情均显示 AI 来源及仅供参考说明，底 #EEF5FC、边 #CFE2F5、徽标底 #2563EB |
 | [TC-SRV-UI-001](test-cases/UI.md#tc-srv-ui-001) | REQ-UI-01 | 把个人页入口和退出、解绑确认文字放大到1.6倍 | 入口与箭头不碰撞，弹窗居中，按钮等宽且至少44×44px，文本不溢出 |
 | [TC-SRV-ADMIN-001](test-cases/ADMIN.md#tc-srv-admin-001) | REQ-ADMIN-01 | 并发返回401、刷新失败，解析角色继承 | 仅一次刷新，失败清会话，禁用角色与循环不继续继承 |
-| [TC-SRV-REL-001](test-cases/REL.md#tc-srv-rel-001) | REQ-REL-01 | 抽取版本正则，输入正式版、候选版、缺段及含路径值 | 仅合法样例匹配，次版本捕获正确，全程离线 |
+| [TC-SRV-REL-001](test-cases/REL.md#tc-srv-rel-001) | REQ-REL-01 | 读取版本规则，输入正式版、候选版、缺段、含路径值及128和129字符版本 | 合法样例最长128字符，超长拒绝，次版本捕获正确，全程离线 |

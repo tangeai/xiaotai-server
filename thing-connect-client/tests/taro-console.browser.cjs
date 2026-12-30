@@ -473,7 +473,7 @@ async function verify(browser, width, scenario = 'console') {
     await identifier.fill(local);
     await page.locator('.auth-submit').click();
     await page.locator('.auth-feedback').getByText('请先阅读并同意用户协议和隐私政策').waitFor();
-    assert.equal(phoneRequests.has('/login'), false);
+    assert.equal(phoneRequests.size, 0);
     await page.locator('.auth-checkbox').click();
     await identifier.fill('+12025550123');
     await page.locator('.auth-submit').click();

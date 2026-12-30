@@ -19,8 +19,8 @@ PR 写明受影响 REQ-ID，更新对应 TC、本表及 L1 断言。每类变更
 
 - REQ-LIVE-01 要求双胶囊等高 44px，[geometry](../../thing-connect-client/tests/player-redesign.browser.cjs) 实际检查 28px。当前脚本只能证明两者对齐，不能验收目标高度。
 - REQ-CTRL-02 的 [safety](../../thing-connect-client/tests/player-control-safety.cjs) 在第二指取消后要求第一指恢复向上。此断言与立即停止要求冲突，绿灯不能证明多指安全。
-- REQ-REL-01 的 [Docker 发布](../../.github/workflows/docker-publish.yml) 可由标签触发，release 依赖 version 和 smoke，缺少同提交正式 Release 与 CI 成功校验。离线版本正则只覆盖格式，不能作为分发许可。
-- H5 登录退出和解绑使用通用确认控件。几何检查不证明标题焦点或品牌色。AI 横幅检测徽标背景，正文颜色另验。
+- REQ-REL-01 的 [Docker 发布](../../.github/workflows/docker-publish.yml) 可由标签触发，release 依赖 version 和 smoke，缺少同提交正式 Release 与 CI 成功校验。离线版本检查只覆盖格式和长度，不能作为分发许可。
+- H5 登录退出和解绑使用通用确认控件。几何检查不证明标题焦点或危险红 #C8332B。对话与识别声明均检测底色 #EEF5FC、上边框 #CFE2F5 和徽标背景 #2563EB，正文 #1E3A5F 另验。
 
 ## 账号与鉴权
 
@@ -30,11 +30,12 @@ PR 写明受影响 REQ-ID，更新对应 TC、本表及 L1 断言。每类变更
 | REQ-AUTH-01 | [TC-SRV-AUTH-002](test-cases/AUTH.md#tc-srv-auth-002) | 已自动化 | [`thing-connect/tests/integration_test.go`](../../thing-connect/tests/integration_test.go) · `TestLogin`、`TestLoginWrongPassword` |
 | REQ-AUTH-01 | [TC-SRV-AUTH-003](test-cases/AUTH.md#tc-srv-auth-003) | 已自动化 | [`thing-connect-client/tests/taro-console.browser.cjs`](../../thing-connect-client/tests/taro-console.browser.cjs) · `verifyAuthentication` |
 | REQ-AUTH-01 | [TC-SRV-AUTH-004](test-cases/AUTH.md#tc-srv-auth-004) | 仅 L2 手工 | 彻底结束进程，重开再访问设备页 → 有效会话保持，过期会话回登录 |
+| REQ-AUTH-02 | [TC-SRV-AUTH-003](test-cases/AUTH.md#tc-srv-auth-003) | 已自动化 | [`thing-connect-client/tests/taro-console.browser.cjs`](../../thing-connect-client/tests/taro-console.browser.cjs) · `verifyAuthentication` |
 | REQ-AUTH-02 | [TC-SRV-AUTH-005](test-cases/AUTH.md#tc-srv-auth-005) | 已自动化 | [`thing-connect-client/tests/taro-console.browser.cjs`](../../thing-connect-client/tests/taro-console.browser.cjs) · `verifyAuthentication`<br>[`thing-connect/user-server/handler/phone_language_test.go`](../../thing-connect/user-server/handler/phone_language_test.go) · `TestEnglishPhoneRegistrationStopsBeforeDependencies`<br>[`thing-connect/tests/integration_test.go`](../../thing-connect/tests/integration_test.go) · `TestEmailRegistrationVerification` |
 | REQ-AUTH-02 | [TC-SRV-AUTH-006](test-cases/AUTH.md#tc-srv-auth-006) | 待补齐 | 发码后在第59秒和60秒尝试重发 → 前者禁用，后者仅发送一次 |
 | REQ-AUTH-02 | [TC-SRV-AUTH-007](test-cases/AUTH.md#tc-srv-auth-007) | 仅 L2 手工 | 真机取消人机验证后重试注册和找回 → 取消不发码，验证后收码并完成重置 |
 | REQ-AUTH-03 | [TC-SRV-AUTH-008](test-cases/AUTH.md#tc-srv-auth-008) | 已自动化 | [`thing-connect-client/tests/taro-console.browser.cjs`](../../thing-connect-client/tests/taro-console.browser.cjs) · `verifyAccountAndRecords`<br>[`thing-connect-client/tests/api-lifecycle.test.ts`](../../thing-connect-client/tests/api-lifecycle.test.ts) · `并发 JWT 过期只跳转一次，业务权限拒绝不清除登录` |
-| REQ-AUTH-03 | [TC-SRV-AUTH-009](test-cases/AUTH.md#tc-srv-auth-009) | 待补齐 | 检查确认色与初始焦点 → 确认使用 #07C160，焦点在标题且无蓝框 |
+| REQ-AUTH-03 | [TC-SRV-AUTH-009](test-cases/AUTH.md#tc-srv-auth-009) | 待补齐 | 检查确认色与初始焦点 → 确认使用危险红 #C8332B，焦点在标题且无蓝框 |
 | REQ-AUTH-04 | [TC-SRV-AUTH-010](test-cases/AUTH.md#tc-srv-auth-010) | 已自动化 | [`thing-connect-client/tests/browser-i18n.test.mjs`](../../thing-connect-client/tests/browser-i18n.test.mjs) · `platform and player copy have English translations`<br>[`thing-connect-client/tests/legal-documents.test.mjs`](../../thing-connect-client/tests/legal-documents.test.mjs) · `both legal documents include the support address and language scripts`<br>[`thing-connect-client/tests/taro-console.browser.cjs`](../../thing-connect-client/tests/taro-console.browser.cjs) · `verifyAuthentication` |
 | REQ-AUTH-04 | [TC-SRV-AUTH-011](test-cases/AUTH.md#tc-srv-auth-011) | 待补齐 | 逐个打开用户协议和隐私政策，返回 → 正确语言正文可见，返回原页面无白屏 |
 
@@ -53,7 +54,7 @@ PR 写明受影响 REQ-ID，更新对应 TC、本表及 L1 断言。每类变更
 | REQ-DEV-03 | [TC-SRV-DEV-009](test-cases/DEV.md#tc-srv-dev-009) | 待补齐 | 分别取消和确认撤回、退出 → 均先询问，取消零写入，确认只提交一次 |
 | REQ-DEV-04 | [TC-SRV-DEV-010](test-cases/DEV.md#tc-srv-dev-010) | 已自动化 | [`thing-connect-client/tests/taro-console.browser.cjs`](../../thing-connect-client/tests/taro-console.browser.cjs) · `verifyAccountAndRecords`、`verify`<br>[`thing-connect-client/tests/device-actions.test.ts`](../../thing-connect-client/tests/device-actions.test.ts) · `设备入口顺序和更多菜单保留当前设备` |
 | REQ-DEV-04 | [TC-SRV-DEV-011](test-cases/DEV.md#tc-srv-dev-011) | 已自动化 | [`thing-connect/internal/store/mysql/device_shares_integration_test.go`](../../thing-connect/internal/store/mysql/device_shares_integration_test.go) · `TestDeviceShareLifecycle`<br>[`thing-connect/user-server/handler/player_controls_test.go`](../../thing-connect/user-server/handler/player_controls_test.go) · `TestPlayerControlsLifecycle` |
-| REQ-DEV-04 | [TC-SRV-DEV-012](test-cases/DEV.md#tc-srv-dev-012) | 待补齐 | 以访客直接请求分享创建、管理和解绑，再由主人回读 → 各返回 HTTP 403，绑定及授权未变 |
+| REQ-DEV-04 | [TC-SRV-DEV-012](test-cases/DEV.md#tc-srv-dev-012) | 待补齐 | 访客直调创建分享、管理列表、取消邀请、撤销授权及设备解绑，主人逐次回读 → 创建与列表 HTTP 403（40300），取消与撤销 HTTP 404（40401），解绑 HTTP 404（4040）。主人回读绑定、邀请和授权均未变 |
 | REQ-DEV-05 | [TC-SRV-DEV-013](test-cases/DEV.md#tc-srv-dev-013) | 已自动化 | [`thing-connect-client/tests/device-info.test.ts`](../../thing-connect-client/tests/device-info.test.ts) · `未上报不能显示为不支持`<br>[`thing-connect-client/tests/taro-console.browser.cjs`](../../thing-connect-client/tests/taro-console.browser.cjs) · `verify`、`verifyAccountAndRecords`<br>[`thing-connect/internal/service/user_test.go`](../../thing-connect/internal/service/user_test.go) · `TestUserService_UpdateDeviceName` |
 | REQ-DEV-05 | [TC-SRV-DEV-014](test-cases/DEV.md#tc-srv-dev-014) | 待补齐 | 分别保存13和14码点，打开解绑框 → 13码点保留，超限不写入，危险色 #C8332B |
 
@@ -113,7 +114,7 @@ PR 写明受影响 REQ-ID，更新对应 TC、本表及 L1 断言。每类变更
 | REQ-AI-02 | [TC-SRV-AI-003](test-cases/AI.md#tc-srv-ai-003) | 已自动化 | [`thing-connect-client/tests/knowledge-documents.test.ts`](../../thing-connect-client/tests/knowledge-documents.test.ts) · `association failure retains the uploaded ID`<br>[`thing-connect/ai-server/handler/agent_test.go`](../../thing-connect/ai-server/handler/agent_test.go) · `TestCreateAppMCPTool_QuotaExceeded`、`TestListKnowledgeDocuments_ForbiddenIfNotOwner`<br>[`thing-connect/ai-server/handler/plugin_cloud_test.go`](../../thing-connect/ai-server/handler/plugin_cloud_test.go) · `TestPluginDeletePreservesIndexOnUnconfirmedCloudFailure` |
 | REQ-AI-03 | [TC-SRV-AI-004](test-cases/AI.md#tc-srv-ai-004) | 已自动化 | [`thing-connect-client/tests/taro-console.browser.cjs`](../../thing-connect-client/tests/taro-console.browser.cjs) · `verifyAccountAndRecords` |
 | REQ-AI-03 | [TC-SRV-AI-005](test-cases/AI.md#tc-srv-ai-005) | 已自动化 | [`thing-connect/ai-server/handler/conversations_test.go`](../../thing-connect/ai-server/handler/conversations_test.go) · `TestConversationRoutes` |
-| REQ-AI-03 | [TC-SRV-AI-006](test-cases/AI.md#tc-srv-ai-006) | 待补齐 | 取消后确认删除，观察回退 → 取消无写，确认仅删除一次，回前页且声明文字 #2563EB |
+| REQ-AI-03 | [TC-SRV-AI-006](test-cases/AI.md#tc-srv-ai-006) | 待补齐 | 取消后确认删除，观察回退 → 取消无写，确认仅删除一次，回前页且声明正文 #1E3A5F |
 
 ## AI识别
 
@@ -123,7 +124,7 @@ PR 写明受影响 REQ-ID，更新对应 TC、本表及 L1 断言。每类变更
 | REQ-REC-01 | [TC-SRV-REC-002](test-cases/REC.md#tc-srv-rec-002) | 待补齐 | 先后提交不同选择，后写端刷新 → 旧版本提交提示冲突，回读保留先写结果 |
 | REQ-REC-02 | [TC-SRV-REC-003](test-cases/REC.md#tc-srv-rec-003) | 已自动化 | [`thing-connect-client/tests/taro-console.browser.cjs`](../../thing-connect-client/tests/taro-console.browser.cjs) · `verifyAccountAndRecords` |
 | REQ-REC-02 | [TC-SRV-REC-004](test-cases/REC.md#tc-srv-rec-004) | 已自动化 | [`thing-connect-client/tests/recognition.test.ts`](../../thing-connect-client/tests/recognition.test.ts) · `recordsPath encodes unified filters`、`image gallery helpers keep stable keys`<br>[`thing-connect/internal/store/mysql/recognition_unified_integration_test.go`](../../thing-connect/internal/store/mysql/recognition_unified_integration_test.go) · `TestUnifiedAIRecognitionEndToEndIntegration`<br>[`thing-connect/internal/store/mysql/recognition_image_integration_test.go`](../../thing-connect/internal/store/mysql/recognition_image_integration_test.go) · `TestImageRecognitionEndToEndMySQL` |
-| REQ-REC-02 | [TC-SRV-REC-005](test-cases/REC.md#tc-srv-rec-005) | 待补齐 | 切换管线，点原声、图库及导出 → 选中底 #EBF5EF、边 #B7E1C9，图音对应记录，PDF 可打开，声明文字 #2563EB |
+| REQ-REC-02 | [TC-SRV-REC-005](test-cases/REC.md#tc-srv-rec-005) | 待补齐 | 切换管线，点原声、图库及导出 → 选中底 #EBF5EF、边 #B7E1C9，图音对应记录，PDF 可打开，声明正文 #1E3A5F |
 
 ## 异常提醒
 
@@ -161,5 +162,5 @@ PR 写明受影响 REQ-ID，更新对应 TC、本表及 L1 断言。每类变更
 
 | 需求 | 用例 | 状态 | 断言位置或待验行为 |
 |---|---|---|---|
-| REQ-REL-01 | [TC-SRV-REL-001](test-cases/REL.md#tc-srv-rel-001) | 已自动化 | [`docs/testing/release-version.sh`](../../docs/testing/release-version.sh) · `BASH_REMATCH`（本地） |
+| REQ-REL-01 | [TC-SRV-REL-001](test-cases/REL.md#tc-srv-rel-001) | 已自动化 | [`docs/testing/release-version.sh`](release-version.sh) · `BASH_REMATCH`（本地） |
 | REQ-REL-01 | [TC-SRV-REL-002](test-cases/REL.md#tc-srv-rel-002) | 待补齐 | 依次模拟仅标签、草稿、异提交、CI失败和匹配正式发布 → 前四种禁止 GHCR 推送，仅同提交绿灯正式版可发布，镜像名及版本与来源一致 |
