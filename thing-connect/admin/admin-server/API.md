@@ -289,6 +289,15 @@ Admin 按设备返回状态：
 
 `users`、`devices` 各含 `total`、`provinces`、`cities`、`overseas` 和 `coverage`。城市元素另含 `province`，仅能定位到省时不计入城市。直辖市和港澳使用同名城市。覆盖统计中的 `domestic`、`hmt`、`overseas`、`unknown_ip` 分别为大陆、港澳台、海外和无法定位的数量，合计等于总数。无可用地域库时 `ipdb_available=false`，全部计入未知。
 
+### 概览地图静态资源
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/admin/geo/china.json` | 外置地图 |
+| GET | `/admin/geo/meta.json` | 可选来源与审图标注 |
+
+两者均为公开静态文件，不使用业务响应封装或会话鉴权。成功返回 HTTP 200、`Content-Type: application/json; charset=utf-8`、`Cache-Control: no-cache`。缺失文件、目录、文件符号链接及目录下其他路径返回 HTTP 404，不返回单页应用。格式和运维约束见[数据概览离线地图](README.md#数据概览离线地图)。
+
 ## 动态配置
 
 ### 阿里云短信服务

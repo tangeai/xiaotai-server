@@ -125,7 +125,11 @@ export function csv(weeks: Week[]) {
     ].join('\r\n')
   );
 }
+export function inclusiveDays(start: string, end: string) {
+  return dayjs.utc(end).diff(dayjs.utc(start), 'day') + 1;
+}
 export function exportWeekly(weeks: Week[]) {
+  if (!weeks.length) return;
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([csv(weeks)], { type: 'text/csv;charset=utf-8' }));
   a.download = '周报_' + weeks[0].start_date + '_' + weeks.at(-1)!.end_date + '.csv';
@@ -133,12 +137,72 @@ export function exportWeekly(weeks: Week[]) {
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
-// Reject incomplete build inputs before ECharts tries to create regions.
+function position(v: unknown): v is number[] {
+  return (
+    Array.isArray(v) &&
+    v.length >= 2 &&
+    v.every(Number.isFinite) &&
+    Math.abs(v[0]) <= 180 &&
+    Math.abs(v[1]) <= 90
+  );
+}
+function line(v: unknown): v is number[][] {
+  return Array.isArray(v) && v.length >= 2 && v.every(position);
+}
+function ring(v: unknown) {
+  if (!line(v) || v.length < 4) return false;
+  const last = v[v.length - 1];
+  return (
+    v[0][0] === last[0] &&
+    v[0][1] === last[1] &&
+    v.some(
+      ([x, y], i) =>
+        i > 0 &&
+        (x - v[0][0]) * (v[i - 1][1] - v[0][1]) !== (y - v[0][1]) * (v[i - 1][0] - v[0][0]),
+    )
+  );
+}
+function polygon(v: unknown) {
+  return Array.isArray(v) && v.length > 0 && v.every(ring);
+}
+// Province areas require closed polygons. Auxiliary line features can carry island insets.
 export function hasProvinceCoverage(json: unknown, provinces: string[]) {
-  if (!json || typeof json !== 'object' || !('features' in json) || !Array.isArray(json.features))
+  if (
+    !json ||
+    typeof json !== 'object' ||
+    !('type' in json) ||
+    json.type !== 'FeatureCollection' ||
+    !('features' in json) ||
+    !Array.isArray(json.features) ||
+    ('UTF8Encoding' in json && json.UTF8Encoding)
+  )
     return false;
-  const names = json.features.map((f) => f?.properties?.name);
-  return provinces.every((p) => names.filter((name) => name === p).length === 1);
+  const areas = new Set<string>();
+  for (const feature of json.features) {
+    const name = feature?.properties?.name;
+    if (feature?.type !== 'Feature' || typeof name !== 'string' || !feature.geometry) return false;
+    const { type, coordinates } = feature.geometry;
+    if (type === 'LineString' && line(coordinates)) continue;
+    if (
+      type === 'MultiLineString' &&
+      Array.isArray(coordinates) &&
+      coordinates.length &&
+      coordinates.every(line)
+    )
+      continue;
+    if (
+      type === 'Polygon'
+        ? !polygon(coordinates)
+        : type !== 'MultiPolygon' ||
+          !Array.isArray(coordinates) ||
+          !coordinates.length ||
+          !coordinates.every(polygon)
+    )
+      return false;
+    if (areas.has(name)) return false;
+    areas.add(name);
+  }
+  return provinces.every((p) => areas.has(p));
 }
 export function locationHint(available: boolean, count: number) {
   if (!available) return '未配置可用 IP 库，暂时无法定位';

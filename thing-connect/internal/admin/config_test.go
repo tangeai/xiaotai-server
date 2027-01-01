@@ -83,3 +83,15 @@ func TestAdminTrustedProxies(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestGeoDirectoryConfig(t *testing.T) {
+	for _, dir := range []string{"", "maps", "/opt/maps"} {
+		cfg, err := LoadAppConfig(writeAdminConfig(t, "geo:\n  directory: \""+dir+"\"\n"))
+		if err != nil || cfg.Geo.Directory != dir {
+			t.Fatalf("geo.directory %q: %v", dir, err)
+		}
+	}
+	if _, err := LoadAppConfig(writeAdminConfig(t, "geo:\n  location: maps\n")); err == nil {
+		t.Fatal("unexpected geo field accepted")
+	}
+}

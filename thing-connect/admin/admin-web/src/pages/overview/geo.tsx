@@ -1,5 +1,4 @@
-/// <reference types="vite/client" />
-import { useEffect, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { AimOutlined } from '@ant-design/icons';
 import { Button, Empty, Input, Segmented, Space, Progress } from 'antd';
 import { registerMap } from 'echarts/core';
@@ -11,116 +10,164 @@ type City = Part & { province: string };
 const coordinates: Record<string, Record<string, number[]>> = cities;
 const point = (c: City) => coordinates[c.province]?.[c.name];
 const id = (c: City) => c.province + '/' + c.name;
-type Asset = { source: string; approval: string; geoJSON: Parameters<typeof registerMap>[1] };
-// Only reviewed build inputs are eligible. No runtime URL or external fallback.
-const assets = import.meta.glob<Asset>('./maps/*.json', { import: 'default' });
-async function loadMap() {
-  const loaders = Object.values(assets);
-  if (loaders.length !== 1) return;
-  const { source, approval, geoJSON } = await loaders[0]();
-  if (!source || !approval || !hasProvinceCoverage(geoJSON, Object.keys(coordinates))) return;
-  registerMap('overview', geoJSON);
-  return source + ' · ' + approval;
+type Atlas = { credit: string } | null;
+let mapPromise: Promise<Atlas> | undefined;
+async function readAsset(file: 'china' | 'meta') {
+  const response = await fetch('/admin/geo/' + file + '.json', {
+    mode: 'same-origin',
+    redirect: 'error',
+    cache: 'no-cache',
+    signal: AbortSignal.timeout(8000),
+  });
+  if (!response.ok) return null;
+  return response.json();
+}
+async function registerAtlas(): Promise<Atlas> {
+  const data = await readAsset('china');
+  const json = data?.geoJSON ?? data;
+  if (!hasProvinceCoverage(json, Object.keys(coordinates))) return null;
+  const meta = (await readAsset('meta').catch(() => null)) ?? (data.geoJSON ? data : null);
+  const credit = [meta?.source, meta?.approval]
+    .filter((v) => typeof v === 'string' && v.trim())
+    .join(' · ');
+  registerMap('overview', json);
+  return { credit };
+}
+// useLoad owns the generation and unmount checks. Share the promise until an explicit refresh.
+export function loadAtlas() {
+  return (mapPromise ??= registerAtlas().catch(() => null));
+}
+export function invalidateAtlas() {
+  mapPromise = undefined;
+}
+function counts(users?: Part, devices?: Part) {
+  const u = users?.count ?? 0,
+    d = devices?.count ?? 0;
+  return '用户 ' + u + ' · 设备 ' + d + ' · 设备/用户 ' + (u ? (d / u).toFixed(2) : '—');
+}
+function cityCounts(geo: Geo, city: City) {
+  const match = (c: City) => id(c) === id(city);
+  return counts(geo.users.cities.find(match), geo.devices.cities.find(match));
+}
+function tooltip(name: string, stats: string) {
+  return [name, ...stats.split(' · ')].join('\n');
 }
 function Distribution({
   geo,
   dimension,
   selected,
+  selection,
+  atlas,
 }: {
   geo: Geo;
   dimension: keyof Geo;
   selected?: City;
+  selection?: { id: string };
+  atlas?: Atlas;
 }) {
-  const [credit, set] = useState<string>();
-  useEffect(() => {
-    loadMap()
-      .then(set)
-      .catch(() => set(undefined));
-  }, []);
   const data = geo[dimension];
-  const counts = (key: string) => {
-    const count = (d: keyof Geo) => geo[d].cities.find((c) => id(c) === key)?.count ?? 0;
-    const u = count('users'),
-      d = count('devices');
-    return '用户 ' + u + ' · 设备 ' + d + ' · 设备/用户 ' + (u ? (d / u).toFixed(2) : '—');
-  };
+  const { option, focus } = useMemo(() => {
+    const provinceTip = ({ name }: { name: string }) =>
+      tooltip(
+        name,
+        counts(
+          geo.users.provinces.find((p) => p.name === name),
+          geo.devices.provinces.find((p) => p.name === name),
+        ),
+      );
+    const markers = data.cities.filter(point).slice(0, 20);
+    if (selected && point(selected) && !markers.includes(selected)) markers.push(selected);
+    return {
+      focus: selected ? markers.indexOf(selected) : -1,
+      option: {
+        tooltip: { trigger: 'item', renderMode: 'richText', confine: true },
+        geo: {
+          map: 'overview',
+          tooltip: { show: true, formatter: provinceTip },
+          roam: false,
+          layoutCenter: ['50%', '50%'],
+          layoutSize: '96%',
+          itemStyle: { areaColor: '#f1f6fc', borderColor: '#9db4cb' },
+        },
+        visualMap: {
+          show: false,
+          min: 0,
+          max: data.provinces[0]?.count ?? 1,
+          seriesIndex: 0,
+          inRange: { color: ['#eff6ff', '#4288eb'] },
+        },
+        series: [
+          {
+            type: 'map',
+            tooltip: { formatter: provinceTip },
+            geoIndex: 0,
+            data: data.provinces.map((p) => ({ name: p.name, value: p.count })),
+          },
+          {
+            type: 'effectScatter',
+            coordinateSystem: 'geo',
+            itemStyle: { color: '#004ace' },
+            symbolSize: (v: number[]) => 7 + 13 * Math.sqrt(v[2] / data.cities[0].count),
+            data: markers.map((c) => ({ name: c.name, value: [...point(c), c.count] })),
+            tooltip: {
+              formatter: ({ dataIndex }: { dataIndex: number }) =>
+                tooltip(markers[dataIndex].name, cityCounts(geo, markers[dataIndex])),
+            },
+          },
+        ],
+      },
+    };
+  }, [geo, data, selected]);
   const hint = locationHint(data.coverage.ipdb_available, data.provinces.length);
   if (hint) return <Empty description={hint} />;
-  const markers = data.cities.filter(point).slice(0, 20);
-  if (selected && point(selected) && !markers.includes(selected)) markers.push(selected);
   return (
     <div>
-      <h4>{credit ? '省份热力与重点城市' : '省份分布 · 暂无可用离线底图'}</h4>
-      {credit ? (
+      <h4>{atlas ? '省份热力与重点城市' : '省份分布'}</h4>
+      {atlas ? (
         <>
           <Chart
             height={390}
             label="省份热力与重点城市"
-            focus={selected ? markers.indexOf(selected) : -1}
-            option={{
-              tooltip: { trigger: 'item', renderMode: 'richText', confine: true },
-              geo: {
-                map: 'overview',
-                roam: false,
-                layoutCenter: ['50%', '50%'],
-                layoutSize: '96%',
-                itemStyle: { areaColor: '#f1f6fc', borderColor: '#9db4cb' },
-              },
-              visualMap: {
-                show: false,
-                min: 0,
-                max: data.provinces[0].count,
-                seriesIndex: 0,
-                inRange: { color: ['#eff6ff', '#4288eb'] },
-              },
-              series: [
-                {
-                  type: 'map',
-                  geoIndex: 0,
-                  data: data.provinces.map((p) => ({ name: p.name, value: p.count })),
-                },
-                {
-                  type: 'effectScatter',
-                  coordinateSystem: 'geo',
-                  itemStyle: { color: '#004ace' },
-                  symbolSize: (v: number[]) => 7 + 13 * Math.sqrt(v[2] / data.cities[0].count),
-                  data: markers.map((c) => ({ name: c.name, value: [...point(c), c.count] })),
-                  tooltip: {
-                    formatter: ({ dataIndex }: { dataIndex: number }) =>
-                      markers[dataIndex].name + '\n' + counts(id(markers[dataIndex])),
-                  },
-                },
-              ],
-            }}
+            focus={focus}
+            focusEvent={selection}
+            option={option}
           />
-          <small>{credit}</small>
+          {atlas.credit && <small>{atlas.credit}</small>}
         </>
       ) : (
-        <Parts items={data.provinces} />
+        <>
+          {atlas === null && (
+            <aside>底图缺失或格式无效，请检查 admin-server/geo/china.json 或配置的地图目录。</aside>
+          )}
+          <Parts items={data.provinces} />
+        </>
       )}
       {selected && (
         <aside>
-          {selected.name} · {counts(id(selected))}
-          {credit && !point(selected) && ' · 暂无坐标'}
+          {selected.name} · {cityCounts(geo, selected)}
+          {atlas && !point(selected) && ' · 暂无坐标'}
         </aside>
       )}
     </div>
   );
 }
 export function Geography({
+  atlas,
   geo,
   range,
   toggle,
   loading,
 }: {
   geo?: Geo;
+  atlas?: Atlas;
   range: boolean;
   toggle: (v: boolean) => void;
   loading: boolean;
 }) {
   const [dimension, set] = useState<keyof Geo>('users');
   const [search, filter] = useState('');
-  const [active, select] = useState('');
+  const [selection, select] = useState<{ id: string }>();
+  const active = selection?.id;
   const data = geo?.[dimension],
     c = data?.coverage;
   const rows = (data?.cities ?? []).filter((city) => id(city).includes(search.trim()));
@@ -152,8 +199,10 @@ export function Geography({
         <>
           <div className="ov-geo">
             <Distribution
+              atlas={atlas}
               geo={geo}
               dimension={dimension}
+              selection={selection}
               selected={rows.find((x) => id(x) === active)}
             />
             <div>
@@ -174,7 +223,7 @@ export function Geography({
                       type="link"
                       aria-pressed={active === id(city)}
                       icon={<AimOutlined />}
-                      onClick={() => select(id(city))}
+                      onClick={() => select({ id: id(city) })}
                     >
                       {i + 1} {city.name}
                     </Button>

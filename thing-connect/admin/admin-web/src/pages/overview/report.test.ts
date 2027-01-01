@@ -7,6 +7,8 @@ import {
   csvCell,
   percent,
   interval,
+  inclusiveDays,
+  exportWeekly,
   weekName,
 } from './report.ts';
 import cities from './cities.json' with { type: 'json' };
@@ -33,18 +35,90 @@ test('all 34 divisions match the IP locator exactly', () => {
     new URL('../../../../../internal/iplocation/divisions.go', import.meta.url),
     'utf8',
   );
-  const provinces = [...src.matchAll(/\{"([^"]+)"/g)].map((m) => m[1]);
-  assert.equal(provinces.length, 34);
-  assert.deepEqual(Object.keys(cities), provinces);
-  assert.ok(Object.values(cities).flatMap((c) => Object.keys(c)).length >= 330);
+  const divisions = [...src.matchAll(/\{("[^}]+")\}/g)].map(
+    (m) => JSON.parse('[' + m[1] + ']') as string[],
+  );
+  assert.equal(divisions.length, 34);
+  const expected = divisions.flatMap(([province, ...names]) =>
+    (names.length ? names : [province]).map((name) => province + '/' + name),
+  );
+  const actual = Object.entries(cities).flatMap(([province, points]) =>
+    Object.keys(points).map((name) => province + '/' + name),
+  );
+  assert.equal(expected.length, 348);
+  assert.deepEqual(actual.sort(), expected.sort());
 });
+test('inclusive dates ignore DST transitions and enforce the 366-day boundary', () => {
+  assert.equal(inclusiveDays('2024-03-09', '2024-03-11'), 3);
+  assert.equal(inclusiveDays('2024-11-02', '2024-11-04'), 3);
+  assert.equal(inclusiveDays('2024-01-01', '2024-12-31'), 366);
+  assert.equal(inclusiveDays('2024-01-01', '2025-01-01'), 367);
+});
+test('empty weekly export does not access the browser', () =>
+  assert.doesNotThrow(() => exportWeekly([])));
 test('missing or incomplete atlas falls back to provincial totals', () => {
   const provinces = Object.keys(cities);
-  const features = provinces.map((name) => ({ properties: { name } }));
+  const geometry = {
+    type: 'Polygon',
+    coordinates: [
+      [
+        [1, 1],
+        [1, 2],
+        [2, 2],
+        [1, 1],
+      ],
+    ],
+  };
+  const features = provinces.map((name) => ({ type: 'Feature', geometry, properties: { name } }));
+  const type = 'FeatureCollection';
   assert.equal(hasProvinceCoverage(undefined, provinces), false);
-  assert.equal(hasProvinceCoverage({ features: features.slice(1) }, provinces), false);
-  assert.equal(hasProvinceCoverage({ features: [...features, features[0]] }, provinces), false);
-  assert.equal(hasProvinceCoverage({ features }, provinces), true);
+  assert.equal(hasProvinceCoverage({ type, features: features.slice(1) }, provinces), false);
+  assert.equal(
+    hasProvinceCoverage({ type, features: [...features, features[0]] }, provinces),
+    false,
+  );
+  assert.equal(hasProvinceCoverage({ type, features }, provinces), true);
+  for (const coordinates of [
+    [],
+    [
+      [
+        [1, 1],
+        [1, 2],
+        [2, 2],
+        [3, 3],
+      ],
+    ],
+    [
+      [
+        [1, 1],
+        [2, 2],
+        [3, 3],
+        [1, 1],
+      ],
+    ],
+    [
+      [
+        [1, 1],
+        [1, 200],
+        [2, 2],
+        [1, 1],
+      ],
+    ],
+  ]) {
+    assert.equal(
+      hasProvinceCoverage(
+        {
+          type,
+          features: [
+            { ...features[0], geometry: { ...geometry, coordinates } },
+            ...features.slice(1),
+          ],
+        },
+        provinces,
+      ),
+      false,
+    );
+  }
   assert.match(locationHint(false, 0), /IP 库/);
   assert.match(locationHint(true, 0), /暂无省市/);
   assert.equal(locationHint(true, 1), '');

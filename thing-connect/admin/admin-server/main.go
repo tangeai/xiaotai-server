@@ -361,7 +361,7 @@ func main() {
 	setupOptions.RuntimeDatabaseDSN = cfg.Database.DSN
 	bootstrap := newInstaller(setupOptions)
 	newSetupHTTP(bootstrap).Register(r)
-	serveStatic(r, cfg.Server.StaticDir)
+	serveStatic(r, cfg.Server.StaticDir, geoDirectory(root, cfg.Geo.Directory))
 
 	server := &http.Server{
 		Addr: fmt.Sprintf(":%d", cfg.Server.HTTPPort), Handler: r,
@@ -532,7 +532,7 @@ func runSetupServer(options installer.Options) error {
 		c.JSON(http.StatusServiceUnavailable, apiresp.JSON{Code: 503, Msg: "等待首次安装完成"})
 	})
 	newSetupHTTP(bootstrap).Register(router)
-	serveStatic(router, options.StaticDir)
+	serveStatic(router, options.StaticDir, "")
 	server := &http.Server{
 		Addr: net.JoinHostPort(options.SetupBind, fmt.Sprintf("%d", options.HTTPPort)), Handler: router,
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second,
@@ -708,7 +708,53 @@ func adminWebDirectory(configured string) string {
 	return ""
 }
 
-func serveStatic(r *gin.Engine, configured string) {
+func geoDirectory(root, configured string) string {
+	if configured == "" {
+		return filepath.Join(root, "admin-server", "geo")
+	}
+	if filepath.IsAbs(configured) {
+		return configured
+	}
+	return filepath.Join(root, configured)
+}
+
+// Only operator-supplied regular files are public. Never serve a directory or follow a file symlink.
+func geoFile(dir, name string) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		c.Header("Cache-Control", "no-cache")
+		directory, err := os.Lstat(filepath.Clean(dir))
+		if err != nil || !directory.IsDir() {
+			c.Status(http.StatusNotFound)
+			return
+		}
+		path := filepath.Join(dir, name)
+		info, err := os.Lstat(path)
+		if err != nil || !info.Mode().IsRegular() {
+			c.Status(http.StatusNotFound)
+			return
+		}
+		file, err := os.Open(path)
+		if err != nil {
+			c.Status(http.StatusNotFound)
+			return
+		}
+		defer func() { _ = file.Close() }()
+		opened, err := file.Stat()
+		if err != nil || !os.SameFile(info, opened) {
+			c.Status(http.StatusNotFound)
+			return
+		}
+		c.Header("Content-Type", "application/json; charset=utf-8")
+		// A replacement within the same second must not validate against an old Last-Modified.
+		http.ServeContent(c.Writer, c.Request, name, time.Time{}, file)
+	}
+}
+
+func serveStatic(r *gin.Engine, configured, geoDir string) {
+	if geoDir != "" {
+		r.GET("/admin/geo/china.json", geoFile(geoDir, "china.json"))
+		r.GET("/admin/geo/meta.json", geoFile(geoDir, "meta.json"))
+	}
 	if candidate := adminWebDirectory(configured); candidate != "" {
 		assetsDir := filepath.Join(candidate, "assets")
 		assetsCache := func(c *gin.Context) {
@@ -724,6 +770,10 @@ func serveStatic(r *gin.Engine, configured string) {
 		}
 		index := filepath.Join(candidate, "index.html")
 		r.NoRoute(func(c *gin.Context) {
+			if c.Request.URL.Path == "/admin/geo" || strings.HasPrefix(c.Request.URL.Path, "/admin/geo/") {
+				c.Status(http.StatusNotFound)
+				return
+			}
 			if strings.HasPrefix(c.Request.URL.Path, "/v1/") {
 				c.JSON(http.StatusNotFound, apiresp.JSON{Code: 404, Msg: "接口不存在"})
 				return

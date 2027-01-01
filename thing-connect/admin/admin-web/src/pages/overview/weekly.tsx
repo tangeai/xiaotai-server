@@ -6,6 +6,7 @@ import dayjs from 'dayjs';
 import { queryActions, useCompactQueryLayout } from '../../shared/admin-ui';
 import {
   interval,
+  inclusiveDays,
   presets,
   weekName,
   features,
@@ -64,7 +65,12 @@ export function Filters({
             { required: true, message: '请选择起止日期' },
             {
               validator: async (_, v) => {
-                if (v?.[1]?.diff(v[0], 'day') >= 366) throw Error('日期范围最多 366 天');
+                if (
+                  v?.[0] &&
+                  v[1] &&
+                  inclusiveDays(v[0].format('YYYY-MM-DD'), v[1].format('YYYY-MM-DD')) > 366
+                )
+                  throw Error('日期范围最多 366 天');
               },
             },
           ]}

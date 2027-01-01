@@ -145,7 +145,7 @@ func TestManagementRoutesWithoutWebsite(t *testing.T) {
 	if err != nil || refresh != nil {
 		t.Fatal("unexpected website registration", err)
 	}
-	serveStatic(router, dir)
+	serveStatic(router, dir, "")
 	for route, want := range map[string]int{"/": 302, "/admin/": 200, "/admin/login": 200, "/admin/assets/app-abc123.js": 200, "/boards": 404, "/v1/unknown": 404} {
 		res := httptest.NewRecorder()
 		router.ServeHTTP(res, httptest.NewRequest("GET", route, nil))
@@ -161,5 +161,80 @@ func TestManagementRoutesWithoutWebsite(t *testing.T) {
 		if route == "/admin/assets/app-abc123.js" && !strings.Contains(res.Header().Get("Cache-Control"), "immutable") {
 			t.Errorf("hashed asset Cache-Control = %q, want immutable", res.Header().Get("Cache-Control"))
 		}
+	}
+}
+
+func TestOptionalGeoFiles(t *testing.T) {
+	root := t.TempDir()
+	dir := geoDirectory(root, "")
+	if dir != filepath.Join(root, "admin-server", "geo") || geoDirectory(root, "custom") != filepath.Join(root, "custom") || geoDirectory(root, dir) != dir {
+		t.Fatal("geo directory resolution")
+	}
+	write := func(path, data string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(filepath.Join(root, "index.html"), "SPA")
+	r := gin.New()
+	r.Use(securityHeaders())
+	serveStatic(r, root, dir)
+	check := func(method, path string, code int, body string) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(method, path, nil))
+		if w.Code != code || (w.Body.String() != body && !(code == 404 && w.Body.String() == "404 page not found")) {
+			t.Fatalf("%s %s: %d %q", method, path, w.Code, w.Body.String())
+		}
+		h := w.Header()
+		if code == 200 && path != "/admin/overview" && (h.Get("Content-Type") != "application/json; charset=utf-8" || h.Get("Cache-Control") != "no-cache" || h.Get("X-Content-Type-Options") != "nosniff" || !strings.Contains(h.Get("Content-Security-Policy"), "connect-src 'self'")) {
+			t.Fatal(h)
+		}
+	}
+	check("GET", "/admin/overview", 200, "SPA")
+	for _, name := range []string{"china.json", "meta.json"} {
+		check("GET", "/admin/geo/"+name, 404, "")
+	}
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	write(filepath.Join(dir, "other.json"), "private")
+	for _, name := range []string{"china.json", "meta.json"} {
+		path := filepath.Join(dir, name)
+		route := "/admin/geo/" + name
+		write(path, "{}")
+		check("GET", route, 200, "{}")
+		write(path+".new", "{\"version\":2}")
+		if err := os.Rename(path+".new", path); err != nil {
+			t.Fatal(err)
+		}
+		check("GET", route, 200, "{\"version\":2}")
+		check("POST", route, 404, "")
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(filepath.Join(root, "index.html"), path); err != nil {
+			t.Fatal(err)
+		}
+		check("GET", route, 404, "")
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Mkdir(path, 0700); err != nil {
+			t.Fatal(err)
+		}
+		check("GET", route, 404, "")
+	}
+	if err := os.Rename(dir, dir+".old"); err != nil {
+		t.Fatal(err)
+	}
+	write(filepath.Join(root, "china.json"), "outside")
+	if err := os.Symlink(root, dir); err != nil {
+		t.Fatal(err)
+	}
+	check("GET", "/admin/geo/china.json", 404, "")
+	for _, suffix := range []string{"", "/", "/other.json", "/sub/china.json", "/../index.html", "/%2e%2e/index.html"} {
+		check("GET", "/admin/geo"+suffix, 404, "")
 	}
 }

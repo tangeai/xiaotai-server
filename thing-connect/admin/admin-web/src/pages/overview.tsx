@@ -6,7 +6,7 @@ import { RefreshButton, formatTime, pageTitle, useLoad } from '../shared/admin-u
 import { Metrics, Panel, Hardware } from './overview/summary';
 import { Filters, Growth, UsagePanel } from './overview/weekly';
 import { Operations, type Status } from './overview/operations';
-import { Geography } from './overview/geo';
+import { Geography, loadAtlas, invalidateAtlas } from './overview/geo';
 import {
   exportWeekly,
   interval,
@@ -26,6 +26,7 @@ export function OverviewPage() {
   const [mode, set] = useState('用户与绑定增长');
   const { dates } = query;
   const period = 'start_date=' + dates[0] + '&end_date=' + dates[1];
+  const [atlas, mapping] = useLoad(loadAtlas, [revision]);
   const [summary, busy] = useLoad(
     () => api<Summary>('/overview/summary?refresh=' + Number(revision > 0)),
     [revision],
@@ -60,8 +61,11 @@ export function OverviewPage() {
             导出周报 CSV
           </Button>
           <RefreshButton
-            loading={busy || checking || loading || locating}
-            onClick={() => refresh((v) => v + 1)}
+            loading={busy || checking || loading || locating || mapping}
+            onClick={() => {
+              invalidateAtlas();
+              refresh((v) => v + 1);
+            }}
           />
         </Space>,
       )}
@@ -87,6 +91,7 @@ export function OverviewPage() {
       {weekly && <UsagePanel report={weekly} />}
       {summary && <Hardware s={summary} />}
       <Geography
+        atlas={atlas}
         geo={geo}
         loading={locating}
         range={scope.range}

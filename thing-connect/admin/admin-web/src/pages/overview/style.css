@@ -97,6 +97,10 @@
   padding: 2px 5px;
   border-radius: 4px;
 }
+.ov-metrics em.ov-negative {
+  color: #ad4e00;
+  background: #fff7e6;
+}
 .ov-filter .ov-line {
   justify-content: start;
 }

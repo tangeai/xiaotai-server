@@ -27,11 +27,13 @@ export function Chart({
   option,
   label,
   focus,
+  focusEvent,
   height = 256,
 }: {
   option: EChartsCoreOption;
   label: string;
   focus?: number;
+  focusEvent?: object;
   height?: number;
 }) {
   const el = useRef<HTMLDivElement>(null);
@@ -50,10 +52,13 @@ export function Chart({
   useEffect(() => {
     const chart = instance.current!;
     chart.setOption({ animation: false, color: colors, ...option }, true);
+  }, [option]);
+  useEffect(() => {
+    const chart = instance.current!;
     if (focus != null && focus >= 0) {
       chart.dispatchAction({ type: 'highlight', seriesIndex: 1, dataIndex: focus });
       chart.dispatchAction({ type: 'showTip', seriesIndex: 1, dataIndex: focus });
     }
-  }, [option, focus]);
+  }, [option, focus, focusEvent]);
   return <div role="img" aria-label={label} style={{ height, minWidth: 0 }} ref={el} />;
 }

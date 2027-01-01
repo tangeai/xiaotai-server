@@ -5,19 +5,34 @@ const assert = require('node:assert/strict'),
   http = require('node:http');
 const installFixture = require('./page-fixture.cjs');
 const fixture = require('./overview-fixture.cjs');
-const output = path.resolve(
-  __dirname,
-  '../../../../output/playwright/',
-  process.env.OVERVIEW_TEST_DIST ? 'admin-abstract' : 'admin-overview',
-);
+const output = path.resolve(__dirname, '../../../../output/playwright/', 'admin-overview');
 fs.mkdirSync(output, { recursive: true });
+const atlas = require('./abstract-geo.cjs')();
+let mode = 'missing';
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, 'http://localhost');
+  if (url.pathname.startsWith('/admin/geo/')) {
+    const meta = url.pathname === '/admin/geo/meta.json';
+    if (
+      req.method !== 'GET' ||
+      (!meta && url.pathname !== '/admin/geo/china.json') ||
+      mode === 'missing' ||
+      (meta && mode === 'no-meta')
+    )
+      return res.writeHead(404).end();
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache');
+    if (meta)
+      return res.end(
+        JSON.stringify({ source: '原创合成矩形 <测试>', approval: '仅验证元数据展示' }),
+      );
+    if (mode === 'invalid') return res.end('{');
+    return res.end(
+      JSON.stringify(mode === 'partial' ? { ...atlas, features: atlas.features.slice(1) } : atlas),
+    );
+  }
   const name = url.pathname.startsWith('/admin/assets/') ? url.pathname.slice(7) : 'index.html';
-  const file = path.resolve(
-    process.env.OVERVIEW_TEST_DIST || path.join(__dirname, '../dist'),
-    name,
-  );
+  const file = path.resolve(path.join(__dirname, '../dist'), name);
   if (!fs.existsSync(file)) {
     res.writeHead(404).end();
     return;
@@ -71,12 +86,24 @@ function parse(text) {
   page.setDefaultTimeout(8000);
   const errors = [],
     requests = [];
+  const expected404 = [],
+    native404 = [];
+  const optional = (url) =>
+    url === base + '/admin/geo/china.json' || url === base + '/admin/geo/meta.json';
   page.on('console', (m) => {
-    if (m.type() === 'error') errors.push(m.text());
+    if (m.type() !== 'error') return;
+    if (
+      optional(m.location().url) &&
+      m.text().startsWith('Failed to load resource:') &&
+      m.text().includes('404')
+    )
+      native404.push(m.location().url);
+    else errors.push(m.text());
   });
   page.on('pageerror', (e) => errors.push(e.message));
   page.on('response', (r) => {
-    if (r.status() >= 400) errors.push(r.url());
+    if (r.status() === 404 && optional(r.url())) expected404.push(r.url());
+    else if (r.status() >= 400) errors.push(r.url());
   });
   page.on('requestfailed', (r) => errors.push(r.url()));
   page.on('request', (r) => {
@@ -107,15 +134,14 @@ function parse(text) {
   }
   try {
     await page.clock.setFixedTime(new Date('2027-01-31T08:15:00Z'));
-    if (process.env.OVERVIEW_TEST_DIST)
-      await page.addInitScript(() => {
-        window.drawn = new Set();
-        const original = CanvasRenderingContext2D.prototype.fillText;
-        CanvasRenderingContext2D.prototype.fillText = function (text, ...args) {
-          if (this.canvas.closest('[aria-label="省份热力与重点城市"]')) window.drawn.add(text);
-          return original.call(this, text, ...args);
-        };
-      });
+    await page.addInitScript(() => {
+      window.drawn = new Set();
+      const original = CanvasRenderingContext2D.prototype.fillText;
+      CanvasRenderingContext2D.prototype.fillText = function (text, ...args) {
+        if (this.canvas.closest('[aria-label="省份热力与重点城市"]')) window.drawn.add(text);
+        return original.call(this, text, ...args);
+      };
+    });
     await installFixture(page);
     await page.goto(base + '/admin/users');
     await ready();
@@ -127,7 +153,46 @@ function parse(text) {
     assert.ok((await page.locator('.ov canvas').count()) >= 3);
     assert.equal(await page.getByText('最近管理操作').count(), 0);
     assert.match(geo().at(-1), /scope=all/);
-    await click('本月');
+    const fallback = page.getByText(/admin-server\/geo\/china.json/);
+    await fallback.waitFor();
+    assert.deepEqual(expected404, [base + '/admin/geo/china.json']);
+    const search = page.getByPlaceholder('搜索城市或省份');
+    await search.fill('深圳');
+    await page.getByRole('button', { name: /深圳市/ }).click();
+    await page
+      .getByText(/设备\/用户 0.50/)
+      .first()
+      .waitFor();
+    await page.getByText('港澳台 240').waitFor();
+    await shot('missing');
+    await search.fill('');
+    const refresh = page.getByRole('button', { name: '刷新', exact: true });
+    for (const next of ['invalid', 'partial', 'no-meta', 'ready']) {
+      mode = next;
+      await Promise.all([
+        page.waitForResponse((r) => r.url() === base + '/admin/geo/china.json'),
+        refresh.click(),
+      ]);
+      await refresh.evaluate((el) => el.blur());
+      await page.waitForFunction(() => !document.querySelector('[aria-label="刷新"]').disabled);
+      if (next === 'invalid' || next === 'partial') await fallback.waitFor();
+      else {
+        await page.locator('.ov-geo canvas').first().waitFor();
+        assert.equal(await page.locator('.ov-geo small').count(), next === 'ready' ? 1 : 0);
+      }
+    }
+    await page.getByText('原创合成矩形 <测试> · 仅验证元数据展示', { exact: true }).waitFor();
+    assert.deepEqual(expected404, [base + '/admin/geo/china.json', base + '/admin/geo/meta.json']);
+    const calls = requests.filter(optional).length;
+    await Promise.all([
+      page.waitForResponse((r) =>
+        r.url().includes('/overview/weekly?start_date=2027-01-01&end_date=2027-01-31'),
+      ),
+      click('本月'),
+    ]);
+    await page.locator('.ov-usage button').first().waitFor();
+    await page.locator('.ov-geo canvas').first().waitFor();
+    await page.waitForFunction(() => !document.querySelector('[aria-label="刷新"]').disabled);
     await ready();
     await page.getByText('2027-01-01 至 2027-01-31', { exact: true }).first().waitFor();
     await page.locator('.ov-scroll tbody tr').first().waitFor();
@@ -168,20 +233,46 @@ function parse(text) {
     }
     const count = geo().length;
     await click('设备城市分布');
+    {
+      const map = page.getByRole('img', { name: '省份热力与重点城市' });
+      // First column in the synthetic 6-column grid, rows 4 and 3 from the bottom.
+      const box = await map.boundingBox();
+      for (const [offset, name, counts] of [
+        [-28, '广东省', '用户 5200 · 设备 2600 · 设备/用户 0.50'],
+        [28, '福建省', '用户 0 · 设备 0 · 设备/用户 —'],
+      ]) {
+        await page.evaluate(() => window.drawn.clear());
+        await map.hover({ position: { x: box.width / 2 - 160, y: box.height / 2 + offset } });
+        await page
+          .waitForFunction(
+            ([name, counts]) =>
+              window.drawn.has(name) &&
+              counts.split(' · ').every((value) => window.drawn.has(value)),
+            [name, counts],
+          )
+          .catch(async (e) => {
+            console.log(await page.evaluate(() => [...window.drawn]));
+            throw e;
+          });
+      }
+      await page.evaluate(() => window.drawn.clear());
+    }
     await page.getByPlaceholder('搜索城市或省份').fill('深圳');
     await page.getByRole('button', { name: /深圳市/ }).click();
     await page
       .getByText(/用户 3600 · 设备 1800 · 设备\/用户 0.50/)
       .first()
       .waitFor();
-    if (process.env.OVERVIEW_TEST_DIST) {
+    {
       await page.waitForFunction(() =>
         [...window.drawn].some((text) => text.includes('设备/用户 0.50')),
       );
       await page.locator('.ov-geo').screenshot({ path: path.join(output, 'abstract-canvas.png') });
-    } else await shot('city');
+    }
+    await shot('city');
     await click('用户城市分布');
     assert.equal(geo().length, count);
+    assert.equal(requests.filter(optional).length, calls);
     await click('联动所选时段');
     await ready();
     assert.match(geo().at(-1), /scope=range&start_date=/);
@@ -233,7 +324,10 @@ function parse(text) {
     await page.route('**/v1/admin/overview/**', async (route) => {
       const kind = new URL(route.request().url()).pathname.split('/').pop();
       const data = structuredClone(fixture[kind]);
-      if (kind === 'summary') data.online_known = false;
+      if (kind === 'summary') {
+        data.online_known = false;
+        data.weekly_net = -3;
+      }
       if (kind === 'weekly') {
         data.weeks = [];
         data.usage_since = null;
@@ -260,7 +354,16 @@ function parse(text) {
     await page.getByText('在线状态同步中').waitFor();
     await page.getByText(/未配置可用 IP 库/).waitFor();
     await page.getByText(/暂无计数记录/).waitFor();
+    assert.equal(await page.locator('.ov-metrics section:last-child em').count(), 0);
+    await page.locator('.ov-negative').filter({ hasText: '本周净增 -3' }).waitFor();
     await shot('fallback');
+    console.log(
+      'Expected missing resources',
+      expected404,
+      'Chromium native HTTP diagnostics',
+      native404,
+    );
+    assert.deepEqual(expected404, [base + '/admin/geo/china.json', base + '/admin/geo/meta.json']);
     assert.deepEqual(errors, []);
     console.log('PASS overview interactions, CSP, CSV, fallback, desktop/mobile', geo());
   } catch (e) {

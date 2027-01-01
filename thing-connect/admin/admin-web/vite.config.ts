@@ -10,7 +10,6 @@ export default defineConfig({
       output: {
         manualChunks(id) {
           if (/node_modules\/(echarts|zrender)\//.test(id)) return 'echarts';
-          if (id.indexOf('/overview/maps/') >= 0) return 'overview-map';
         },
       },
     },

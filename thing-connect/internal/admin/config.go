@@ -43,7 +43,12 @@ type IPLocationConfig struct {
 	Directory string `yaml:"directory"`
 }
 
+type GeoConfig struct {
+	Directory string `yaml:"directory"`
+}
+
 type AppConfig struct {
+	Geo                GeoConfig              `yaml:"geo"`
 	OTAStorage         OTAStorageConfig       `yaml:"ota_storage"`
 	RecognitionStorage objstore.Config        `yaml:"recognition_storage"`
 	DeviceInternalURL  string                 `yaml:"device_internal_url"`

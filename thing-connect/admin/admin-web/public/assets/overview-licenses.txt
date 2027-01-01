@@ -285,3 +285,4 @@ CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
 OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 City coordinates adapted from GeoNames https://download.geonames.org/export/dump/cities15000.zip under CC BY 4.0 https://creativecommons.org/licenses/by/4.0/ (selected points, normalized names).
+Additional GeoNames points (same license, longitude first): https://www.geonames.org/12382279/ https://www.geonames.org/13512504/ https://www.geonames.org/1798403/ https://www.geonames.org/1281378/

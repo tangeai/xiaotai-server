@@ -25,12 +25,14 @@ function Metric({
   title,
   value,
   caption,
+  negative = false,
   rate,
   children,
 }: {
   title: string;
   value: ReactNode;
   caption: ReactNode;
+  negative?: boolean;
   rate: number | null;
   children: ReactNode;
 }) {
@@ -39,7 +41,7 @@ function Metric({
       <b>{title}</b>
       <div className="ov-line">
         <strong>{value}</strong>
-        <em>{caption}</em>
+        {caption != null && <em className={negative ? 'ov-negative' : undefined}>{caption}</em>}
       </div>
       {rate != null && (
         <Progress
@@ -78,6 +80,7 @@ export function Metrics({ s }: { s: Summary }) {
           title="已绑定设备总数"
           value={s.bound_total.toLocaleString()}
           caption={'本周净增 ' + signed(s.weekly_net)}
+          negative={s.weekly_net < 0}
           rate={null}
         >
           <span>
