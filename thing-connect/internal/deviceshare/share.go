@@ -25,7 +25,7 @@ var (
 type Repository interface {
 	CreateInvite(ctx context.Context, user int64, device string, digest Digest, seconds int64) (Invite, error)
 	PreviewInvite(ctx context.Context, user int64, digest Digest) (Preview, error)
-	ClaimInvite(ctx context.Context, user int64, digest Digest) (int64, error)
+	ClaimInvite(ctx context.Context, user int64, digest Digest) (id int64, device string, claimed bool, err error)
 	ManageDevice(ctx context.Context, owner int64, device string) ([]ManagedShare, error)
 	CancelInvite(ctx context.Context, owner, id int64) error
 	RevokeShare(ctx context.Context, owner, id int64) error
@@ -74,9 +74,10 @@ type Device struct {
 }
 
 type Service struct {
-	repository Repository
-	presence   Presence
-	ttlSeconds atomic.Int64
+	RecordClaim func(string)
+	repository  Repository
+	presence    Presence
+	ttlSeconds  atomic.Int64
 }
 
 func New(repository Repository, presence Presence, policy Policy) (*Service, error) {
@@ -135,7 +136,11 @@ func (s *Service) ClaimInvite(ctx context.Context, user int64, token string) (in
 	if err != nil {
 		return 0, err
 	}
-	return s.repository.ClaimInvite(ctx, user, digest)
+	id, device, claimed, err := s.repository.ClaimInvite(ctx, user, digest)
+	if err == nil && claimed && s.RecordClaim != nil {
+		s.RecordClaim(device)
+	}
+	return id, err
 }
 
 func (s *Service) ManageDevice(ctx context.Context, owner int64, device string) ([]ManagedShare, error) {

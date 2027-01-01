@@ -8,7 +8,7 @@ import (
 	"github.com/jmoiron/sqlx"
 
 	"thing-connect/internal/admin"
-	"thing-connect/internal/featureusage"
+	"thing-connect/internal/analytics"
 	"thing-connect/internal/tz"
 )
 
@@ -170,7 +170,10 @@ func (s *Overview) History(ctx context.Context, previous, start, end time.Time, 
 	if err != nil {
 		return h, err
 	}
-	err = tx.QueryRowContext(ctx, "SELECT DATE_FORMAT(MIN(stat_date),'%Y-%m-%d') FROM feature_usage_daily").Scan(&h.Since)
+	err = tx.QueryRowContext(ctx, `SELECT DATE_FORMAT(MIN(first_date),'%Y-%m-%d') FROM (
+ SELECT MIN(stat_date) first_date FROM feature_usage_daily
+ UNION ALL SELECT MIN(stat_date) FROM admin_stats_daily_feature_usage
+ WHERE dim_key='' AND dim_val='' AND feature_key IN ('ai_talk','voip_call','device_call')) dates`).Scan(&h.Since)
 	if err != nil {
 		return h, err
 	}
@@ -237,7 +240,11 @@ func (s *Overview) History(ctx context.Context, previous, start, end time.Time, 
 	if err != nil {
 		return h, err
 	}
-	err = scan(`SELECT stat_date,feature_key,usage_count FROM feature_usage_daily WHERE stat_date>=? AND stat_date<?
+	err = scan(`SELECT stat_date,feature_key,usage_count FROM admin_stats_daily_feature_usage
+ WHERE stat_date>=? AND stat_date<? AND dim_key='' AND dim_val='' AND feature_key IN ('ai_talk','voip_call','device_call')
+ UNION ALL SELECT l.stat_date,l.feature_key,l.usage_count FROM feature_usage_daily l
+ WHERE l.stat_date>=? AND l.stat_date<? AND NOT EXISTS (
+ SELECT 1 FROM admin_stats_daily_feature_usage n WHERE n.stat_date=l.stat_date AND n.feature_key=l.feature_key AND n.dim_key='' AND n.dim_val='')
  UNION ALL SELECT DATE(created_at+INTERVAL 8 HOUR),'ai_recognition',COUNT(*) FROM recognition_task
  WHERE created_at>=? AND created_at<? AND charged=TRUE GROUP BY DATE(created_at+INTERVAL 8 HOUR)`, func(r *sql.Rows) error {
 		var date time.Time
@@ -249,17 +256,17 @@ func (s *Overview) History(ctx context.Context, previous, start, end time.Time, 
 		day := time.Date(date.Year(), date.Month(), date.Day(), 0, 0, 0, 0, start.Location())
 		v := h.Usage[day]
 		switch key {
-		case featureusage.AITalk:
+		case analytics.AITalk:
 			v.AI += n
-		case featureusage.VoIPCall:
+		case analytics.VoIPCall:
 			v.VoIP += n
-		case featureusage.DeviceCall:
+		case analytics.DeviceCall:
 			v.Call += n
 		case "ai_recognition":
 			v.Recognition += n
 		}
 		h.Usage[day] = v
 		return nil
-	}, start.Format(time.DateOnly), end.Format(time.DateOnly), utcDate(start), utcDate(end))
+	}, start.Format(time.DateOnly), end.Format(time.DateOnly), start.Format(time.DateOnly), end.Format(time.DateOnly), utcDate(start), utcDate(end))
 	return h, err
 }

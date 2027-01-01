@@ -124,7 +124,7 @@ func (s *Server) postCallRequest(c *gin.Context) {
 	}
 
 	if s.RecordUsage != nil {
-		s.RecordUsage()
+		s.RecordUsage(caller, body.CallType)
 	}
 	apiresp.OK(c, gin.H{
 		"room_id": roomID,
@@ -192,12 +192,15 @@ func (s *Server) postDeviceInfo(c *gin.Context) {
 		s.callError(c, err)
 		return
 	}
-	_, err = s.rooms.Answer(ctx, body.RoomID, body.DeviceID, self, proofRequired)
+	ans, err := s.rooms.Answer(ctx, body.RoomID, body.DeviceID, self, proofRequired)
 	if err != nil {
 		s.callError(c, err)
 		return
 	}
 
+	if ans.First && s.RecordDeviceOnly != nil {
+		s.RecordDeviceOnly(self)
+	}
 	data := gin.H{"token": token, "device_id": rm.Caller}
 	if proofRequired {
 		proof, err := s.connectionProofs.Issue(ctx, body.RoomID, rm.Caller, self)

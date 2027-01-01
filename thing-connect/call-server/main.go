@@ -17,13 +17,13 @@ import (
 	"github.com/gin-gonic/gin"
 
 	callhandler "thing-connect/call-server/handler"
+	"thing-connect/internal/analytics"
 	"thing-connect/internal/cache"
 	callservice "thing-connect/internal/call"
 	"thing-connect/internal/config"
 	"thing-connect/internal/db"
 	"thing-connect/internal/deviceprofile"
 	"thing-connect/internal/dynamicconfig"
-	"thing-connect/internal/featureusage"
 	"thing-connect/internal/logging"
 	"thing-connect/internal/mqttc"
 	"thing-connect/internal/presence/redisview"
@@ -101,8 +101,11 @@ func main() {
 	callHTTP.SetConnectionProofs(callservice.NewConnectionProofs(callRooms, deviceprofile.NewService(mysqlstore.NewDeviceProfileStore(sqlDB))))
 	callHTTP.SetContactNames(mysqlstore.NewContactNamesStore(sqlDB))
 	callHTTP.SetContactAccess(mysqlstore.NewDeviceAccess(sqlDB))
-	usage := featureusage.New(featureusage.DeviceCall, mysqlstore.FeatureUsage{DB: sqlDB})
-	callHTTP.RecordUsage = usage.Record
+	collector := analytics.New("call-server", mysqlstore.NewAnalytics(sqlDB), cache.NewAnalyticsHLL(rdb))
+	callHTTP.RecordDeviceOnly = func(id string) { collector.RecordDeviceOnly(analytics.DeviceCall, id) }
+	callHTTP.RecordUsage = func(id, kind string) {
+		collector.Record(analytics.DeviceCall, id, analytics.Dim{Key: "call_type", Val: kind})
+	}
 	callHTTP.Register(r)
 	dynamicClient, dynamicRefs, err := callDynamicConfig(dynamicClient, cfg.Tirtc, callHTTP)
 	if err != nil {
@@ -114,8 +117,8 @@ func main() {
 	}
 	dynamicRefs = append(dynamicRefs, dynamicconfig.Ref{Namespace: "call-server", Key: "web.language", Apply: func(snapshot dynamicconfig.Snapshot) error { return language.Apply(snapshot.Value, snapshot.Revision) }})
 	statusCtx, statusCancel := context.WithCancel(context.Background())
-	usageDone := make(chan struct{})
-	go func() { defer close(usageDone); usage.Run(statusCtx) }()
+	collectorDone := make(chan struct{})
+	go func() { defer close(collectorDone); collector.Run(statusCtx) }()
 	configCtx, cancelConfig := context.WithTimeout(context.Background(), 10*time.Second)
 	if err := dynamicClient.ApplyInitial(configCtx, dynamicRefs); err != nil {
 		cancelConfig()
@@ -134,6 +137,7 @@ func main() {
 	if err != nil {
 		log.Fatalf("room: %v", err)
 	}
+	rooms.RecordConnect = func(id string) { collector.Record(analytics.MultiIntercom, id) }
 	roomRefs := []dynamicconfig.Ref{{Namespace: "call-server", Key: "room.policy", Apply: func(snapshot dynamicconfig.Snapshot) error {
 		if snapshot.Revision == 0 {
 			return rooms.UpdatePolicy(roomPolicy)
@@ -174,12 +178,12 @@ func main() {
 	if guardErr != nil {
 		log.Fatal(guardErr)
 	}
-	statusProbes["feature_usage"] = usage.Health
+	statusProbes["analytics"] = collector.Health
 	reporter, err := servicestatus.NewReporter(rdb, "call-server", statusProbes, dynamicClient.Revisions)
 	if err != nil {
 		log.Fatalf("service status: %v", err)
 	}
-	reporter.SetMetrics(servicestatus.MergeMetrics(calls.Metrics, broker.Metrics, backlog.Metrics, callBacklog.Metrics, guard.Metrics, usage.Metrics, servicestatus.PoolMetrics(sqlDB, rdb)))
+	reporter.SetMetrics(servicestatus.MergeMetrics(calls.Metrics, broker.Metrics, backlog.Metrics, callBacklog.Metrics, guard.Metrics, collector.Metrics, servicestatus.PoolMetrics(sqlDB, rdb)))
 	backlogDone := make(chan struct{})
 	go func() { defer close(backlogDone); backlog.Run(statusCtx) }()
 	callBacklogDone := make(chan struct{})
@@ -213,6 +217,7 @@ func main() {
 		log.Printf("call-server shutdown: %v", err)
 	}
 	statusCancel()
+	<-collectorDone
 	<-backlogDone
 	<-callBacklogDone
 	<-callDone
@@ -222,7 +227,6 @@ func main() {
 	if err := rdb.Close(); err != nil {
 		log.Printf("call-server close redis: %v", err)
 	}
-	<-usageDone
 	if err := sqlDB.Close(); err != nil {
 		log.Printf("call-server close database: %v", err)
 	}

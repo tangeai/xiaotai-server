@@ -51,6 +51,13 @@ func TestDeviceWatchChecksCurrentAccessOnEveryOpen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	claims := 0
+	sharing.RecordClaim = func(id string) {
+		if id != deviceID {
+			t.Error("wrong claimed device")
+		}
+		claims++
+	}
 	claim := func() int64 {
 		t.Helper()
 		invite, err := sharing.CreateInvite(ctx, owner, deviceID)
@@ -61,19 +68,42 @@ func TestDeviceWatchChecksCurrentAccessOnEveryOpen(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		before := claims
+		if _, err := sharing.ClaimInvite(ctx, guest, invite.Token); err != nil || claims != before || claims == 0 {
+			t.Fatal("claim replay", claims, err)
+		}
 		return id
 	}
 	share := claim()
 	watching := devicewatch.New(mysqlstore.NewDeviceWatch(db))
+	opens := 0
+	var ownerRole bool
+	watching.RecordOpen = func(id string, isOwner bool) {
+		ownerRole = isOwner
+		if id != deviceID {
+			t.Error("wrong watched device")
+		}
+		opens++
+	}
 	allow := func(user int64) {
 		t.Helper()
+		before := opens
 		c, err := watching.Open(ctx, deviceID, user)
+		if ownerRole != (user == owner) || opens != before+1 {
+			t.Error("watch not counted")
+		}
 		if err != nil || c.IsOwner != (user == owner) || c.BindingRevision != 1 || c.DeviceName != "查看测试" || c.DeviceKey != "fixture" {
 			t.Fatalf("wrong credential for viewer %d: %v", user, err)
 		}
 	}
 	deny := func(user int64) {
 		t.Helper()
+		before := opens
+		defer func() {
+			if opens != before {
+				t.Error("denial counted")
+			}
+		}()
 		if _, err := watching.Open(ctx, deviceID, user); !errors.Is(err, devicewatch.ErrDenied) {
 			t.Fatalf("expected denial for viewer %d, got %v", user, err)
 		}

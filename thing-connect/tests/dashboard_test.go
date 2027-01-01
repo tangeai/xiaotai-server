@@ -50,7 +50,7 @@ func TestDashboardBrowser(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	user.RegisterDeviceShares(r, user.JWTAuth(cfg.JWTSecret, s.rdb, db), shares)
+	user.RegisterDeviceShares(r, user.JWTAuth(cfg.JWTSecret, s.rdb, db, nil), shares)
 	h := agent.NewAgentHandler(dashboardCloud{}, mysql.NewRoleBindingStore(db), mysql.NewUserRoleStore(db), mysql.NewUserResourceStore(db), "default", "", nil, nil)
 	h.SetDeviceRoleSummary(ai.NewDeviceRoleSummary(mysql.NewDeviceAccess(db)))
 	h.Register(r, cfg.JWTSecret)

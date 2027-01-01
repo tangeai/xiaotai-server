@@ -20,6 +20,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"thing-connect/internal/adminmail"
+	"thing-connect/internal/analytics"
 	"thing-connect/internal/bindlimit"
 	"thing-connect/internal/boardcatalog"
 	"thing-connect/internal/cache"
@@ -108,6 +109,9 @@ func main() {
 	if err != nil {
 		log.Fatalf("phone codes: %v", err)
 	}
+	collector := analytics.New("user-server", mysqlstore.NewAnalytics(sqlDB), cache.NewAnalyticsHLL(rdb))
+	userSvc.RecordActiveUser = collector.RecordActiveUser
+	userSvc.RecordUserLogin = collector.RecordUserLogin
 	phoneAuth, err := service.NewPhoneAuth(userStore, userSvc, phoneCodes, mysqlstore.NewSMSDeliveryLog(sqlDB))
 	if err != nil {
 		log.Fatalf("phone auth: %v", err)
@@ -147,6 +151,7 @@ func main() {
 	if err != nil {
 		log.Fatalf("device share service: %v", err)
 	}
+	shareSvc.RecordClaim = func(device string) { collector.Record(analytics.DeviceShareClaim, device) }
 	shareFallback, err := json.Marshal(cfg.DeviceShare)
 	if err != nil {
 		log.Fatalf("device share policy: %v", err)
@@ -201,7 +206,8 @@ func main() {
 	catalog := boardcatalog.New(mysqlstore.NewBoardCatalogStore(sqlDB))
 	cataloghttp.RegisterBoards(r, catalog)
 	cataloghttp.RegisterBoardImages(r, filepath.Join(filepath.Dir(filepath.Dir(staticDir)), "var", "board-images"))
-	usrhandler.RegisterAccount(r, usrhandler.JWTAuth(cfg.JWTSecret, rdb, sqlDB), service.NewAccountService(mysqlstore.NewAccountReader(sqlDB)))
+	userAuth := usrhandler.JWTAuth(cfg.JWTSecret, rdb, sqlDB, collector.RecordActiveUser)
+	usrhandler.RegisterAccount(r, userAuth, service.NewAccountService(mysqlstore.NewAccountReader(sqlDB)))
 	if err := registerServiceDiscovery(r, cfg.Discovery); err != nil {
 		log.Fatalf("service discovery: %v", err)
 	}
@@ -233,6 +239,7 @@ func main() {
 	// A cleanup backlog is reported as degraded status but must not fail
 	// /health/ready: draining user-server would not help a stuck target.
 	statusProbes := maps.Clone(probes)
+	statusProbes["analytics"] = collector.Health
 	statusProbes["cleanup_outbox"] = outbox.Health
 	statusProbes["admin_user_commands"] = commandBacklog.Health
 	statusProbes["sms_queue"] = phoneAuth.QueueHealth
@@ -244,8 +251,18 @@ func main() {
 	if err != nil {
 		log.Fatalf("service status: %v", err)
 	}
-	reporter.SetMetrics(servicestatus.MergeMetrics(broker.Metrics, outbox.Metrics, commandBacklog.Metrics, guard.Metrics, phoneAuth.Metrics, servicestatus.PoolMetrics(sqlDB, rdb)))
+	reporter.SetMetrics(servicestatus.MergeMetrics(broker.Metrics, outbox.Metrics, commandBacklog.Metrics, guard.Metrics, collector.Metrics, phoneAuth.Metrics, servicestatus.PoolMetrics(sqlDB, rdb)))
 	watch := devicewatch.New(mysqlstore.NewDeviceWatch(sqlDB))
+	watch.RecordOpen = func(device string, owner bool) {
+		role := "guest"
+		if owner {
+			role = "owner"
+		}
+		collector.Record(analytics.DeviceWatch, device, analytics.Dim{Key: "role", Val: role})
+	}
+	statusCtx, statusCancel := context.WithCancel(context.Background())
+	collectorDone := make(chan struct{})
+	go func() { defer close(collectorDone); collector.Run(statusCtx) }()
 	workerCtx, stopWorkers := context.WithCancel(context.Background())
 	var workers sync.WaitGroup
 	for _, run := range []func(context.Context){outbox.Run, passwordResetMailQueue.Run, phoneAuth.Run, commands.run, mailWorker.Run, commandBacklog.Run, reporter.Run, func(ctx context.Context) { dynamicClient.Run(ctx, dynamicRefs) }} {
@@ -256,7 +273,6 @@ func main() {
 		}(run)
 	}
 
-	userAuth := usrhandler.JWTAuth(cfg.JWTSecret, rdb, sqlDB)
 	usrhandler.NewServer(userSvc, bindSvc, profileSvc, presenceReader, userAuth, cleanupoutbox.TargetNames(targets)).Register(r)
 	usrhandler.RegisterDeviceShares(r, userAuth, shareSvc)
 	controls := playercontrols.New(mysqlstore.NewPlayerControls(sqlDB), profileSvc)
@@ -290,6 +306,8 @@ func main() {
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		log.Printf("user-server shutdown: %v", err)
 	}
+	statusCancel()
+	<-collectorDone
 	stopWorkers()
 	workers.Wait()
 	broker.Close()

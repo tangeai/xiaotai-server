@@ -90,7 +90,7 @@ func TestGetAIToken_UpstreamBusinessError(t *testing.T) {
 	srv := newTestServer(func(_ context.Context, _, _ string) (string, string, int32, string, error) {
 		return "", "", 10023, "device not found", nil
 	})
-	srv.RecordUsage = func() { t.Error("rejected issuance counted") }
+	srv.RecordUsage = func(string) { t.Error("rejected issuance counted") }
 	r := gin.New()
 	srv.Register(r)
 
@@ -121,7 +121,12 @@ func TestGetAIToken_Success(t *testing.T) {
 		return "peer1", "tok1", 0, "", nil
 	})
 	count := 0
-	srv.RecordUsage = func() { count++ }
+	srv.RecordUsage = func(id string) {
+		if id != "dev1" {
+			t.Error("wrong AI device")
+		}
+		count++
+	}
 	r := gin.New()
 	srv.Register(r)
 

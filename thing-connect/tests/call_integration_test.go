@@ -26,6 +26,7 @@ import (
 
 	"thing-connect/call-server/apiresp"
 	callhandler "thing-connect/call-server/handler"
+	"thing-connect/internal/analytics"
 	"thing-connect/internal/cache"
 	callservice "thing-connect/internal/call"
 	"thing-connect/internal/config"
@@ -113,15 +114,24 @@ func (b *fakeBroker) findPublished(msgType, clientIDSubstr string) *publishedMsg
 
 // ── suite ────────────────────────────────────────────────────────────────────
 
+type callBatch struct{ analytics.FlushBatch }
+
+func (b *callBatch) ApplyBatch(_ context.Context, v analytics.FlushBatch) error {
+	b.FlushBatch = v
+	return nil
+}
+
 type callSuite struct {
-	usage   *atomic.Int64
-	calls   *callservice.Service
-	callSrv *httptest.Server
-	sqlDB   *sqlx.DB
-	rdb     *redis.Client
-	cfg     *config.Config
-	broker  *fakeBroker
-	devices []string
+	collector *analytics.Collector
+	batch     *callBatch
+	usage     *atomic.Int64
+	calls     *callservice.Service
+	callSrv   *httptest.Server
+	sqlDB     *sqlx.DB
+	rdb       *redis.Client
+	cfg       *config.Config
+	broker    *fakeBroker
+	devices   []string
 }
 
 func newCallSuite(t *testing.T) *callSuite {
@@ -155,7 +165,16 @@ func newCallSuiteWithLookup(t *testing.T, rooms func(*cache.CallRooms) callservi
 	calls := callservice.NewService(callPresenceOK, rooms(cache.NewCallRooms(rdb)), callNotifier)
 	contactHTTP := callhandler.NewServer(cfg, sqlDB, calls, broker, devStore, mysqlstore.NewCallCleanupStore(sqlDB), mysqlstore.NewVoipAuthorizations(sqlDB))
 	usage := new(atomic.Int64)
-	contactHTTP.RecordUsage = func() { usage.Add(1) }
+	batch := new(callBatch)
+	collector := analytics.New("call-server", batch, cache.NewAnalyticsHLL(rdb))
+	contactHTTP.RecordDeviceOnly = func(id string) { collector.RecordDeviceOnly(analytics.DeviceCall, id) }
+	contactHTTP.RecordUsage = func(id, kind string) {
+		if id == "" || (kind != "video" && kind != "audio") {
+			t.Error("invalid call analytics")
+		}
+		collector.Record(analytics.DeviceCall, id, analytics.Dim{Key: "call_type", Val: kind})
+		usage.Add(1)
+	}
 	contactHTTP.SetCallProfiles(profiles)
 	contactHTTP.SetConnectionProofs(callservice.NewConnectionProofs(cache.NewCallRooms(rdb), deviceprofile.NewService(mysqlstore.NewDeviceProfileStore(sqlDB))))
 	contactHTTP.SetContactNames(mysqlstore.NewContactNamesStore(sqlDB))
@@ -163,7 +182,7 @@ func newCallSuiteWithLookup(t *testing.T, rooms func(*cache.CallRooms) callservi
 	contactHTTP.Register(r)
 
 	srv := httptest.NewServer(r)
-	cs := &callSuite{usage: usage, calls: calls, callSrv: srv, sqlDB: sqlDB, rdb: rdb, cfg: cfg, broker: broker}
+	cs := &callSuite{collector: collector, batch: batch, usage: usage, calls: calls, callSrv: srv, sqlDB: sqlDB, rdb: rdb, cfg: cfg, broker: broker}
 	t.Cleanup(func() {
 		for _, deviceID := range cs.devices {
 			_ = rdb.Del(context.Background(), "room:unbound-revision:"+deviceID, "room:lock:"+deviceID).Err()
@@ -427,6 +446,21 @@ func TestCall_GroupCallOnlyOneAnswers(t *testing.T) {
 	if r2.Code != 40210 {
 		t.Fatalf("b2 answer: want 40210 already answered, got %d %s", r2.Code, r2.Msg)
 	}
+	retry := cs.POST(t, "/v1/call/device/info", jwtB1, map[string]any{"device_id": a, "room_id": roomID, "purpose": "call"})
+	if retry.Code != 200 {
+		t.Fatal(retry.Code)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	cs.collector.Run(ctx)
+	devices := map[string]uint64{}
+	for _, row := range cs.batch.DeviceRows {
+		devices[row.DeviceID] += row.Count
+	}
+	if len(cs.batch.Rows) != 2 || cs.batch.Rows[0].DimKey != "" || cs.batch.Rows[0].Count != 1 || cs.batch.Rows[1].DimVal != "video" || len(devices) != 2 || devices[a] != 1 || devices[b1] != 1 {
+		t.Fatal(cs.batch)
+	}
+	t.Log("one call, two devices after winner retry and rejected peer")
 	if msg := cs.broker.findPublished("room_cancel", "sn_"+b2); msg == nil || msg.Msg["reason"] != "accepted_by_other" {
 		t.Fatalf("expected room_cancel{accepted_by_other} to b2, got %+v", msg)
 	}

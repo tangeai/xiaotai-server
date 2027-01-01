@@ -17,7 +17,7 @@ import (
 
 const ctxUserID = "userID"
 
-func JWTAuth(secret string, redisClient *redis.Client, db *sqlx.DB) gin.HandlerFunc {
+func JWTAuth(secret string, redisClient *redis.Client, db *sqlx.DB, active func(int64)) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		auth := c.GetHeader("Authorization")
 		if !strings.HasPrefix(auth, "Bearer ") {
@@ -84,6 +84,9 @@ func JWTAuth(secret string, redisClient *redis.Client, db *sqlx.DB) gin.HandlerF
 					return
 				}
 			}
+		}
+		if active != nil {
+			active(userID)
 		}
 		c.Set(ctxUserID, userID)
 		c.Next()

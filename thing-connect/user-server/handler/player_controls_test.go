@@ -56,7 +56,7 @@ func TestControlsRequestDecode(t *testing.T) {
 
 func TestControlsRequireLogin(t *testing.T) {
 	r := gin.New()
-	RegisterPlayerControls(r, JWTAuth("fixture", nil, nil), nil)
+	RegisterPlayerControls(r, JWTAuth("fixture", nil, nil, nil), nil)
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, httptest.NewRequest("PUT", "/v1/user/device/player-controls", nil))
 	if w.Code != 401 {

@@ -133,6 +133,8 @@ func TestProjectionMetricsRetainSlowTailAndExcludeFailedWrites(t *testing.T) {
 	p := New(&memoryStore{failures: 1}, nil, nil)
 	w := &writer{p: p, pending: map[string]Observation{}}
 	now := time.Now()
+	var recorded []string
+	p.RecordActiveDevice = func(id string) { recorded = append(recorded, id) }
 	w.merge(Observation{ClientID: "sn_slow", At: now.Add(-20 * time.Second), ExpiresAt: now.Add(TTL)})
 	w.flush(context.Background(), now)
 	if p.Metrics()["presence_projected_samples_total"] != 0 {
@@ -142,6 +144,10 @@ func TestProjectionMetricsRetainSlowTailAndExcludeFailedWrites(t *testing.T) {
 	m := p.Metrics()
 	if m["presence_projected_samples_total"] != 1 || m["presence_projection_age_le_inf_total"] != 1 || m["presence_projection_age_le_5000ms_total"] != 0 {
 		t.Fatal(m)
+	}
+	p.recordProjection([]Observation{{ClientID: "tmp_x"}, {ClientID: "sn_tmp_x"}, {ClientID: "sn_y", Offline: true}}, now)
+	if len(recorded) != 1 || recorded[0] != "slow" {
+		t.Fatal(recorded)
 	}
 	if m["presence_projection_age_ms_total"] < 20000 {
 		t.Fatal("lost slow tail", m)
@@ -231,6 +237,8 @@ func (b *brokerList) ListConnected(_ context.Context, visit func([]Observation) 
 func TestReconcileRestoresBrokerStateAndResolvesEarlierLoss(t *testing.T) {
 	projection := &memoryStore{}
 	p := New(projection, &failingConnections{}, func() time.Duration { return 190 * time.Second })
+	var devices []string
+	p.RecordActiveDevice = func(id string) { devices = append(devices, id) }
 	p.lastSuccess.Store(time.Now().UnixNano())
 	p.connections.healthy.Store(true)
 	for i := 0; i < QueueSize; i++ {
@@ -253,6 +261,9 @@ func TestReconcileRestoresBrokerStateAndResolvesEarlierLoss(t *testing.T) {
 		t.Fatal(err)
 	}
 	written := projection.snapshot()
+	if len(devices) != 1 || devices[0] != "a" {
+		t.Fatal(devices)
+	}
 	if got := written["sn_a"]; got.IP != "192.0.2.9" || got.ExpiresAt.Sub(got.At) != TTL {
 		t.Fatalf("formal connection=%+v", got)
 	}

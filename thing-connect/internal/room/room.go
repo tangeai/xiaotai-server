@@ -141,12 +141,13 @@ type Signals interface {
 	Notify(context.Context, Event, time.Duration) error
 }
 type Service struct {
-	repo    Repository
-	issuer  TokenIssuer
-	signals Signals
-	pepper  []byte
-	policy  atomic.Pointer[Policy]
-	now     func() time.Time
+	RecordConnect func(string)
+	repo          Repository
+	issuer        TokenIssuer
+	signals       Signals
+	pepper        []byte
+	policy        atomic.Pointer[Policy]
+	now           func() time.Time
 }
 
 func New(repo Repository, issuer TokenIssuer, signals Signals, pepper []byte, policy Policy) (*Service, error) {
@@ -606,6 +607,9 @@ func (s *Service) Connect(ctx context.Context, device string, p Presence) (Crede
 	}
 	credential.HeartbeatSeconds = int64(s.policy.Load().Heartbeat / time.Second)
 	credential.LeaseSeconds = int64(s.policy.Load().Lease / time.Second)
+	if s.RecordConnect != nil {
+		s.RecordConnect(device)
+	}
 	return credential, nil
 }
 func (s *Service) Report(ctx context.Context, device string, p Presence) error {

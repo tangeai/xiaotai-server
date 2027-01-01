@@ -416,6 +416,9 @@ func (s *PhoneAuth) createPhoneAccount(ctx context.Context, phone, password, ip 
 		return "", 0, err
 	}
 	jwt, err := s.users.issueJWT(id, 1)
+	if err == nil && s.users.RecordActiveUser != nil {
+		s.users.RecordActiveUser(id)
+	}
 	return jwt, id, err
 }
 

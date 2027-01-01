@@ -60,10 +60,11 @@ type BrokerClients interface {
 // failed write keeps the merged state and keeps receiving; nothing is
 // discarded unless the merge buffer exceeds MaxPendingDevices.
 type Projector struct {
-	connections *connectionRecorder
-	tempTTL     func() time.Duration
-	store       ProjectionStore
-	queue       chan Observation
+	RecordActiveDevice func(string)
+	connections        *connectionRecorder
+	tempTTL            func() time.Duration
+	store              ProjectionStore
+	queue              chan Observation
 
 	// Loss times are unix milliseconds. A loss is resolved once a broker
 	// listing that started after it completes.
@@ -287,10 +288,18 @@ func (w *writer) flush(ctx context.Context, now time.Time) {
 
 var projectionAgeBounds = [...]int64{10, 50, 100, 500, 1000, 5000}
 
+func (p *Projector) recordActive(o Observation) {
+	id, ok := strings.CutPrefix(o.ClientID, "sn_")
+	if p.RecordActiveDevice != nil && ok && !o.Offline && id != "" && !strings.HasPrefix(id, "tmp_") {
+		p.RecordActiveDevice(id)
+	}
+}
+
 // These are ages of coalesced observations at successful Redis submission,
 // not per-heartbeat network latency or a count of physical Redis mutations.
 func (p *Projector) recordProjection(batch []Observation, now time.Time) {
 	for _, o := range batch {
+		p.recordActive(o)
 		age := max(int64(0), now.Sub(o.At).Milliseconds())
 		p.projectedSamples.Add(1)
 		p.projectionAgeMS.Add(age)
@@ -374,8 +383,12 @@ func (p *Projector) Reconcile(ctx context.Context, clients BrokerClients) error 
 			batch[i].Offline = false
 		}
 		for start := 0; start < len(batch); start += BatchSize {
-			if err := p.store.Project(ctx, batch[start:min(start+BatchSize, len(batch))]); err != nil {
+			chunk := batch[start:min(start+BatchSize, len(batch))]
+			if err := p.store.Project(ctx, chunk); err != nil {
 				return err
+			}
+			for _, o := range chunk {
+				p.recordActive(o)
 			}
 		}
 		count += int64(len(batch))

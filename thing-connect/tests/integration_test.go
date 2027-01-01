@@ -106,7 +106,7 @@ func newSuite(t *testing.T) *suite {
 		t.Fatal(err)
 	}
 	bindSvc := service.NewBindService(mysqlstore.NewBindStore(sqlDB), cacheStore, nil, limiter, serviceCfg)
-	usrhandler.NewServer(userSvc, bindSvc, nil, redisview.DeviceList{Client: rdb}, usrhandler.JWTAuth(cfg.JWTSecret, rdb, sqlDB), suiteCleanupTargets).Register(usrR)
+	usrhandler.NewServer(userSvc, bindSvc, nil, redisview.DeviceList{Client: rdb}, usrhandler.JWTAuth(cfg.JWTSecret, rdb, sqlDB, nil), suiteCleanupTargets).Register(usrR)
 	ctx, stop := context.WithCancel(context.Background())
 	mailDone := make(chan struct{})
 	go func() { defer close(mailDone); mailQueue.Run(ctx) }()

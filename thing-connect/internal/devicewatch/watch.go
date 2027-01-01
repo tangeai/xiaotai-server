@@ -22,7 +22,10 @@ type Store interface {
 	Open(context.Context, string, int64) (Credential, error)
 }
 
-type Service struct{ store Store }
+type Service struct {
+	store      Store
+	RecordOpen func(string, bool)
+}
 
 func New(store Store) *Service {
 	if store == nil {
@@ -35,5 +38,9 @@ func (s *Service) Open(ctx context.Context, device string, actor int64) (Credent
 	if device == "" || len(device) > 64 || actor <= 0 {
 		return Credential{}, ErrInvalid
 	}
-	return s.store.Open(ctx, device, actor)
+	cred, err := s.store.Open(ctx, device, actor)
+	if err == nil && s.RecordOpen != nil {
+		s.RecordOpen(device, cred.IsOwner)
+	}
+	return cred, err
 }

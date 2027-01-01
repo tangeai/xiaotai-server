@@ -139,7 +139,14 @@ func TestSharedDeviceWeChatAuthorization(t *testing.T) {
 		return "fixture-ticket", nil
 	}
 	usage := 0
-	s.RecordUsage = func() { usage++ }
+	var direction string
+	s.RecordUsage = func(id, kind string) {
+		if id != device {
+			t.Error("wrong VoIP device")
+		}
+		direction = kind
+		usage++
+	}
 	var destinations []string
 	s.callWechat = func(_ context.Context, _ string, payload map[string]any) error {
 		if payload["sn"] != device || payload["model_id"] != "model-fixture" {
@@ -227,7 +234,7 @@ func TestSharedDeviceWeChatAuthorization(t *testing.T) {
 			want++
 		}
 		data := request(http.MethodPost, "/device/call", devJWT, gin.H{"device_id": device, "wx_user_openid": identity, "wx_room_type": "voice"}, code)
-		if usage != want {
+		if usage != want || (usage > 0 && direction != "outbound") {
 			t.Fatalf("outgoing usage=%d want=%d", usage, want)
 		}
 		if code != 0 {
@@ -392,7 +399,7 @@ func TestSharedDeviceWeChatAuthorization(t *testing.T) {
 	wireCallback("second-openid", "mini-room", miniCall, 0, true)
 	wireCallback("second-openid", "mini-room", miniCall, 0, true)
 	wireCallback("second-openid", "different-mini-room", miniCall, wechat.ErrCodeWxaUnexpectedAction, true)
-	if usage != beforeMini+2 {
+	if usage != beforeMini+2 || direction != "inbound" {
 		t.Fatalf("owner and visitor usage=%d", usage-beforeMini)
 	}
 	if broker.rooms["mini-room"] != 1 {

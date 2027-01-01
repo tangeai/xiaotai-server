@@ -142,8 +142,8 @@ func (s *Server) notification(c *gin.Context) {
 	wechat.HandleNotification(c, wxAppID, appCfg, tirtcCfg, s.broker, s, cfg.ProxyEndpointFor)
 }
 
-func (s *Server) RecordIncomingCall() {
+func (s *Server) RecordIncomingCall(deviceID string) {
 	if s.RecordUsage != nil {
-		s.RecordUsage()
+		s.RecordUsage(deviceID, "inbound")
 	}
 }

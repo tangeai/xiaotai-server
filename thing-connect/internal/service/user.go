@@ -63,6 +63,8 @@ type UserCache interface {
 
 // UserService handles user registration, login, and quota.
 type UserService struct {
+	RecordActiveUser        func(int64)
+	RecordUserLogin         func(int64)
 	user                    store.UserStore
 	cache                   UserCache
 	captcha                 captcha.Verifier
@@ -606,6 +608,9 @@ func (s *UserService) createEmailAccount(ctx context.Context, email, password, c
 	if err != nil {
 		return "", 0, fmt.Errorf("service.Register issueJWT: %w", err)
 	}
+	if s.RecordActiveUser != nil {
+		s.RecordActiveUser(userID)
+	}
 	return tok, userID, nil
 }
 
@@ -665,6 +670,9 @@ func (s *UserService) finishLogin(ctx context.Context, userID, revision int64, i
 	}
 	if err := s.user.RecordLogin(ctx, userID, canonicalIP(ip), time.Now().UTC()); err != nil {
 		return "", 0, fmt.Errorf("service.Login RecordLogin: %w", err)
+	}
+	if s.RecordUserLogin != nil {
+		s.RecordUserLogin(userID)
 	}
 	return jwtTok, userID, nil
 }
