@@ -3,18 +3,45 @@ import isoWeek from 'dayjs/plugin/isoWeek.js';
 import utc from 'dayjs/plugin/utc.js';
 dayjs.extend(isoWeek);
 dayjs.extend(utc);
-export const features = {
-  ai_talk: 'AI对讲',
-  voip_call: 'VOIP功能',
-  ai_recognition: 'AI识别',
-  device_call: '设备互呼',
-  multi_intercom: '多人对讲',
+export type Feature = {
+  key: string;
+  label: string;
+  unit: string;
+  since: string | null;
+  category: string;
+  subject_type: string;
+  source: string;
+  sort_order: number;
 };
-export type Feature = keyof typeof features;
-export const keys = Object.keys(features) as Feature[];
+type Count = number | null | undefined;
+type Usage = Record<string, Count>;
+export const countText = (n: Count) => n?.toLocaleString('zh-CN') ?? '—';
+export const featureTitle = (f: Feature) => f.label + '(' + f.unit + ')';
+export function usageColumns({ features, device_usage_totals, weeks }: Weekly) {
+  return features.map((f) => ({
+    ...f,
+    title: featureTitle(f),
+    total: device_usage_totals?.[f.key] ?? null,
+    data: weeks.map((w) => w.device_usage?.[f.key] ?? null),
+  }));
+}
+export function coverageNotes(features: Feature[]) {
+  const groups = new Map<string | null, string[]>();
+  for (const { since, label } of features) {
+    if (!groups.has(since)) groups.set(since, []);
+    groups.get(since)!.push(label);
+  }
+  return Array.from(
+    groups,
+    ([since, labels]) =>
+      labels.join('、') + (since === null ? '覆盖全历史' : '自 ' + since + ' 起统计，启用前未知'),
+  );
+}
 export type Part = { name: string; count: number; share: number | null };
-export type Usage = Record<Feature, number>;
-export type Week = Usage & {
+export type Week = {
+  device_usage: Usage;
+  wau_devices: Count;
+  wau_users: Count;
   start_date: string;
   end_date: string;
   truncated: boolean;
@@ -25,7 +52,7 @@ export type Week = Usage & {
   cumulative_bound_devices: number;
   board_models: Part[];
 };
-export type Weekly = { weeks: Week[]; totals: Usage; usage_since: string | null };
+export type Weekly = { weeks: Week[]; features: Feature[]; device_usage_totals: Usage };
 export type Summary = {
   as_of: string;
   user_total: number;
@@ -44,7 +71,16 @@ export type Summary = {
   active_devices_7d: number;
   active_rate_7d: number | null;
   login_users_7d: number;
+  activity: {
+    dau_devices: Count;
+    wau_devices: Count;
+    dau_users: Count;
+    wau_users: Count;
+    login_users_1d: Count;
+    login_users_7d: Count;
+  };
   pulse: {
+    active_shares: Count;
     available_pool: number;
     binds_24h: number;
     unbinds_24h: number;
@@ -106,14 +142,28 @@ export function csvCell(v: string | number) {
     '"' + (/^(?:\s*[=+@\-＝＋－＠]|[\t\r\n])/.test(s) ? "'" : '') + s.replaceAll('"', '""') + '"'
   );
 }
-export function csv(weeks: Week[]) {
-  const header =
-    '自然周,开始日期,结束日期,新增用户量,当周新增绑定,当周解绑,累计绑定设备量,AI对讲(次),VOIP功能(次),AI识别(次),设备互呼(次),多人对讲(房),开发板型号分布';
+export function csv(report: Weekly) {
+  const columns = usageColumns(report);
+  const header = [
+    '自然周',
+    '开始日期',
+    '结束日期',
+    '新增用户量',
+    '当周新增绑定',
+    '当周解绑',
+    '累计绑定设备量',
+    '活跃设备 WAU(台)',
+    '活跃用户 WAU(人)',
+    ...columns.map((c) => c.title),
+    '开发板型号分布',
+  ]
+    .map(csvCell)
+    .join(',');
   return (
     '\uFEFF' +
     [
       header,
-      ...weeks.map((w) =>
+      ...report.weeks.map((w, i) =>
         [
           weekName(w.start_date),
           w.start_date,
@@ -122,7 +172,9 @@ export function csv(weeks: Week[]) {
           w.weekly_binds,
           w.weekly_unbinds,
           w.cumulative_bound_devices,
-          ...keys.map((k) => w[k]),
+          w.wau_devices ?? '—',
+          w.wau_users ?? '—',
+          ...columns.map((c) => c.data[i] ?? '—'),
           w.board_models.map((b) => b.name + ': ' + b.count).join('；'),
         ]
           .map(csvCell)
@@ -134,10 +186,11 @@ export function csv(weeks: Week[]) {
 export function inclusiveDays(start: string, end: string) {
   return dayjs.utc(end).diff(dayjs.utc(start), 'day') + 1;
 }
-export function exportWeekly(weeks: Week[]) {
+export function exportWeekly(report: Weekly) {
+  const { weeks } = report;
   if (!weeks.length) return;
   const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([csv(weeks)], { type: 'text/csv;charset=utf-8' }));
+  a.href = URL.createObjectURL(new Blob([csv(report)], { type: 'text/csv;charset=utf-8' }));
   a.download = '周报_' + weeks[0].start_date + '_' + weeks.at(-1)!.end_date + '.csv';
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);

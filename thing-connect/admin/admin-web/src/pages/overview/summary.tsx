@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import { Progress, Segmented, Empty } from 'antd';
-import { type Part, type Summary, percent, signed } from './report';
+import { type Part, type Summary, percent, signed, countText } from './report';
 import { Chart, colors } from './chart';
 export function Panel({
   title,
@@ -57,6 +57,12 @@ function Metric({
 }
 export function Metrics({ s }: { s: Summary }) {
   const p = s.pulse;
+  const a = s.activity;
+  const activity = [
+    ['活跃设备（台）', a?.dau_devices, a?.wau_devices],
+    ['活跃用户（人）', a?.dau_users, a?.wau_users],
+    ['登录用户（人）', a?.login_users_1d, a?.login_users_7d],
+  ] as const;
   return (
     <>
       <div className="ov-metrics">
@@ -94,7 +100,7 @@ export function Metrics({ s }: { s: Summary }) {
           </span>
         </Metric>
         <Metric
-          title="实时在线 · 7 日活跃设备"
+          title="实时在线 · 滚动 7 日"
           value={s.online_known ? s.online_devices.toLocaleString() : <small>在线状态同步中</small>}
           caption={s.online_known ? '在线率 ' + percent(s.online_rate) : null}
           rate={s.online_known ? s.online_rate : null}
@@ -107,8 +113,31 @@ export function Metrics({ s }: { s: Summary }) {
           </span>
         </Metric>
       </div>
+      <Panel
+        title="活跃概览"
+        extra={<span className="ov-line">按北京自然日估算去重 · 近 7 日含今日</span>}
+      >
+        <div className="ov-activity">
+          {activity.map(([name, today, week]) => (
+            <div key={name}>
+              <b>{name}</b>
+              <div className="ov-line">
+                <span>
+                  今日 <strong>{countText(today)}</strong>
+                </span>
+                <span>
+                  近 7 日 <strong>{countText(week)}</strong>
+                </span>
+              </div>
+            </div>
+          ))}
+        </div>
+      </Panel>
       <div className="ov-panel ov-line">
         <em>● 实时脉搏</em>
+        <span>
+          有效共享关系 <b>{countText(p.active_shares)}</b>
+        </span>
         <span>
           可用设备池 <b>{p.available_pool}</b>
         </span>
