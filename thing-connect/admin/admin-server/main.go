@@ -290,13 +290,9 @@ func main() {
 	configTester.SetRecognitionStorageProbe(cfg.RecognitionStorage)
 	fleet := servicestatus.NewAggregator(redisClient)
 	adminHTTP := adminapp.NewHTTPServer(store, authService, access, configService, configTester, fleet, redisClient, jobService, deviceService, cfg.Admin.CookieSecure)
-	ipDirectory := cfg.IPLocation.Directory
-	if ipDirectory == "" {
-		ipDirectory = filepath.Join(root, "admin-server", "ipdb")
-	} else if !filepath.IsAbs(ipDirectory) {
-		ipDirectory = filepath.Join(root, ipDirectory)
-	}
-	ipReader, ipErr := iplocation.Open(ipDirectory)
+	ipDirectory := resolveIPDB(root, cfg)
+	geoDirs := dataDirs(root, cfg.Geo.Directory, cfg.ExternalData.Directory, "geo")
+	ipReader, ipErr := iplocation.Open(ipDirectory.path)
 	if ipErr != nil {
 		log.Printf("IP attribution database partially unavailable: %v", ipErr)
 	}
@@ -305,7 +301,14 @@ func main() {
 			log.Printf("close IP databases: %v", err)
 		}
 	}()
-	adminHTTP.SetOverview(adminapp.NewOverviewService(adminmysql.NewOverview(sqlDB), admincache.NewAdminPresenceReader(redisClient), ipReader))
+	overview := adminapp.NewOverviewService(adminmysql.NewOverview(sqlDB), admincache.NewAdminPresenceReader(redisClient), ipReader)
+	overview.SetCache(admincache.NewOverview(redisClient))
+	adminHTTP.SetOverview(overview)
+	adminHTTP.SetExternalDataStatus(func() adminapp.ExternalDataStatus {
+		ip := ipReader.Status()
+		ip.Source = ipDirectory.source
+		return adminapp.ExternalDataStatus{IPDB: ip, Geo: geoDirs.status()}
+	})
 	adminHTTP.SetResourceQueries(adminapp.NewResourceService(adminmysql.NewResourceReadStore(sqlDB), admincache.NewAdminPresenceReader(redisClient), ipReader))
 	adminHTTP.SetVoipCancellationQueries(adminmysql.NewVoipCancellationQueries(sqlDB))
 	adminHTTP.SetSMSLogs(adminmysql.NewSMSLogs(sqlDB))
@@ -367,7 +370,7 @@ func main() {
 	setupOptions.RuntimeDatabaseDSN = cfg.Database.DSN
 	bootstrap := newInstaller(setupOptions)
 	newSetupHTTP(bootstrap).Register(r)
-	serveStatic(r, cfg.Server.StaticDir, geoDirectory(root, cfg.Geo.Directory))
+	serveStatic(r, cfg.Server.StaticDir, geoDirs)
 
 	server := &http.Server{
 		Addr: fmt.Sprintf(":%d", cfg.Server.HTTPPort), Handler: r,
@@ -538,7 +541,7 @@ func runSetupServer(options installer.Options) error {
 		c.JSON(http.StatusServiceUnavailable, apiresp.JSON{Code: 503, Msg: "等待首次安装完成"})
 	})
 	newSetupHTTP(bootstrap).Register(router)
-	serveStatic(router, options.StaticDir, "")
+	serveStatic(router, options.StaticDir, nil)
 	server := &http.Server{
 		Addr: net.JoinHostPort(options.SetupBind, fmt.Sprintf("%d", options.HTTPPort)), Handler: router,
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second,
@@ -714,14 +717,66 @@ func adminWebDirectory(configured string) string {
 	return ""
 }
 
-func geoDirectory(root, configured string) string {
-	if configured == "" {
-		return filepath.Join(root, "admin-server", "geo")
+type dataDir struct{ path, source string }
+type directories []dataDir
+
+func dataDirs(root, explicit, external, kind string) directories {
+	resolve := func(dir string) string {
+		if filepath.IsAbs(dir) {
+			return dir
+		}
+		return filepath.Join(root, dir)
 	}
-	if filepath.IsAbs(configured) {
-		return configured
+	if explicit != "" {
+		return directories{{resolve(explicit), "explicit"}}
 	}
-	return filepath.Join(root, configured)
+	if external != "" {
+		return directories{{filepath.Join(resolve(external), kind), "external_data"}}
+	}
+	return directories{{filepath.Join(root, "external-data", kind), "default"}, {filepath.Join(root, "admin-server", kind), "legacy"}}
+}
+
+func resolveIPDB(root string, cfg *adminapp.AppConfig) dataDir {
+	dirs := dataDirs(root, cfg.IPLocation.Directory, cfg.ExternalData.Directory, "ipdb")
+	for _, dir := range dirs {
+		if len(dirs) == 1 || iplocation.HasDatabase(dir.path) {
+			return dir
+		}
+	}
+	return dataDir{dirs[0].path, "none"}
+}
+
+func (dirs directories) lookup(name string) (dataDir, os.FileInfo, int) {
+	for _, dir := range dirs {
+		directory, err := os.Lstat(filepath.Clean(dir.path))
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil || !directory.IsDir() {
+			return dir, nil, http.StatusNotFound
+		}
+		info, err := os.Lstat(filepath.Join(dir.path, name))
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil || !info.Mode().IsRegular() {
+			return dir, nil, http.StatusNotFound
+		}
+		if info.Size() > geoFileLimit {
+			return dir, nil, http.StatusRequestEntityTooLarge
+		}
+		return dir, info, http.StatusOK
+	}
+	if len(dirs) == 1 {
+		return dirs[0], nil, http.StatusNotFound
+	}
+	return dataDir{source: "none"}, nil, http.StatusNotFound
+}
+
+func (dirs directories) status() adminapp.GeoStatus {
+	dir, _, code := dirs.lookup("china.json")
+	_, _, meta := dirs.lookup("meta.json")
+	return adminapp.GeoStatus{Available: code == http.StatusOK, HasMeta: meta == http.StatusOK, Source: dir.source}
 }
 
 const geoFileLimit = 20 << 20
@@ -752,16 +807,12 @@ func acceptsGzip(header string) bool {
 }
 
 // Only regular files are public. Compare the opened descriptor with the original entry.
-func readGeoFile(dir, name string) ([]byte, int) {
-	directory, err := os.Lstat(filepath.Clean(dir))
-	if err != nil || !directory.IsDir() {
-		return nil, http.StatusNotFound
+func readGeoFile(dirs directories, name string) ([]byte, int) {
+	dir, info, status := dirs.lookup(name)
+	if status != http.StatusOK {
+		return nil, status
 	}
-	path := filepath.Join(dir, name)
-	info, err := os.Lstat(path)
-	if err != nil || !info.Mode().IsRegular() {
-		return nil, http.StatusNotFound
-	}
+	path := filepath.Join(dir.path, name)
 	file, err := os.Open(path)
 	if err != nil {
 		return nil, http.StatusNotFound
@@ -785,7 +836,7 @@ func readGeoFile(dir, name string) ([]byte, int) {
 }
 
 // Limit concurrent reads per file and cache the compressed representation by content.
-func geoFile(dir, name string) gin.HandlerFunc {
+func geoFile(dir directories, name string) gin.HandlerFunc {
 	var mu sync.Mutex
 	var compressed []byte
 	var cachedDigest [sha256.Size]byte
@@ -828,8 +879,8 @@ func geoFile(dir, name string) gin.HandlerFunc {
 	}
 }
 
-func serveStatic(r *gin.Engine, configured, geoDir string) {
-	if geoDir != "" {
+func serveStatic(r *gin.Engine, configured string, geoDir directories) {
+	if len(geoDir) > 0 {
 		r.GET("/admin/geo/china.json", geoFile(geoDir, "china.json"))
 		r.GET("/admin/geo/meta.json", geoFile(geoDir, "meta.json"))
 	}

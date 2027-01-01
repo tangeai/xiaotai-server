@@ -187,6 +187,7 @@ func (s *userStore) UpdateDeviceName(
 }
 
 func (s *userStore) RecordLogin(ctx context.Context, userID int64, ip string, at time.Time) error {
+	// Keep time.Time: the driver writes cfg.Loc wall time, matching existing GREATEST comparisons.
 	_, err := s.db.ExecContext(ctx, `INSERT INTO user_connection (user_id,last_login_ip,last_login_at) VALUES (?,?,?)
  ON DUPLICATE KEY UPDATE last_login_ip=IF(last_login_at IS NULL OR VALUES(last_login_at)>=last_login_at,VALUES(last_login_ip),last_login_ip),last_login_at=GREATEST(COALESCE(last_login_at,VALUES(last_login_at)),VALUES(last_login_at))`, userID, ip, at)
 	return err

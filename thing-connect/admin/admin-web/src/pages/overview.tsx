@@ -30,12 +30,17 @@ export function OverviewPage() {
   const [summary, busy] = useLoad(
     () => api<Summary>('/overview/summary?refresh=' + Number(revision > 0)),
     [revision],
+    revision > 0,
   );
-  const [status, checking] = useLoad(() => api<Status>('/services/status'), [revision]);
+  const [status, checking] = useLoad(
+    () => api<Status>('/services/status?include_metrics=0'),
+    [revision],
+  );
   const [weekly, loading] = useLoad(
     () =>
       api<Weekly>('/overview/weekly?' + period + '&refresh=' + Number(revision > query.revision)),
     [revision, query],
+    revision > query.revision,
   );
   const [geo, locating] = useLoad(
     () =>
@@ -46,6 +51,7 @@ export function OverviewPage() {
           Number(revision > scope.revision && (!scope.range || revision > query.revision)),
       ),
     [revision, scope, scope.range ? query : null],
+    revision > scope.revision && (!scope.range || revision > query.revision),
   );
   return (
     <div className="ov">

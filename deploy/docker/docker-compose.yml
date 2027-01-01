@@ -86,7 +86,7 @@ services:
       - ./configs/admin-server.yaml:/etc/thing-connect/admin-server.yaml:ro
       - site-data:/data
       - admin-jobs:/data/admin-jobs
-      # - ../../thing-connect/resources/ipdb:/data/ipdb:ro
+      # - ./external-data:/data/external:ro
     stop_grace_period: 15s
     healthcheck:
       <<: *probe

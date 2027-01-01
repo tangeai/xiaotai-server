@@ -26,6 +26,7 @@ const identityKey = "admin_identity"
 
 type HTTPServer struct {
 	overview          OverviewQueries
+	externalData      func() ExternalDataStatus
 	ota               *OTAService
 	otaFiles          *OTAFiles
 	store             *Store
@@ -205,46 +206,41 @@ func (s *HTTPServer) RegisterInternal(r *gin.Engine, internalKey string) {
 }
 
 func (s *HTTPServer) serviceStatus(c *gin.Context) {
+	include := c.DefaultQuery("include_metrics", "1")
+	if (include != "0" && include != "1") || len(c.QueryArray("include_metrics")) > 1 {
+		apiresp.BadParam(c, "include_metrics 仅支持 0 或 1")
+		return
+	}
 	ctx := c.Request.Context()
-	services, err := s.statuses.List(c.Request.Context())
+	services, err := s.statuses.List(ctx)
 	if err != nil {
-		apiresp.Internal(c, err.Error())
+		apiresp.Internal(c, "读取服务状态失败")
 		return
 	}
-	type metrics struct {
-		UserCount       int `db:"user_count" json:"user_count"`
-		BoundDevices    int `db:"bound_devices" json:"bound_devices"`
-		AvailablePool   int `db:"available_pool" json:"available_pool"`
-		Binds24H        int `db:"binds_24h" json:"binds_24h"`
-		Unbinds24H      int `db:"unbinds_24h" json:"unbinds_24h"`
-		CleanupPending  int `db:"cleanup_pending" json:"cleanup_pending"`
-		FailedAdminJobs int `db:"failed_admin_jobs" json:"failed_admin_jobs"`
-	}
-	var summary metrics
-	err = s.store.db.GetContext(ctx, &summary, `SELECT
-		(SELECT COUNT(*) FROM users) user_count,
-		(SELECT COUNT(*) FROM device_bind WHERE user_id>0) bound_devices,
-		(SELECT COUNT(*) FROM device_pool p LEFT JOIN device_bind b ON b.device_id=p.device_id WHERE p.status=0 AND b.id IS NULL) available_pool,
-		(SELECT COUNT(*) FROM device_bind_log WHERE action=1 AND created_at>=NOW()-INTERVAL 24 HOUR) binds_24h,
-		(SELECT COUNT(*) FROM device_bind_log WHERE action=2 AND created_at>=NOW()-INTERVAL 24 HOUR) unbinds_24h,
-		(SELECT COUNT(*) FROM cleanup_outbox) cleanup_pending,
-		(SELECT COUNT(*) FROM admin_jobs WHERE status IN (3,4)) failed_admin_jobs`)
+	recent, err := s.store.recentAudits(ctx)
 	if err != nil {
-		apiresp.Internal(c, err.Error())
+		apiresp.Internal(c, "读取审计记录失败")
 		return
 	}
-	type recentAudit struct {
-		ID           int64     `db:"id" json:"id"`
-		AdminUserID  int64     `db:"admin_user_id" json:"admin_user_id"`
-		Email        string    `db:"email" json:"email"`
-		Action       string    `db:"action" json:"action"`
-		ResourceType string    `db:"resource_type" json:"resource_type"`
-		ResourceID   string    `db:"resource_id" json:"resource_id"`
-		CreatedAt    time.Time `db:"created_at" json:"created_at"`
+	result := gin.H{"services": services, "recent_audits": recent}
+	if include == "1" {
+		if s.overview == nil {
+			apiresp.Internal(c, "概览服务未配置")
+			return
+		}
+		summary, err := s.overview.Summary(ctx, false)
+		if err != nil {
+			slog.WarnContext(ctx, "读取服务指标失败", "negative_cache", errors.Is(err, ErrOverviewTemporarilyUnavailable))
+			apiresp.Internal(c, "读取服务指标失败")
+			return
+		}
+		pulse := summary.Pulse
+		result["metrics"] = gin.H{
+			"user_count": summary.Users, "bound_devices": summary.Bound, "available_pool": pulse.AvailablePool,
+			"binds_24h": pulse.Binds24H, "unbinds_24h": pulse.Unbinds24H, "cleanup_pending": pulse.Cleanup, "failed_admin_jobs": pulse.Failed,
+		}
 	}
-	var recent []recentAudit
-	_ = s.store.db.SelectContext(ctx, &recent, `SELECT l.id,l.admin_user_id,COALESCE(a.email,'') email,l.action,l.resource_type,l.resource_id,l.created_at FROM admin_audit_log l LEFT JOIN admin_users a ON a.id=l.admin_user_id ORDER BY l.id DESC LIMIT 5`)
-	apiresp.OK(c, gin.H{"services": services, "metrics": summary, "recent_audits": recent})
+	apiresp.OK(c, result)
 }
 
 func (s *HTTPServer) singleServiceStatus(c *gin.Context) {

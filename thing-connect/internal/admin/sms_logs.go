@@ -7,8 +7,10 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+
 	"thing-connect/internal/apiresp"
 	"thing-connect/internal/smslog"
+	"thing-connect/internal/tz"
 )
 
 type SMSLogEntry struct {
@@ -24,14 +26,12 @@ type SMSLogs interface {
 	List(ctx context.Context, startMS, endMS int64, limit, offset int) ([]SMSLogEntry, int, error)
 }
 
-var smsLogZone = time.FixedZone("Asia/Shanghai", 8*60*60)
-
 func smsLogDay(day string, now time.Time) (time.Time, error) {
 	const layout = "2006-01-02"
 	if day == "" {
-		day = now.In(smsLogZone).Format(layout)
+		day = now.In(tz.Beijing).Format(layout)
 	}
-	return time.ParseInLocation(layout, day, smsLogZone)
+	return time.ParseInLocation(layout, day, tz.Beijing)
 }
 
 func (s *HTTPServer) SetSMSLogs(logs SMSLogs) { s.smsLogs = logs }

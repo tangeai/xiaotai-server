@@ -94,12 +94,14 @@ function parse(text) {
   page.setDefaultTimeout(8000);
   const errors = [],
     requests = [];
+  let limiting = false;
   const expected404 = [],
     native404 = [];
   const optional = (url) =>
     url === base + '/admin/geo/china.json' || url === base + '/admin/geo/meta.json';
   page.on('console', (m) => {
     if (m.type() !== 'error') return;
+    if (limiting && m.location().url.includes('/overview/') && m.text().includes('429')) return;
     if (
       optional(m.location().url) &&
       m.text().startsWith('Failed to load resource:') &&
@@ -110,6 +112,7 @@ function parse(text) {
   });
   page.on('pageerror', (e) => errors.push(e.message));
   page.on('response', (r) => {
+    if (limiting && r.status() === 429 && r.url().includes('/overview/')) return;
     if (r.status() === 404 && optional(r.url())) expected404.push(r.url());
     else if (r.status() >= 400) errors.push(r.url());
   });
@@ -168,7 +171,8 @@ function parse(text) {
     assert.ok((await page.locator('.ov canvas').count()) >= 3);
     assert.equal(await page.getByText('最近管理操作').count(), 0);
     assert.match(geo().at(-1), /scope=all/);
-    const fallback = page.getByText(/admin-server\/geo\/china.json/);
+    assert.ok(requests.some((url) => url.endsWith('/services/status?include_metrics=0')));
+    const fallback = page.getByText(/未检测到可用底图/);
     await fallback.waitFor();
     assert.deepEqual(expected404, [base + '/admin/geo/china.json']);
     const search = page.getByPlaceholder('搜索城市或省份');
@@ -184,13 +188,15 @@ function parse(text) {
     const refresh = page.getByRole('button', { name: '刷新', exact: true });
     for (const next of ['invalid', 'partial', 'oversize', 'no-meta', 'ready']) {
       mode = next;
+      fixture.geo.external_data.geo.available = true;
       await Promise.all([
         page.waitForResponse((r) => r.url() === base + '/admin/geo/china.json'),
         refresh.click(),
       ]);
       await refresh.evaluate((el) => el.blur());
       await page.waitForFunction(() => !document.querySelector('[aria-label="刷新"]').disabled);
-      if (next === 'invalid' || next === 'partial' || next === 'oversize') await fallback.waitFor();
+      if (next === 'invalid' || next === 'partial' || next === 'oversize')
+        await page.getByText(/底图格式无效或加载失败/).waitFor();
       else {
         await page.locator('.ov-geo canvas').first().waitFor();
         assert.equal(await page.locator('.ov-geo small').count(), next === 'ready' ? 1 : 0);
@@ -427,7 +433,8 @@ function parse(text) {
         data.usage_since = null;
       }
       if (kind === 'geo')
-        for (const d of Object.values(data)) {
+        for (const key of ['users', 'devices']) {
+          const d = data[key];
           d.provinces = [];
           d.cities = [];
           d.overseas = [];
@@ -439,7 +446,10 @@ function parse(text) {
             ipdb_available: false,
           };
         }
-      await route.fulfill({ json: { code: 200, msg: 'ok', data } });
+      await route.fulfill({
+        headers: { 'X-Overview-Cache': 'cooldown' },
+        json: { code: 200, msg: 'ok', data },
+      });
     });
     const before = requests.length;
     await page.getByRole('button', { name: '刷新', exact: true }).click();
@@ -451,6 +461,31 @@ function parse(text) {
     assert.equal(await page.locator('.ov-metrics section:last-child em').count(), 0);
     await page.locator('.ov-negative').filter({ hasText: '本周净增 -3' }).waitFor();
     await shot('fallback');
+    await refresh.click();
+    await ready();
+    assert.equal(await page.locator('.ov-metrics section').count(), 3);
+    assert.equal(await page.getByText(/不可用，请刷新重试/).count(), 0);
+    limiting = true;
+    const limit = (route) =>
+      route.fulfill({ status: 429, json: { code: 429, msg: '刷新过于频繁，请稍后重试' } });
+    await page.route('**/v1/admin/overview/**', limit);
+    await Promise.all([page.waitForResponse((r) => r.status() === 429), refresh.click()]);
+    await ready();
+    assert.equal(await page.locator('.ov-metrics section').count(), 3);
+    assert.equal(await page.getByText(/不可用，请刷新重试/).count(), 0);
+    await page.unroute('**/v1/admin/overview/**', limit);
+    limiting = false;
+    const alerts = page.locator('.admin-error-feedback .ant-alert');
+    await alerts.first().waitFor();
+    while (await alerts.count()) {
+      const last = alerts.last();
+      const count = await alerts.count();
+      await last.locator('.ant-alert-close-icon').click();
+      await alerts.nth(count - 1).waitFor({ state: 'hidden' });
+    }
+    await refresh.click();
+    await ready();
+    assert.equal(await page.locator('.ov-metrics section').count(), 3);
     console.log(
       'Expected missing resources',
       expected404,

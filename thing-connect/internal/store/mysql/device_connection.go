@@ -33,6 +33,7 @@ func (s *deviceConnectionStore) SaveConnections(ctx context.Context, batch []pre
 			continue
 		}
 		values = append(values, "(?,?,?)")
+		// Keep time.Time: the driver writes cfg.Loc wall time, matching existing GREATEST comparisons.
 		args = append(args, strings.TrimPrefix(o.ClientID, "sn_"), o.IP, o.ConnectedAt.UTC())
 	}
 	if len(values) == 0 {

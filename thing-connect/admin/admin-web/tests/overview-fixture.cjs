@@ -99,4 +99,15 @@ function stats(scale) {
     },
   };
 }
-module.exports = { summary, weekly, geo: { users: stats(2), devices: stats(1) } };
+module.exports = {
+  summary,
+  weekly,
+  geo: {
+    external_data: {
+      ipdb: { available: true, source: 'default', loaded_files: ['qqwry.dat'], partial: false },
+      geo: { available: false, has_meta: false, source: 'none' },
+    },
+    users: stats(2),
+    devices: stats(1),
+  },
+};

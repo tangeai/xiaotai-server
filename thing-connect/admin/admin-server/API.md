@@ -154,6 +154,8 @@ MFA 用于登录及首次绑定确认。登录后的管理写操作和恢复码�
 | `GET /v1/admin/jobs/:id/result` | `job.read` |
 | `POST /v1/admin/jobs/:id/retry` | `job.retry` |
 
+`GET /v1/admin/services/status` 返回 `services` 和最近五条 `recent_audits`。可选 `include_metrics=1`（默认）同时返回 `metrics`，复用概览汇总的 `user_count`、`bound_devices`、`available_pool`、`binds_24h`、`unbinds_24h`、`cleanup_pending`、`failed_admin_jobs` 七项指标。`include_metrics=0` 跳过汇总并省略 `metrics`。其他值或重复传参返回 HTTP 400、业务码 `40000`。
+
 服务状态的 `instances[]` 可包含 `metrics` 整数映射。Device 实例提供 `presence_queued`、`presence_rejected_total`、`presence_write_failures_total`、`connection_pending`、`connection_oldest_pending_age_ms`、`connection_backlog_measured_at_ms`，分别表示内存队列长度、累计拒收数、累计投影失败数、待补写设备数、最老待写年龄（毫秒）和指标采样时间（Unix 毫秒）。User 实例提供 `cleanup_pending`、`cleanup_oldest_pending_age_ms`、`cleanup_backlog_measured_at_ms`，分别表示解绑清理待处理任务数、最老任务等待时长（毫秒，自首次入队起）和采样时间（Unix 毫秒）；最老任务超过 15 分钟或采样过期时 `cleanup_outbox` 依赖不健康，但不影响 User 的 `/health/ready`。另一个运行中的进程使用同一 `SERVICE_INSTANCE_ID` 时，两个实例的 `instance_id` 依赖都不健康，不影响 `/health/ready`。旧实例或其他服务可以省略该字段。待写超过 150 秒会使 presence 依赖不健康，不能只凭数据库连接成功判定服务就绪。
 
 `GET /v1/admin/services/:service/status` 在实例状态外返回 `configuration_ready`、`required_configurations[]`、`start_command` 和 `restart_command`。`required_configurations[]` 列出未发布或无效的启动阻断项。命令仅用于管理员复制到部署服务器执行，Admin 不执行主机进程控制。
@@ -253,7 +255,9 @@ Admin 按设备返回状态：
 
 ## 数据概览
 
-三个 GET 接口均要求 `dashboard.read`。可传 `refresh=1` 强制查询并更新当前进程的缓存，默认 `0`。相同参数的并发查询共享结果。日期格式为 `YYYY-MM-DD`，按北京时间计算，起止日均计入，最多 366 天。非法参数、缺少配对日期或起止反转返回 HTTP 400、业务码 `40000`。
+三个 GET 接口均要求 `dashboard.read`。默认 `refresh=0`，优先读 Redis 共享缓存，Redis 异常时回退到实例内缓存。同一实例对相同参数的并发查询共享结果。日期格式为 `YYYY-MM-DD`，按北京时间计算，起止日均计入，最多 366 天。非法参数、缺少配对日期或起止反转返回 HTTP 400、业务码 `40000`。
+
+传 `refresh=1` 请求刷新。每个统计范围共享 10 秒冷却，冷却内优先返回现有结果，成功时返回 HTTP 200 和 `X-Overview-Cache: cooldown`。普通读取不占刷新额度。三个接口按管理员合计每 10 秒固定窗口允许 15 次刷新请求，超过返回 HTTP 429、业务码 `429`。查询失败且无有效结果时缓存失败状态 5 秒，期间返回脱敏 HTTP 500。
 
 比率按小数返回，分母为零时返回 `null`。分布数组按数量降序、同量按名称升序，元素含 `name`、`count`、`share`，占比分母为对应对象总数。各项返回全量分布，客户端可截取前 N 项。
 
@@ -286,6 +290,11 @@ Admin 按设备返回状态：
 ### 地域分布
 
 `GET /v1/admin/overview/geo` 缓存 120 秒。`scope=all` 默认统计全部用户及当前在绑设备。`scope=range` 须同时传 `start_date` 和 `end_date`，分别按用户注册时间、设备当前绑定时间筛选。用户取最近登录 IP，缺失时取注册 IP，设备取最近上线 IP。
+
+顶层 `external_data` 反映当前实例，不参与统计缓存。两个对象的 `source` 为 `explicit`（单项指定）、`external_data`（指定统一根）、`default`、`legacy` 或 `none`。响应不包含物理目录。
+
+- `ipdb` 提供 `available`（可定位）、`loaded_files`（已打开的库文件名数组）、`partial`（加载时发生错误）和 `source`。
+- `geo` 提供 `available`（底图为大小合规的常规文件）、`has_meta`（有对应元数据文件）和底图的 `source`。客户端仍需校验内容。
 
 `users`、`devices` 各含 `total`、`provinces`、`cities`、`overseas` 和 `coverage`。城市元素另含 `province`，仅能定位到省时不计入城市。直辖市和港澳使用同名城市。覆盖统计中的 `domestic`、`hmt`、`overseas`、`unknown_ip` 分别为大陆、港澳台、海外和无法定位的数量，合计等于总数。无可用地域库时 `ipdb_available=false`，全部计入未知。
 

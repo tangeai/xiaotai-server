@@ -21,6 +21,6 @@ security:
   config_encryption_key_id: docker-v1
   config_encryption_key: "$AES_KEY"
 job: {storage_dir: /data/admin-jobs, max_bytes: 10485760}
-ip_location: {directory: /data/ipdb}
+external_data: {directory: /data/external}
 device_internal_url: http://device-server:9001
 ota_storage: {enabled: false, region: auto, key_prefix: ota, max_file_bytes: 16777216}

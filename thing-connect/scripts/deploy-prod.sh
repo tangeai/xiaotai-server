@@ -452,6 +452,29 @@ validate_release_options() {
     }
 }
 
+# Only manage the two dedicated directories. Arbitrary custom paths remain
+# operator-owned and must never become recursive rollback targets.
+resolve_ipdb_target() {
+    local cfg section value
+    if cfg="$(service_config_path admin-server)"; then
+        for section in ip_location external_data; do
+            value="$(yaml_section_value "$cfg" "$section" directory)" || return 1
+            if [ -z "$value" ]; then
+                value="$(sed -nE "s/^$section:[[:space:]]*\\{[[:space:]]*directory:[[:space:]]*['\"]?([^'\"} ]+)['\"]?[[:space:]]*\\}.*/\\1/p" "$cfg")" || return 1
+            fi
+            [ -n "$value" ] || continue
+            value="${value%/}"
+            [[ "$value" = /* ]] || value="$DEPLOY_ROOT/${value#./}"
+            [ "$section" != external_data ] || value="$value/ipdb"
+            case "$value" in
+                "$DEPLOY_ROOT/admin-server/ipdb"|"$DEPLOY_ROOT/external-data/ipdb") printf '%s\n' "$value" ;;
+            esac
+            return 0
+        done
+    fi
+    printf '%s\n' "$DEPLOY_ROOT/external-data/ipdb"
+}
+
 release_state_is_current() {
     local deployed_commit deployed_services target_commit database
     local -a release_state=()
@@ -466,10 +489,13 @@ release_state_is_current() {
     [ "$deployed_commit" = "$target_commit" ] || return 1
     [ "$deployed_services" = "${ACTIVE_SERVICES[*]}" ] || return 1
     # Offline assets can change independently of the source commit.
+    local ipdb
+    ipdb="$(resolve_ipdb_target)" || return 1
+    [ -n "$ipdb" ] || return 0
     for database in qqwry.dat GeoLite2-City.mmdb GeoLite2-ASN.mmdb; do
         [ ! -L "$BUILD_DIR/resources/ipdb/$database" ] || return 1
         if [ -f "$BUILD_DIR/resources/ipdb/$database" ]; then
-            cmp -s "$BUILD_DIR/resources/ipdb/$database" "$DEPLOY_ROOT/admin-server/ipdb/$database" || return 1
+            cmp -s "$BUILD_DIR/resources/ipdb/$database" "$ipdb/$database" || return 1
         fi
     done
     return 0
@@ -1436,7 +1462,13 @@ deploy_one() {
 
     if [ "$svc" = "admin-server" ]; then
         source "$BUILD_DIR/scripts/ip-databases.sh" || return 1
-        publish_ip_databases "$BUILD_DIR/resources/ipdb" "$target_dir/ipdb" || return 1
+        local ipdb
+        ipdb="$(resolve_ipdb_target)" || return 1
+        if [ "$ipdb" = "$DEPLOY_ROOT/external-data/ipdb" ] &&
+           [ ! -f "$ipdb/qqwry.dat" ] && [ ! -f "$ipdb/GeoLite2-City.mmdb" ] && [ ! -f "$ipdb/GeoLite2-ASN.mmdb" ]; then
+            publish_ip_databases "$target_dir/ipdb" "$ipdb" || return 1
+        fi
+        [ -z "$ipdb" ] || publish_ip_databases "$BUILD_DIR/resources/ipdb" "$ipdb" || return 1
     fi
     log "发布完成 $svc"
 }
@@ -1582,7 +1614,13 @@ backup_release() {
         [ ! -f "$target/$svc" ] || cp -a "$target/$svc" "$backup/$svc" || return 1
         [ ! -d "$target/static" ] || cp -a "$target/static" "$backup/static" || return 1
         if [ "$svc" = "admin-server" ]; then
-            [ ! -d "$target/ipdb" ] || cp -a "$target/ipdb" "$backup/ipdb" || return 1
+            local ipdb
+            ipdb="$(resolve_ipdb_target)" || return 1
+            if [ -n "$ipdb" ]; then
+                [ ! -L "$ipdb" ] || return 1
+                printf '%s\n' "$ipdb" >"$backup/ipdb-target" || return 1
+                [ ! -d "$ipdb" ] || cp -a "$ipdb" "$backup/ipdb" || return 1
+            fi
         fi
     done
     log "当前版本已备份到 $BACKUP_DIR"
@@ -1653,17 +1691,24 @@ rollback_release() {
         elif [ -d "$target/static" ]; then
             rm -rf "$target/static" || rollback_failed=1
         fi
-        if [ "$svc" = "admin-server" ]; then
+        if [ "$svc" = "admin-server" ] && [ -f "$backup/ipdb-target" ]; then
+            local ipdb
+            ipdb="$(resolve_ipdb_target)" || { rollback_failed=1; continue; }
+            if [ -z "$ipdb" ] || [ "$ipdb" != "$(cat "$backup/ipdb-target")" ]; then
+                err "IP 数据目录发生变化，跳过恢复"
+                rollback_failed=1
+                continue
+            fi
             if [ -d "$backup/ipdb" ]; then
-                rm -rf -- "$target/ipdb.rollback" || rollback_failed=1
-                if cp -a "$backup/ipdb" "$target/ipdb.rollback"; then
-                    rm -rf -- "$target/ipdb" || rollback_failed=1
-                    mv -- "$target/ipdb.rollback" "$target/ipdb" || rollback_failed=1
+                rm -rf -- "$ipdb.rollback" || rollback_failed=1
+                if cp -a "$backup/ipdb" "$ipdb.rollback"; then
+                    rm -rf -- "$ipdb" || rollback_failed=1
+                    mv -- "$ipdb.rollback" "$ipdb" || rollback_failed=1
                 else
                     rollback_failed=1
                 fi
             else
-                rm -rf -- "$target/ipdb" || rollback_failed=1
+                rm -rf -- "$ipdb" || rollback_failed=1
             fi
         fi
         if [ -f "$backup/$svc" ] && [ "$ACTIVE_SERVICE_MANAGER" != "manual" ] && service_is_enabled "$svc"; then

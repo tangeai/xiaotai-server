@@ -2,7 +2,10 @@ package admin
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -10,6 +13,11 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+
+	"thing-connect/internal/servicestatus"
+	"thing-connect/internal/store/mysql/migrate"
+	"thing-connect/internal/testenv"
+	"thing-connect/internal/tz"
 )
 
 type overviewFixture struct {
@@ -44,7 +52,7 @@ func TestOverviewReports(t *testing.T) {
 	f := &overviewFixture{available: true}
 	s := NewOverviewService(f, f, f)
 	ctx := context.Background()
-	start := time.Date(2037, 1, 31, 0, 0, 0, 0, beijing)
+	start := time.Date(2037, 1, 31, 0, 0, 0, 0, tz.Beijing)
 	end := start.AddDate(0, 0, 4)
 	out, err := s.Weekly(ctx, start.UTC(), end.UTC(), false)
 	if err != nil {
@@ -164,5 +172,133 @@ func TestOverviewMissingService(t *testing.T) {
 	r.ServeHTTP(w, httptest.NewRequest("GET", "/", nil))
 	if w.Code != 500 || strings.Contains(w.Body.String(), "未配置") {
 		t.Fatal(w.Code, w.Body.String())
+	}
+}
+
+func TestOverviewRefreshLimits(t *testing.T) {
+	f := new(overviewFixture)
+	s := NewOverviewService(f, f, f)
+	h := &HTTPServer{overview: s}
+	r := gin.New()
+	r.GET("/", h.overviewHandler("summary"))
+	for i := 0; i <= 16; i++ {
+		w := httptest.NewRecorder()
+		url := "/?refresh=1"
+		if i == 0 {
+			url = "/?refresh=0"
+		}
+		r.ServeHTTP(w, httptest.NewRequest("GET", url, nil))
+		if i == 16 {
+			if w.Code != 429 || !strings.Contains(w.Body.String(), `"code":429`) {
+				t.Fatal(w.Code, w.Body.String())
+			}
+		} else if w.Code != 200 || (w.Header().Get("X-Overview-Cache") == "cooldown") != (i >= 2) {
+			t.Fatal(i, w.Code, w.Header())
+		}
+	}
+	if f.reads.Load() != 2 {
+		t.Fatal(f.reads.Load())
+	}
+	for i := 0; i < 400; i++ {
+		k := strconv.Itoa(i)
+		s.localAllow(k, 1)
+		s.remember(k, i, time.Now().Add(time.Minute))
+	}
+	if len(s.cache) != 128 || len(s.limits) != 256 {
+		t.Fatal(len(s.cache), len(s.limits))
+	}
+}
+
+func TestOverviewLiveExternalData(t *testing.T) {
+	f := new(overviewFixture)
+	s := NewOverviewService(f, f, f)
+	h := &HTTPServer{overview: s}
+	live := false
+	h.SetExternalDataStatus(func() ExternalDataStatus {
+		return ExternalDataStatus{Geo: GeoStatus{Available: live, Source: "default"}}
+	})
+	r := gin.New()
+	r.GET("/", h.overviewHandler("geo"))
+	for _, live = range []bool{false, true} {
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest("GET", "/?refresh=1", nil))
+		if w.Code != 200 || !strings.Contains(w.Body.String(), `"geo":{"available":`+strconv.FormatBool(live)) {
+			t.Fatal(w.Body.String())
+		}
+	}
+	if f.reads.Load() != 1 {
+		t.Fatal(f.reads.Load())
+	}
+}
+
+type failingSnapshot struct{ overviewFixture }
+
+func (f *failingSnapshot) Snapshot(context.Context, time.Time, time.Time) (OverviewSnapshot, error) {
+	f.reads.Add(1)
+	return OverviewSnapshot{}, errors.New("private SQL detail")
+}
+func TestOverviewNegativeHTTP(t *testing.T) {
+	f := new(failingSnapshot)
+	h := &HTTPServer{overview: NewOverviewService(f, f, f)}
+	r := gin.New()
+	r.GET("/", h.overviewHandler("summary"))
+	for _, url := range []string{"/", "/", "/?refresh=1"} {
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest("GET", url, nil))
+		if w.Code != 500 || strings.Contains(w.Body.String(), "private") {
+			t.Fatal(w.Code, w.Body.String())
+		}
+	}
+	if f.reads.Load() != 1 {
+		t.Fatal(f.reads.Load())
+	}
+}
+
+func TestServiceStatusOverviewMetrics(t *testing.T) {
+	cfg := testenv.LoadConfigOrSkip(t, "../../tests/testdata/config.yaml")
+	db := testenv.OpenDBOrSkip(t, cfg)
+	defer db.Close()
+	if err := migrate.MigrateAdmin(db); err != nil {
+		t.Fatal(err)
+	}
+	client := testenv.OpenRedisOrSkip(t, cfg)
+	defer client.Close()
+	f := new(overviewFixture)
+	h := &HTTPServer{store: NewStore(db), statuses: servicestatus.NewAggregator(client), overview: NewOverviewService(f, f, f)}
+	r := gin.New()
+	r.GET("/", h.serviceStatus)
+	for _, q := range []string{"?include_metrics=x", "?include_metrics=", "?include_metrics=1&include_metrics=0", "?include_metrics=0", "", "?include_metrics=1"} {
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest("GET", "/"+q, nil))
+		var body struct {
+			Code int
+			Data map[string]json.RawMessage
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+			t.Fatal(err)
+		}
+		switch q {
+		case "?include_metrics=0":
+			if w.Code != 200 || len(body.Data) != 2 || body.Data["services"] == nil || body.Data["recent_audits"] == nil || f.reads.Load() != 0 {
+				t.Fatal(w.Body.String())
+			}
+		case "", "?include_metrics=1":
+			var m map[string]int
+			if w.Code != 200 || json.Unmarshal(body.Data["metrics"], &m) != nil || len(m) != 7 || m["bound_devices"] != 3 || f.reads.Load() != 1 {
+				t.Fatal(w.Body.String())
+			}
+		default:
+			if w.Code != 400 || body.Code != 40000 {
+				t.Fatal(w.Code, w.Body.String())
+			}
+		}
+	}
+}
+
+func TestOverviewCanonicalKeys(t *testing.T) {
+	start := time.Date(2037, 2, 2, 0, 0, 0, 0, tz.Beijing).UTC()
+	end := start.Add(24 * time.Hour)
+	if overviewKey("weekly", start, end) != "weekly:2037-02-02:2037-02-03" || overviewKey("geo", start, end) != "geo:range:2037-02-02:2037-02-03" || overviewKey("geo", time.Time{}, time.Time{}) != "geo:all" {
+		t.Fatal("noncanonical overview key")
 	}
 }

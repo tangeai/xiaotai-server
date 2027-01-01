@@ -182,7 +182,7 @@ Admin 数据库迁移包含 58 条中文默认目录资料。普通话正式预�
 
 用户的注册、最近登录 IP 和设备的最近上线 IP 在管理列表及详情中显示中文归属地和运营商。 IP 旁的复制按钮复制完整地址；列表中的长归属地可悬停查看，详情展示完整内容。未记录 IP、归属地未知和内网地址分别标注。IPv4 优先使用 `qqwry.dat`，`GeoLite2-City.mmdb` 补充地区及 IPv6，`GeoLite2-ASN.mmdb` 补充网络所属机构。中文名称优先；已知拼音按国家、省份限定的地名映射转换，无法确定的部分显示未知，不猜测同音地名。库之间不做多数表决，IP 归属地不代表精确物理位置。
 
-三个文件放在源码的 `thing-connect/resources/ipdb/`，不需要 `local/`。首次安装、生产更新及本地快照发布将指定库文件复制到部署根目录的 `admin-server/ipdb/`；缺少源文件时保留已安装的对应库。三个库作为单独运维资源传输，不包含在 Git 中，也不放到 Web 静态目录。仅拉取代码不会取得库文件。
+三个文件放在源码的 `thing-connect/resources/ipdb/`，不需要 `local/`。首次安装、生产更新及本地快照发布将指定库文件默认复制到部署根目录的 `external-data/ipdb/`；缺少源文件时保留已安装的对应库。三个库作为单独运维资源传输，不包含在 Git 中，也不放到 Web 静态目录。仅拉取代码不会取得库文件。
 
 需要单独传输时，在 `thing-connect/` 执行：
 
@@ -192,7 +192,13 @@ tar -czf /tmp/thing-connect-ipdb.tar.gz -C resources/ipdb qqwry.dat GeoLite2-Cit
 
 将该压缩包传至目标服务器后解压到目标源码的 `thing-connect/resources/ipdb/`，再按部署指南执行更新。发布失败时默认目录的库随 Admin 版本回滚。
 
-可选启动配置 `ip_location.directory` 指定其他私有目录；默认值为部署根目录下的 `admin-server/ipdb`，相对路径也相对于部署根目录。自定义目录由运维自行同步，不受发布脚本管理。替换库或修改目录后重启 Admin 生效，不属于动态配置。
+离线数据目录按以下顺序选择，相对路径基于部署根目录。替换 IP 库或修改目录配置后重启 Admin。可通过 [地域分布接口](API.md) 的 `external_data` 检查当前实例实际加载的文件和底图状态。
+
+1. 非空 `ip_location.directory` 或 `geo.directory` 分别指定唯一目录。
+2. 非空 `external_data.directory` 指定唯一根目录，库和地图分别放入 `ipdb/` 和 `geo/`。
+3. 未指定时优先使用 `external-data/`。若 `ipdb/` 中没有任何上述库文件，则查找 `admin-server/ipdb/`。地图按文件回退到 `admin-server/geo/`，仅在目录或文件不存在时回退。符号链接、目录伪装返回 404，超限返回 413。
+
+发布脚本管理默认库目录和显式指定的旧库目录。其他自定义目录由运维自行维护。
 
 归属地只在 Admin 查询时解析，不参与注册、登录、心跳写入或鉴权。库缺失或损坏不影响 readiness；页面显示未知或库未配置，损坏原因见 Admin 日志。`127.0.0.1` 显示回环地址，内网地址不推测省市；若原始 IP 是代理地址，应先检查可信代理和转发头配置。
 
@@ -200,7 +206,7 @@ tar -czf /tmp/thing-connect-ipdb.tar.gz -C resources/ipdb qqwry.dat GeoLite2-Cit
 
 管理后台可选加载同源 GeoJSON。地图文件通过公开静态路径提供，部署方须先核验授权涵盖此种访问方式，确认最终展示内容与审图要求相符。不要在文件中写入密钥、IP 或业务明细。
 
-1. 在部署根目录下创建 `admin-server/geo/`，或用启动配置 `geo.directory` 指定目录。相对路径以部署根目录为基准，修改配置后重启 Admin。容器部署可将目录只读挂载到对应位置。
+1. 在部署根目录下创建 `external-data/geo/`，或用启动配置 `geo.directory` 指定目录。相对路径以部署根目录为基准，修改配置后重启 Admin。容器部署可将目录只读挂载到对应位置。
 2. 将可公开提供的 `china.json` 放入该目录。使用经度在前的 GeoJSON `FeatureCollection`，每个区域使用一个 `Polygon` 或 `MultiPolygon`，多块区域放在同一个多面中。`properties.name` 使用[服务端区划表](../../internal/iplocation/divisions.go)的全称。比对获准样图检查港澳台、钓鱼岛、南海诸岛、断续线和缩略框。客户端结构校验无法确认边界准确性。
 3. 如需角标，在同目录 `meta.json` 中用字符串 `source` 和 `approval` 分别填写核实的来源、适用于当前展示的审图标注。也可将地图放入 `china.json` 的 `geoJSON` 字段，并在同级提供这两项。独立元数据优先，未提供时页面不推断标注。
 4. 两个文件均须为 Admin 可读的 UTF-8 JSON 常规文件，每个最大 20 MiB。可将获准的天地图市级 GeoJSON 文件只读挂载为该目录下的 `china.json`。需要在线替换时建议挂载整个目录，避免单文件挂载继续引用旧文件。运维自行维护和备份，不纳入仓库、镜像或发布包。可原子替换文件，点击数据概览的“刷新”重新加载，无需重启。

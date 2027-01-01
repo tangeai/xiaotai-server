@@ -61,6 +61,7 @@ export type Summary = {
     ota: { latest: number; latest_rate: number | null; in_progress: number; failed: number };
   };
 };
+type DataSource = 'explicit' | 'external_data' | 'default' | 'legacy' | 'none';
 export type Geo = Record<
   'users' | 'devices',
   {
@@ -76,7 +77,12 @@ export type Geo = Record<
       ipdb_available: boolean;
     };
   }
->;
+> & {
+  external_data?: {
+    ipdb: { available: boolean; source: DataSource; loaded_files: string[]; partial: boolean };
+    geo: { available: boolean; has_meta: boolean; source: DataSource };
+  };
+};
 export const percent = (v: number | null) => (v == null ? '—' : (100 * v).toFixed(1) + '%');
 export const signed = (n: number) => (n > 0 ? '+' : '') + n.toLocaleString();
 export const presets = ['本月', '上月', '近 4 周', '近 8 周'] as const;

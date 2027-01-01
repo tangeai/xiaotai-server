@@ -32,6 +32,11 @@ func TestVoipCancellationScheduleLegacyRooms(t *testing.T) {
 	})
 	exec(`INSERT INTO device_share_invalidations(share_id,invalidated_at)
 		VALUES (?,TIMESTAMPADD(HOUR,-1,CURRENT_TIMESTAMP(6)))`, share)
+	// Compare like-for-like session timestamps, including when loc differs from MySQL.
+	var invalidated time.Time
+	if err := db.Get(&invalidated, "SELECT invalidated_at FROM device_share_invalidations WHERE share_id=?", share); err != nil {
+		t.Fatal(err)
+	}
 	for _, id := range []string{"first", "second"} {
 		exec(`INSERT INTO voip_shared_rooms(wx_app_id,room_id,device_id,wx_open_id,share_id,created_at,
 			cancel_pending_since,next_cancel_at,attempts)
@@ -69,7 +74,7 @@ func TestVoipCancellationScheduleLegacyRooms(t *testing.T) {
 		t.Fatalf("both rooms must be claimed, got first=%t second=%t", firstOK, secondOK)
 	}
 	first, second := firstValue.(voip.CancelRoom), secondValue.(voip.CancelRoom)
-	if first.Dispatches != 0 || second.Dispatches != 0 || time.Since(first.PendingSince) < 59*time.Minute {
+	if first.Dispatches != 0 || second.Dispatches != 0 || !first.PendingSince.Equal(invalidated) || !second.PendingSince.Equal(invalidated) {
 		t.Fatalf("legacy attempts or invalidation timestamp were not preserved correctly: %+v %+v", first, second)
 	}
 	if err := legacy.ConfirmEnded(ctx, "incorrect-device", app, first.RoomID); err != nil {

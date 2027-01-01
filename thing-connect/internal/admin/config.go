@@ -47,7 +47,12 @@ type GeoConfig struct {
 	Directory string `yaml:"directory"`
 }
 
+type ExternalDataConfig struct {
+	Directory string `yaml:"directory"`
+}
+
 type AppConfig struct {
+	ExternalData       ExternalDataConfig     `yaml:"external_data"`
 	Geo                GeoConfig              `yaml:"geo"`
 	OTAStorage         OTAStorageConfig       `yaml:"ota_storage"`
 	RecognitionStorage objstore.Config        `yaml:"recognition_storage"`

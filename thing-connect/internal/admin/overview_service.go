@@ -8,9 +8,9 @@ import (
 	"time"
 
 	"golang.org/x/sync/singleflight"
-)
 
-var beijing = time.FixedZone("CST", 8*3600)
+	"thing-connect/internal/tz"
+)
 
 type OverviewStore interface {
 	Snapshot(context.Context, time.Time, time.Time) (OverviewSnapshot, error)
@@ -30,65 +30,16 @@ type OverviewService struct {
 	locator  OverviewLocator
 	mu       sync.Mutex
 	cache    map[string]overviewEntry
+	limits   map[string]refreshWindow
+	shared   OverviewCache
 	group    singleflight.Group
-}
-type overviewEntry struct {
-	data    any
-	expires time.Time
 }
 
 func NewOverviewService(store OverviewStore, presence OverviewPresence, locator OverviewLocator) *OverviewService {
 	if store == nil || presence == nil || locator == nil {
 		panic("missing overview dependency")
 	}
-	return &OverviewService{store: store, presence: presence, locator: locator, cache: make(map[string]overviewEntry)}
-}
-
-func loadOverview[T any](ctx context.Context, s *OverviewService, key string, ttl time.Duration, refresh bool, query func(context.Context) (T, error)) (T, error) {
-	if !refresh {
-		s.mu.Lock()
-		cached := s.cache[key]
-		s.mu.Unlock()
-		if time.Now().Before(cached.expires) {
-			return cached.data.(T), nil
-		}
-	}
-	value, err, _ := s.group.Do(key, func() (any, error) {
-		s.mu.Lock()
-		e := s.cache[key]
-		s.mu.Unlock()
-		if !refresh && time.Now().Before(e.expires) {
-			return e.data, nil
-		}
-		shared, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
-		defer cancel()
-		data, err := query(shared)
-		if err != nil {
-			return nil, err
-		}
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		if len(s.cache) >= 128 {
-			for k, v := range s.cache {
-				if time.Now().After(v.expires) {
-					delete(s.cache, k)
-				}
-			}
-			if len(s.cache) >= 128 {
-				for k := range s.cache {
-					delete(s.cache, k)
-					break
-				}
-			}
-		}
-		s.cache[key] = overviewEntry{data, time.Now().Add(ttl)}
-		return data, nil
-	})
-	if err != nil {
-		var zero T
-		return zero, err
-	}
-	return value.(T), nil
+	return &OverviewService{store: store, presence: presence, locator: locator, cache: make(map[string]overviewEntry), limits: make(map[string]refreshWindow)}
 }
 
 type Breakdown struct {
@@ -179,14 +130,11 @@ func reported(v string) string {
 	}
 	return strings.TrimSpace(v)
 }
-func monday(t time.Time) time.Time {
-	t = t.In(beijing)
-	return time.Date(t.Year(), t.Month(), t.Day()-(int(t.Weekday())+6)%7, 0, 0, 0, 0, beijing)
-}
+
 func (s *OverviewService) Summary(ctx context.Context, refresh bool) (OverviewSummary, error) {
 	return loadOverview(ctx, s, "summary", 30*time.Second, refresh, func(ctx context.Context) (OverviewSummary, error) {
-		now := time.Now().In(beijing)
-		raw, err := s.store.Snapshot(ctx, monday(now), now)
+		now := time.Now().In(tz.Beijing)
+		raw, err := s.store.Snapshot(ctx, tz.StartOfBeijingWeek(now), now)
 		if err != nil {
 			return OverviewSummary{}, err
 		}

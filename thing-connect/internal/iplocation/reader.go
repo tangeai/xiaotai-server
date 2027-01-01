@@ -19,6 +19,7 @@ import (
 )
 
 type Reader struct {
+	partial   bool
 	mu        sync.RWMutex
 	city, asn *maxminddb.Reader
 	qq        *qqwry
@@ -54,6 +55,7 @@ func Open(directory string) (*Reader, error) {
 	} else {
 		r.qq = q
 	}
+	r.partial = len(errs) > 0
 	return r, errors.Join(errs...)
 }
 func (r *Reader) Close() error {
@@ -212,3 +214,28 @@ var placeAliases = map[string]string{"china": "中国", "hong kong": "香港", "
 
 // Qualified aliases distinguish homophones such as Suzhou in Jiangsu/Anhui.
 var cityAliases = map[string]string{"CN/GD/shenzhen": "深圳", "CN/GD/guangzhou": "广州", "CN/ZJ/hangzhou": "杭州", "CN/JS/nanjing": "南京", "CN/JS/suzhou": "苏州", "CN/AH/suzhou": "宿州", "CN/SC/chengdu": "成都", "CN/HB/wuhan": "武汉", "CN/SN/xi'an": "西安", "CN/FJ/xiamen": "厦门", "CN/FJ/fuzhou": "福州", "CN/SD/jinan": "济南", "CN/SD/qingdao": "青岛", "CN/BJ/beijing": "北京", "CN/SH/shanghai": "上海", "CN/TJ/tianjin": "天津", "CN/CQ/chongqing": "重庆"}
+
+func (r *Reader) Status() admin.IPDBStatus {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	files := []string{}
+	if r.qq != nil {
+		files = append(files, "qqwry.dat")
+	}
+	if r.city != nil {
+		files = append(files, "GeoLite2-City.mmdb")
+	}
+	if r.asn != nil {
+		files = append(files, "GeoLite2-ASN.mmdb")
+	}
+	return admin.IPDBStatus{LoadedFiles: files, Available: r.city != nil || r.qq != nil, Partial: r.partial}
+}
+
+func HasDatabase(dir string) bool {
+	for _, name := range []string{"qqwry.dat", "GeoLite2-City.mmdb", "GeoLite2-ASN.mmdb"} {
+		if info, err := os.Stat(filepath.Join(dir, name)); err == nil && info.Mode().IsRegular() {
+			return true
+		}
+	}
+	return false
+}

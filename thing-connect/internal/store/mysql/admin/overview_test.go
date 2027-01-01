@@ -3,25 +3,85 @@ package adminmysql
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	driver "github.com/go-sql-driver/mysql"
+	"github.com/jmoiron/sqlx"
 
 	"thing-connect/internal/admin"
 	"thing-connect/internal/store/mysql"
 	"thing-connect/internal/store/mysql/migrate"
 	"thing-connect/internal/testenv"
+	"thing-connect/internal/tz"
 )
 
 func TestOverviewBoundaries(t *testing.T) {
 	cfg := testenv.LoadConfigOrSkip(t, "../../../../tests/testdata/config.yaml")
 	db := testenv.OpenDBOrSkip(t, cfg)
 	t.Cleanup(func() { db.Close() })
+	verifyOverview(t, db)
+}
+
+func TestOverviewCrossTimezoneTopologies(t *testing.T) {
+	cfg := testenv.LoadConfigOrSkip(t, "../../../../tests/testdata/config.yaml")
+	for _, zone := range []string{"+00:00", "+08:00"} {
+		for _, loc := range []*time.Location{time.UTC, tz.Beijing} {
+			t.Run(zone+"/"+loc.String(), func(t *testing.T) {
+				dsn, err := driver.ParseDSN(cfg.Database.DSN)
+				if err != nil {
+					t.Fatal(err)
+				}
+				dsn.Loc = loc
+				if dsn.Params == nil {
+					dsn.Params = make(map[string]string)
+				}
+				dsn.Params["time_zone"] = "'" + zone + "'"
+				config := cfg.Database
+				config.DSN = dsn.FormatDSN()
+				db := testenv.OpenDatabaseOrSkip(t, config)
+				t.Cleanup(func() { db.Close() })
+				verifyOverview(t, db)
+				now := time.Now()
+				for i, delta := range []time.Duration{-time.Minute, time.Minute} {
+					id := fmt.Sprintf("overview175-%d", i)
+					if _, err := db.Exec("UPDATE call_rooms SET status='empty_grace',empty_deadline=? WHERE room_id=?", now.Add(delta), id); err != nil {
+						t.Fatal(err)
+					}
+				}
+				check := func() {
+					ids, err := mysql.NewRoomStore(db).DueRooms(context.Background(), 1000)
+					if err != nil || !slices.Contains(ids, "overview175-0") || slices.Contains(ids, "overview175-1") {
+						t.Fatal(ids, err)
+					}
+				}
+				check()
+				t.Cleanup(func() { db.Exec("DELETE FROM call_leases WHERE device_id LIKE 'overview175-%'") })
+				if _, err := db.Exec("INSERT INTO call_leases(device_id,room_id,session_id,assignment_version,state,expires_at) SELECT room_id,room_id,'test',1,'joined',empty_deadline FROM call_rooms WHERE room_id LIKE 'overview175-%'"); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := db.Exec("UPDATE call_rooms SET status='active',empty_deadline=NULL WHERE room_id LIKE 'overview175-%'"); err != nil {
+					t.Fatal(err)
+				}
+				check()
+			})
+		}
+	}
+}
+
+func verifyOverview(t *testing.T, db *sqlx.DB) {
 	if err := migrate.MigrateAdmin(db); err != nil {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	bj := time.FixedZone("CST", 8*3600)
+	var offset int
+	if err := db.Get(&offset, "SELECT TIMESTAMPDIFF(SECOND,UTC_TIMESTAMP(),NOW())"); err != nil {
+		t.Fatal(err)
+	}
+	stamp := func(t time.Time) string { return t.In(time.FixedZone("db", offset)).Format(time.DateTime) }
+	bj := tz.Beijing
 	at := time.Date(2037, 2, 2, 0, 0, 0, 0, bj)
 	before := at.Add(-time.Second)
 	store := NewOverview(db)
@@ -49,18 +109,18 @@ func TestOverviewBoundaries(t *testing.T) {
 	exec("INSERT INTO device_ota_state(device_id,board_model,target_release_id,current_version,current_build_number,status) VALUES('overview175-0','wrong',NULL,'1.0.0',1,'failed'),('overview175-1','other',NULL,'',1,'downloading'),('overview175-2','','overview175','',1,'idle')")
 	for i, ts := range []time.Time{before, at} {
 		id := fmt.Sprintf("overview175-%d", i)
-		exec("INSERT INTO users(email,password,created_at) VALUES(?,'',?)", id+"@example.invalid", ts.Local())
-		exec("INSERT INTO user_connection(user_id,registration_ip) SELECT id,'8.8.8.8' FROM users WHERE email=?", id+"@example.invalid")
-		exec("INSERT INTO call_rooms(room_id,room_code,owner_user_id,status,participant_limit,created_at) VALUES(?,'123456',1,'closed',5,?)", id, ts.Local())
+		exec("INSERT INTO users(email,password,created_at) VALUES(?,'',?)", id+"@example.invalid", stamp(ts))
+		exec("INSERT INTO user_connection(user_id,registration_ip,last_login_at) SELECT id,'8.8.8.8',? FROM users WHERE email=?", ts, id+"@example.invalid")
+		exec("INSERT INTO call_rooms(room_id,room_code,owner_user_id,status,participant_limit,created_at) VALUES(?,'123456',1,'closed',5,?)", id, ts)
 		exec("INSERT INTO recognition_task(device_id,request_id,bind_id,fingerprint,config_revision,month,units,charged,status,snapshot,created_at) VALUES(?,'a','','',1,'2037-02',1,TRUE,'done',JSON_OBJECT(),?),(?,'b','','',1,'2037-02',1,FALSE,'discarded',JSON_OBJECT(),?)", id, utcDate(ts), id, utcDate(ts))
 	}
 	for i := 0; i < 4; i++ {
 		id := fmt.Sprintf("overview175-%d", i)
-		exec("INSERT INTO device_bind(device_id,user_id,bind_time) VALUES(?,1,?)", id, at.Local())
-		exec("INSERT INTO device_bind_log(device_id,user_id,action,created_at) VALUES(?,1,1,?)", id, before.Local())
+		exec("INSERT INTO device_bind(device_id,user_id,bind_time) VALUES(?,1,?)", id, stamp(at))
+		exec("INSERT INTO device_bind_log(device_id,user_id,action,created_at) VALUES(?,1,1,?)", id, stamp(before))
 	}
-	exec("INSERT INTO device_connection(device_id,last_online_ip,last_online_at) VALUES('overview175-0','8.8.8.8',?)", at.Local())
-	exec("INSERT INTO device_bind_log(device_id,user_id,action,created_at) VALUES('overview175-dirty',1,2,?),('overview175-0',1,2,?),('overview175-0',1,1,?)", at.Local(), at.Local(), at.Local())
+	exec("INSERT INTO device_connection(device_id,last_online_ip,last_online_at) VALUES('overview175-0','8.8.8.8',?)", at)
+	exec("INSERT INTO device_bind_log(device_id,user_id,action,created_at) VALUES('overview175-dirty',1,2,?),('overview175-0',1,2,?),('overview175-0',1,1,?)", stamp(at), stamp(at), stamp(at))
 	for i, status := range []string{"accepted", "failed", "expired", "unknown", "unsubscribed", "cancelled", "queued"} {
 		exec("INSERT INTO push_delivery(event_id,user_id,device_id,device_name,bind_id,event_type,generation,template_id,grant_id,occurred_at,reference_id,started_at,status,next_at) VALUES(?,175,'overview175-0','','','','','','',NOW(),?,?,?,NOW())", 17500+i, fmt.Sprintf("overview175-%d", i), utcDate(at), status)
 	}
@@ -68,15 +128,20 @@ func TestOverviewBoundaries(t *testing.T) {
 		exec("INSERT INTO sms_delivery_log(requested_at_ms,phone_mask,purpose,status,reason) VALUES(?,'','',?,'overview175')", at.UnixMilli(), status)
 	}
 	for i := 0; i < 2; i++ {
-		if err := (mysql.FeatureUsage{DB: db}).AddDailyUsage(ctx, "ai_talk", map[int64]uint64{(at.Unix() + 28800) / 86400: 3}); err != nil {
+		if err := (mysql.FeatureUsage{DB: db}).AddDailyUsage(ctx, "ai_talk", map[int64]uint64{tz.BeijingDayIndex(at): 3}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	snapshot, err := store.Snapshot(ctx, at, at.Add(time.Hour))
+	now := at.Add(8*time.Hour - time.Second)
+	cutoff := now.Add(-24 * time.Hour)
+	for _, ts := range []time.Time{cutoff.Add(-time.Second), cutoff} {
+		exec("INSERT INTO device_bind_log(device_id,user_id,action,created_at) VALUES('overview175-old',1,1,?),('overview175-old',1,2,?)", stamp(ts), stamp(ts))
+	}
+	snapshot, err := store.Snapshot(ctx, at, now)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if snapshot.PushOK != 1 || snapshot.PushTotal != 5 || snapshot.SMSOK != 1 || snapshot.SMSTotal != 3 || snapshot.New != 1 || snapshot.Binds != 1 || snapshot.Unbinds != 2 {
+	if snapshot.Active != 1 || snapshot.Logins != 2 || snapshot.Pulse.Binds24H != 6 || snapshot.Pulse.Unbinds24H != 3 || snapshot.PushOK != 1 || snapshot.PushTotal != 5 || snapshot.SMSOK != 1 || snapshot.SMSTotal != 3 || snapshot.New != 1 || snapshot.Binds != 1 || snapshot.Unbinds != 2 {
 		t.Fatalf("snapshot %+v", snapshot)
 	}
 	got := map[string]string{}

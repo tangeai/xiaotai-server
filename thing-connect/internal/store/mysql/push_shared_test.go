@@ -72,8 +72,10 @@ func TestSharedAlarmLifecycle(t *testing.T) {
 		}
 	}
 	grant(guest, 60)
-	var now time.Time
-	must(db.Get(&now, "SELECT UTC_TIMESTAMP(6)"))
+	// A DATETIME scan would attach the driver's loc to a UTC wall clock.
+	var micros int64
+	must(db.Get(&micros, "SELECT CAST(UNIX_TIMESTAMP(CURRENT_TIMESTAMP(6))*1000000 AS SIGNED)"))
+	now := time.UnixMicro(micros).UTC()
 	send := func(name string, occurred time.Time, want string) {
 		t.Helper()
 		event := push.Event{ID: name + ":alarm", Device: device, Bind: bind, Kind: "alarm", LabelText: "测试", Registered: now, Occurred: occurred}
