@@ -13,7 +13,8 @@ import (
 )
 
 const voipNotificationDedupeTTL = 10 * time.Minute
-const voipNotificationProcessing = "processing"
+const voipNotificationProcessing = "processing:"
+const voipNotificationSending = "sending:"
 const voipNotificationComplete = "done"
 
 func voipNotificationKey(wxAppID, roomID string) string {
@@ -31,12 +32,12 @@ return deleted
 `
 
 func (s *Server) AcquireVoipNotification(
-	ctx context.Context, wxAppID, roomID string,
+	ctx context.Context, wxAppID, roomID, owner string,
 ) (bool, error) {
 	return s.rdb.SetNX(
 		ctx,
 		voipNotificationKey(wxAppID, roomID),
-		voipNotificationProcessing,
+		voipNotificationProcessing+owner,
 		voipNotificationDedupeTTL,
 	).Result()
 }
@@ -51,19 +52,44 @@ func (s *Server) IsVoipNotificationComplete(
 	return value == voipNotificationComplete, err
 }
 
-func (s *Server) CompleteVoipNotification(
-	ctx context.Context, wxAppID, roomID string,
-) error {
-	return s.rdb.Set(
-		ctx,
-		voipNotificationKey(wxAppID, roomID),
-		voipNotificationComplete,
-		voipNotificationDedupeTTL,
-	).Err()
+// Only the holder of the current reservation can cross the publish boundary.
+// Replaying a completion must not refresh a later room's deduplication window.
+const transitionNotification = `
+local current = redis.call("GET", KEYS[1])
+if current ~= ARGV[1] then
+  if current == "done" and ARGV[2] == "done" then return 1 end
+  return 0
+end
+redis.call("SET", KEYS[1], ARGV[2], "PX", ARGV[3])
+return 1`
+
+func (s *Server) transitionNotification(ctx context.Context, app, room, from, to string) error {
+	n, err := s.rdb.Eval(ctx, transitionNotification, []string{voipNotificationKey(app, room)}, from, to, voipNotificationDedupeTTL.Milliseconds()).Int()
+	if err != nil {
+		return err
+	}
+	if n != 1 {
+		return errors.New("voip notification reservation lost")
+	}
+	return nil
 }
 
-func (s *Server) ReleaseVoipNotification(ctx context.Context, wxAppID, roomID string) {
-	_ = s.rdb.Del(ctx, voipNotificationKey(wxAppID, roomID)).Err()
+func (s *Server) BeginVoipPublish(ctx context.Context, app, room, owner string) error {
+	return s.transitionNotification(ctx, app, room, voipNotificationProcessing+owner, voipNotificationSending+owner)
+}
+
+func (s *Server) CompleteVoipNotification(ctx context.Context, app, room, owner string) error {
+	return s.transitionNotification(ctx, app, room, voipNotificationSending+owner, voipNotificationComplete)
+}
+
+func (s *Server) ReleaseVoipNotification(ctx context.Context, app, room, owner string, sending bool) {
+	expected := voipNotificationProcessing + owner
+	if sending {
+		expected = voipNotificationSending + owner
+	}
+	if err := s.rdb.Eval(ctx, releaseCallGuardScript, []string{voipNotificationKey(app, room)}, expected).Err(); err != nil {
+		slog.WarnContext(ctx, "voip notification release failed")
+	}
 }
 
 // ReleaseOutgoingCallGuards ends the HTTP duplicate-request window once the

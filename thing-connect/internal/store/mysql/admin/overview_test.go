@@ -164,7 +164,8 @@ func TestOverviewProfileFallback(t *testing.T) {
 		exec("UPDATE device_profile SET profile=? WHERE device_id='ov175profile'", raw)
 	}
 	const nulls = `{"hardware":{"board_model":null,"chip_model":null,"hw_rev":null},"firmware_version":null,"firmware_family":null,"build_number":null}`
-	for _, raw := range []string{nulls, `{}`, `{"hardware":{"board_model":42,"chip_model":{},"hw_rev":false},"firmware_version":[],"firmware_family":true,"build_number":"3"}`, `{"hardware":{"board_model":" ","chip_model":" ","hw_rev":" "},"firmware_version":" ","firmware_family":" ","build_number":2.5}`} {
+	const placeholders = `{"hardware":{"board_model":" NULL ","chip_model":"NuLl"},"firmware_version":"null","firmware_family":" nUlL "}`
+	for _, raw := range []string{nulls, placeholders, `{}`, `{"hardware":{"board_model":42,"chip_model":{},"hw_rev":false},"firmware_version":[],"firmware_family":true,"build_number":"3"}`, `{"hardware":{"board_model":" ","chip_model":" ","hw_rev":" "},"firmware_version":" ","firmware_family":" ","build_number":2.5}`} {
 		set(raw)
 		check("Board175X", "资源芯片", "固件A", true)
 	}
@@ -179,8 +180,28 @@ func TestOverviewProfileFallback(t *testing.T) {
 	check("Board175X", "资源芯片", "固件a", false)
 	set(strings.Replace(valid, "系列A", "系列a", 1))
 	check("Board175X", "资源芯片", "固件A", false)
-	set(nulls)
+	set(placeholders)
+	exec("UPDATE device_ota_state SET board_model='goodboard',chip_model='goodchip' WHERE device_id='ov175profile'")
+	check("GOODBOARD", "goodchip", "通用", false)
+	exec("INSERT INTO device_bind_log(device_id,user_id,action,created_at) VALUES('ov175profile',1,1,NOW())")
+	t.Cleanup(func() { db.Exec("DELETE FROM device_bind_log WHERE device_id='ov175profile'") })
+	verifyHistory := func(want string) {
+		now := time.Now()
+		got := "missing"
+		_, err := NewOverview(db).History(context.Background(), now.AddDate(0, 0, -7), now, now.AddDate(0, 0, 1), func(e admin.BindingEvent) {
+			if e.Device == "ov175profile" {
+				got = e.Board
+			}
+		})
+		if err != nil || got != want {
+			t.Fatal("history", got, err)
+		}
+	}
+	verifyHistory("GOODBOARD")
 	exec("DELETE FROM device_ota_state WHERE device_id='ov175profile'")
+	check("", "", "", false)
+	verifyHistory("")
+	set(nulls)
 	check("", "", "", false)
 }
 

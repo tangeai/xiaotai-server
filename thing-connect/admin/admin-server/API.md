@@ -270,7 +270,7 @@ Admin 按设备返回状态：
 | `pulse` | `available_pool` 可分配设备，`binds_24h`、`unbinds_24h` 为绑定、解绑次数，`voip_authorized` 为有有效授权的在绑设备数，`cleanup_pending` 为待清理任务，`failed_admin_jobs` 为异常管理任务 |
 | `pulse.push_delivery_rate_7d` | 近 7 日推送 accepted 数除以 accepted、failed、expired、unknown、unsubscribed 总数 |
 | `pulse.sms_acceptance_rate_7d` | 近 7 日短信 accepted 数除以 accepted、rejected、unconfirmed 总数 |
-| `hardware` | `firmware_versions`、`chip_models`、`board_models` 分别为在绑设备的固件、芯片、板型分布，空值归入“未上报” |
+| `hardware` | `firmware_versions`、`chip_models`、`board_models` 分别为在绑设备的固件、芯片、板型分布，设备档案的板型、芯片、固件版本和系列遇到空值或去除两端空格后等于 `null`（忽略大小写）时使用后备资料，缺少资料归入“未上报” |
 | `hardware.ota` | `latest`、`latest_rate` 为版本与构建号均匹配同板型、芯片和固件系列最近公开发布版本的设备数及占比。优先匹配硬件修订号，无对应发布时取通用版本。`in_progress` 为下载、校验或重启中，`failed` 含失败和回滚 |
 
 ### 周报

@@ -33,7 +33,8 @@ import (
 )
 
 type sharedAuthBroker struct {
-	rooms map[string]int
+	rooms      map[string]int
+	publishErr error
 }
 
 func (b *sharedAuthBroker) PublishContext(_ context.Context, topic string, _ byte, payload any) error {
@@ -41,6 +42,7 @@ func (b *sharedAuthBroker) PublishContext(_ context.Context, topic string, _ byt
 		envelope := payload.(map[string]any)
 		fields := envelope["payload"].(map[string]any)
 		b.rooms[fields["wx_room_id"].(string)]++
+		return b.publishErr
 	}
 	return nil
 }
@@ -340,6 +342,43 @@ func TestSharedDeviceWeChatAuthorization(t *testing.T) {
 	}
 	login(other, "other")
 	request(http.MethodPost, "/user/shared-call-ticket", userJWT(other), miniTicketBody, apiresp.ErrForbidden)
+	// Drop the completion request or its response while retaining real Redis state.
+	fault := new(completionFault)
+	rdb.AddHook(fault)
+	for _, tc := range []struct {
+		room       string
+		failures   int
+		afterWrite bool
+		replay     int
+	}{
+		{"qa-before-write", 1, false, 0}, {"qa-after-write", 1, true, 0}, {"qa-persistent", 2, false, wechat.ErrCodeWxaPushToDeviceFailed}, {"qa-lost-ack", 2, true, 0},
+	} {
+		key := voipNotificationKey(app, tc.room)
+		fault.key, fault.remaining, fault.after = key, tc.failures, tc.afterWrite
+		initial := usage
+		for i, code := range []int{0, tc.replay} {
+			postCallback("owner-openid", tc.room, `{"room_type":"voice"}`, code)
+			state, err := rdb.Get(ctx, key).Result()
+			ttl := rdb.TTL(ctx, key).Val()
+			sending := strings.HasPrefix(state, voipNotificationSending)
+			if sending {
+				state = "sending"
+			}
+			t.Logf("room=%s callback=%d state=%s ttl=%v publishes=%d usage=%d code=%d", tc.room, i+1, state, ttl, broker.rooms[tc.room], usage-initial, code)
+			if err != nil || fault.remaining != 0 || ttl < 9*time.Minute || broker.rooms[tc.room] != 1 || usage-initial != 1 || sending != (tc.replay != 0) || (!sending && state != "done") {
+				t.Fatal("unsafe completion replay", err)
+			}
+		}
+	}
+	broker.publishErr = context.DeadlineExceeded
+	initial := usage
+	for i := 0; i < 2; i++ {
+		postCallback("owner-openid", "qa-unknown", `{"room_type":"voice"}`, wechat.ErrCodeWxaPushToDeviceFailed)
+	}
+	broker.publishErr = nil
+	if broker.rooms["qa-unknown"] != 1 || usage != initial || !strings.HasPrefix(rdb.Get(ctx, voipNotificationKey(app, "qa-unknown")).Val(), voipNotificationSending) {
+		t.Fatal("uncertain MQTT dispatch replayed")
+	}
 	beforeMini := usage
 	postCallback("owner-openid", "owner-mini-room", `{"room_type":"voice"}`, 0)
 	logs := postCallback("second-openid", "malformed-mini-room", "private-unparseable-payload", wechat.ErrCodeWxaUnexpectedAction)

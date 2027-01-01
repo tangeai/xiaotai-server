@@ -14,7 +14,7 @@ type Overview struct{ db *sqlx.DB }
 
 func NewOverview(db *sqlx.DB) *Overview { return &Overview{db} }
 
-const profileBoard = `CASE WHEN JSON_TYPE(p.profile->'$.hardware.board_model')='STRING' THEN NULLIF(TRIM(p.profile->>'$.hardware.board_model'),'') END`
+const profileBoard = `CASE WHEN JSON_TYPE(p.profile->'$.hardware.board_model')='STRING' AND LOWER(TRIM(p.profile->>'$.hardware.board_model')) <> 'null' THEN NULLIF(TRIM(p.profile->>'$.hardware.board_model'),'') END`
 const boardSource = ` LEFT JOIN device_profile p ON p.device_id=d.device_id
  LEFT JOIN device_ota_state o ON o.device_id=d.device_id
  LEFT JOIN ota_firmware_releases target ON target.id=o.target_release_id
@@ -24,9 +24,9 @@ const boardName = `COALESCE(br.model,UPPER(` + profileBoard + `),UPPER(NULLIF(TR
 
 const hardwareQuery = `WITH hardware AS (
  SELECT d.device_id,` + boardName + ` AS board,
- COALESCE(CASE WHEN JSON_TYPE(p.profile->'$.hardware.chip_model')='STRING' THEN NULLIF(TRIM(p.profile->>'$.hardware.chip_model'),'') END,NULLIF(TRIM(o.chip_model),''),br.chip,fallback.chip,'') AS chip,
- COALESCE(CASE WHEN JSON_TYPE(p.profile->'$.firmware_version')='STRING' THEN NULLIF(TRIM(p.profile->>'$.firmware_version'),'') END,o.current_version,'') AS firmware,
- COALESCE(CASE WHEN JSON_TYPE(p.profile->'$.firmware_family')='STRING' THEN NULLIF(TRIM(p.profile->>'$.firmware_family'),'') END,o.firmware_family,'') AS family,
+ COALESCE(CASE WHEN JSON_TYPE(p.profile->'$.hardware.chip_model')='STRING' AND LOWER(TRIM(p.profile->>'$.hardware.chip_model')) <> 'null' THEN NULLIF(TRIM(p.profile->>'$.hardware.chip_model'),'') END,NULLIF(TRIM(o.chip_model),''),br.chip,fallback.chip,'') AS chip,
+ COALESCE(CASE WHEN JSON_TYPE(p.profile->'$.firmware_version')='STRING' AND LOWER(TRIM(p.profile->>'$.firmware_version')) <> 'null' THEN NULLIF(TRIM(p.profile->>'$.firmware_version'),'') END,o.current_version,'') AS firmware,
+ COALESCE(CASE WHEN JSON_TYPE(p.profile->'$.firmware_family')='STRING' AND LOWER(TRIM(p.profile->>'$.firmware_family')) <> 'null' THEN NULLIF(TRIM(p.profile->>'$.firmware_family'),'') END,o.firmware_family,'') AS family,
  COALESCE(CASE WHEN JSON_TYPE(p.profile->'$.build_number') IN ('INTEGER','UNSIGNED INTEGER')
  THEN CAST(p.profile->>'$.build_number' AS UNSIGNED) END,o.current_build_number) AS build,
  COALESCE(CASE WHEN JSON_TYPE(p.profile->'$.hardware.hw_rev')='STRING' THEN NULLIF(TRIM(p.profile->>'$.hardware.hw_rev'),'') END,NULLIF(TRIM(o.hw_rev),''),'') AS hw_rev,
