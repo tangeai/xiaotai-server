@@ -32,6 +32,19 @@ type geoAccumulator struct {
 func newAccumulator() *geoAccumulator {
 	return &geoAccumulator{provinces: map[string]int{}, cities: map[string]int{}, countries: map[string]int{}}
 }
+func regionKind(p GeoPlace) string {
+	switch p.Province {
+	case "香港特别行政区", "澳门特别行政区", "台湾省":
+		return "hmt"
+	case "":
+		if p.Country != "" {
+			return "overseas"
+		}
+		return "unknown"
+	default:
+		return "domestic"
+	}
+}
 func (g *geoAccumulator) add(p GeoPlace, n int) {
 	if n == 0 {
 		return
@@ -40,8 +53,8 @@ func (g *geoAccumulator) add(p GeoPlace, n int) {
 	switch {
 	case p.Province != "":
 		g.provinces[p.Province] += n
-		switch p.Province {
-		case "香港特别行政区", "澳门特别行政区", "台湾省":
+		switch regionKind(p) {
+		case "hmt":
 			g.Coverage.HMT += n
 		default:
 			g.Coverage.Domestic += n

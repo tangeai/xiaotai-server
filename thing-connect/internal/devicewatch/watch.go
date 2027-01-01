@@ -12,6 +12,7 @@ var (
 )
 
 type Credential struct {
+	DeviceID        string
 	IsOwner         bool
 	BindingRevision int64
 	DeviceName      string
@@ -40,7 +41,7 @@ func (s *Service) Open(ctx context.Context, device string, actor int64) (Credent
 	}
 	cred, err := s.store.Open(ctx, device, actor)
 	if err == nil && s.RecordOpen != nil {
-		s.RecordOpen(device, cred.IsOwner)
+		s.RecordOpen(cred.DeviceID, cred.IsOwner)
 	}
 	return cred, err
 }

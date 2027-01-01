@@ -88,7 +88,7 @@ func TestDeviceWatchChecksCurrentAccessOnEveryOpen(t *testing.T) {
 	allow := func(user int64) {
 		t.Helper()
 		before := opens
-		c, err := watching.Open(ctx, deviceID, user)
+		c, err := watching.Open(ctx, "device-watch-qa", user)
 		if ownerRole != (user == owner) || opens != before+1 {
 			t.Error("watch not counted")
 		}
