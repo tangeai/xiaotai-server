@@ -177,14 +177,15 @@ func TestGetCallProfiles(t *testing.T) {
 		}
 	}
 	db := openTestDB(t)
-	audio, video := uniqueDevID(), uniqueDevID()
-	ids := []string{audio, video, video, "", uniqueDevID()}
+	prefix := uniqueDevID()
+	audio, video := prefix+"a", prefix+"v"
+	ids := []string{audio, video, video, "", prefix + "m"}
 	for id, raw := range map[string]string{
-		audio:         `{"call":{"audio_rate":8000}}`,
-		video:         `{"call":{"up_video_mt":"H265/h264","down_video_mt":["mjpeg","none"]},"stream":{"controls":[]}}`,
-		uniqueDevID(): `{"voip":{"up_video_mt":"h264"}}`,
-		uniqueDevID(): `{"call":null}`,
-		uniqueDevID(): `{"call":{"connection_proof_v1":true}}`,
+		audio:        `{"call":{"audio_rate":8000}}`,
+		video:        `{"call":{"up_video_mt":"H265/h264","down_video_mt":["mjpeg","none"]},"stream":{"controls":[]}}`,
+		prefix + "o": `{"voip":{"up_video_mt":"h264"}}`,
+		prefix + "n": `{"call":null}`,
+		prefix + "p": `{"call":{"connection_proof_v1":true}}`,
 	} {
 		if _, err := db.Exec("INSERT INTO device_profile(device_id,profile) VALUES(?,?)", id, raw); err != nil {
 			t.Fatal(err)
