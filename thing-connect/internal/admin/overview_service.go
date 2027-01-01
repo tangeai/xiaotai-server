@@ -15,7 +15,7 @@ import (
 type OverviewStore interface {
 	Snapshot(context.Context, time.Time, time.Time) (OverviewSnapshot, error)
 	Report(context.Context, ReportWindow, func(BindingEvent)) (OverviewHistory, error)
-	GeoBuckets(context.Context, string, time.Time, time.Time) (map[GeoBucket]int, bool, error)
+	GeoBuckets(context.Context, string, time.Time, time.Time, time.Time) (map[GeoBucket]int, bool, error)
 	Locations(context.Context, time.Time, time.Time) ([]IPCount, error)
 }
 type OverviewPresence interface {

@@ -90,7 +90,7 @@ func (s *OverviewService) Geo(ctx context.Context, start, end time.Time, refresh
 			scope, from, to = "eod", today, today.AddDate(0, 0, 1)
 		}
 		if !refresh || today.Before(from) || !today.Before(to) {
-			buckets, available, err := s.store.GeoBuckets(ctx, scope, from, to)
+			buckets, available, err := s.store.GeoBuckets(ctx, scope, from, to, today)
 			if err != nil {
 				return nil, err
 			}

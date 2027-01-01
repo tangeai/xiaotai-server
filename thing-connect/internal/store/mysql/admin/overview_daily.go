@@ -3,6 +3,7 @@ package adminmysql
 import (
 	"context"
 	"database/sql"
+	"strings"
 	"time"
 
 	"github.com/jmoiron/sqlx"
@@ -10,7 +11,11 @@ import (
 	"thing-connect/internal/tz"
 )
 
-func (s *Overview) GeoBuckets(ctx context.Context, scope string, from, to time.Time) (map[admin.GeoBucket]int, bool, error) {
+func (s *Overview) GeoBuckets(ctx context.Context, scope string, from, to, today time.Time) (map[admin.GeoBucket]int, bool, error) {
+	expected := int(to.Sub(from) / (24 * time.Hour))
+	if expected <= 0 {
+		return nil, false, nil
+	}
 	tx, err := s.db.BeginTxx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
 		return nil, false, err
@@ -19,8 +24,8 @@ func (s *Overview) GeoBuckets(ctx context.Context, scope string, from, to time.T
 	a, b := from.Format(time.DateOnly), to.Format(time.DateOnly)
 	var days int
 	// A day with no new subjects legitimately has no "new" rows.
-	err = tx.GetContext(ctx, &days, `SELECT COUNT(*) FROM admin_stats_daily_overview WHERE stat_date>=? AND stat_date<? AND geo_ipdb_available=1`, a, b)
-	if err != nil || days != int(to.Sub(from)/(24*time.Hour)) {
+	err = tx.GetContext(ctx, &days, `SELECT COUNT(*) FROM admin_stats_daily_overview WHERE stat_date>=? AND stat_date<? AND geo_ipdb_available=1 AND (is_finalized=1 OR stat_date=?)`, a, b, today.Format(time.DateOnly))
+	if err != nil || days != expected {
 		return nil, false, err
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT subject_type,region_kind,country,province,city,SUM(item_count)
@@ -51,7 +56,7 @@ func reportDate(d time.Time) time.Time {
 func readDays(ctx context.Context, tx *sqlx.Tx, q admin.ReportWindow, h *admin.OverviewHistory) error {
 	h.Days = map[time.Time]*admin.ReportDay{}
 	from, to := q.Previous.Format(time.DateOnly), q.End.Format(time.DateOnly)
-	rows, err := tx.QueryContext(ctx, `SELECT stat_date,new_users,binds_count,unbinds_count,eod_bound_devices,wau_users,wau_devices,
+	rows, err := tx.QueryContext(ctx, `SELECT stat_date,is_finalized,new_users,binds_count,unbinds_count,eod_bound_devices,wau_users,wau_devices,
  push_accepted,push_terminal_total,sms_accepted,sms_submitted_total FROM admin_stats_daily_overview WHERE stat_date>=? AND stat_date<?`, from, to)
 	if err != nil {
 		return err
@@ -59,12 +64,18 @@ func readDays(ctx context.Context, tx *sqlx.Tx, q admin.ReportWindow, h *admin.O
 	defer rows.Close()
 	for rows.Next() {
 		var date time.Time
+		var finalized bool
 		var n int
 		d := &admin.ReportDay{}
-		if err := rows.Scan(&date, &n, &d.Binds, &d.Unbinds, &d.BoundDevices, &d.WeeklyUsers, &d.WeeklyDevices, &d.PushOK, &d.PushTotal, &d.SMSOK, &d.SMSTotal); err != nil {
+		if err := rows.Scan(&date, &finalized, &n, &d.Binds, &d.Unbinds, &d.BoundDevices, &d.WeeklyUsers, &d.WeeklyDevices, &d.PushOK, &d.PushTotal, &d.SMSOK, &d.SMSTotal); err != nil {
 			return err
 		}
 		day := reportDate(date)
+		// A nil entry marks a partial archive. Ignore its recognition details too.
+		if day.Before(q.Today) && !finalized {
+			h.Days[day] = nil
+			continue
+		}
 		h.Days[day] = d
 		h.Users[day] = n
 	}
@@ -93,7 +104,7 @@ func prepareDays(ctx context.Context, tx *sqlx.Tx, c reportClock, q admin.Report
 				missing[day] = h.Days[day]
 			}
 		}
-		return liveDeliveries(ctx, tx, q.Start, q.End, missing)
+		return liveDeliveries(ctx, tx, q.Start, q.End, q.Today, missing)
 	}
 	liveToday := q.Refresh || h.Days[q.Today] == nil
 	if liveToday && !q.Today.Before(q.Start) && q.Today.Before(q.End) {
@@ -163,7 +174,7 @@ func todayOverview(ctx context.Context, tx *sqlx.Tx, c reportClock, day time.Tim
 	}
 	h.Users[day] = users
 	h.Days[day] = d
-	if err := liveDeliveries(ctx, tx, day, end, map[time.Time]*admin.ReportDay{day: d}); err != nil {
+	if err := liveDeliveries(ctx, tx, day, end, day, map[time.Time]*admin.ReportDay{day: d}); err != nil {
 		return err
 	}
 	rows, err := tx.QueryContext(ctx, "SELECT "+boardName+" AS board,COUNT(*) FROM device_bind d "+boardSource+" WHERE d.user_id>0 GROUP BY 1")
@@ -178,6 +189,7 @@ func todayOverview(ctx context.Context, tx *sqlx.Tx, c reportClock, day time.Tim
 		if err := rows.Scan(&name, &n); err != nil {
 			return err
 		}
+		name = strings.TrimSpace(name)
 		if name == "" {
 			name = "未上报"
 		}
@@ -187,15 +199,22 @@ func todayOverview(ctx context.Context, tx *sqlx.Tx, c reportClock, day time.Tim
 	return rows.Err()
 }
 
-func liveDeliveries(ctx context.Context, tx *sqlx.Tx, start, end time.Time, days map[time.Time]*admin.ReportDay) error {
-	for _, d := range days {
-		d.PushOK, d.PushTotal = new(int), new(int)
+func liveDeliveries(ctx context.Context, tx *sqlx.Tx, start, end, today time.Time, days map[time.Time]*admin.ReportDay) error {
+	pushStart := today.AddDate(0, 0, -6)
+	if start.After(pushStart) {
+		pushStart = start
+	}
+	for day, d := range days {
+		d.PushOK, d.PushTotal = nil, nil
+		if !day.Before(pushStart) {
+			d.PushOK, d.PushTotal = new(int), new(int)
+		}
 		d.SMSOK, d.SMSTotal = 0, 0
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT DATE(started_at+INTERVAL 8 HOUR),1,COUNT(IF(status='accepted',1,NULL)),COUNT(*) FROM push_delivery
  WHERE started_at>=? AND started_at<? AND status IN ('accepted','failed','expired','unknown','unsubscribed') GROUP BY 1
  UNION ALL SELECT DATE(TIMESTAMPADD(SECOND,requested_at_ms DIV 1000+28800,'1970-01-01 00:00:00')),0,COUNT(IF(status='accepted',1,NULL)),COUNT(*) FROM sms_delivery_log
- WHERE requested_at_ms>=? AND requested_at_ms<? AND status IN ('accepted','rejected','unconfirmed') GROUP BY 1`, utcDate(start), utcDate(end), start.UnixMilli(), end.UnixMilli())
+ WHERE requested_at_ms>=? AND requested_at_ms<? AND status IN ('accepted','rejected','unconfirmed') GROUP BY 1`, utcDate(pushStart), utcDate(end), start.UnixMilli(), end.UnixMilli())
 	if err != nil {
 		return err
 	}

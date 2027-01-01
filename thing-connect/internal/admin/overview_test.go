@@ -38,7 +38,7 @@ func (f *overviewFixture) Snapshot(context.Context, time.Time, time.Time) (Overv
 	f.reads.Add(1)
 	return OverviewSnapshot{OverviewSummary: OverviewSummary{Unbinds: 1}, Devices: []OverviewDevice{{Board: "A", Status: "failed"}, {Board: "A", Status: "rebooting"}, {}}}, nil
 }
-func (f *overviewFixture) GeoBuckets(context.Context, string, time.Time, time.Time) (map[GeoBucket]int, bool, error) {
+func (f *overviewFixture) GeoBuckets(context.Context, string, time.Time, time.Time, time.Time) (map[GeoBucket]int, bool, error) {
 	return nil, false, nil
 }
 func (f *overviewFixture) Report(_ context.Context, q ReportWindow, visit func(BindingEvent)) (OverviewHistory, error) {
@@ -324,5 +324,79 @@ func TestOverviewActivityNullHTTP(t *testing.T) {
 		if v, ok := body.Data.Activity[key]; !ok || v != nil {
 			t.Fatal(w.Body.String())
 		}
+	}
+}
+
+func TestOverviewDeviceUsageBoundary(t *testing.T) {
+	since := "2026-06-01"
+	day, _ := time.ParseInLocation(time.DateOnly, since, tz.Beijing)
+	features := reportFeatures(since)
+	if len(features) != 7 {
+		t.Fatal(features)
+	}
+	before := deviceUsage(features, nil, day)
+	after := deviceUsage(features, map[string]int{"device_call": 3}, day.AddDate(0, 0, 1))
+	for i, f := range features {
+		if f.Unit != "台" || f.SubjectType != "device" || i > 0 && features[i-1].SortOrder >= f.SortOrder {
+			t.Fatal(f)
+		}
+		if f.Key == "ai_recognition" {
+			if f.Since != nil || *before[f.Key] != 0 {
+				t.Fatal(f)
+			}
+		} else if f.Since == nil || *f.Since != since || before[f.Key] != nil {
+			t.Fatal(f)
+		}
+		want := 0
+		if f.Key == "device_call" {
+			want = 3
+		}
+		if after[f.Key] == nil || *after[f.Key] != want {
+			t.Fatal(f)
+		}
+	}
+}
+
+func TestOverviewWeekAddDay(t *testing.T) {
+	w := OverviewWeek{PushOK: new(int), PushTotal: new(int)}
+	n := 4
+	wau := int64(7)
+	d := ReportDay{BindingDay: BindingDay{Binds: 2, Unbinds: 1, BoundDevices: 4, Boards: map[string]int{"B": 4}}, WeeklyUsers: &wau, PushOK: &n, PushTotal: &n, SMSOK: 2, SMSTotal: 3}
+	w.addDay(&d, true, false)
+	if w.Bound != 0 || w.WeeklyUsers != nil || *w.PushOK != 4 || *w.PushTotal != 4 {
+		t.Fatal(w)
+	}
+	d.PushOK = nil
+	w.addDay(&d, true, true)
+	d.PushOK = &n
+	w.addDay(&d, false, false)
+	if w.Binds != 4 || w.Unbinds != 2 || w.Bound != 4 || w.Boards[0].Name != "B" || *w.WeeklyUsers != 7 || w.PushOK != nil || w.PushTotal != nil || w.SMSOK != 6 || w.SMSTotal != 9 {
+		t.Fatal(w)
+	}
+}
+
+type archivedGeoFixture struct{ overviewFixture }
+
+func (f *archivedGeoFixture) GeoBuckets(_ context.Context, scope string, _, _, _ time.Time) (map[GeoBucket]int, bool, error) {
+	return map[GeoBucket]int{{Scope: scope, Subject: "user", GeoPlace: GeoPlace{Country: "美国"}}: 8}, true, nil
+}
+func TestOverviewGeoRefresh(t *testing.T) {
+	f := new(archivedGeoFixture)
+	s := NewOverviewService(f, f, f)
+	today := tz.StartOfBeijingDay(time.Now())
+	var zero time.Time
+	for _, tc := range []struct {
+		a, b          time.Time
+		refresh, live bool
+	}{
+		{zero, zero, false, false}, {zero, zero, true, true}, {today, today.AddDate(0, 0, 1), false, false}, {today, today.AddDate(0, 0, 1), true, true}, {today.AddDate(0, 0, -1), today, true, false},
+	} {
+		g, err := s.Geo(context.Background(), tc.a, tc.b, tc.refresh)
+		if err != nil || tc.live && g["users"].Total != 10 || !tc.live && g["users"].Coverage.Overseas != 8 {
+			t.Fatal(tc, g, err)
+		}
+	}
+	if f.reads.Load() != 2 {
+		t.Fatal(f.reads.Load())
 	}
 }
