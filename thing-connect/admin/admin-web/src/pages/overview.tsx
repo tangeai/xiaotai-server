@@ -1,124 +1,98 @@
-import { Card, Col, Collapse, Descriptions, Empty, Row, Space, Statistic, Table } from 'antd';
+import { useState } from 'react';
+import { Button, Empty, Segmented, Space, Skeleton } from 'antd';
+import { DownloadOutlined } from '@ant-design/icons';
 import { api } from '../api';
-import { VoIPCancellationStatus } from './voip-cancellation-status';
+import { RefreshButton, formatTime, pageTitle, useLoad } from '../shared/admin-ui';
+import { Metrics, Panel, Hardware } from './overview/summary';
+import { Filters, Growth, UsagePanel } from './overview/weekly';
+import { Operations, type Status } from './overview/operations';
+import { Geography } from './overview/geo';
 import {
-  RefreshButton,
-  formatTime,
-  ServiceVersion,
-  pageTitle as title,
-  serviceStatusTag as statusTag,
-  useLoad,
-  type AnyRow,
-} from '../shared/admin-ui';
-import { auditActionName, resourceName, serviceName } from '../shared/admin-metadata';
-
+  exportWeekly,
+  interval,
+  type Dates,
+  type Weekly,
+  type Summary,
+  type Geo,
+} from './overview/report';
+import './overview/style.css';
+function pending(loading: boolean, label: string) {
+  return loading ? <Skeleton active /> : <Empty description={label + '不可用，请刷新重试'} />;
+}
 export function OverviewPage() {
-  const [data, loading, reload] = useLoad(
-    () => api<{ services: AnyRow[]; metrics: AnyRow; recent_audits: AnyRow[] }>('/services/status'),
-    [],
+  const [revision, refresh] = useState(0);
+  const [query, update] = useState(() => ({ dates: interval('近 8 周'), revision: 0 }));
+  const [scope, change] = useState({ range: false, revision: 0 });
+  const [mode, set] = useState('用户与绑定增长');
+  const { dates } = query;
+  const period = 'start_date=' + dates[0] + '&end_date=' + dates[1];
+  const [summary, busy] = useLoad(
+    () => api<Summary>('/overview/summary?refresh=' + Number(revision > 0)),
+    [revision],
   );
-  const metrics = data?.metrics || {};
+  const [status, checking] = useLoad(() => api<Status>('/services/status'), [revision]);
+  const [weekly, loading] = useLoad(
+    () =>
+      api<Weekly>('/overview/weekly?' + period + '&refresh=' + Number(revision > query.revision)),
+    [revision, query],
+  );
+  const [geo, locating] = useLoad(
+    () =>
+      api<Geo>(
+        '/overview/geo?scope=' +
+          (scope.range ? 'range&' + period : 'all') +
+          '&refresh=' +
+          Number(revision > scope.revision && (!scope.range || revision > query.revision)),
+      ),
+    [revision, scope, scope.range ? query : null],
+  );
   return (
-    <>
-      {title(
+    <div className="ov">
+      {pageTitle(
         '数据概览',
-        '业务指标与各服务的跨主机实例状态',
-        <RefreshButton onClick={reload} loading={loading} />,
+        '统计生成时间 ' + formatTime(summary?.as_of),
+        <Space wrap>
+          <Button
+            icon={<DownloadOutlined />}
+            disabled={!weekly?.weeks.length || loading}
+            onClick={() => weekly && exportWeekly(weekly.weeks)}
+          >
+            导出周报 CSV
+          </Button>
+          <RefreshButton
+            loading={busy || checking || loading || locating}
+            onClick={() => refresh((v) => v + 1)}
+          />
+        </Space>,
       )}
-      <Row gutter={[16, 16]} className="form-alert">
-        {[
-          ['用户总数', metrics.user_count],
-          ['已绑定设备', metrics.bound_devices],
-          ['可用设备池', metrics.available_pool],
-          ['24 小时绑定', metrics.binds_24h],
-          ['24 小时解绑', metrics.unbinds_24h],
-          ['待清理任务', metrics.cleanup_pending],
-          ['异常任务', metrics.failed_admin_jobs],
-        ].map(([label, value]) => (
-          <Col xs={12} md={6} xl={6} key={String(label)}>
-            <Card loading={loading}>
-              <Statistic title={label} value={value ?? '—'} />
-            </Card>
-          </Col>
-        ))}
-      </Row>
-      {!loading && !data && <Empty description="概览数据暂不可用，请刷新重试" />}
-      <Row gutter={[16, 16]}>
-        {(data?.services || []).map((service) => (
-          <Col xs={24} md={12} xl={8} key={service.service}>
-            <Card
-              loading={loading}
-              title={serviceName(service.service)}
-              extra={statusTag(service.status)}
-            >
-              <Space size="large">
-                <Statistic title="实例数" value={service.instance_count} />
-                <Statistic title="健康实例" value={service.healthy_count} />
-              </Space>
-              <Collapse
-                ghost
-                items={(service.instances || []).map((x: AnyRow) => ({
-                  key: x.instance_id,
-                  label: x.instance_id,
-                  children: (
-                    <Descriptions
-                      size="small"
-                      column={1}
-                      items={[
-                        {
-                          key: 'node',
-                          label: '节点 / 区域',
-                          children: [x.node, x.zone].filter(Boolean).join(' / ') || '—',
-                        },
-                        {
-                          key: 'version',
-                          label: '程序版本',
-                          children: <ServiceVersion version={x.version} commit={x.commit} />,
-                        },
-                        ...(service.service === 'voip-server' && x.dependencies?.share_call_cancel
-                          ? [
-                              {
-                                key: 'share_call_cancel',
-                                label: '共享通话撤销',
-                                children: <VoIPCancellationStatus instance={x} />,
-                              },
-                            ]
-                          : []),
-                        {
-                          key: 'revision',
-                          label: '各项配置版本',
-                          children:
-                            Object.entries(x.config_revision || {})
-                              .map(([key, value]) => `${key}: r${value}`)
-                              .join('；') || '未上报',
-                        },
-                      ]}
-                    />
-                  ),
-                }))}
-              />
-            </Card>
-          </Col>
-        ))}
-      </Row>
-      <Card title="最近管理操作" className="recent-audits">
-        <Table
-          scroll={{ x: 900 }}
-          rowKey="id"
-          size="small"
-          pagination={false}
-          dataSource={data?.recent_audits}
-          columns={[
-            { title: '时间', dataIndex: 'created_at', render: formatTime },
-            { title: '管理员', render: (_, r) => r.email || `#${r.admin_user_id || '—'}` },
-            { title: '操作', dataIndex: 'action', render: (v: string) => auditActionName(v) },
-            {
-              title: '对象',
-              render: (_, r) => `${resourceName(r.resource_type)} ${r.resource_id}`,
-            },
-          ]}
+      {summary ? <Metrics s={summary} /> : pending(busy, '经营与硬件数据')}
+      <Panel
+        title="按自然周增长与开发板型号明细"
+        extra={<Segmented options={['用户与绑定增长', '开发板放量']} value={mode} onChange={set} />}
+      >
+        <Filters
+          dates={dates}
+          loading={loading}
+          submit={(dates: Dates) => update({ dates, revision })}
         />
-      </Card>
-    </>
+        <aside>
+          北京时间 · 周一至周日，首尾按实际区间截断　<b>{dates.join(' 至 ')}</b>
+        </aside>
+        {weekly ? (
+          <Growth weeks={weekly.weeks} stack={mode === '开发板放量'} />
+        ) : (
+          pending(loading, '周报')
+        )}
+      </Panel>
+      {weekly && <UsagePanel report={weekly} />}
+      {summary && <Hardware s={summary} />}
+      <Geography
+        geo={geo}
+        loading={locating}
+        range={scope.range}
+        toggle={(range) => change({ range, revision })}
+      />
+      {status ? <Operations data={status} /> : pending(checking, '运维数据')}
+    </div>
   );
 }

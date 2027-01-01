@@ -27,6 +27,7 @@ module.exports = async (page, allowedPaths) => {
   else if(p==='/me/navigation'||p==='/menus') data=p==='/menus'?{items:menus}:{menus:allowedPaths?menus.filter(m=>m.menu_type!==2||allowedPaths.includes(m.path)):menus};
   else if(p==='/permissions') data={permissions:['*']};
   else if(method!=='GET') data={...state,id:1,revision:2,job_id:1};
+  else if(['/overview/summary','/overview/weekly','/overview/geo'].includes(p)) data=require('./overview-fixture.cjs')[p.split('/')[2]];
   else if(p==='/services/status') data={services:['device-server','user-server','voip-server','ai-server','call-server','recognition-server'].map(service),metrics:{user_count:1234,bound_devices:10000,available_pool:500,binds_24h:120,unbinds_24h:5,cleanup_pending:0,failed_admin_jobs:2},recent_audits:[{id:1,created_at:time,email:admin.email,action:'config.publish',resource_type:'config',resource_id:'web.site'}]};
   else if(/^\/services\/.+\/status$/.test(p)) data=service(p.split('/')[2]);
   else if(p==='/users') data=paged(user);

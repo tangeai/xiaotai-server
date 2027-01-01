@@ -11,7 +11,7 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "postbuild": "node scripts/site-assets.mjs",
-    "test": "node --experimental-strip-types --test src/api-client.test.ts src/error-feedback.test.ts src/password-policy.test.ts src/setup.test.ts src/pages/configuration/config-status.test.ts src/pages/access/hierarchy.test.ts",
+    "test": "node --experimental-strip-types --test src/api-client.test.ts src/error-feedback.test.ts src/password-policy.test.ts src/setup.test.ts src/pages/configuration/config-status.test.ts src/pages/access/hierarchy.test.ts src/pages/overview/report.test.ts",
     "check": "npm run format:check && npm run check:ui && npm test && npm run build",
     "format": "prettier --write src scripts vite.config.ts",
     "format:check": "prettier --check src scripts vite.config.ts",
@@ -24,6 +24,7 @@
     "@ant-design/v5-patch-for-react-19": "1.0.3",
     "antd": "^5.27.0",
     "dayjs": "^1.11.18",
+    "echarts": "~5.6.0",
     "react": "^19.1.1",
     "react-dom": "^19.1.1",
     "react-router-dom": "^7.8.2"
