@@ -25,6 +25,7 @@ import (
 	"thing-connect/internal/dynamicconfig"
 	"thing-connect/internal/logging"
 	"thing-connect/internal/mqttc"
+	"thing-connect/internal/presence/redisview"
 	"thing-connect/internal/queuehealth"
 	"thing-connect/internal/requestguard"
 	"thing-connect/internal/room"
@@ -90,7 +91,8 @@ func main() {
 	profiles := mysqlstore.NewCallProfileStore(sqlDB)
 	callNotifier := mqttc.NewCallNotifier(broker)
 	callNotifier.SetCallProfiles(profiles)
-	calls := callservice.NewService(callRooms, callNotifier)
+	view := redisview.DeviceList{Client: rdb}
+	calls := callservice.NewService(callservice.NewPresenceProbe(broker.Ping, view.CoversMissing), callRooms, callNotifier)
 	callHTTP := callhandler.NewServer(cfg, sqlDB, calls, broker, devStore, mysqlstore.NewCallCleanupStore(sqlDB), mysqlstore.NewVoipAuthorizations(sqlDB))
 	remarks := voip.NewRemarks(mysqlstore.NewVoipRemarkStore(sqlDB), mqttc.NewRemarkNotifier(broker))
 	callHTTP.SetRemarks(remarks)
@@ -171,7 +173,7 @@ func main() {
 	if err != nil {
 		log.Fatalf("service status: %v", err)
 	}
-	reporter.SetMetrics(servicestatus.MergeMetrics(broker.Metrics, backlog.Metrics, callBacklog.Metrics, guard.Metrics, servicestatus.PoolMetrics(sqlDB, rdb)))
+	reporter.SetMetrics(servicestatus.MergeMetrics(calls.Metrics, broker.Metrics, backlog.Metrics, callBacklog.Metrics, guard.Metrics, servicestatus.PoolMetrics(sqlDB, rdb)))
 	backlogDone := make(chan struct{})
 	go func() { defer close(backlogDone); backlog.Run(statusCtx) }()
 	callBacklogDone := make(chan struct{})

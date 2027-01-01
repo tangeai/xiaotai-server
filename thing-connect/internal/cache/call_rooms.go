@@ -50,6 +50,29 @@ end
 local function now_ms()
  local t=redis.call('TIME'); return tonumber(t[1])*1000+math.floor(tonumber(t[2])/1000)
 end
+local active='call:rooms:active'
+local function schedule(id,at)
+ redis.call('ZADD',active,at,id)
+end
+local function unschedule(id)
+ redis.call('ZREM',active,id)
+end
+local function due(id,now)
+ local score=redis.call('ZSCORE',active,id)
+ return score and tonumber(score)<=now
+end
+local function online(device)
+ return (redis.call('GET','online:sn_'..device) or '')~=''
+end
+local function offline_since(id,field,is_online,now)
+ local key='room:'..id
+ if is_online then
+  redis.call('HDEL',key,field)
+  return nil
+ end
+ redis.call('HSETNX',key,field,now)
+ return tonumber(redis.call('HGET',key,field))
+end
 local function enqueue(r,target,kind,from,payload)
  local at=now_ms()
  local id=r.room_id..':'..redis.call('INCR','call:outbox:sequence')
@@ -61,6 +84,7 @@ local function enqueue(r,target,kind,from,payload)
  redis.call('INCR','call:outbox:count')
 end
 local function release(r)
+ unschedule(r.room_id)
  unlock(r.caller,r.room_id)
  unlock(r.answered_by,r.room_id)
  local winner=redis.call('GET','room:'..r.room_id..':answered')
@@ -76,7 +100,8 @@ end
 local function room_ttl(id)
  return redis.call('PTTL','room:'..id)
 end
-local function insert_room(r,offline,ttl)
+local function insert_room(r,offline,ttl,interval)
+ schedule(r.room_id,now_ms()+interval)
  local key='room:'..r.room_id
  redis.call('HSET',key,'caller',r.caller,'targets',cjson.encode(r.targets),'status','active','answered_by','','call_type',r.call_type,'created_at',r.created_at)
  if r.proof_required then redis.call('HSET',key,'proof_required','1') end
@@ -88,7 +113,16 @@ end
 local function require_proof(id)
  redis.call('HSET','room:'..id,'proof_required','1')
 end
-local function save_answer(id,actor,ttl)
+local function save_answer(id,caller,actor,ttl,interval)
+ redis.call('PEXPIRE','room:'..id,ttl)
+ local owner=owned_room(caller)
+ if owner==id then
+  redis.call('PEXPIRE','room:lock:'..caller,ttl)
+ elseif not owner then
+  redis.call('SET','room:lock:'..caller,id,'PX',ttl)
+ end
+ redis.call('DEL','room:'..id..':rejected_by')
+ schedule(id,now_ms()+interval)
  redis.call('SET','room:lock:'..actor,id,'PX',ttl)
  redis.call('SET','room:'..id..':answered',actor,'PX',ttl)
  redis.call('HSET','room:'..id,'status','answered','answered_by',actor)
@@ -105,7 +139,7 @@ end
 `
 
 var createCallRoom = redis.NewScript(callRoomPrelude + call.RoomTransitions + `
-return create_room(cjson.decode(ARGV[1]),cjson.decode(ARGV[2]),tonumber(ARGV[3]))
+return create_room(cjson.decode(ARGV[1]),cjson.decode(ARGV[2]),tonumber(ARGV[3]),tonumber(ARGV[4]))
 `)
 var getCallRoom = redis.NewScript(callRoomPrelude + `
 local r=room(ARGV[1])
@@ -120,7 +154,7 @@ if not r then unlock(ARGV[1],id); return '' end
 return cjson.encode(r)
 `)
 var answerCallRoom = redis.NewScript(callRoomPrelude + call.RoomTransitions + `
-return answer_room(ARGV[1],ARGV[2],ARGV[3],ARGV[4]=='1')
+return answer_room(ARGV[1],ARGV[2],ARGV[3],ARGV[4]=='1',tonumber(ARGV[5]),tonumber(ARGV[6]))
 `)
 var endCallRoom = redis.NewScript(callRoomPrelude + call.RoomTransitions + `
 return end_room(ARGV[1],ARGV[2],ARGV[3]=='1',ARGV[4])
@@ -136,8 +170,8 @@ var rejectCallRoom = redis.NewScript(callRoomPrelude + call.RoomTransitions + `
 return reject_room(ARGV[1],ARGV[2],ARGV[3])
 `)
 
-func (s *CallRooms) Create(ctx context.Context, r call.Room, offline []string, ttl time.Duration) (string, error) {
-	if ttl <= 0 {
+func (s *CallRooms) Create(ctx context.Context, r call.Room, offline []string, p call.RoomPolicy) (string, error) {
+	if p.RingTTL < time.Millisecond || p.ReapInterval < time.Millisecond {
 		return "", fmt.Errorf("call rooms: invalid TTL")
 	}
 	body, err := json.Marshal(r)
@@ -151,7 +185,7 @@ func (s *CallRooms) Create(ctx context.Context, r call.Room, offline []string, t
 	if err != nil {
 		return "", err
 	}
-	return createCallRoom.Run(ctx, s.client, []string{"room:" + r.RoomID}, body, rejected, ttl.Milliseconds()).Text()
+	return createCallRoom.Run(ctx, s.client, []string{"room:" + r.RoomID}, body, rejected, p.RingTTL.Milliseconds(), p.ReapInterval.Milliseconds()).Text()
 }
 func (s *CallRooms) read(ctx context.Context, script *redis.Script, args ...interface{}) (*call.Room, error) {
 	raw, err := script.Run(ctx, s.client, nil, args...).Text()
@@ -188,9 +222,12 @@ func (s *CallRooms) transition(ctx context.Context, script *redis.Script, args [
 	}
 	return json.Unmarshal([]byte(raw), out)
 }
-func (s *CallRooms) Answer(ctx context.Context, id, caller, self string, proofRequired bool) (call.AnswerResult, error) {
+func (s *CallRooms) Answer(ctx context.Context, id, caller, self string, proofRequired bool, p call.RoomPolicy) (call.AnswerResult, error) {
 	var out call.AnswerResult
-	err := s.transition(ctx, answerCallRoom, []interface{}{id, caller, self, proofRequired}, &out)
+	if p.AnsweredTTL < time.Millisecond || p.ReapInterval < time.Millisecond {
+		return out, fmt.Errorf("call rooms: invalid answered TTL or interval")
+	}
+	err := s.transition(ctx, answerCallRoom, []interface{}{id, caller, self, proofRequired, p.AnsweredTTL.Milliseconds(), p.ReapInterval.Milliseconds()}, &out)
 	return out, err
 }
 func (s *CallRooms) End(ctx context.Context, id, self string, callerOnly bool, reason string) (*call.Room, error) {
@@ -210,5 +247,21 @@ func (s *CallRooms) EndCurrent(ctx context.Context, device string, revision int6
 func (s *CallRooms) Reject(ctx context.Context, id, self, reason string) (call.RejectResult, error) {
 	var out call.RejectResult
 	err := s.transition(ctx, rejectCallRoom, []interface{}{id, self, reason}, &out)
+	return out, err
+}
+
+var dueCallRooms = redis.NewScript(callRoomPrelude + `
+return redis.call('ZRANGEBYSCORE',active,'-inf',now_ms(),'LIMIT',0,ARGV[1])
+`)
+var reapCallRoom = redis.NewScript(callRoomPrelude + call.RoomTransitions + `
+return reap_room(ARGV[1],tonumber(ARGV[2]),tonumber(ARGV[3]))
+`)
+
+func (s *CallRooms) DueRooms(ctx context.Context, limit int) ([]string, error) {
+	return dueCallRooms.Run(ctx, s.client, nil, limit).StringSlice()
+}
+func (s *CallRooms) ReapRoom(ctx context.Context, id string, p call.RoomPolicy) (call.ReapResult, error) {
+	var out call.ReapResult
+	err := s.transition(ctx, reapCallRoom, []any{id, p.OfflineGrace.Milliseconds(), p.ReapInterval.Milliseconds()}, &out)
 	return out, err
 }

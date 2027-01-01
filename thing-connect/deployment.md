@@ -736,10 +736,24 @@ Device、User、VoIP、AI、Call、Recognition 和 Push 七个业务服务可以
 **排空核验方法**
 
 - 以 Call 实际使用的 Redis 主库和 DB 为准。用只读连接分别执行 `SCAN 0 MATCH room:d_roomid_* COUNT 200` 和 `SCAN 0 MATCH room:lock:* COUNT 200`，每次带返回游标继续到 0，空页也要继续。
-- 对去重结果用 `TYPE` 区分房间主键 `room:d_roomid_<32位十六进制串>`（hash，用 `HGET <键> status` 核对 `active`、`answered`）和辅助键 `:answered`、`:rejected_by`。锁为 string，值是房间 ID。用 `PTTL <键>` 看实际剩余毫秒，-2 表示键已消失，-1 或异常类型须排查。建房按当时的 `call.room_policy` 中 `room_ttl_hours` 设置期限，接听沿用剩余时间。
+- 对去重结果用 `TYPE` 区分房间主键 `room:d_roomid_<32位十六进制串>`（hash，用 `HGET <键> status` 核对 `active`、`answered`）和辅助键 `:answered`、`:rejected_by`。锁为 string，值是房间 ID。用 `PTTL <键>` 看实际剩余毫秒，-2 表示键已消失，-1 或异常类型须排查。期限见[设备互呼房间策略](#设备互呼房间策略)。
 - 封流后连续两次完整扫描确认房间与锁均为零，残留辅助键须查明原因。不要用 MySQL 多人对讲表 `call_rooms`、连接凭据或通知队列推算设备互呼房间数。
 - 结合全链路请求开始与结束记录或代理的逐路由活动请求统计，核对已转发请求的服务端完成情况。客户端断开、代理超时或重试时，须另外核对原请求在服务端已结束。核对每台 Call 封流后连续更新的服务状态，两个 POST 同属 `request_upstream_active`，该采样值应归零。它还包含其他写请求，不能单独证明排空。检查 `call_notification_backlog_measured_at_ms` 持续更新、`call_notification_pending` 归零及 `call_notification_outbox` 健康。只有访问日志完成行、一次零值或过期心跳时不能放行。
 - 此窗口只针对 Call。整站 `update`、Compose `down` 会影响其他服务，不能用于仅 Call 的停机窗口。按现有托管方式单独更换 Call 制品并保留入口控制。若还需整站更新或数据库迁移，另行安排相应窗口，确保脚本的自动启动或失败恢复不会绕过隔离。
+
+#### 设备互呼房间策略
+
+在 Admin 的 `call-server` 命名空间发布 `call.room_policy`，运行中生效。未发布时读取 Call YAML 的 `service` 同名字段。已发布的配置只含 `room_ttl_hours` 时，其余两项采用下表默认值。
+
+| 整数字段 | 默认值 | 范围与生效时机 |
+|---|---|---|
+| `ring_ttl_seconds` | 90 | 15–600 秒，须短于通话上限。建房时设置房间、主叫锁及预拒接集合期限 |
+| `room_ttl_hours` | 12 | 至少 1 小时。首次接听时为房间、双方锁和接听记录设置期限，删除拒接集合。重复接听不续期 |
+| `offline_grace_seconds` | 60 | 15–3600 秒，设为 0 关闭离线回收。检查已接听房间时，双方按各自首次观测到的离线时间计时，恢复在线即清除对应计时 |
+
+`call:rooms:active` 是按 Redis 时钟调度的有序集合，成员为房间 ID，分数为下次检查的 Unix 毫秒时间。每实例每 5 秒检查最多 64 间，单轮超时 10 秒。释放时移除成员，自然过期的成员在检查时清理，不能按集合大小判断是否排空。
+
+任一方连续离线达到宽限期时释放房间和双方锁。设备在线记录有 150 秒有效期，宽限期从观测到记录缺失或为空时开始计算。MQTT 断连、Device 在线状态覆盖不足或 Redis 查询失败时暂停回收。查看服务状态中的 `call_rooms_reclaimed_total` 和 `call_reap_skipped_total`，跳过次数持续增长时检查 Call 的 MQTT、Redis 和 Device 的在线状态上报。
 
 #### 选择发布版本
 

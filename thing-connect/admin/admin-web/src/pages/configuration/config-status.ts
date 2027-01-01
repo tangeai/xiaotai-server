@@ -62,9 +62,9 @@ export function commonServiceRows(services: ServiceStatusRow[] | undefined) {
   });
 }
 
-export function sendLimitValues(key: string, defaults: unknown, value: unknown) {
+export function configFormValues(key: string, defaults: unknown, value: unknown) {
   if (
-    !['sms.send_rate_limit', 'email.send_rate_limit'].includes(key) ||
+    !['sms.send_rate_limit', 'email.send_rate_limit', 'call.room_policy'].includes(key) ||
     !defaults ||
     typeof defaults !== 'object' ||
     !value ||

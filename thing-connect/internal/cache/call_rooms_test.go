@@ -30,6 +30,15 @@ func newRoomFixture(t *testing.T) *roomFixture {
 	f := &roomFixture{cache.NewCallRooms(rdb), rdb, "test-call-" + uuid.NewString() + ":"}
 	t.Cleanup(func() {
 		ctx := context.Background()
+		active, err := rdb.ZRange(ctx, "call:rooms:active", 0, -1).Result()
+		if err != nil {
+			t.Error(err)
+		}
+		for _, id := range active {
+			if strings.HasPrefix(id, f.prefix) {
+				rdb.ZRem(ctx, "call:rooms:active", id)
+			}
+		}
 		ids, err := rdb.ZRange(ctx, "call:outbox:age", 0, -1).Result()
 		if err != nil {
 			t.Error(err)
@@ -74,7 +83,7 @@ func (f *roomFixture) create(t *testing.T, id, caller string, targets ...string)
 	for _, target := range targets {
 		r.Targets = append(r.Targets, f.prefix+target)
 	}
-	existing, err := f.store.Create(context.Background(), r, nil, time.Hour)
+	existing, err := f.store.Create(context.Background(), r, nil, call.DefaultRoomPolicy())
 	if err != nil || existing != "" {
 		t.Fatalf("create: existing=%s err=%v", existing, err)
 	}
@@ -92,14 +101,14 @@ func TestCallRoomsStaleEndPreservesNewOwnership(t *testing.T) {
 	f := newRoomFixture(t)
 	ctx := context.Background()
 	old := f.create(t, "old", "a", "b")
-	if _, err := f.store.Answer(ctx, old.RoomID, old.Caller, old.Targets[0], false); err != nil {
+	if _, err := f.store.Answer(ctx, old.RoomID, old.Caller, old.Targets[0], false, call.DefaultRoomPolicy()); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.store.End(ctx, old.RoomID, old.Caller, false, "hangup"); err != nil {
 		t.Fatal(err)
 	}
 	newer := f.create(t, "new", "a", "b")
-	if _, err := f.store.Answer(ctx, newer.RoomID, newer.Caller, newer.Targets[0], false); err != nil {
+	if _, err := f.store.Answer(ctx, newer.RoomID, newer.Caller, newer.Targets[0], false, call.DefaultRoomPolicy()); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.store.End(ctx, old.RoomID, old.Caller, false, "hangup"); !errors.Is(err, call.ErrNotFound) {
@@ -129,7 +138,11 @@ func TestCallRoomsAnswerCancelRace(t *testing.T) {
 		r := f.create(t, uuid.NewString(), "caller", "callee")
 		start := make(chan struct{})
 		errs := make(chan error, 2)
-		go func() { <-start; _, err := f.store.Answer(ctx, r.RoomID, r.Caller, r.Targets[0], false); errs <- err }()
+		go func() {
+			<-start
+			_, err := f.store.Answer(ctx, r.RoomID, r.Caller, r.Targets[0], false, call.DefaultRoomPolicy())
+			errs <- err
+		}()
 		go func() { <-start; _, err := f.store.End(ctx, r.RoomID, r.Caller, true, "hangup"); errs <- err }()
 		close(start)
 		for n := 0; n < 2; n++ {
@@ -161,7 +174,7 @@ func TestCallRoomsConcurrentWinnersAndIdempotentRetry(t *testing.T) {
 		wg.Add(1)
 		go func(id string) {
 			defer wg.Done()
-			res, err := f.store.Answer(ctx, r.RoomID, r.Caller, id, false)
+			res, err := f.store.Answer(ctx, r.RoomID, r.Caller, id, false, call.DefaultRoomPolicy())
 			results <- res
 			errs <- err
 		}(target)
@@ -187,7 +200,7 @@ func TestCallRoomsConcurrentWinnersAndIdempotentRetry(t *testing.T) {
 		t.Fatalf("successes=%d winner=%q", successes, winner)
 	}
 	before := f.rdb.PTTL(ctx, "room:"+r.RoomID).Val()
-	again, err := f.store.Answer(ctx, r.RoomID, r.Caller, winner, false)
+	again, err := f.store.Answer(ctx, r.RoomID, r.Caller, winner, false, call.DefaultRoomPolicy())
 	if err != nil || again.First || again.Previous != nil {
 		t.Fatalf("not idempotent: %+v %v", again, err)
 	}
@@ -211,7 +224,10 @@ func TestCallRoomsConcurrentSwitchKeepsSingleOwner(t *testing.T) {
 	b := f.create(t, "b", "caller-b", "callee")
 	errs := make(chan error, 2)
 	for _, r := range []call.Room{a, b} {
-		go func(r call.Room) { _, err := f.store.Answer(ctx, r.RoomID, r.Caller, r.Targets[0], false); errs <- err }(r)
+		go func(r call.Room) {
+			_, err := f.store.Answer(ctx, r.RoomID, r.Caller, r.Targets[0], false, call.DefaultRoomPolicy())
+			errs <- err
+		}(r)
 	}
 	for i := 0; i < 2; i++ {
 		if err := <-errs; err != nil {
@@ -293,7 +309,7 @@ func TestCallRoomsEndCurrentMatchesUnboundEnd(t *testing.T) {
 	}
 
 	answered := f.create(t, "answered", "caller-2", "c", "d")
-	if _, err := f.store.Answer(ctx, answered.RoomID, answered.Caller, answered.Targets[0], false); err != nil {
+	if _, err := f.store.Answer(ctx, answered.RoomID, answered.Caller, answered.Targets[0], false, call.DefaultRoomPolicy()); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.store.EndCurrent(ctx, answered.Targets[0], 1); err != nil {
@@ -335,7 +351,7 @@ func TestRoomProofSurvivesProfileReplacement(t *testing.T) {
 	p := &proofProfile{}
 	proofs := call.NewConnectionProofs(f.store, p)
 	r := call.Room{RoomID: f.prefix + "proof", Caller: f.prefix + "caller", Targets: []string{f.prefix + "peer"}, CallType: "audio", ProofRequired: true}
-	if _, err := f.store.Create(ctx, r, nil, time.Minute); err != nil {
+	if _, err := f.store.Create(ctx, r, nil, call.DefaultRoomPolicy()); err != nil {
 		t.Fatal(err)
 	}
 	stored, err := f.store.Get(ctx, r.RoomID)
@@ -361,7 +377,7 @@ func TestConcurrentProofUpgradeFencesStaleAnswers(t *testing.T) {
 	key := "room:" + r.RoomID
 	ttl := f.rdb.PTTL(ctx, key).Val()
 	answer := func(required bool) (call.AnswerResult, error) {
-		return f.store.Answer(ctx, r.RoomID, r.Caller, r.Targets[0], required)
+		return f.store.Answer(ctx, r.RoomID, r.Caller, r.Targets[0], required, call.DefaultRoomPolicy())
 	}
 	var wg sync.WaitGroup
 	for _, required := range []bool{true, false, true, false} {
@@ -384,7 +400,7 @@ func TestConcurrentProofUpgradeFencesStaleAnswers(t *testing.T) {
 	if res, err := answer(true); err != nil || res.First || !res.Room.ProofRequired {
 		t.Fatal(res, err)
 	}
-	if left := f.rdb.PTTL(ctx, key).Val(); left <= 0 || left > ttl {
+	if left := f.rdb.PTTL(ctx, key).Val(); left <= ttl || left > call.DefaultRoomPolicy().AnsweredTTL {
 		t.Fatal(left)
 	}
 }
@@ -393,7 +409,7 @@ func TestLegacyAnsweredRoomRetainsObservedGrant(t *testing.T) {
 	f := newRoomFixture(t)
 	ctx := context.Background()
 	r := f.create(t, "legacyproof", "caller", "peer")
-	if _, err := f.store.Answer(ctx, r.RoomID, r.Caller, r.Targets[0], false); err != nil {
+	if _, err := f.store.Answer(ctx, r.RoomID, r.Caller, r.Targets[0], false, call.DefaultRoomPolicy()); err != nil {
 		t.Fatal(err)
 	}
 	proofs := call.NewConnectionProofs(f.store, &proofProfile{})
@@ -407,7 +423,7 @@ func TestLegacyAnsweredRoomRetainsObservedGrant(t *testing.T) {
 	if err := f.rdb.Del(ctx, "call:connection-proof:"+r.RoomID).Err(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.store.Answer(ctx, r.RoomID, r.Caller, r.Targets[0], false); !errors.Is(err, call.ErrForbidden) {
+	if _, err := f.store.Answer(ctx, r.RoomID, r.Caller, r.Targets[0], false, call.DefaultRoomPolicy()); !errors.Is(err, call.ErrForbidden) {
 		t.Fatal(err)
 	}
 }
@@ -420,7 +436,7 @@ func TestCallRoomsDelayedWeakAnswerAcrossProofUpgradeAndHangup(t *testing.T) {
 	r := f.create(t, "delayed", "caller", "peer")
 	peer := r.Targets[0]
 	answer := func(required bool) (call.AnswerResult, error) {
-		return f.store.Answer(ctx, r.RoomID, r.Caller, peer, required)
+		return f.store.Answer(ctx, r.RoomID, r.Caller, peer, required, call.DefaultRoomPolicy())
 	}
 	if first, err := answer(false); err != nil || !first.First || first.Room.ProofRequired {
 		t.Fatalf("legacy answer: %+v %v", first, err)
@@ -478,7 +494,7 @@ func TestCallRoomsDelayedWeakAnswerAcrossProofUpgradeAndHangup(t *testing.T) {
 		t.Fatalf("room or ownership survived hangup: %d %v", n, err)
 	}
 	next := f.create(t, "replacement", "caller", "peer")
-	if res, err := f.store.Answer(ctx, next.RoomID, next.Caller, peer, false); err != nil || !res.First || res.Room.ProofRequired {
+	if res, err := f.store.Answer(ctx, next.RoomID, next.Caller, peer, false, call.DefaultRoomPolicy()); err != nil || !res.First || res.Room.ProofRequired {
 		t.Fatalf("replacement: %+v %v", res, err)
 	}
 	for _, required := range []bool{snapshot.ProofRequired, true} {
@@ -490,6 +506,65 @@ func TestCallRoomsDelayedWeakAnswerAcrossProofUpgradeAndHangup(t *testing.T) {
 		current, err := f.store.Current(ctx, id)
 		if err != nil || current == nil || current.RoomID != next.RoomID || current.ProofRequired || current.AnsweredBy != peer {
 			t.Fatalf("replacement ownership: %+v %v", current, err)
+		}
+	}
+}
+
+func callPresenceOK(context.Context) (bool, error) { return true, nil }
+
+func TestCallRoomsOwnershipAndTTLUpgrade(t *testing.T) {
+	ctx := context.Background()
+	f := newRoomFixture(t)
+	other := f.create(t, "other", "unrelated", "target")
+	for _, owner := range []string{other.RoomID, f.prefix + "missing"} {
+		a := owner + "-a"
+		if err := f.rdb.Set(ctx, "room:lock:"+a, owner, time.Hour).Err(); err != nil {
+			t.Fatal(err)
+		}
+		r := call.Room{RoomID: owner + "-new", Caller: a, Targets: []string{owner + "-b", owner + "-c"}, CallType: "audio"}
+		p := call.RoomPolicy{RingTTL: time.Second, AnsweredTTL: time.Minute, ReapInterval: time.Second}
+		if existing, err := f.store.Create(ctx, r, r.Targets[1:], p); err != nil || existing != "" {
+			t.Fatal(existing, err)
+		}
+		key := "room:" + r.RoomID
+		for _, k := range []string{key, "room:lock:" + a, key + ":rejected_by"} {
+			if ttl := f.rdb.PTTL(ctx, k).Val(); ttl <= 0 || ttl > p.RingTTL {
+				t.Fatal(k, ttl)
+			}
+		}
+		if err := f.rdb.Del(ctx, "room:lock:"+a).Err(); err != nil {
+			t.Fatal(err)
+		}
+		if owner == other.RoomID {
+			if err := f.rdb.Set(ctx, "room:lock:"+a, owner, time.Hour).Err(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		b := r.Targets[0]
+		if res, err := f.store.Answer(ctx, r.RoomID, a, b, false, p); err != nil || !res.First {
+			t.Fatal(res, err)
+		}
+		if f.rdb.Exists(ctx, key+":rejected_by").Val() != 0 {
+			t.Fatal("rejection retained")
+		}
+		keys := []string{key, key + ":answered", "room:lock:" + b}
+		if owner == other.RoomID {
+			if f.lock(t, a) != owner {
+				t.Fatal("replaced newer lock")
+			}
+		} else {
+			if f.lock(t, a) != r.RoomID {
+				t.Fatal("missing lock not repaired")
+			}
+			keys = append(keys, "room:lock:"+a)
+		}
+		for _, k := range keys {
+			if ttl := f.rdb.PTTL(ctx, k).Val(); ttl <= p.RingTTL || ttl > p.AnsweredTTL {
+				t.Fatal(k, ttl)
+			}
+		}
+		if existing, err := f.store.Create(ctx, call.Room{Caller: b, RoomID: f.prefix + "blocked"}, nil, p); err != nil || existing != r.RoomID {
+			t.Fatal(existing, err)
 		}
 	}
 }

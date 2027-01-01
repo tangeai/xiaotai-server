@@ -50,6 +50,19 @@ func (r DeviceList) ReadSnapshot(ctx context.Context, ids []string) (Snapshot, e
 	return snapshot, nil
 }
 
+// CoversMissing checks fleet coverage without reading per-device projections.
+func (r DeviceList) CoversMissing(ctx context.Context) (bool, error) {
+	keys, err := servicestatus.DeviceHeartbeatKeys(ctx, r.Client)
+	if err != nil || len(keys) == 0 {
+		return false, err
+	}
+	values, err := r.Client.MGet(ctx, keys...).Result()
+	if err != nil {
+		return false, err
+	}
+	return coversMissingDevices(values, time.Now()), nil
+}
+
 // DeviceOnline requires a known status for every device in a User result.
 func (r DeviceList) DeviceOnline(ctx context.Context, ids []string) (map[string]bool, error) {
 	snapshot, err := r.ReadSnapshot(ctx, ids)

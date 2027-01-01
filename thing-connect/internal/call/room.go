@@ -6,7 +6,6 @@ import (
 	"context"
 	_ "embed"
 	"errors"
-	"time"
 )
 
 // RoomTransitions implements the atomic room policy for the Redis adapter.
@@ -53,14 +52,16 @@ type RejectResult struct {
 // Keys and TTL remain compatible with the existing device-call protocol.
 type Rooms interface {
 	NotificationQueue
+	DueRooms(context.Context, int) ([]string, error)
+	ReapRoom(context.Context, string, RoomPolicy) (ReapResult, error)
 	// Create returns the caller's existing room ID on contention.
-	Create(context.Context, Room, []string, time.Duration) (string, error)
+	Create(context.Context, Room, []string, RoomPolicy) (string, error)
 	Get(context.Context, string) (*Room, error)
 	Current(context.Context, string) (*Room, error)
 	// Answer is idempotent for the winning device. It atomically releases any
 	// previous room and claims the new room, without recreating a cancelled room.
-	// The final argument pins required proof. A stale weaker answer must fail.
-	Answer(context.Context, string, string, string, bool) (AnswerResult, error)
+	// The flag pins required proof. A stale weaker answer must fail.
+	Answer(context.Context, string, string, string, bool, RoomPolicy) (AnswerResult, error)
 	// End checks actor permissions against live state. callerOnly is for cancel.
 	End(context.Context, string, string, bool, string) (*Room, error)
 	// EndCurrent ends the room the device holds at commit time, as End would for

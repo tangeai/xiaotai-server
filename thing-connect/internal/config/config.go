@@ -16,6 +16,7 @@ import (
 
 	"thing-connect/internal/bindlimit"
 	"thing-connect/internal/brokerapi"
+	"thing-connect/internal/call"
 	"thing-connect/internal/deviceshare"
 	"thing-connect/internal/model"
 	"thing-connect/internal/objstore"
@@ -89,6 +90,10 @@ func (m MQTTCfg) AuthMode() string {
 	return "clientid"
 }
 
+func (c ServiceCfg) CallPolicy() (call.RoomPolicy, error) {
+	return call.NewRoomPolicy(c.RoomTTLHours, c.RingTTLSeconds, c.OfflineGraceSeconds)
+}
+
 type ServiceCfg struct {
 	QuotaPerUser               int           `yaml:"quota_per_user"`
 	CodeTTL                    time.Duration `yaml:"code_ttl"`
@@ -100,6 +105,8 @@ type ServiceCfg struct {
 	TokenExpiry                time.Duration `yaml:"token_expiry"`
 	MQTTACKTimeout             time.Duration `yaml:"mqtt_ack_timeout"`
 	MaxContactsPerDevice       int           `yaml:"max_contacts_per_device"`
+	RingTTLSeconds             int           `yaml:"ring_ttl_seconds"`
+	OfflineGraceSeconds        int           `yaml:"offline_grace_seconds"`
 	RoomTTLHours               int           `yaml:"room_ttl_hours"`
 }
 
@@ -288,6 +295,10 @@ func LoadFile(path string) (*Config, error) {
 	}
 	delivery := push.DefaultDeliveryPolicy()
 	cfg := Config{DeviceShare: deviceshare.Policy{InviteTTLMinutes: deviceshare.DefaultMinutes}, Push: push.Config{DeliveryPolicy: &delivery}, Web: WebCfg{Language: weblanguage.DefaultConfig(), Site: sitebrand.DefaultConfig()}, Room: room.DefaultConfig(), BindAttempt: bindlimit.DefaultConfig(), Recognition: recognition.DefaultConfig(), RecognitionStorage: objstore.DefaultConfig()}
+	defaults := call.DefaultRoomPolicy()
+	cfg.Service.RoomTTLHours = int(defaults.AnsweredTTL / time.Hour)
+	cfg.Service.RingTTLSeconds = int(defaults.RingTTL / time.Second)
+	cfg.Service.OfflineGraceSeconds = int(defaults.OfflineGrace / time.Second)
 	decoder := yaml.NewDecoder(bytes.NewReader(data))
 	decoder.KnownFields(true)
 	if err := decoder.Decode(&cfg); err != nil {
@@ -374,8 +385,8 @@ func LoadFile(path string) (*Config, error) {
 	if cfg.Service.MaxContactsPerDevice == 0 {
 		cfg.Service.MaxContactsPerDevice = 200
 	}
-	if cfg.Service.RoomTTLHours == 0 {
-		cfg.Service.RoomTTLHours = 12
+	if _, err := cfg.Service.CallPolicy(); err != nil {
+		return nil, err
 	}
 	if cfg.Service.TokenExpiry == 0 {
 		cfg.Service.TokenExpiry = 7 * 24 * time.Hour

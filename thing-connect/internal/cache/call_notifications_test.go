@@ -40,7 +40,7 @@ func TestCallNotificationsFailureRestartAndStableID(t *testing.T) {
 	ctx := context.Background()
 	r := f.create(t, "delivery", "caller", "callee")
 	sink := &callCapture{fail: true}
-	service := call.NewService(f.store, sink)
+	service := call.NewService(callPresenceOK, f.store, sink)
 	if err := service.Dispatch(ctx, 1); err == nil {
 		t.Fatal("expected broker failure")
 	}
@@ -52,7 +52,7 @@ func TestCallNotificationsFailureRestartAndStableID(t *testing.T) {
 	// A different process has only Redis and the publisher, no old memory.
 	dueRoom(t, f, r.RoomID)
 	sink.fail = false
-	restarted := call.NewService(cache.NewCallRooms(f.rdb), sink)
+	restarted := call.NewService(callPresenceOK, cache.NewCallRooms(f.rdb), sink)
 	if err := restarted.Dispatch(ctx, 1); err != nil {
 		t.Fatal(err)
 	}
@@ -72,7 +72,7 @@ func TestCallNotificationsLeaseSnapshotAndAppend(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatal(err)
 	}
-	if _, err := f.store.Answer(ctx, r.RoomID, r.Caller, r.Targets[0], false); err != nil {
+	if _, err := f.store.Answer(ctx, r.RoomID, r.Caller, r.Targets[0], false, call.DefaultRoomPolicy()); err != nil {
 		t.Fatal(err)
 	}
 	// Appending an answer cannot reset the lease or overtake the incoming event.
@@ -110,7 +110,7 @@ func TestCallNotificationsCancelSuppressesObsoleteIncoming(t *testing.T) {
 		t.Fatal(err)
 	}
 	sink := &callCapture{}
-	s := call.NewService(f.store, sink)
+	s := call.NewService(callPresenceOK, f.store, sink)
 	if err := s.Dispatch(ctx, 10); err != nil {
 		t.Fatal(err)
 	}
@@ -122,7 +122,7 @@ func TestCallNotificationsHangupFailureSurvivesRoomDeletion(t *testing.T) {
 	f := newRoomFixture(t)
 	ctx := context.Background()
 	sink := &callCapture{}
-	s := call.NewService(f.store, sink)
+	s := call.NewService(callPresenceOK, f.store, sink)
 	r := f.create(t, "hangup", "caller", "callee")
 	if err := s.Dispatch(ctx, 1); err != nil {
 		t.Fatal(err)
@@ -146,7 +146,7 @@ func TestCallNotificationsHangupFailureSurvivesRoomDeletion(t *testing.T) {
 	}
 	dueRoom(t, f, r.RoomID)
 	sink.fail = false
-	if err := call.NewService(cache.NewCallRooms(f.rdb), sink).Dispatch(ctx, 10); err != nil {
+	if err := call.NewService(callPresenceOK, cache.NewCallRooms(f.rdb), sink).Dispatch(ctx, 10); err != nil {
 		t.Fatal(err)
 	}
 	if sink.events[len(sink.events)-1].ID != last.ID {
@@ -172,7 +172,7 @@ func TestCallNotificationsAgePersistsThroughRetryAndNewMessages(t *testing.T) {
 	if err := f.store.RetryNotification(ctx, event, time.Minute); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.store.Answer(ctx, r.RoomID, r.Caller, r.Targets[0], false); err != nil {
+	if _, err := f.store.Answer(ctx, r.RoomID, r.Caller, r.Targets[0], false, call.DefaultRoomPolicy()); err != nil {
 		t.Fatal(err)
 	}
 	b, err := f.store.Backlog(ctx)
@@ -185,7 +185,7 @@ func TestCallNotificationsOrderingAndShutdown(t *testing.T) {
 	ctx := context.Background()
 	r := f.create(t, "ordered", "caller", "b", "c")
 	sink := &callCapture{}
-	s := call.NewService(f.store, sink)
+	s := call.NewService(callPresenceOK, f.store, sink)
 	if err := s.Dispatch(ctx, 10); err != nil {
 		t.Fatal(err)
 	}
@@ -222,7 +222,7 @@ func TestCallNotificationsRequestCancellationKeepsBookkeeping(t *testing.T) {
 			r := f.create(t, "cancel-request", "caller", "callee")
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
-			service := call.NewService(f.store, notificationPublishFunc(func(context.Context, call.Notification) error {
+			service := call.NewService(callPresenceOK, f.store, notificationPublishFunc(func(context.Context, call.Notification) error {
 				cancel()
 				if accepted {
 					return nil
@@ -249,7 +249,7 @@ func TestCallNotificationsRequestCancellationKeepsBookkeeping(t *testing.T) {
 			if !accepted {
 				dueRoom(t, f, r.RoomID)
 				sink := &callCapture{}
-				if err := call.NewService(f.store, sink).Dispatch(context.Background(), 1); err != nil {
+				if err := call.NewService(callPresenceOK, f.store, sink).Dispatch(context.Background(), 1); err != nil {
 					t.Fatal(err)
 				}
 				if len(sink.events) != 1 {
@@ -266,7 +266,7 @@ func TestCallNotificationsFailedRoomDoesNotBlockAnotherRoom(t *testing.T) {
 	second := f.create(t, "second", "caller-b", "callee-b")
 	dueRoom(t, f, first.RoomID)
 	delivered := []string{}
-	service := call.NewService(f.store, notificationPublishFunc(func(_ context.Context, e call.Notification) error {
+	service := call.NewService(callPresenceOK, f.store, notificationPublishFunc(func(_ context.Context, e call.Notification) error {
 		if e.RoomID == first.RoomID {
 			return errors.New("target publish failed")
 		}
@@ -312,7 +312,7 @@ func TestCallNotificationsOrphanIndexDoesNotBlockQueue(t *testing.T) {
 		}
 	}
 	sink := &callCapture{}
-	if err := call.NewService(f.store, sink).Dispatch(ctx, 32); err != nil {
+	if err := call.NewService(callPresenceOK, f.store, sink).Dispatch(ctx, 32); err != nil {
 		t.Fatalf("orphan index blocked dispatch: %v", err)
 	}
 	found := false
@@ -362,7 +362,7 @@ func TestCallNotificationsAppendReplacesEvictedLeasedList(t *testing.T) {
 	if err := f.rdb.Del(ctx, "call:outbox:room:"+r.RoomID).Err(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.store.Answer(ctx, r.RoomID, r.Caller, r.Targets[0], false); err != nil {
+	if _, err := f.store.Answer(ctx, r.RoomID, r.Caller, r.Targets[0], false, call.DefaultRoomPolicy()); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.store.CompleteNotification(ctx, old); err != nil {
@@ -383,12 +383,12 @@ func TestCallNotificationsRequestFlushOnlyDeliversChangedRoom(t *testing.T) {
 	ctx := context.Background()
 	backlog := f.create(t, "backlog", "caller-a", "callee-a")
 	delivered := []string{}
-	service := call.NewService(f.store, notificationPublishFunc(func(_ context.Context, e call.Notification) error {
+	service := call.NewService(callPresenceOK, f.store, notificationPublishFunc(func(_ context.Context, e call.Notification) error {
 		delivered = append(delivered, e.RoomID)
 		return nil
 	}))
 	r := call.Room{RoomID: f.prefix + "request", Caller: f.prefix + "caller-b", Targets: []string{f.prefix + "callee-b"}, CallType: "audio", CreatedAt: time.Now().UTC().Format(time.RFC3339)}
-	if existing, err := service.Create(ctx, r, nil, time.Hour); err != nil || existing != "" {
+	if existing, err := service.Create(ctx, r, nil); err != nil || existing != "" {
 		t.Fatalf("create: %q %v", existing, err)
 	}
 	if !reflect.DeepEqual(delivered, []string{r.RoomID}) {
@@ -429,7 +429,7 @@ func TestCallNotificationsExpiredRoomDoesNotRing(t *testing.T) {
 		t.Fatal(err)
 	}
 	sink := &callCapture{}
-	if err := call.NewService(f.store, sink).Dispatch(context.Background(), 32); err != nil {
+	if err := call.NewService(callPresenceOK, f.store, sink).Dispatch(context.Background(), 32); err != nil {
 		t.Fatal(err)
 	}
 	if len(sink.events) != 0 {
@@ -453,7 +453,7 @@ func TestCallNotificationsManyOrphansDoNotStarveLiveRoom(t *testing.T) {
 		}
 	}
 	sink := &callCapture{}
-	if err := call.NewService(f.store, sink).Dispatch(ctx, 32); err != nil {
+	if err := call.NewService(callPresenceOK, f.store, sink).Dispatch(ctx, 32); err != nil {
 		t.Fatal(err)
 	}
 	found := false
@@ -537,7 +537,7 @@ func TestCallNotificationsExpiredSignalIsDroppedAndAlerts(t *testing.T) {
 		t.Fatal(err)
 	}
 	sink := &callCapture{}
-	if err := call.NewService(f.store, sink).Dispatch(ctx, 1); err != nil {
+	if err := call.NewService(callPresenceOK, f.store, sink).Dispatch(ctx, 1); err != nil {
 		t.Fatal(err)
 	}
 	if len(sink.events) != 0 {
@@ -594,5 +594,50 @@ func TestCallNotificationClaimAgeComesFromQueueClock(t *testing.T) {
 	}
 	if old.Age < 3*time.Minute || old.Age > 3*time.Minute+10*time.Second || old.Age <= call.MaxNotificationAge {
 		t.Fatalf("aged age=%s", old.Age)
+	}
+}
+
+func TestCallReaperRestartAndCancelRetry(t *testing.T) {
+	ctx := context.Background()
+	f := newRoomFixture(t)
+	sink := &callCapture{}
+	p := call.RoomPolicy{RingTTL: time.Second, AnsweredTTL: time.Minute, OfflineGrace: 80 * time.Millisecond, ReapInterval: 10 * time.Millisecond}
+	restart := func() *call.Service {
+		s := call.NewService(callPresenceOK, cache.NewCallRooms(f.rdb), sink)
+		if err := s.UpdateRoomPolicy(p); err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	s := restart()
+	r := f.create(t, "restart", "a", "b")
+	b := r.Targets[0]
+	if _, err := s.Answer(ctx, r.RoomID, r.Caller, b, false); err != nil {
+		t.Fatal(err)
+	}
+	key := "online:sn_" + b
+	t.Cleanup(func() { f.rdb.Del(ctx, key) })
+	if err := f.rdb.Set(ctx, key, "1", time.Minute).Err(); err != nil {
+		t.Fatal(err)
+	}
+	sink.events = nil
+	time.Sleep(2 * p.ReapInterval)
+	s.ReapOnce(ctx)
+	if f.lock(t, b) != r.RoomID || !f.rdb.HExists(ctx, "room:"+r.RoomID, "caller_offline_since").Val() {
+		t.Fatal("missing grace period")
+	}
+	sink.fail = true
+	time.Sleep(p.OfflineGrace + time.Millisecond)
+	restart().ReapOnce(ctx)
+	if f.lock(t, b) != "" || len(sink.events) != 1 || sink.events[0].Payload["reason"] != "peer_offline" {
+		t.Fatal(sink.events)
+	}
+	dueRoom(t, f, r.RoomID)
+	sink.fail = false
+	if err := restart().Dispatch(ctx, 2); err != nil {
+		t.Fatal(err)
+	}
+	if len(sink.events) != 2 || sink.events[1].ID != sink.events[0].ID {
+		t.Fatal("lost cancellation or changed id", sink.events)
 	}
 }

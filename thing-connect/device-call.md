@@ -548,7 +548,9 @@ call_destroy(call);
 
 ### 1. `room_cancel`
 
-`room_cancel` 代表房间已经被服务端释放，设备必须立刻退出当前通话状态。
+收到 `room_cancel` 时，核对 `room_id`，只退出匹配的本地会话，避免迟到通知中断下一通呼叫。
+
+振铃超时后房间和主叫锁自动过期，不发送取消通知。设备应保留本地振铃超时处理。首次接听后，任一方连续离线达到[离线宽限期](deployment.md#设备互呼房间策略)时，服务端释放房间和双方锁。双端都离线时静默释放，恢复连接后通过 `GET /v1/call/room` 核对会话。正常结束仍须主动取消或挂断。
 
 常见 reason：
 
@@ -556,6 +558,7 @@ call_destroy(call);
 - `cancel`
 - `caller_left`
 - `accepted_by_other`
+- `peer_offline`：对端离线达到宽限期，仅仍在线的参与方收到
 - `all_rejected`
 
 **MQTT 下行通知：**

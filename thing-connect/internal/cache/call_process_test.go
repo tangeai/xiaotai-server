@@ -32,7 +32,7 @@ func TestCallNotificationCrashWorker(t *testing.T) {
 		os.Exit(42)
 		return nil
 	})
-	if err := call.NewService(crashTestRooms{f.store}, publisher).Dispatch(context.Background(), 1); err != nil {
+	if err := call.NewService(callPresenceOK, crashTestRooms{f.store}, publisher).Dispatch(context.Background(), 1); err != nil {
 		t.Fatal(err)
 	}
 	t.Fatal("worker never reached the publish/ack crash point")
@@ -58,7 +58,7 @@ func TestCallNotificationProcessCrashAfterPublishRecovers(t *testing.T) {
 		t.Fatal(err)
 	}
 	sink := &callCapture{}
-	restarted := call.NewService(f.store, sink)
+	restarted := call.NewService(callPresenceOK, f.store, sink)
 	deadline := time.Now().Add(3 * time.Second)
 	for len(sink.events) == 0 && time.Now().Before(deadline) {
 		if err := restarted.Dispatch(ctx, 1); err != nil {
