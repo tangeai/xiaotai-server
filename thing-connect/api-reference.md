@@ -6183,7 +6183,7 @@ curl -X POST "$AI_SERVER/v1/ai/knowledge/files" \
 
 > `room_id` 前缀 `d_` 与微信 VoIP 的 `wx_room_id` 区分，避免跨系统排查时混淆。
 
-通话创建、接听、拒接和结束的通知与房间状态一起保存。接口成功表示状态及待通知消息已保存；MQTT 暂时不可用时由服务端重试，应用重启后可续传。同一事件重试保持 `msg_id` 不变，设备按 `room_id` 隔离会话，并幂等处理重复通知；通知使用 QoS 1，Broker 接受不等于设备已执行。
+通话创建、接听、拒接和结束的通知与房间状态一起保存。接口成功表示状态及待通知消息已保存；MQTT 暂时不可用时由服务端重试，应用重启后可续传。同一事件重试保持 `msg_id` 不变，设备按 `room_id` 隔离会话，并幂等处理重复通知；通知使用 QoS 1，Broker 接受不等于设备已执行。来电与接听通知见 [MQTT 通知类型](device-call.md#3-mqtt-通知类型)。
 
 **错误码**
 
@@ -6239,7 +6239,9 @@ curl -X POST "$AI_SERVER/v1/ai/knowledge/files" \
   "msg": "ok", // 结果说明，业务判断使用 code
   "data": { // 业务数据
     "token": "<实际返回的 token>", // 被叫连接主叫所需的 TiRTC token
-    "device_id": "TIRZ00000001" // 主叫设备 ID
+    "device_id": "TIRZ00000001", // 主叫设备 ID
+    "call_type": "video", // 建房时的通话类型
+    "profiles": {"call": {"up_video_mt": ["h265", "h264"], "down_video_mt": ["mjpeg"]}} // 可选，主叫能力
   }
 }
 ```
@@ -6262,6 +6264,8 @@ curl -X POST "$AI_SERVER/v1/ai/knowledge/files" \
 |---|---|---|
 | `data.token` | string | 被叫连接主叫所需的 TiRTC token |
 | `data.device_id` | string | 主叫设备 ID |
+| `data.call_type` | string | 建房时的 `audio` 或 `video` |
+| `data.profiles` | object | 可选，主叫的[视频能力](device-call.md#4-视频能力透传与编码协商)。能力未知时省略，方向数组为空表示该方向无可用视频编码 |
 | `data.call_grant` | string | 主叫要求连接校验时返回，45 秒内用于一条 TiRTC 连接。仅胜出的被叫可获取。 |
 
 ---
@@ -6452,7 +6456,9 @@ curl -X POST "$AI_SERVER/v1/ai/knowledge/files" \
     "status": "answered", // active=呼叫中（未接听）、answered=已接听
     "caller": "TIRZ00000001", // 主叫设备 ID
     "call_type": "video", // audio 或 video
-    "role": "callee" // 当前设备在该房间中的角色：caller 或 callee
+    "role": "callee", // 当前设备在该房间中的角色：caller 或 callee
+    "answered_by": "TIRZ00000002", // 胜出被叫 ID
+    "profiles": {"call": {"up_video_mt": ["h265", "h264"], "down_video_mt": ["mjpeg"]}} // 可选，此处为主叫能力
   }
 }
 ```
@@ -6464,6 +6470,8 @@ curl -X POST "$AI_SERVER/v1/ai/knowledge/files" \
 | caller | 主叫设备 ID |
 | call_type | `audio` 或 `video` |
 | role | 当前设备在该房间中的角色：`caller` 或 `callee` |
+| answered_by | 仅 `answered` 返回，值为胜出被叫设备 ID |
+| profiles | `active` 省略。`answered` 时主叫可见胜出被叫、被叫可见主叫的[视频能力](device-call.md#4-视频能力透传与编码协商)，能力未知时省略 |
 
 **请求参数**：无。
 
@@ -6494,7 +6502,8 @@ curl -X POST "$AI_SERVER/v1/ai/knowledge/files" \
         "type": "device", // 联系人类型：device（设备联系人）或 voip（微信授权联系人）；设备必须按此字段选择呼叫接口
         "remark": "门铃", // device 优先返回独立备注，为空时使用联系人设备名称；voip 为当前设备对该 wx_open_id + wx_app_id 的独立备注；未设置时为空字符串
         "source": "manual", // 联系人来源：manual（跨账号申请）、auto（同账号自动关联）或 voip（小程序授权）
-        "online": true // 对方设备当前是否在线
+        "online": true, // 对方设备当前是否在线
+        "profiles": {"call": {"up_video_mt": ["mjpeg"], "down_video_mt": ["h265", "h264"]}} // 可选，设备联系人能力
       },
       {
         "id": 3, // voip_device_auth 表主键；PUT /v1/call/device/contacts/remark 不使用它，而是使用 peer_id
@@ -6523,6 +6532,7 @@ curl -X POST "$AI_SERVER/v1/ai/knowledge/files" \
 | data.contacts[].remark | 全部 | device 优先返回独立备注，为空时使用联系人设备名称；voip 为当前设备对该 `wx_open_id + wx_app_id` 的独立备注；未设置时为空字符串 |
 | data.contacts[].source | 全部 | 联系人来源：`manual`（跨账号申请）、`auto`（同账号自动关联）或 `voip`（小程序授权） |
 | data.contacts[].online | 仅 device | 对方设备当前是否在线 |
+| data.contacts[].profiles | 仅 device | 联系人设备的[视频能力](device-call.md#4-视频能力透传与编码协商)，能力未知时省略 |
 | data.contacts[].wx_open_id | 仅 voip | 微信用户 OpenID；与该项的 `device_id` 相同 |
 | data.contacts[].wx_app_id | 仅 voip | 授权所属的微信小程序 AppID |
 | data.contacts[].wx_model_id | 仅 voip | 授权对应的微信设备型号 ID；发起 VoIP 外呼时由 voip-server 从授权记录读取 |

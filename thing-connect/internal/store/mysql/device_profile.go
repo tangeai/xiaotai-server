@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/jmoiron/sqlx"
 	"thing-connect/internal/deviceprofile"
@@ -106,4 +107,43 @@ func (s *deviceProfileStore) Get(ctx context.Context, deviceID string) (*devicep
 		return nil, fmt.Errorf("get device profile: %w", err)
 	}
 	return &deviceprofile.Snapshot{DeviceID: deviceID, Profile: json.RawMessage(raw)}, nil
+}
+
+type CallProfileStore struct{ db *sqlx.DB }
+
+func NewCallProfileStore(db *sqlx.DB) *CallProfileStore { return &CallProfileStore{db: db} }
+
+func (s *CallProfileStore) GetCallProfiles(ctx context.Context, deviceIDs []string) (map[string]*deviceprofile.CallProfiles, error) {
+	result := make(map[string]*deviceprofile.CallProfiles)
+	ids := make([]string, 0, len(deviceIDs))
+	seen := make(map[string]bool, len(deviceIDs))
+	for _, id := range deviceIDs {
+		if strings.TrimSpace(id) != "" && !seen[id] {
+			seen[id] = true
+			ids = append(ids, id)
+		}
+	}
+	if len(ids) == 0 {
+		return result, nil
+	}
+	query, args, err := sqlx.In(`SELECT device_id, JSON_EXTRACT(profile, '$.call') AS call_profile FROM device_profile WHERE device_id IN (?)`, ids)
+	if err != nil {
+		return nil, err
+	}
+	var rows []struct {
+		ID      string         `db:"device_id"`
+		Profile sql.NullString `db:"call_profile"`
+	}
+	if err := s.db.SelectContext(ctx, &rows, query, args...); err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		if !row.Profile.Valid {
+			continue
+		}
+		if profile, ok := deviceprofile.ProjectCallProfiles(json.RawMessage(row.Profile.String)); ok {
+			result[row.ID] = profile
+		}
+	}
+	return result, nil
 }

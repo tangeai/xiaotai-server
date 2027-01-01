@@ -2,9 +2,11 @@ package handler
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/golang-jwt/jwt/v5"
@@ -12,6 +14,7 @@ import (
 
 	"thing-connect/internal/call"
 	"thing-connect/internal/config"
+	"thing-connect/internal/deviceprofile"
 	"thing-connect/internal/store"
 	"thing-connect/internal/voip"
 )
@@ -37,7 +40,12 @@ type contactDeviceAccess interface {
 	ActiveContactShare(context.Context, string, int64, int64, int64) (int64, error)
 }
 
+type CallProfileLookup interface {
+	GetCallProfiles(context.Context, []string) (map[string]*deviceprofile.CallProfiles, error)
+}
+
 type Server struct {
+	callProfiles     CallProfileLookup
 	contactAccess    contactDeviceAccess
 	connectionProofs *call.ConnectionProofs
 	voipContacts     voipContactDirectory
@@ -71,6 +79,22 @@ func NewServer(cfg *config.Config, db *sqlx.DB, rooms *call.Service, broker mqtt
 		panic("call server requires the VoIP contact directory")
 	}
 	return &Server{cfg: cfg, db: db, cleanupContacts: cleanupContacts, rooms: rooms, broker: broker, dev: dev, voipContacts: voipContacts}
+}
+
+func (s *Server) SetCallProfiles(lookup CallProfileLookup) { s.callProfiles = lookup }
+
+func (s *Server) lookupCallProfiles(ctx context.Context, ids []string) map[string]*deviceprofile.CallProfiles {
+	if s.callProfiles == nil || len(ids) == 0 {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	profiles, err := s.callProfiles.GetCallProfiles(ctx, ids)
+	if err != nil {
+		slog.WarnContext(ctx, "call profile lookup failed", "count", len(ids), "error", err)
+		return nil
+	}
+	return profiles
 }
 
 func (s *Server) SetRemarks(remarks *voip.Remarks) { s.remarks = remarks }

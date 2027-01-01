@@ -38,6 +38,11 @@ func (s *Server) getDeviceContacts(c *gin.Context) {
 			}
 		}
 	}
+	peers := make([]string, 0, len(rows))
+	for _, row := range rows {
+		peers = append(peers, row.peer(self))
+	}
+	profiles := s.lookupCallProfiles(ctx, peers)
 	out := make([]gin.H, 0, len(rows))
 	for _, row := range rows {
 		peer := row.peer(self)
@@ -45,13 +50,17 @@ func (s *Server) getDeviceContacts(c *gin.Context) {
 		if remark == "" {
 			remark = names[peer]
 		}
-		out = append(out, gin.H{
+		item := gin.H{
 			"device_id": peer,
 			"type":      "device",
 			"remark":    remark,
 			"source":    row.Source,
 			"online":    s.isOnline(ctx, peer),
-		})
+		}
+		if profile := profiles[peer]; profile != nil {
+			item["profiles"] = profile
+		}
+		out = append(out, item)
 	}
 
 	// VoIP contacts: WeChat mini-program authorized callers.
