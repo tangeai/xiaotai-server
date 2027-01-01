@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -38,6 +39,7 @@ import (
 // ── fake MQTT broker ─────────────────────────────────────────────────────────
 
 type publishedMsg struct {
+	ID    string
 	Topic string
 	QoS   byte
 	Type  string
@@ -50,6 +52,7 @@ type fakeBroker struct {
 	online     map[string]bool
 	published  []publishedMsg
 	publishErr error
+	failedID   string
 }
 
 func newFakeBroker() *fakeBroker {
@@ -74,6 +77,7 @@ func (b *fakeBroker) PublishContext(_ context.Context, topic string, qos byte, p
 		return err
 	}
 	var env struct {
+		ID   string         `json:"msg_id"`
 		Type string         `json:"type"`
 		From string         `json:"from"`
 		Msg  map[string]any `json:"payload"`
@@ -84,9 +88,10 @@ func (b *fakeBroker) PublishContext(_ context.Context, topic string, qos byte, p
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.publishErr != nil {
+		b.failedID = env.ID
 		return b.publishErr
 	}
-	b.published = append(b.published, publishedMsg{Topic: topic, QoS: qos, Type: env.Type, From: env.From, Msg: env.Msg})
+	b.published = append(b.published, publishedMsg{ID: env.ID, Topic: topic, QoS: qos, Type: env.Type, From: env.From, Msg: env.Msg})
 	return nil
 }
 
@@ -122,6 +127,11 @@ func newCallSuite(t *testing.T) *callSuite {
 
 func newCallSuiteWithRooms(t *testing.T, rooms func(*cache.CallRooms) callservice.Rooms) *callSuite {
 	t.Helper()
+	return newCallSuiteWithLookup(t, rooms, func(db *sqlx.DB) callhandler.CallProfileLookup { return mysqlstore.NewCallProfileStore(db) })
+}
+
+func newCallSuiteWithLookup(t *testing.T, rooms func(*cache.CallRooms) callservice.Rooms, lookup func(*sqlx.DB) callhandler.CallProfileLookup) *callSuite {
+	t.Helper()
 	gin.SetMode(gin.TestMode)
 
 	cfg := loadConfig(t)
@@ -135,7 +145,11 @@ func newCallSuiteWithRooms(t *testing.T, rooms func(*cache.CallRooms) callservic
 	devStore := mysqlstore.NewDeviceStore(sqlDB)
 
 	r := gin.New()
-	contactHTTP := callhandler.NewServer(cfg, sqlDB, callservice.NewService(rooms(cache.NewCallRooms(rdb)), mqttc.NewCallNotifier(broker)), broker, devStore, mysqlstore.NewCallCleanupStore(sqlDB), mysqlstore.NewVoipAuthorizations(sqlDB))
+	profiles := lookup(sqlDB)
+	callNotifier := mqttc.NewCallNotifier(broker)
+	callNotifier.SetCallProfiles(profiles)
+	contactHTTP := callhandler.NewServer(cfg, sqlDB, callservice.NewService(rooms(cache.NewCallRooms(rdb)), callNotifier), broker, devStore, mysqlstore.NewCallCleanupStore(sqlDB), mysqlstore.NewVoipAuthorizations(sqlDB))
+	contactHTTP.SetCallProfiles(profiles)
 	contactHTTP.SetConnectionProofs(callservice.NewConnectionProofs(cache.NewCallRooms(rdb), deviceprofile.NewService(mysqlstore.NewDeviceProfileStore(sqlDB))))
 	contactHTTP.SetContactNames(mysqlstore.NewContactNamesStore(sqlDB))
 	contactHTTP.SetRemarks(voip.NewRemarks(mysqlstore.NewVoipRemarkStore(sqlDB), mqttc.NewRemarkNotifier(broker)))
@@ -148,6 +162,7 @@ func newCallSuiteWithRooms(t *testing.T, rooms func(*cache.CallRooms) callservic
 			_ = rdb.Del(context.Background(), "room:unbound-revision:"+deviceID).Err()
 			_, _ = sqlDB.Exec(`DELETE FROM call_contact WHERE device_id_a=? OR device_id_b=?`, deviceID, deviceID)
 			_, _ = sqlDB.Exec(`DELETE FROM voip_device_auth WHERE device_id=?`, deviceID)
+			_, _ = sqlDB.Exec(`DELETE FROM device_profile WHERE device_id=?`, deviceID)
 			_, _ = sqlDB.Exec(`DELETE FROM device_bind WHERE device_id=?`, deviceID)
 			_, _ = sqlDB.Exec(`DELETE FROM device_pool WHERE device_id=?`, deviceID)
 		}
@@ -1468,12 +1483,21 @@ func TestDeviceInfoPublishesCalleeAnswered(t *testing.T) {
 		t.Fatal("call/device/info: token must be returned")
 	}
 
+	info := callResponseData(t, r2)
+	if info["call_type"] != "audio" {
+		t.Fatal("missing audio call_type")
+	}
+	checkCallProfiles(t, info, "")
 	// 主叫应收到 callee_answered
 	msg := cs.broker.findPublished("callee_answered", "sn_"+caller)
 	if msg == nil {
 		t.Fatal("expected callee_answered published to caller")
 		return
 	}
+	if msg.Msg["call_type"] != "audio" {
+		t.Fatal(msg.Msg)
+	}
+	checkCallProfiles(t, msg.Msg, "")
 	if msg.Msg["room_id"] != roomID {
 		t.Errorf("callee_answered room_id = %v, want %s", msg.Msg["room_id"], roomID)
 	}
@@ -1587,6 +1611,11 @@ func TestGetDeviceRoomWhileInRoom(t *testing.T) {
 		t.Fatalf("GET /v1/call/room: want code=200, got %d msg=%s", gr.Code, gr.Msg)
 	}
 
+	active := callResponseData(t, gr)
+	if _, ok := active["answered_by"]; ok {
+		t.Fatal(active)
+	}
+	checkCallProfiles(t, active, "")
 	var body struct {
 		RoomID   string `json:"room_id"`
 		Role     string `json:"role"`
@@ -2086,5 +2115,171 @@ func TestCallLateProofRequiredOnRetry(t *testing.T) {
 	}
 	if claim("a") != 200 || claim("a") != 200 || claim("b") != 40300 {
 		t.Fatal("connection fence changed")
+	}
+}
+
+func callResponseData(t *testing.T, r *apiResp) map[string]any {
+	t.Helper()
+	var data map[string]any
+	if r.Code != 200 || json.Unmarshal(r.Data, &data) != nil || data == nil {
+		t.Fatalf("invalid call response code=%d msg=%s", r.Code, r.Msg)
+	}
+	return data
+}
+
+func checkCallProfiles(t *testing.T, data map[string]any, want string) {
+	t.Helper()
+	p, present := data["profiles"]
+	if want == "" {
+		if present {
+			t.Fatalf("unexpected profiles: %v", p)
+		}
+		return
+	}
+	var expected any
+	if err := json.Unmarshal([]byte(want), &expected); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(p, expected) {
+		t.Fatalf("profiles=%v want %s", p, want)
+	}
+}
+
+type unavailableProfiles struct{}
+
+func (unavailableProfiles) GetCallProfiles(context.Context, []string) (map[string]*deviceprofile.CallProfiles, error) {
+	return nil, context.DeadlineExceeded
+}
+
+func TestCall_VideoProfilesPropagationAndFallbacks(t *testing.T) {
+	for _, mode := range []string{"stored", "unavailable", "unset"} {
+		t.Run(mode, func(t *testing.T) {
+			cs := newCallSuiteWithLookup(t, func(r *cache.CallRooms) callservice.Rooms { return r }, func(db *sqlx.DB) callhandler.CallProfileLookup {
+				switch mode {
+				case "unavailable":
+					return unavailableProfiles{}
+				case "unset":
+					return nil
+				default:
+					return mysqlstore.NewCallProfileStore(db)
+				}
+			})
+			caller, winner, audio, legacy, missing := fmt.Sprintf("C%d", time.Now().UnixNano()), uniqueDeviceID(t), uniqueDeviceID(t), uniqueDeviceID(t), uniqueDeviceID(t)
+			jwt := func(id string) string { return deviceJWT(t, cs.cfg.JWTSecret, id) }
+			cs.seedDevice(t, caller, 29100)
+			for i, id := range []string{winner, audio, legacy, missing} {
+				user := int64(29101 + i)
+				cs.seedDevice(t, id, user)
+				cs.seedContact(t, caller, id, 29100, user, 1)
+				cs.broker.SetOnline(id)
+			}
+			for id, raw := range map[string]string{
+				caller: `{"call":{"up_video_mt":["h265","h264"],"down_video_mt":"mjpeg"}}`,
+				winner: `{"call":{"up_video_mt":"mjpeg","down_video_mt":"h265/h264"}}`,
+				audio:  `{"call":{"up_audio_mt":["opus"]}}`,
+				legacy: `{"call":{"connection_proof_v1":true}}`,
+			} {
+				if _, err := cs.sqlDB.Exec("INSERT INTO device_profile(device_id,profile) VALUES(?,?)", id, raw); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := cs.sqlDB.Exec("INSERT INTO voip_device_auth(device_id,wx_open_id,wx_app_id) VALUES(?,?,?)", caller, "wx-test", "app-test"); err != nil {
+				t.Fatal(err)
+			}
+			var callerProfile, winnerProfile, audioProfile string
+			if mode == "stored" {
+				callerProfile = `{"call":{"up_video_mt":["h265","h264"],"down_video_mt":["mjpeg"]}}`
+				winnerProfile = `{"call":{"up_video_mt":["mjpeg"],"down_video_mt":["h265","h264"]}}`
+				audioProfile = `{"call":{"up_video_mt":[],"down_video_mt":[]}}`
+			}
+			contacts := callResponseData(t, cs.GET(t, "/v1/call/device/contacts", jwt(caller)))["contacts"].([]any)
+			want := map[string]string{winner: winnerProfile, audio: audioProfile, legacy: "", missing: "", "wx-test": ""}
+			for _, entry := range contacts {
+				item := entry.(map[string]any)
+				id := item["device_id"].(string)
+				expected, ok := want[id]
+				if !ok || (id == "wx-test") != (item["type"] == "voip") {
+					t.Fatal(item)
+				}
+				checkCallProfiles(t, item, expected)
+				delete(want, id)
+			}
+			if len(want) != 0 {
+				t.Fatalf("missing contacts: %v", want)
+			}
+			// Force both notification kinds through Redis and a fresh dispatcher.
+			failPublish := func() {
+				if mode == "stored" {
+					cs.broker.mu.Lock()
+					cs.broker.failedID = ""
+					cs.broker.publishErr = errors.New("offline")
+					cs.broker.mu.Unlock()
+				}
+			}
+			failPublish()
+			request := callResponseData(t, cs.POST(t, "/v1/call/request", jwt(caller), map[string]any{"targets": []string{audio, winner}, "call_type": "video"}))
+			room := request["room_id"].(string)
+			defer cs.POST(t, "/v1/call/hangup", jwt(caller), map[string]any{"room_id": room})
+			recoverNotification := func(kind, target, profile string) map[string]any {
+				t.Helper()
+				var failedID string
+				if mode == "stored" {
+					cs.broker.mu.Lock()
+					failedID = cs.broker.failedID
+					cs.broker.publishErr = nil
+					cs.broker.mu.Unlock()
+					if failedID == "" || cs.broker.findPublished(kind, target) != nil {
+						t.Fatal("expected pending " + kind)
+					}
+					ctx := context.Background()
+					if err := cs.rdb.ZAdd(ctx, "call:outbox:due", redis.Z{Score: 0, Member: room}).Err(); err != nil {
+						t.Fatal(err)
+					}
+					notifier := mqttc.NewCallNotifier(cs.broker)
+					notifier.SetCallProfiles(mysqlstore.NewCallProfileStore(cs.sqlDB))
+					if err := callservice.NewService(cache.NewCallRooms(cs.rdb), notifier).Dispatch(ctx, 128); err != nil {
+						t.Fatal(err)
+					}
+					if n, err := cs.rdb.LLen(ctx, "call:outbox:room:"+room).Result(); err != nil || n != 0 {
+						t.Fatalf("pending=%d err=%v", n, err)
+					}
+				}
+				msg := cs.broker.findPublished(kind, target)
+				if msg == nil || msg.Msg["call_type"] != "video" || msg.Msg["room_id"] != room || failedID != "" && msg.ID != failedID {
+					t.Fatalf("%s: %+v failed ID=%s", kind, msg, failedID)
+				}
+				checkCallProfiles(t, msg.Msg, profile)
+				return msg.Msg
+			}
+			recoverNotification("call_incoming", audio, callerProfile)
+			current := func(id string) map[string]any { return callResponseData(t, cs.GET(t, "/v1/call/room", jwt(id))) }
+			active := current(caller)
+			if _, ok := active["answered_by"]; ok || active["status"] != "active" {
+				t.Fatal(active)
+			}
+			checkCallProfiles(t, active, "")
+			failPublish()
+			answer := func(id string) *apiResp {
+				return cs.POST(t, "/v1/call/device/info", jwt(id), map[string]any{"device_id": caller, "room_id": room, "purpose": "call"})
+			}
+			info := callResponseData(t, answer(winner))
+			if info["call_type"] != "video" || info["device_id"] != caller || info["token"] == nil {
+				t.Fatal("invalid answer")
+			}
+			checkCallProfiles(t, info, callerProfile)
+			if r := answer(audio); r.Code != 40210 {
+				t.Fatalf("loser code=%d", r.Code)
+			}
+			for id, profile := range map[string]string{caller: winnerProfile, winner: callerProfile} {
+				data := current(id)
+				if data["answered_by"] != winner || data["status"] != "answered" {
+					t.Fatal(data)
+				}
+				checkCallProfiles(t, data, profile)
+			}
+			if msg := recoverNotification("callee_answered", caller, winnerProfile); msg["callee_id"] != winner {
+				t.Fatal(msg)
+			}
+		})
 	}
 }

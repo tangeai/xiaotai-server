@@ -168,3 +168,38 @@ func TestDeviceProfileCancelledAndUnboundTransactionsDoNotWrite(t *testing.T) {
 		t.Fatalf("cancelled/unbound report wrote %d rows: %v", count, err)
 	}
 }
+
+func TestGetCallProfiles(t *testing.T) {
+	ctx := context.Background()
+	for _, ids := range [][]string{nil, {"", " ", ""}} {
+		if got, err := mysqlstore.NewCallProfileStore(nil).GetCallProfiles(ctx, ids); err != nil || got == nil || len(got) != 0 {
+			t.Fatal(got, err)
+		}
+	}
+	db := openTestDB(t)
+	audio, video := uniqueDevID(), uniqueDevID()
+	ids := []string{audio, video, video, "", uniqueDevID()}
+	for id, raw := range map[string]string{
+		audio:         `{"call":{"audio_rate":8000}}`,
+		video:         `{"call":{"up_video_mt":"H265/h264","down_video_mt":["mjpeg","none"]},"stream":{"controls":[]}}`,
+		uniqueDevID(): `{"voip":{"up_video_mt":"h264"}}`,
+		uniqueDevID(): `{"call":null}`,
+		uniqueDevID(): `{"call":{"connection_proof_v1":true}}`,
+	} {
+		if _, err := db.Exec("INSERT INTO device_profile(device_id,profile) VALUES(?,?)", id, raw); err != nil {
+			t.Fatal(err)
+		}
+		cleanupID := id
+		t.Cleanup(func() { db.Exec("DELETE FROM device_profile WHERE device_id=?", cleanupID) })
+		ids = append(ids, id)
+	}
+	got, err := mysqlstore.NewCallProfileStore(db).GetCallProfiles(ctx, ids)
+	if err != nil || len(got) != 2 {
+		t.Fatal(got, err)
+	}
+	for id, want := range map[string]string{audio: `{"call":{"up_video_mt":[],"down_video_mt":[]}}`, video: `{"call":{"up_video_mt":["h265","h264"],"down_video_mt":["mjpeg"]}}`} {
+		if b, err := json.Marshal(got[id]); err != nil || string(b) != want {
+			t.Errorf("%s: %s %v", id, b, err)
+		}
+	}
+}

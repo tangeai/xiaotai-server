@@ -12,8 +12,10 @@ import (
 	"maps"
 	"math"
 	"regexp"
+	"slices"
 	"strings"
 	"sync/atomic"
+	"unicode"
 
 	"thing-connect/internal/ota"
 	"thing-connect/internal/playercontrols"
@@ -422,4 +424,70 @@ func RequireVoIPVideo(profile json.RawMessage) error {
 		}
 	}
 	return ErrVoIPVideoUnsupported
+}
+
+// CallVideoProfile always encodes both directions as arrays, including audio-only devices.
+type CallVideoProfile struct {
+	UpVideoMT   []string `json:"up_video_mt"`
+	DownVideoMT []string `json:"down_video_mt"`
+}
+
+type CallProfiles struct {
+	Call CallVideoProfile `json:"call"`
+}
+
+// ProjectCallVideo accepts a full snapshot or its $.call object. A connection
+// proof flag alone says nothing about the device's media capabilities.
+func ProjectCallVideo(raw json.RawMessage) (*CallVideoProfile, bool) {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(raw, &fields) != nil {
+		return nil, false
+	}
+	if scene, ok := fields["call"]; ok {
+		fields = nil
+		if json.Unmarshal(scene, &fields) != nil {
+			return nil, false
+		}
+	} else {
+		for _, key := range []string{"stream", "voip", "hardware", "firmware_family", "build_number", "firmware_version"} {
+			if _, ok := fields[key]; ok {
+				return nil, false
+			}
+		}
+	}
+	for _, key := range []string{"up_video_mt", "down_video_mt", "up_audio_mt", "down_audio_mt", "audio_rate", "audio_channels"} {
+		if v, ok := fields[key]; ok && !bytes.Equal(v, []byte("null")) {
+			return &CallVideoProfile{UpVideoMT: callVideoCodecs(fields["up_video_mt"]), DownVideoMT: callVideoCodecs(fields["down_video_mt"])}, true
+		}
+	}
+	return nil, false
+}
+
+func callVideoCodecs(raw json.RawMessage) []string {
+	out := make([]string, 0)
+	var codecs []string
+	var single string
+	if json.Unmarshal(raw, &single) == nil {
+		codecs = strings.FieldsFunc(single, func(r rune) bool { return unicode.IsSpace(r) || strings.ContainsRune(",/;|", r) })
+	} else if json.Unmarshal(raw, &codecs) != nil {
+		return out
+	}
+	for _, codec := range codecs {
+		codec = strings.ToLower(strings.TrimSpace(codec))
+		switch codec {
+		case "h264", "h265", "mjpeg":
+			if !slices.Contains(out, codec) {
+				out = append(out, codec)
+			}
+		}
+	}
+	return out
+}
+
+func ProjectCallProfiles(raw json.RawMessage) (*CallProfiles, bool) {
+	video, ok := ProjectCallVideo(raw)
+	if !ok {
+		return nil, false
+	}
+	return &CallProfiles{Call: *video}, true
 }

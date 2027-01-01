@@ -205,6 +205,12 @@ func (s *Server) postDeviceInfo(c *gin.Context) {
 		c.Header("Cache-Control", "no-store")
 		data["call_grant"] = proof
 	}
+	if rm.CallType != "" {
+		data["call_type"] = rm.CallType
+	}
+	if profile := s.lookupCallProfiles(ctx, []string{rm.Caller})[rm.Caller]; profile != nil {
+		data["profiles"] = profile
+	}
 	apiresp.OK(c, data)
 }
 
@@ -287,13 +293,24 @@ func (s *Server) getDeviceRoom(c *gin.Context) {
 	if rm.Caller == self {
 		role = "caller"
 	}
-	apiresp.OK(c, gin.H{
+	data := gin.H{
 		"room_id":   rm.RoomID,
 		"status":    rm.Status,
 		"caller":    rm.Caller,
 		"call_type": rm.CallType,
 		"role":      role,
-	})
+	}
+	if rm.Status == call.Answered && rm.AnsweredBy != "" {
+		data["answered_by"] = rm.AnsweredBy
+		peer := rm.AnsweredBy
+		if role == "callee" {
+			peer = rm.Caller
+		}
+		if profile := s.lookupCallProfiles(c.Request.Context(), []string{peer})[peer]; profile != nil {
+			data["profiles"] = profile
+		}
+	}
+	apiresp.OK(c, data)
 }
 
 func containsString(list []string, v string) bool {

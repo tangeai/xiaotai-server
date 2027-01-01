@@ -303,3 +303,47 @@ func TestProjectionFiltersStoredFieldsWithoutRelaxingReports(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestProjectCallProfiles(t *testing.T) {
+	for _, raw := range []string{
+		"", "bad", "null", "[]", "{}", `{"voip":{},"audio_rate":8000}`,
+		`{"call":null}`,
+		`{"call":"bad"}`,
+		`{"call":[]}`,
+		`{"call":{}}`,
+		`{"call":{"connection_proof_v1":true}}`,
+		`{"up_video_mt":null,"audio_rate":null}`,
+	} {
+		if p, ok := ProjectCallProfiles(json.RawMessage(raw)); ok || p != nil {
+			t.Errorf("unexpected profile for %q: %+v", raw, p)
+		}
+	}
+	for _, scene := range []string{
+		`{"up_audio_mt":["opus"]}`,
+		`{"down_audio_mt":"pcm"}`,
+		`{"audio_channels":1}`,
+		`{"audio_rate":8000}`,
+		`{"up_video_mt":["none","","vp8"]}`,
+		`{"down_video_mt":" none "}`,
+		`{"up_video_mt":[]}`,
+	} {
+		p, ok := ProjectCallProfiles(json.RawMessage(scene))
+		b, err := json.Marshal(p)
+		if !ok || err != nil || string(b) != `{"call":{"up_video_mt":[],"down_video_mt":[]}}` {
+			t.Errorf("%s: %s %v", scene, b, err)
+		}
+	}
+	scene := `{"up_video_mt":[" H265 ","none","h264","H265","vp8","MJPEG"],"down_video_mt":"mjPeg|H264,none/h265;h264\tVP8 h265"}`
+	snapshot := `{"call":` + scene + `,"voip":{"up_video_mt":"none","down_video_mt":"none"}}`
+	for _, raw := range []string{scene, snapshot} {
+		p, ok := ProjectCallProfiles(json.RawMessage(raw))
+		b, err := json.Marshal(p)
+		if !ok || err != nil || string(b) != `{"call":{"up_video_mt":["h265","h264","mjpeg"],"down_video_mt":["mjpeg","h264","h265"]}}` {
+			t.Errorf("%s: %s %v", raw, b, err)
+		}
+	}
+	v := Public(&snapshot)["voip"]
+	if camera, screen, kind := DerivedVoIP(v); camera || screen || kind != "voice" || string(v["up_video_mt"]) != `"none"` || string(v["down_video_mt"]) != `"none"` {
+		t.Fatal(v)
+	}
+}

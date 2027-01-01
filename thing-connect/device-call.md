@@ -10,6 +10,7 @@
 
 - [快速接入](#快速接入)
 - [前提与模型](#前提与模型)
+  - [视频能力透传与编码协商](#4-视频能力透传与编码协商)
 - [主叫流程](#主叫流程)
 - [同端点连接校验](#同端点连接校验)
 - [被叫流程](#被叫流程)
@@ -34,7 +35,7 @@ VoIP 和 AI 使用 <a href="https://docs.tange.ai/products/tirtc/api-reference/c
 4. 被叫收到 MQTT `call_incoming(channel=device)` 后决定接/拒
 5. 被叫接听时调 [`POST /v1/call/device/info`](api-reference.md#post-v1calldeviceinfo)
 6. 被叫用返回 token 调 <a href="https://docs.tange.ai/products/tirtc/api-reference/c.html#tirtcconnect" target="_blank" rel="noopener">`TiRtcConnect(caller_id, token)`</a>
-7. 建连成功后，被叫订阅对端 stream 10 音频；视频通话还订阅 stream 11 视频
+7. 建连成功后，被叫订阅对端 stream 10 音频；视频通话按[协商结果](#4-视频能力透传与编码协商)订阅 stream 11 视频
 8. 被叫发 `0x2000` 表示接通；主叫收到 `0x2000` 后也订阅对端对应 stream
 9. 双方仅在收到对端订阅回调后发送对应媒体，并只接收本端已成功订阅的媒体
 
@@ -89,12 +90,32 @@ VoIP 和 AI 使用 <a href="https://docs.tange.ai/products/tirtc/api-reference/c
 
 | type | topic | 说明 |
 |------|-------|------|
-| `call_incoming` | `device/sn_{device_id}/cmd` | 来电 |
+| `call_incoming` | `device/sn_{device_id}/cmd` | 来电，可携带主叫的 `profiles` |
+| `callee_answered` | `device/sn_{device_id}/notify` | 主叫收到 `room_id`、`callee_id`、建房时的 `call_type` 和可选的胜出被叫 `profiles` |
 | `room_cancel` | `device/sn_{device_id}/notify` | 房间解散 |
 | `call_reject` | `device/sn_{device_id}/notify` | 某个被叫拒接 |
 | `callers_update` | `device/sn_{device_id}/notify` | call-server 发出的联系人变化；payload 包含 `action=request/accept/reject/delete/remark`、`contact_type=device/voip` 和 `peer_id`。voip-server 的授权刷新事件仍使用空 payload，见 `device-voip.md` |
 
 `cmd` topic 的 `call_incoming` 仍然要回 ACK。
+
+### 4. 视频能力透传与编码协商
+
+设备联系人、来电与接听通知、接听响应和房间恢复共用 `profiles.call`。服务端在查询或投递时读取对端上报的能力快照。重试时快照可能变化，设备按 `msg_id` 去重并核对 `room_id`。
+
+| 返回形式 | 设备处理 |
+|---|---|
+| 省略 `profiles` | 能力未知。未上报、`call` 为空、仅上报 `connection_proof_v1` 或查询失败时沿用兼容流程，不能据此拒绝视频呼叫 |
+| `up_video_mt` 或 `down_video_mt` 为 `[]` | 对应方向无可用视频编码。两个数组都为空时按纯音频处理 |
+| 非空数组 | 分别表示上行发送和下行接收能力。仅包含 `h264`、`h265`、`mjpeg`，按上报顺序去重 |
+
+`call` 中的 `up_video_mt`、`down_video_mt`、`up_audio_mt`、`down_audio_mt`、`audio_rate`、`audio_channels` 至少一项非 `null` 时才返回能力。两个视频数组始终同时出现，过滤空值、`none` 与未知编码。微信 VoIP 的能力约定见 [微信 VoIP](device-voip.md)。
+
+视频通话在双方能力已知时，由两端分别计算每个方向可用的编码。
+
+- 本端发送取本端 `up_video_mt` 与对端 `down_video_mt` 的交集。
+- 本端接收取本端 `down_video_mt` 与对端 `up_video_mt` 的交集。
+
+同一方向两端按发送方上行列表的首选顺序选择首个共同编码。无显式偏好时建议双方统一采用 `h264 > h265 > mjpeg`。交集为空时该方向不发送视频。
 
 ---
 
@@ -174,10 +195,11 @@ Content-Type: application/json
 
 ### 2. 等待结果
 
-主叫之后不会主动 <a href="https://docs.tange.ai/products/tirtc/api-reference/c.html#tirtcconnect" target="_blank" rel="noopener">`TiRtcConnect`</a>。它要等待两类事件：
+主叫之后不会主动 <a href="https://docs.tange.ai/products/tirtc/api-reference/c.html#tirtcconnect" target="_blank" rel="noopener">`TiRtcConnect`</a>。主叫需要处理以下事件。
 
 1. 某个被叫成功接听，主动 <a href="https://docs.tange.ai/products/tirtc/api-reference/c.html#tirtcconnect" target="_blank" rel="noopener">`TiRtcConnect`</a> 过来
-2. MQTT `call_reject` / `room_cancel` 告知本次呼叫失败或结束
+2. MQTT `callee_answered` 告知胜出被叫，媒体接通仍以 P2P `0x2000` 为准
+3. MQTT `call_reject` / `room_cancel` 告知本次呼叫失败或结束
 
 主叫一侧的典型信号：
 
@@ -190,8 +212,26 @@ Content-Type: application/json
 
 | topic | type | 说明 |
 |------|------|------|
+| `device/sn_{device_id}/notify` | `callee_answered` | 记录胜出被叫及其视频能力，等待媒体接通 |
 | `device/sn_{device_id}/notify` | `call_reject` | 某个被叫拒接 |
 | `device/sn_{device_id}/notify` | `room_cancel` | 房间被取消、挂断或全拒绝 |
+
+接听通知示例：
+
+```json
+{
+  "type": "callee_answered",
+  "channel": "device",
+  "payload": {
+    "room_id": "d_roomid_xxx",
+    "callee_id": "TIRZ00000002",
+    "call_type": "video",
+    "profiles": {"call": {"up_video_mt": ["mjpeg"], "down_video_mt": ["h265", "h264"]}}
+  }
+}
+```
+
+若 `0x2000` 先到，主叫可通过 [查询房间](api-reference.md#get-v1callroom) 获取胜出被叫和能力。迟到的接听通知不能重置已接通状态。
 
 ### 3. 挂断或取消
 
@@ -276,8 +316,9 @@ sequenceDiagram
 `call_incoming(channel="device")` 的 payload 里关键字段：
 
 - `room_id`
-- `caller_id`
+- `caller_id`、`caller_name`（无名称时使用主叫 ID）
 - `call_type`
+- 可选的主叫 `profiles`
 
 **MQTT 下行通知：**
 
@@ -296,7 +337,9 @@ payload:
   "payload": {
     "room_id": "d_roomid_xxx",
     "caller_id": "TIRZ00000001",
-    "call_type": "video"
+    "caller_name": "客厅",
+    "call_type": "video",
+    "profiles": {"call": {"up_video_mt": ["h265", "h264"], "down_video_mt": ["mjpeg"]}}
   }
 }
 ```
@@ -355,6 +398,7 @@ Content-Type: application/json
 
 - `token`
 - `device_id`（主叫 ID）
+- `call_type` 和可选的主叫 `profiles`，可在未缓存来电能力时使用
 
 **成功返回：**
 
@@ -364,7 +408,9 @@ Content-Type: application/json
   "msg": "ok",
   "data": {
     "token": "v1.eyJ...",
-    "device_id": "TIRZ00000001"
+    "device_id": "TIRZ00000001",
+    "call_type": "video",
+    "profiles": {"call": {"up_video_mt": ["h265", "h264"], "down_video_mt": ["mjpeg"]}}
   }
 }
 ```
@@ -587,12 +633,14 @@ Authorization: Bearer <mqtt_token>
     "status": "answered",
     "caller": "TIRZ00000001",
     "call_type": "video",
-    "role": "callee"
+    "role": "callee",
+    "answered_by": "TIRZ00000002",
+    "profiles": {"call": {"up_video_mt": ["h265", "h264"], "down_video_mt": ["mjpeg"]}}
   }
 }
 ```
 
-该接口用于恢复服务端记录的房间状态。
+主叫振铃时省略 `answered_by` 和 `profiles`。接听后双方看到相同的 `answered_by`，主叫可获取胜出被叫的能力，被叫可获取主叫的能力。
 
 推荐在设备重启后做一次：
 
@@ -626,17 +674,18 @@ Authorization: Bearer <mqtt_token>
 | 接口 | 请求方 | 用途 | 成功返回 |
 |------|--------|------|---------|
 | [`POST /v1/call/request`](api-reference.md#post-v1callrequest) | 主叫设备 | 建房间、发起呼叫 | `{code:200,data:{room_id,online,offline}}` |
-| [`POST /v1/call/device/info`](api-reference.md#post-v1calldeviceinfo) | 被叫设备 | 接听并换取 connect token | `{code:200,data:{token,device_id}}` |
+| [`POST /v1/call/device/info`](api-reference.md#post-v1calldeviceinfo) | 被叫设备 | 接听并换取 connect token | `{code:200,data:{token,device_id,call_type,profiles?}}` |
 | [`POST /v1/call/reject`](api-reference.md#post-v1callreject) | 被叫设备 | 拒接 | `{code:200,msg:"ok"}` |
 | [`POST /v1/call/hangup`](api-reference.md#post-v1callhangup) | 主叫/已接通方 | 挂断 | `{code:200,msg:"ok"}` |
 | [`POST /v1/call/cancel`](api-reference.md#post-v1callcancel) | 主叫设备 | 等待中取消 | `{code:200,msg:"ok"}` |
-| [`GET /v1/call/room`](api-reference.md#get-v1callroom) | 当前设备 | 崩溃恢复 | `{code:200,data:null\|room}` |
+| [`GET /v1/call/room`](api-reference.md#get-v1callroom) | 当前设备 | 崩溃恢复 | `{code:200,data:null\|room}`，接听后含 `answered_by` 和可选的 `profiles` |
 
 ### MQTT 下行通知
 
 | topic | type | 设备动作 |
 |------|------|---------|
 | `device/sn_{device_id}/cmd` | `call_incoming` | ACK -> 接听或拒接 |
+| `device/sn_{device_id}/notify` | `callee_answered` | 核对房间，记录胜出被叫和可选能力 |
 | `device/sn_{device_id}/notify` | `call_reject` | 更新本地呼叫状态 |
 | `device/sn_{device_id}/notify` | `room_cancel` | 释放房间、清理本地会话 |
 | `device/sn_{device_id}/notify` | `callers_update` | 刷新联系人和待审批申请缓存 |

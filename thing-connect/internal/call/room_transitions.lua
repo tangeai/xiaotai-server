@@ -89,7 +89,7 @@ local function answer_room(id, caller, actor, proof_required)
     save_answer(id, actor, ttl)
     r.status = 'answered'
     r.answered_by = actor
-    enqueue(r, caller, 'callee_answered', '', {room_id=id, callee_id=actor})
+    enqueue(r, caller, 'callee_answered', '', {room_id=id, callee_id=actor, call_type=r.call_type})
     notify_targets(r.targets, actor, function(target)
         enqueue(r, target, 'room_cancel', '', {room_id=id, reason='accepted_by_other'})
     end)

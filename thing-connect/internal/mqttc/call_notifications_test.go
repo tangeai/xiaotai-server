@@ -3,6 +3,7 @@ package mqttc
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"reflect"
 	"testing"
 	"time"
@@ -10,6 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	"thing-connect/internal/call"
+	"thing-connect/internal/deviceprofile"
 )
 
 func TestCallNotificationStableEnvelope(t *testing.T) {
@@ -53,5 +55,53 @@ func TestCallNotificationStableEnvelope(t *testing.T) {
 				t.Fatal("retry changed wire envelope")
 			}
 		})
+	}
+}
+
+type profileLookup struct {
+	t   *testing.T
+	ids []string
+	err error
+}
+
+func (l *profileLookup) GetCallProfiles(ctx context.Context, ids []string) (map[string]*deviceprofile.CallProfiles, error) {
+	if deadline, ok := ctx.Deadline(); !ok || time.Until(deadline) > time.Second {
+		l.t.Fatal("missing short lookup deadline")
+	}
+	l.ids = append(l.ids, ids...)
+	p, _ := deviceprofile.ProjectCallProfiles(json.RawMessage(`{"audio_channels":1}`))
+	return map[string]*deviceprofile.CallProfiles{ids[0]: p}, l.err
+}
+
+func TestCallNotificationProfiles(t *testing.T) {
+	for _, tc := range []struct {
+		kind, from, peer string
+		err              error
+	}{
+		{"call_incoming", "caller", "caller", nil},
+		{"call_incoming", "", "fallback", nil},
+		{"callee_answered", "", "winner", nil},
+		{"call_reject", "caller", "", nil},
+		{"room_cancel", "caller", "", nil},
+		{"call_incoming", "caller", "caller", context.DeadlineExceeded},
+		{"callee_answered", "", "winner", context.DeadlineExceeded},
+	} {
+		b := &remarkCapture{}
+		n := NewCallNotifier(b)
+		lookup := &profileLookup{t: t, err: tc.err}
+		n.SetCallProfiles(lookup)
+		payload := map[string]string{"callee_id": "winner", "caller_id": "fallback", "call_type": "video"}
+		original := maps.Clone(payload)
+		if err := n.PublishCallNotification(context.Background(), call.Notification{Kind: tc.kind, From: tc.from, Payload: payload}); err != nil {
+			t.Fatal(err)
+		}
+		got := b.value.(map[string]any)["payload"].(map[string]any)
+		_, exists := got["profiles"]
+		if exists != (tc.peer != "" && tc.err == nil) || got["call_type"] != "video" || !maps.Equal(original, payload) {
+			t.Fatalf("%+v: %v", tc, got)
+		}
+		if tc.peer == "" && len(lookup.ids) != 0 || tc.peer != "" && !reflect.DeepEqual(lookup.ids, []string{tc.peer}) {
+			t.Fatalf("%+v: %v", tc, lookup.ids)
+		}
 	}
 }
