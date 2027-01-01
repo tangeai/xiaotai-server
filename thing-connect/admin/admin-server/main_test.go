@@ -184,11 +184,20 @@ func TestOptionalGeoFiles(t *testing.T) {
 		t.Helper()
 		w := httptest.NewRecorder()
 		r.ServeHTTP(w, httptest.NewRequest(method, path, nil))
-		if w.Code != code || (w.Body.String() != body && !(code == 404 && w.Body.String() == "404 page not found")) {
+		if w.Code != code {
+			t.Fatalf("%s %s: status %d, want %d", method, path, w.Code, code)
+		}
+		if code == http.StatusNotFound {
+			if w.Body.Len() != 0 && w.Body.String() != "404 page not found" {
+				t.Fatalf("%s %s: unexpected response %q", method, path, w.Body.String())
+			}
+			return
+		}
+		if w.Body.String() != body {
 			t.Fatalf("%s %s: %d %q", method, path, w.Code, w.Body.String())
 		}
 		h := w.Header()
-		if code == 200 && path != "/admin/overview" && (h.Get("Content-Type") != "application/json; charset=utf-8" || h.Get("Cache-Control") != "no-cache" || h.Get("X-Content-Type-Options") != "nosniff" || !strings.Contains(h.Get("Content-Security-Policy"), "connect-src 'self'")) {
+		if path != "/admin/overview" && (h.Get("Content-Type") != "application/json; charset=utf-8" || h.Get("Cache-Control") != "no-cache" || h.Get("X-Content-Type-Options") != "nosniff" || !strings.Contains(h.Get("Content-Security-Policy"), "connect-src 'self'")) {
 			t.Fatal(h)
 		}
 	}
