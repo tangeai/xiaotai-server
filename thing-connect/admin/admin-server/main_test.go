@@ -148,7 +148,7 @@ func TestManagementRoutesWithoutWebsite(t *testing.T) {
 	if err != nil || refresh != nil {
 		t.Fatal("unexpected website registration", err)
 	}
-	serveStatic(router, dir, "")
+	serveStatic(router, dir, nil)
 	for route, want := range map[string]int{"/": 302, "/admin/": 200, "/admin/login": 200, "/admin/assets/app-abc123.js": 200, "/boards": 404, "/v1/unknown": 404} {
 		res := httptest.NewRecorder()
 		router.ServeHTTP(res, httptest.NewRequest("GET", route, nil))
@@ -169,8 +169,9 @@ func TestManagementRoutesWithoutWebsite(t *testing.T) {
 
 func TestOptionalGeoFiles(t *testing.T) {
 	root := t.TempDir()
-	dir := geoDirectory(root, "")
-	if dir != filepath.Join(root, "admin-server", "geo") || geoDirectory(root, "custom") != filepath.Join(root, "custom") || geoDirectory(root, dir) != dir {
+	dirs := dataDirs(root, "", "", "geo")
+	dir := dirs[1].path
+	if dir != filepath.Join(root, "admin-server", "geo") || dataDirs(root, "custom", "ignored", "geo")[0].path != filepath.Join(root, "custom") || dataDirs(root, dir, "", "geo")[0].path != dir {
 		t.Fatal("geo directory resolution")
 	}
 	write := func(path, data string) {
@@ -182,7 +183,7 @@ func TestOptionalGeoFiles(t *testing.T) {
 	write(filepath.Join(root, "index.html"), "SPA")
 	r := gin.New()
 	r.Use(securityHeaders())
-	serveStatic(r, root, dir)
+	serveStatic(r, root, dirs)
 	check := func(method, path string, code int, body string) {
 		t.Helper()
 		w := httptest.NewRecorder()
@@ -254,7 +255,7 @@ func TestOptionalGeoFiles(t *testing.T) {
 func TestGeoEncodingAndReplacement(t *testing.T) {
 	dir := t.TempDir()
 	r := gin.New()
-	serveStatic(r, dir, dir)
+	serveStatic(r, dir, directories{{dir, "explicit"}})
 	get := func(name, encoding, tag string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest("GET", "/admin/geo/"+name, nil)
 		req.Header.Set("Accept-Encoding", encoding)
@@ -339,5 +340,76 @@ func TestGeoEncodingAndReplacement(t *testing.T) {
 		if w = get(name, "gzip", ""); w.Code != 413 {
 			t.Fatal(w.Code)
 		}
+	}
+}
+
+func TestExternalDataFallback(t *testing.T) {
+	root := t.TempDir()
+	cfg := new(adminapp.AppConfig)
+	if resolveIPDB(root, cfg).source != "none" {
+		t.Fatal("missing")
+	}
+	for _, name := range []string{"external-data", "admin-server"} {
+		for _, kind := range []string{"ipdb", "geo"} {
+			if err := os.MkdirAll(filepath.Join(root, name, kind), 0700); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	write := func(name string) {
+		if err := os.WriteFile(filepath.Join(root, name), []byte("{}"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("admin-server/ipdb/qqwry.dat")
+	if resolveIPDB(root, cfg).source != "legacy" {
+		t.Fatal("empty directory masked legacy")
+	}
+	write("external-data/ipdb/GeoLite2-City.mmdb")
+	if resolveIPDB(root, cfg).source != "default" {
+		t.Fatal("default")
+	}
+	cfg.ExternalData.Directory = "shared"
+	if resolveIPDB(root, cfg) != (dataDir{filepath.Join(root, "shared", "ipdb"), "external_data"}) {
+		t.Fatal("shared")
+	}
+	cfg.IPLocation.Directory = "custom"
+	if resolveIPDB(root, cfg) != (dataDir{filepath.Join(root, "custom"), "explicit"}) {
+		t.Fatal("override")
+	}
+	dirs := dataDirs(root, "", "", "geo")
+	write("admin-server/geo/china.json")
+	if status := dirs.status(); !status.Available || status.Source != "legacy" {
+		t.Fatal(status)
+	}
+	write("external-data/geo/china.json")
+	write("external-data/geo/meta.json")
+	if status := dirs.status(); !status.Available || status.Source != "default" || !status.HasMeta {
+		t.Fatal(status)
+	}
+	file := filepath.Join(dirs[0].path, "china.json")
+	if err := os.Truncate(file, geoFileLimit+1); err != nil {
+		t.Fatal(err)
+	}
+	if _, code := readGeoFile(dirs, "china.json"); code != 413 || dirs.status().Available {
+		t.Fatal(code)
+	}
+	if err := os.Remove(file); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("missing", file); err != nil {
+		t.Fatal(err)
+	}
+	if _, code := readGeoFile(dirs, "china.json"); code != 404 {
+		t.Fatal(code)
+	}
+	if err := os.Remove(file); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(file, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if _, code := readGeoFile(dirs, "china.json"); code != 404 {
+		t.Fatal(code)
 	}
 }

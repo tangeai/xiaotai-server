@@ -119,10 +119,10 @@ func TestIntercomTransactions(t *testing.T) {
 		t.Fatalf("late callback=%v", e)
 	}
 	// Lease expiry, not worker restart time, establishes the empty deadline.
-	if _, e = db.Exec("UPDATE call_leases SET state='ended',expires_at=DATE_SUB(NOW(6), INTERVAL 25 HOUR) WHERE room_id=?", a.RoomID); e != nil {
+	if _, e = db.Exec("UPDATE call_leases SET state='ended',expires_at=? WHERE room_id=?", time.Now().Add(-25*time.Hour), a.RoomID); e != nil {
 		t.Fatal(e)
 	}
-	if _, e = db.Exec("UPDATE call_rooms SET created_at=DATE_SUB(NOW(6), INTERVAL 26 HOUR),empty_deadline=NULL WHERE room_id=?", a.RoomID); e != nil {
+	if _, e = db.Exec("UPDATE call_rooms SET created_at=?,empty_deadline=NULL WHERE room_id=?", time.Now().Add(-26*time.Hour), a.RoomID); e != nil {
 		t.Fatal(e)
 	}
 	restarted, e := room.New(repo, roomTokenStub{}, roomSignalsStub{}, []byte(strings.Repeat("p", 32)), room.DefaultPolicy())
@@ -137,7 +137,7 @@ func TestIntercomTransactions(t *testing.T) {
 		t.Fatalf("closed=%+v %v", status, e)
 	}
 	var cooldown int
-	if e = db.Get(&cooldown, "SELECT COUNT(*) FROM call_room_codes WHERE room_id=? AND reusable_at>NOW()", a.RoomID); e != nil || cooldown != 1 {
+	if e = db.Get(&cooldown, "SELECT COUNT(*) FROM call_room_codes WHERE room_id=? AND reusable_at>?", a.RoomID, time.Now()); e != nil || cooldown != 1 {
 		t.Fatalf("cooldown=%d %v", cooldown, e)
 	}
 }
@@ -382,10 +382,10 @@ func TestIntercomConcurrentCurrentAndExpiredReport(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err = tx.Exec("UPDATE call_leases SET expires_at=DATE_SUB(NOW(6),INTERVAL 25 HOUR) WHERE device_id=?", id); err != nil {
+	if _, err = tx.Exec("UPDATE call_leases SET expires_at=? WHERE device_id=?", time.Now().Add(-25*time.Hour), id); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = tx.Exec("UPDATE call_rooms SET created_at=DATE_SUB(NOW(6),INTERVAL 26 HOUR) WHERE room_id=?", a.RoomID); err != nil {
+	if _, err = tx.Exec("UPDATE call_rooms SET created_at=? WHERE room_id=?", time.Now().Add(-26*time.Hour), a.RoomID); err != nil {
 		t.Fatal(err)
 	}
 	if err = tx.Commit(); err != nil {

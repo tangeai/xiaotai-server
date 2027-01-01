@@ -511,3 +511,19 @@ func (s *Store) QueuePasswordReset(ctx context.Context, userID int64, event Audi
 	}
 	return tx.Commit()
 }
+
+type recentAudit struct {
+	ID           int64     `db:"id" json:"id"`
+	AdminUserID  int64     `db:"admin_user_id" json:"admin_user_id"`
+	Email        string    `db:"email" json:"email"`
+	Action       string    `db:"action" json:"action"`
+	ResourceType string    `db:"resource_type" json:"resource_type"`
+	ResourceID   string    `db:"resource_id" json:"resource_id"`
+	CreatedAt    time.Time `db:"created_at" json:"created_at"`
+}
+
+func (s *Store) recentAudits(ctx context.Context) ([]recentAudit, error) {
+	var recent []recentAudit
+	err := s.db.SelectContext(ctx, &recent, `SELECT l.id,l.admin_user_id,COALESCE(a.email,'') email,l.action,l.resource_type,l.resource_id,l.created_at FROM admin_audit_log l LEFT JOIN admin_users a ON a.id=l.admin_user_id ORDER BY l.id DESC LIMIT 5`)
+	return recent, err
+}

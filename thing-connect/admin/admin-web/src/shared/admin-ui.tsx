@@ -25,6 +25,7 @@ export type PermissionDefinition = {
 export function useLoad<T>(
   loader: () => Promise<T>,
   deps: DependencyList = [],
+  retainOnRefresh = false,
 ): [T | undefined, boolean, () => void] {
   const [data, setData] = useState<T>();
   const [loading, setLoading] = useState(true);
@@ -40,7 +41,7 @@ export function useLoad<T>(
   const load = useCallback(() => {
     const current = ++generation.current;
     setLoading(true);
-    setData(undefined);
+    if (!retainOnRefresh) setData(undefined);
     loader()
       .then((value) => {
         if (mounted.current && generation.current === current) setData(value);

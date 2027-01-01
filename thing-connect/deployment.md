@@ -1516,11 +1516,13 @@ go run ./tests/presence-load -broker tcp://<测试Broker>:1883 -devices 10000 -c
 
 ### Admin 离线 IP 库
 
+概览按北京时间划分自然日和周一开始的自然周。注册、当前绑定和绑定日志使用 MySQL 会话时区。设备最近上线、用户最近登录和房间时间均以 Go 驱动 DSN 的 `loc` 存取，传入 `time.Time` 即使调用 `.UTC()` 仍按驱动时区写入。各服务应保持相同、稳定的 `loc`。已有数据请保留原有 MySQL 会话时区和驱动时区，直接切换会造成历史分桶错位，并影响最新时间比较。推送和识别使用 UTC，短信使用 Unix 毫秒，功能日计数使用北京日期。
+
 数据文件准备见 [IP 库说明](resources/ipdb/README.md)。
 
-数据概览可选使用外置地图。部署方在部署根目录下的 `admin-server/geo/` 单独放置获准公开提供的 `china.json` 和可选 `meta.json`，确保代理将 `/admin/geo/` 原样转发至 Admin，透传压缩协商、条件请求和缓存响应头，保留 304、404 和 413 状态码。配置覆盖、文件格式和替换步骤见[数据概览离线地图](admin/admin-server/README.md#数据概览离线地图)。
+数据概览可选使用外置地图。部署方在部署根目录下的 `external-data/geo/` 单独放置获准公开提供的 `china.json` 和可选 `meta.json`，确保代理将 `/admin/geo/` 原样转发至 Admin，透传压缩协商、条件请求和缓存响应头，保留 304、404 和 413 状态码。配置覆盖、文件格式和替换步骤见[数据概览离线地图](admin/admin-server/README.md#数据概览离线地图)。
 
-中文 IP 归属地使用三个离线库。发布前把库放到源码的 `thing-connect/resources/ipdb/`，安装与更新脚本只复制指定库文件到私有的 `admin-server/ipdb/`。库文件独立于 Git 传输，目录、打包与重启步骤见 [Admin IP 中文归属地](admin/admin-server/README.md#ip-中文归属地)。
+中文 IP 归属地使用三个离线库。发布前把库放到源码的 `thing-connect/resources/ipdb/`，默认发布到 `external-data/ipdb/`。首次更新到空的默认库目录时先继承 `admin-server/ipdb/` 的库文件。显式指定旧库目录时继续原地发布。备份和回滚仅管理指定库目录，两个地图目录均由运维独立维护。库文件独立于 Git 传输，目录、打包与重启步骤见 [Admin IP 中文归属地](admin/admin-server/README.md#ip-中文归属地)。
 
 ### 小程序设备提醒服务
 

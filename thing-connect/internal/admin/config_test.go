@@ -95,3 +95,13 @@ func TestGeoDirectoryConfig(t *testing.T) {
 		t.Fatal("unexpected geo field accepted")
 	}
 }
+
+func TestExternalDataConfig(t *testing.T) {
+	cfg, err := LoadAppConfig(writeAdminConfig(t, "external_data: {directory: /data/external}\nip_location: {directory: /data/ipdb}\n"))
+	if err != nil || cfg.ExternalData.Directory != "/data/external" || cfg.IPLocation.Directory != "/data/ipdb" {
+		t.Fatal(err)
+	}
+	if _, err := LoadAppConfig(writeAdminConfig(t, "external_data: {unknown: true}")); err == nil {
+		t.Fatal("unknown field accepted")
+	}
+}

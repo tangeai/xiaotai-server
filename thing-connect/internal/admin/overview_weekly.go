@@ -3,6 +3,8 @@ package admin
 import (
 	"context"
 	"time"
+
+	"thing-connect/internal/tz"
 )
 
 type UsageCounts struct {
@@ -50,12 +52,12 @@ type WeeklyOverview struct {
 }
 
 func (s *OverviewService) Weekly(ctx context.Context, start, end time.Time, refresh bool) (WeeklyOverview, error) {
-	start, end = start.In(beijing), end.In(beijing)
-	return loadOverview(ctx, s, "weekly"+start.String()+end.String(), time.Minute, refresh, func(ctx context.Context) (WeeklyOverview, error) {
+	start, end = start.In(tz.Beijing), end.In(tz.Beijing)
+	return loadOverview(ctx, s, overviewKey("weekly", start, end), time.Minute, refresh, func(ctx context.Context) (WeeklyOverview, error) {
 		var out WeeklyOverview
 		var ends []time.Time
 		for day := start; day.Before(end); {
-			next := monday(day).AddDate(0, 0, 7)
+			next := tz.StartOfBeijingWeek(day).AddDate(0, 0, 7)
 			if next.After(end) {
 				next = end
 			}
@@ -74,7 +76,7 @@ func (s *OverviewService) Weekly(ctx context.Context, start, end time.Time, refr
 			w.Boards = distribution(counts, w.Bound)
 			index++
 		}
-		previous := monday(start).AddDate(0, 0, -7)
+		previous := tz.StartOfBeijingWeek(start).AddDate(0, 0, -7)
 		history, err := s.store.History(ctx, previous, start, end, func(event BindingEvent) {
 			for index < len(ends) && !event.At.Before(ends[index]) {
 				finish()

@@ -82,7 +82,7 @@ function Distribution({
   atlas,
 }: {
   geo: Geo;
-  dimension: keyof Geo;
+  dimension: 'users' | 'devices';
   selected?: City;
   selection?: { id: string };
   atlas?: Atlas;
@@ -185,7 +185,11 @@ function Distribution({
       ) : (
         <>
           {atlas === null && (
-            <aside>底图缺失或格式无效，请检查 admin-server/geo/china.json 或配置的地图目录。</aside>
+            <aside>
+              {geo.external_data?.geo.available === false
+                ? '未检测到可用底图，请检查外部数据目录的 geo/china.json，文件大小不能超过 20 MiB。'
+                : '底图格式无效或加载失败，请检查外部数据目录的 geo/china.json。'}
+            </aside>
           )}
           <Parts items={data.provinces} />
         </>
@@ -212,7 +216,7 @@ export function Geography({
   toggle: (v: boolean) => void;
   loading: boolean;
 }) {
-  const [dimension, set] = useState<keyof Geo>('users');
+  const [dimension, set] = useState<'users' | 'devices'>('users');
   const [search, filter] = useState('');
   const [selection, select] = useState<{ id: string }>();
   const active = selection?.id;

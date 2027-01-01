@@ -7,6 +7,8 @@ import (
 	"log/slog"
 	"sync"
 	"time"
+
+	"thing-connect/internal/tz"
 )
 
 const (
@@ -42,7 +44,7 @@ func New(key string, store Store) *Counter {
 }
 func (c *Counter) Record() {
 	now := time.Now()
-	day := (now.Unix() + 8*3600) / 86400
+	day := tz.BeijingDayIndex(now)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if len(c.days) >= maxDays && c.days[day] == 0 {

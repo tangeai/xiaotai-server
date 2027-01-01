@@ -97,7 +97,7 @@ function resolveCity(name: string, province?: string): Area {
   // Extra county-level areas cannot inherit the enclosing province's count.
   return { name, province, city: name };
 }
-export function areaCounts(area: Area, data: Geo[keyof Geo]) {
+export function areaCounts(area: Area, data: Geo['users']) {
   if (!area.city) return data.provinces.find((p) => p.name === area.province);
   return data.cities.find(
     (c) =>

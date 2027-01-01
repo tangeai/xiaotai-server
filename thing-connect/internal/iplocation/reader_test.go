@@ -45,6 +45,9 @@ func TestMissingAndInvalidDatabases(t *testing.T) {
 	if err == nil {
 		t.Fatal("corrupt data accepted")
 	}
+	if status := r.Status(); status.Available || !status.Partial || len(status.LoadedFiles) != 0 {
+		t.Fatal(status)
+	}
 	defer r.Close()
 	if r.Lookup("8.8.8.8").Status != "unavailable" {
 		t.Fatal("corrupt data used")
@@ -90,6 +93,9 @@ func TestQQWryRedirectsAndBounds(t *testing.T) {
 			}
 			for _, ip := range []string{"1.2.3.0", "1.2.3.255"} {
 				reader := &Reader{qq: q}
+				if status := reader.Status(); !status.Available || status.Partial || len(status.LoadedFiles) != 1 || status.LoadedFiles[0] != "qqwry.dat" {
+					t.Fatal(status)
+				}
 				if place := reader.Locate(ip); place.Province != "广东省" || place.City != "深圳市" {
 					t.Fatal(place)
 				}

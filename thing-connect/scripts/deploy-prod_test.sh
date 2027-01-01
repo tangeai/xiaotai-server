@@ -1630,13 +1630,13 @@ test_ip_database_only_update_is_not_skipped() (
     BUILD_DIR="$TEST_ROOT/ipdb-build"
     ACTIVE_SERVICES=(admin-server)
     FORCE_UPDATE=0
-    mkdir -p "$DEPLOY_ROOT/admin-server/ipdb" "$BUILD_DIR/resources/ipdb"
+    mkdir -p "$DEPLOY_ROOT/external-data/ipdb" "$BUILD_DIR/resources/ipdb"
     git() { printf '%040d\n' 1; }
     publish_release_state >/dev/null
     release_state_is_current
     printf new >"$BUILD_DIR/resources/ipdb/qqwry.dat"
     if release_state_is_current; then return 1; fi
-    cp "$BUILD_DIR/resources/ipdb/qqwry.dat" "$DEPLOY_ROOT/admin-server/ipdb/"
+    cp "$BUILD_DIR/resources/ipdb/qqwry.dat" "$DEPLOY_ROOT/external-data/ipdb/"
     release_state_is_current
 )
 
@@ -1700,4 +1700,46 @@ test_pending_migration_requires_explicit_credentials
 test_local_readiness_retries_without_supervisor
 test_update_prepares_before_downtime
 test_ip_database_only_update_is_not_skipped
+
+test_external_data_release() (
+    DEPLOY_ROOT="$TEST_ROOT/external-$1"
+    BUILD_DIR="$TEST_ROOT/build-$1"
+    ACTIVE_SERVICE_MANAGER=manual
+    DEPLOYED_SERVICES=(admin-server)
+    SERVICE_STATIC_DIR[admin-server]="-"
+    local legacy="$DEPLOY_ROOT/admin-server" external="$DEPLOY_ROOT/external-data"
+    mkdir -p "$legacy/ipdb" "$legacy/geo" "$external/geo" "$external/ipdb" "$BUILD_DIR"/{bin,scripts,resources/ipdb}
+    cp "$DEPLOY_SCRIPT_DIR/ip-databases.sh" "$BUILD_DIR/scripts/"
+    printf binary >"$BUILD_DIR/bin/admin-server"
+    printf old >"$legacy/ipdb/GeoLite2-ASN.mmdb"
+    printf new >"$BUILD_DIR/resources/ipdb/qqwry.dat"
+    printf map >"$legacy/geo/china.json"
+    printf meta >"$external/geo/meta.json"
+    local target="$external/ipdb"
+    if [ "$1" = legacy ]; then
+        printf 'ip_location:\n  directory: "admin-server/ipdb"\nexternal_data:\n  directory: external-data\n' >"$legacy/config.yaml"
+        target="$legacy/ipdb"
+    fi
+    git() { printf 'abcdef1\n'; }
+    assert_eq "$target" "$(resolve_ipdb_target)" "ipdb target"
+    backup_release admin-server
+    deploy_one admin-server
+    grep -qx old "$target/GeoLite2-ASN.mmdb"
+    grep -qx new "$target/qqwry.dat"
+    grep -qx map "$legacy/geo/china.json"
+    grep -qx meta "$external/geo/meta.json"
+    printf hot >"$legacy/geo/china.json"
+    printf hot >"$external/geo/meta.json"
+    rollback_release
+    grep -qx hot "$legacy/geo/china.json"
+    grep -qx hot "$external/geo/meta.json"
+    grep -qx old "$legacy/ipdb/GeoLite2-ASN.mmdb"
+    [ ! -e "$target/qqwry.dat" ]
+    printf 'ip_location: {directory: admin-server/ipdb}\n' >"$legacy/config.yaml"
+    assert_eq "$legacy/ipdb" "$(resolve_ipdb_target)" "inline legacy config"
+    printf 'ip_location: {directory: admin-server/geo}\n' >"$legacy/config.yaml"
+    assert_eq "" "$(resolve_ipdb_target)" "custom directory stays private"
+)
+test_external_data_release default
+test_external_data_release legacy
 echo "PASS: deploy-prod.sh"

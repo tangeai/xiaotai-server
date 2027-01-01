@@ -24,3 +24,4 @@ deploy/docker/.verify/
 !**/*.example
 deploy/docker/nginx/wechat-verify/
 **/admin-server/geo
+deploy/docker/external-data/

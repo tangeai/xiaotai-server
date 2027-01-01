@@ -168,8 +168,9 @@ func (t *roomTx) CloseAssignments(id string) error {
 	return e
 }
 func (s *RoomStore) DueRooms(ctx context.Context, limit int) ([]string, error) {
+	now := time.Now()
 	var ids []string
-	e := s.db.SelectContext(ctx, &ids, `SELECT room_id FROM call_rooms r WHERE status<>'closed' AND ((empty_deadline IS NOT NULL AND empty_deadline<=NOW(6)) OR (empty_deadline IS NULL AND NOT EXISTS(SELECT 1 FROM call_leases l WHERE l.room_id=r.room_id AND l.state<>'ended' AND l.expires_at>NOW(6)))) ORDER BY created_at LIMIT ?`, limit)
+	e := s.db.SelectContext(ctx, &ids, `SELECT room_id FROM call_rooms r WHERE status<>'closed' AND ((empty_deadline IS NOT NULL AND empty_deadline<=?) OR (empty_deadline IS NULL AND NOT EXISTS(SELECT 1 FROM call_leases l WHERE l.room_id=r.room_id AND l.state<>'ended' AND l.expires_at>?))) ORDER BY created_at LIMIT ?`, now, now, limit)
 	return ids, e
 }
 func (s *RoomStore) Events(ctx context.Context, limit int) ([]room.Event, error) {

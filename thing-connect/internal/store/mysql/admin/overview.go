@@ -6,8 +6,10 @@ import (
 	"time"
 
 	"github.com/jmoiron/sqlx"
+
 	"thing-connect/internal/admin"
 	"thing-connect/internal/featureusage"
+	"thing-connect/internal/tz"
 )
 
 type Overview struct{ db *sqlx.DB }
@@ -46,6 +48,23 @@ const hardwareQuery = `WITH hardware AS (
  AND g.chip_model=h.chip COLLATE utf8mb4_0900_ai_ci AND g.firmware_family=h.family COLLATE utf8mb4_bin
  AND g.hw_rev='' AND r.version IS NULL`
 
+// MySQL defaults and Go time.Time parameters use independent wall clocks.
+// Probe both on the connection that executes the report.
+type reportClock struct {
+	dbLoc                           *time.Location
+	mysqlOffsetSec, driverOffsetSec int
+}
+
+func sessionClock(ctx context.Context, tx *sqlx.Tx) (reportClock, error) {
+	probe := time.Now().UTC().Truncate(time.Second)
+	var c reportClock
+	err := tx.QueryRowContext(ctx, `SELECT TIMESTAMPDIFF(SECOND, UTC_TIMESTAMP(), NOW()), TIMESTAMPDIFF(SECOND, ?, ?)`, probe.Format(time.DateTime), probe).Scan(&c.mysqlOffsetSec, &c.driverOffsetSec)
+	c.dbLoc = time.FixedZone("mysql", c.mysqlOffsetSec)
+	return c, err
+}
+
+func (c reportClock) stamp(t time.Time) string { return t.In(c.dbLoc).Format(time.DateTime) }
+
 func utcDate(t time.Time) string { return t.UTC().Format("2006-01-02 15:04:05.000000") }
 
 func (s *Overview) Snapshot(ctx context.Context, week, now time.Time) (admin.OverviewSnapshot, error) {
@@ -56,8 +75,12 @@ func (s *Overview) Snapshot(ctx context.Context, week, now time.Time) (admin.Ove
 	}
 	defer tx.Rollback()
 	since := now.Add(-7 * 24 * time.Hour)
-	local := since.Local()
-	day := now.Add(-24 * time.Hour).Local()
+	clock, err := sessionClock(ctx, tx)
+	if err != nil {
+		return v, err
+	}
+	day := clock.stamp(now.Add(-24 * time.Hour))
+	from, to := clock.stamp(week), clock.stamp(now)
 	p := &v.Pulse
 	err = tx.QueryRowContext(ctx, `SELECT
  (SELECT COUNT(*) FROM users),
@@ -68,13 +91,13 @@ func (s *Overview) Snapshot(ctx context.Context, week, now time.Time) (admin.Ove
  (SELECT COUNT(*) FROM device_pool p LEFT JOIN device_bind b ON b.device_id=p.device_id WHERE p.status=0 AND b.id IS NULL),
  (SELECT COUNT(DISTINCT a.device_id) FROM voip_device_auth a JOIN device_bind d ON d.device_id=a.device_id WHERE d.user_id>0 AND a.auth_status='active'),
  (SELECT COUNT(*) FROM cleanup_outbox),
- (SELECT COUNT(*) FROM admin_jobs WHERE status IN (3,4))`, week.Local(), now.Local(), local, now.Local(), local, now.Local()).Scan(&v.Users, &v.Owners, &v.New, &v.Active, &v.Logins, &p.AvailablePool, &p.Authorized, &p.Cleanup, &p.Failed)
+ (SELECT COUNT(*) FROM admin_jobs WHERE status IN (3,4))`, from, to, since, now, since, now).Scan(&v.Users, &v.Owners, &v.New, &v.Active, &v.Logins, &p.AvailablePool, &p.Authorized, &p.Cleanup, &p.Failed)
 	if err != nil {
 		return v, err
 	}
 	err = tx.QueryRowContext(ctx, `SELECT COUNT(IF(action=1 AND created_at>=?,1,NULL)),COUNT(IF(action=2 AND created_at>=?,1,NULL)),
  COUNT(IF(action=1 AND created_at>=?,1,NULL)),COUNT(IF(action=2 AND created_at>=?,1,NULL))
- FROM device_bind_log WHERE created_at>=LEAST(?,?) AND created_at<?`, week.Local(), week.Local(), day, day, week.Local(), day, now.Local()).Scan(&v.Binds, &v.Unbinds, &p.Binds24H, &p.Unbinds24H)
+ FROM device_bind_log WHERE created_at>=LEAST(?,?) AND created_at<?`, from, from, day, day, from, day, to).Scan(&v.Binds, &v.Unbinds, &p.Binds24H, &p.Unbinds24H)
 	if err != nil {
 		return v, err
 	}
@@ -102,15 +125,24 @@ func (s *Overview) Snapshot(ctx context.Context, week, now time.Time) (admin.Ove
 }
 
 func (s *Overview) Locations(ctx context.Context, start, end time.Time) ([]admin.IPCount, error) {
+	tx, err := s.db.BeginTxx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	clock, err := sessionClock(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
 	users := `SELECT COALESCE(NULLIF(TRIM(c.last_login_ip),''),TRIM(c.registration_ip),'') ip,COUNT(*) u,0 d FROM users u LEFT JOIN user_connection c ON c.user_id=u.id`
 	devices := `SELECT COALESCE(TRIM(c.last_online_ip),'') ip,0 u,COUNT(*) d FROM device_bind b LEFT JOIN device_connection c ON c.device_id=b.device_id WHERE b.user_id>0`
 	var args []any
 	if !start.IsZero() {
 		users += " WHERE u.created_at>=? AND u.created_at<?"
 		devices += " AND b.bind_time>=? AND b.bind_time<?"
-		args = []any{start.Local(), end.Local(), start.Local(), end.Local()}
+		args = []any{clock.stamp(start), clock.stamp(end), clock.stamp(start), clock.stamp(end)}
 	}
-	rows, err := s.db.QueryContext(ctx, "SELECT ip,SUM(u),SUM(d) FROM ("+users+" GROUP BY ip UNION ALL "+devices+" GROUP BY ip) grouped_ips GROUP BY ip", args...)
+	rows, err := tx.QueryContext(ctx, "SELECT ip,SUM(u),SUM(d) FROM ("+users+" GROUP BY ip UNION ALL "+devices+" GROUP BY ip) grouped_ips GROUP BY ip", args...)
 	if err != nil {
 		return nil, err
 	}
@@ -134,6 +166,10 @@ func (s *Overview) History(ctx context.Context, previous, start, end time.Time, 
 		return h, err
 	}
 	defer tx.Rollback()
+	clock, err := sessionClock(ctx, tx)
+	if err != nil {
+		return h, err
+	}
 	err = tx.QueryRowContext(ctx, "SELECT DATE_FORMAT(MIN(stat_date),'%Y-%m-%d') FROM feature_usage_daily").Scan(&h.Since)
 	if err != nil {
 		return h, err
@@ -162,43 +198,44 @@ func (s *Overview) History(ctx context.Context, previous, start, end time.Time, 
 	if err != nil {
 		return h, err
 	}
-	err = scan("SELECT device_id,action,created_at FROM device_bind_log WHERE created_at<? ORDER BY created_at,id", func(r *sql.Rows) error {
+	err = scan("SELECT device_id,action,DATE_FORMAT(created_at, '%Y-%m-%d %H:%i:%s') FROM device_bind_log WHERE created_at<? ORDER BY created_at,id", func(r *sql.Rows) error {
 		var e admin.BindingEvent
-		if err := r.Scan(&e.Device, &e.Action, &e.At); err != nil {
+		var stamp string
+		if err := r.Scan(&e.Device, &e.Action, &stamp); err != nil {
 			return err
 		}
+		at, err := time.ParseInLocation(time.DateTime, stamp, clock.dbLoc)
+		if err != nil {
+			return err
+		}
+		e.At = at
 		e.Board = boards[e.Device]
 		visit(e)
 		return nil
-	}, end.Local())
+	}, clock.stamp(end))
 	if err != nil {
 		return h, err
 	}
-	// Local DATETIME buckets retain the wall-clock hour until converted in Go.
-	for _, q := range []struct {
-		table string
-		from  time.Time
-	}{{"users", previous}, {"call_rooms", start}} {
-		err = scan("SELECT DATE(created_at),HOUR(created_at),COUNT(*) FROM "+q.table+" WHERE created_at>=? AND created_at<? GROUP BY DATE(created_at),HOUR(created_at)", func(r *sql.Rows) error {
-			var date time.Time
-			var hour, n int
-			if err := r.Scan(&date, &hour, &n); err != nil {
+	bucket := func(add func(time.Time, int)) func(*sql.Rows) error {
+		return func(r *sql.Rows) error {
+			var d time.Time
+			var n int
+			if err := r.Scan(&d, &n); err != nil {
 				return err
 			}
-			t := time.Date(date.Year(), date.Month(), date.Day(), hour, 0, 0, 0, time.Local).In(start.Location())
-			day := time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, start.Location())
-			if q.table == "users" {
-				h.Users[day] += n
-			} else {
-				v := h.Usage[day]
-				v.Rooms += uint64(n)
-				h.Usage[day] = v
-			}
+			add(time.Date(d.Year(), d.Month(), d.Day(), 0, 0, 0, 0, tz.Beijing), n)
 			return nil
-		}, q.from.Local(), end.Local())
-		if err != nil {
-			return h, err
 		}
+	}
+	err = scan(`SELECT DATE(TIMESTAMPADD(SECOND, ?, created_at)),COUNT(*) FROM users WHERE created_at>=? AND created_at<? GROUP BY 1`,
+		bucket(func(day time.Time, n int) { h.Users[day] = n }), tz.BeijingOffsetSeconds-clock.mysqlOffsetSec, clock.stamp(previous), clock.stamp(end))
+	if err != nil {
+		return h, err
+	}
+	err = scan(`SELECT DATE(TIMESTAMPADD(SECOND, ?, created_at)),COUNT(*) FROM call_rooms WHERE created_at>=? AND created_at<? GROUP BY 1`,
+		bucket(func(day time.Time, n int) { v := h.Usage[day]; v.Rooms = uint64(n); h.Usage[day] = v }), tz.BeijingOffsetSeconds-clock.driverOffsetSec, start, end)
+	if err != nil {
+		return h, err
 	}
 	err = scan(`SELECT stat_date,feature_key,usage_count FROM feature_usage_daily WHERE stat_date>=? AND stat_date<?
  UNION ALL SELECT DATE(created_at+INTERVAL 8 HOUR),'ai_recognition',COUNT(*) FROM recognition_task

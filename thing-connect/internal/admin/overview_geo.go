@@ -67,7 +67,7 @@ func (g *geoAccumulator) stats(available bool) GeoStats {
 	return g.GeoStats
 }
 func (s *OverviewService) Geo(ctx context.Context, start, end time.Time, refresh bool) (map[string]GeoStats, error) {
-	return loadOverview(ctx, s, "geo"+start.String()+end.String(), 2*time.Minute, refresh, func(ctx context.Context) (map[string]GeoStats, error) {
+	return loadOverview(ctx, s, overviewKey("geo", start, end), 2*time.Minute, refresh, func(ctx context.Context) (map[string]GeoStats, error) {
 		rows, err := s.store.Locations(ctx, start, end)
 		if err != nil {
 			return map[string]GeoStats{}, err
@@ -84,4 +84,22 @@ func (s *OverviewService) Geo(ctx context.Context, start, end time.Time, refresh
 		}
 		return map[string]GeoStats{"users": users.stats(available), "devices": devices.stats(available)}, nil
 	})
+}
+
+type IPDBStatus struct {
+	Available   bool     `json:"available"`
+	Source      string   `json:"source"`
+	LoadedFiles []string `json:"loaded_files"`
+	Partial     bool     `json:"partial"`
+}
+
+type GeoStatus struct {
+	Available bool   `json:"available"`
+	HasMeta   bool   `json:"has_meta"`
+	Source    string `json:"source"`
+}
+
+type ExternalDataStatus struct {
+	IPDB IPDBStatus `json:"ipdb"`
+	Geo  GeoStatus  `json:"geo"`
 }

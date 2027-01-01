@@ -88,7 +88,8 @@ git checkout v1.10.1
 - TiRTC 使用本地占位配置，仅用于启动验证。实际使用或上公网前，在 Admin 发布真实的 `common/tirtc` 替换占位配置，并重启相应服务。按[部署指南](../../thing-connect/deployment.md)配置邮件、验证码、微信、AI 等依赖。健康检查通过并不代表外部业务可用。已发布的动态配置优先于 YAML，迁移已有数据库时先核对 MQTT 地址、账号和密钥。
 - 对外接入前配置 HTTPS、启用 Admin 的 `cookie_secure`，按实际代理链调整转发头和可信网段，并为设备单独配置受保护的 MQTT TLS 入口和服务发现地址。不要向公网开放管理接口、数据库、Redis、EMQX Dashboard 或内部服务端口。
 - 官网由 Admin 在 `site-data:/data` 下发布，通过原子重命名切换 `www`。Nginx 只读挂载同一个父卷，未发布时首页由 User 响应。禁止单独挂载 `/data/www`。板卡图片由 Admin 从 `/data/var/board-images` 提供，任务文件保存在 `admin-jobs` 卷。
-- 离线 IP 库放在仓库的 `thing-connect/resources/ipdb/`，允许 UID 10001 读取，取消 Compose 中 `/data/ipdb:ro` 挂载的注释后重建 Admin。不要将私有库放入镜像。
+- Admin 模板使用 `external_data.directory: /data/external`。在 `deploy/docker/external-data/ipdb/` 放置私有库，在 `geo/` 放置获准公开的 `china.json` 和可选 `meta.json`。允许 UID 10001 读取，取消 Compose 中 `./external-data:/data/external:ro` 的注释后重建 Admin。保留旧配置时，显式 `ip_location.directory: /data/ipdb` 优先，须同时保留对应挂载。不要将外部数据写入镜像。
+- MySQL 默认 UTC 与应用北京时间可配合使用。仅全新空库可按需设置 `--default-time-zone=+08:00`。禁止对已有 UTC 数据卷直接切换时区，否则历史注册和绑定时间会产生 8 小时断层。
 
 ## 升级
 

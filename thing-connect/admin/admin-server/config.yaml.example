@@ -40,13 +40,12 @@ job:
   storage_dir: "var/admin-jobs"
   max_bytes: 10485760
 
-# Startup-only optional offline data. Relative paths use the deployment root.
-ip_location:
-  directory: "admin-server/ipdb"
-
-# 可选公开地图目录，相对路径基于部署根目录，仅提供 china.json 与 meta.json。
-geo:
-  directory: "admin-server/geo"
+# 相对路径以部署根目录为基准。留空时按 external-data、admin-server 顺序查找。
+external_data:
+  directory: ""
+# 单项配置优先于统一目录，例如：
+# ip_location: {directory: admin-server/ipdb}
+# geo: {directory: admin-server/geo}
 
 # 设备服务内网地址，用于单台设备 OTA 检查通知。
 device_internal_url: http://127.0.0.1:9001
