@@ -115,7 +115,7 @@ VoIP 和 AI 使用 <a href="https://docs.tange.ai/products/tirtc/api-reference/c
 - 本端发送取本端 `up_video_mt` 与对端 `down_video_mt` 的交集。
 - 本端接收取本端 `down_video_mt` 与对端 `up_video_mt` 的交集。
 
-同一方向两端按发送方上行列表的首选顺序选择首个共同编码。无显式偏好时建议双方统一采用 `h264 > h265 > mjpeg`。交集为空时该方向不发送视频。
+同一方向两端在有向交集内按固定优先级 `h265 > h264 > mjpeg` 选择首个共同编码，不依赖列表上报顺序。交集为空时该方向不发送视频。
 
 ---
 

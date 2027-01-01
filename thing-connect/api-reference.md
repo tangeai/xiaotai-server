@@ -600,8 +600,8 @@ int device_sign(const char *device_id, const char *device_key,
 | `down_audio_mt` | string[] | `stream`、`call` | 否 | 设备接收音频的编码，最多 8 项，按首选顺序排列 |
 | `up_audio_mt` | string | `voip` | 否 | 设备发送给微信小程序的音频编码，仅用于能力展示 |
 | `down_audio_mt` | string | `voip` | 否 | 设备接收微信小程序音频的编码 |
-| `up_video_mt` | string[] | `stream`、`call` | 否 | 设备发送视频的编码，最多 8 项，按首选顺序排列 |
-| `down_video_mt` | string[] | `stream`、`call` | 否 | 设备接收视频的编码，最多 8 项，按首选顺序排列 |
+| `up_video_mt` | string[] | `stream`、`call` | 否 | 设备发送视频的编码，最多 8 项。`stream` 按首选顺序排列；`call` 由服务端保序去重透传，互呼选码按固定优先级 `h265 > h264 > mjpeg`，见[视频能力透传与编码协商](device-call.md#4-视频能力透传与编码协商) |
+| `down_video_mt` | string[] | `stream`、`call` | 否 | 设备接收视频的编码，最多 8 项。`stream` 按首选顺序排列；`call` 由服务端保序去重透传，互呼选码按固定优先级 `h265 > h264 > mjpeg`，见[视频能力透传与编码协商](device-call.md#4-视频能力透传与编码协商) |
 | `up_video_mt` | string | `voip` | 否 | 设备发送给微信小程序的视频编码。`h264`、`h265`、`mjpeg` 或 `none`，省略等同于 `none` |
 | `down_video_mt` | string | `voip` | 否 | 设备接收微信小程序视频的编码。微信 VoIP 支持 `h264`、`mjpeg` 或 `none`，省略等同于 `none` |
 | `up_audio_streamid` | integer | `stream` | 否 | 设备发送音频的流 ID，0–15；`stream` 默认 10 |
