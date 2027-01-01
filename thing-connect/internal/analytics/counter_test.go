@@ -269,3 +269,31 @@ func TestDeviceOnlySorted(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestHLLConcurrentWakeShutdown(t *testing.T) {
+	h := newHLL(hllFunc(func(context.Context, map[string][]string) error { return nil }))
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan struct{})
+	go func() { defer close(done); h.run(ctx) }()
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func(n int) {
+			defer wg.Done()
+			for j := 0; j < 1024; j++ {
+				h.add(time.Now(), strconv.Itoa(n*1024+j), "dau:user")
+			}
+		}(i)
+	}
+	wg.Wait()
+	cancel()
+	select {
+	case <-done:
+		if h.size != 0 {
+			t.Fatal(h.size)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("shutdown blocked")
+	}
+}

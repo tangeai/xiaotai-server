@@ -171,7 +171,10 @@ func (h *hllBuffer) run(ctx context.Context) {
 			return
 		case <-wake:
 			if !timer.Stop() {
-				<-timer.C
+				select {
+				case <-timer.C:
+				default:
+				}
 			}
 		case <-timer.C:
 		}

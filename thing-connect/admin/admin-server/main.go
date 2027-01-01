@@ -63,11 +63,32 @@ func main() {
 	setupStaticDir := flag.String("setup-static-dir", "static", "Admin Web static directory used during first-run setup")
 	supervisorCTL := flag.String("supervisorctl", "supervisorctl", "service control client compatible with supervisorctl status/start")
 	supervisorGroup := flag.String("supervisor-group", "thing-connect", "service control group")
+	from := flag.String("analytics-backfill-from", "", "first Beijing date to archive (YYYY-MM-DD)")
+	to := flag.String("analytics-backfill-to", "", "last Beijing date (default yesterday)")
+	force := flag.Bool("analytics-backfill-force", false, "recompute finalized dates")
 	flag.Parse()
+	backfill := false
+	flag.Visit(func(f *flag.Flag) {
+		if strings.HasPrefix(f.Name, "analytics-backfill-") {
+			backfill = true
+		}
+	})
 
 	root, err := resolveDeployRoot(*deployRoot, *configPath)
 	if err != nil {
 		log.Fatal(err)
+	}
+	if backfill {
+		if *initAdmin || *prepareSetup || *validateConfigBundle || *migrateOnly || *migrationCheckOnly || *checkServiceConfig != "" || *from == "" {
+			log.Fatal("analytics backfill requires -analytics-backfill-from and a separate invocation")
+		}
+		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+		defer stop()
+		if err := runAnalyticsBackfill(ctx, root, *configPath, *from, *to, *force); err != nil {
+			log.Fatalf("analytics backfill: %v", err)
+		}
+		log.Print("analytics backfill complete")
+		return
 	}
 	setupOptions := installer.Options{
 		DeployRoot: root, ConfigPath: *configPath, StaticDir: *setupStaticDir, HTTPPort: *setupPort, SetupBind: *setupBind,
@@ -303,6 +324,9 @@ func main() {
 	}()
 	overview := adminapp.NewOverviewService(adminmysql.NewOverview(sqlDB), admincache.NewAdminPresenceReader(redisClient), ipReader)
 	overview.SetCache(admincache.NewOverview(redisClient))
+	rollupDone := make(chan struct{})
+	rollup := adminapp.NewAnalyticsRollup(adminmysql.NewRollup(sqlDB), admincache.NewActivityReader(redisClient), ipReader)
+	go func() { defer close(rollupDone); rollup.Run(workerCtx) }()
 	adminHTTP.SetOverview(overview)
 	adminHTTP.SetExternalDataStatus(func() adminapp.ExternalDataStatus {
 		ip := ipReader.Status()
@@ -395,6 +419,11 @@ func main() {
 	defer cancel()
 	if err := server.Shutdown(ctx); err != nil {
 		log.Printf("admin-server shutdown: %v", err)
+	}
+	select {
+	case <-rollupDone:
+	case <-ctx.Done():
+		log.Printf("analytics shutdown: %v", ctx.Err())
 	}
 	select {
 	case <-reconciled:
@@ -932,4 +961,32 @@ func applyOTAStorage(ctx context.Context, configs *adminapp.ConfigService, files
 	if err != nil {
 		log.Print("无法加载固件对象存储配置")
 	}
+}
+
+func runAnalyticsBackfill(ctx context.Context, root, path, from, to string, force bool) error {
+	cfg, err := adminapp.LoadAppConfig(path)
+	if err != nil {
+		return err
+	}
+	sqlDB, err := db.Open(cfg.Database)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = sqlDB.Close() }()
+	if err := mysqlmigrate.RequireAdminSchemaCurrent(sqlDB); err != nil {
+		return err
+	}
+	reader, err := iplocation.Open(resolveIPDB(root, cfg).path)
+	if err != nil {
+		log.Print("IP attribution database partially unavailable")
+	}
+	defer func() { _ = reader.Close() }()
+	client, err := cache.New(cfg.Redis)
+	if err != nil {
+		log.Print("Redis unavailable, activity counts will be NULL")
+	}
+	if client != nil {
+		defer func() { _ = client.Close() }()
+	}
+	return adminapp.NewAnalyticsRollup(adminmysql.NewRollup(sqlDB), admincache.NewActivityReader(client), reader).Backfill(ctx, from, to, force)
 }
