@@ -15,6 +15,7 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -113,6 +114,7 @@ func (b *fakeBroker) findPublished(msgType, clientIDSubstr string) *publishedMsg
 // ── suite ────────────────────────────────────────────────────────────────────
 
 type callSuite struct {
+	usage   *atomic.Int64
 	calls   *callservice.Service
 	callSrv *httptest.Server
 	sqlDB   *sqlx.DB
@@ -152,6 +154,8 @@ func newCallSuiteWithLookup(t *testing.T, rooms func(*cache.CallRooms) callservi
 	callNotifier.SetCallProfiles(profiles)
 	calls := callservice.NewService(callPresenceOK, rooms(cache.NewCallRooms(rdb)), callNotifier)
 	contactHTTP := callhandler.NewServer(cfg, sqlDB, calls, broker, devStore, mysqlstore.NewCallCleanupStore(sqlDB), mysqlstore.NewVoipAuthorizations(sqlDB))
+	usage := new(atomic.Int64)
+	contactHTTP.RecordUsage = func() { usage.Add(1) }
 	contactHTTP.SetCallProfiles(profiles)
 	contactHTTP.SetConnectionProofs(callservice.NewConnectionProofs(cache.NewCallRooms(rdb), deviceprofile.NewService(mysqlstore.NewDeviceProfileStore(sqlDB))))
 	contactHTTP.SetContactNames(mysqlstore.NewContactNamesStore(sqlDB))
@@ -159,7 +163,7 @@ func newCallSuiteWithLookup(t *testing.T, rooms func(*cache.CallRooms) callservi
 	contactHTTP.Register(r)
 
 	srv := httptest.NewServer(r)
-	cs := &callSuite{calls: calls, callSrv: srv, sqlDB: sqlDB, rdb: rdb, cfg: cfg, broker: broker}
+	cs := &callSuite{usage: usage, calls: calls, callSrv: srv, sqlDB: sqlDB, rdb: rdb, cfg: cfg, broker: broker}
 	t.Cleanup(func() {
 		for _, deviceID := range cs.devices {
 			_ = rdb.Del(context.Background(), "room:unbound-revision:"+deviceID, "room:lock:"+deviceID).Err()
@@ -438,6 +442,9 @@ func TestCall_AllOffline(t *testing.T) {
 
 	jwtA := deviceJWT(t, cs.cfg.JWTSecret, a)
 	r := cs.POST(t, "/v1/call/request", jwtA, map[string]any{"targets": []string{b}, "call_type": "video"})
+	if cs.usage.Load() != 0 {
+		t.Fatal("offline counted")
+	}
 	if r.Code != 40201 {
 		t.Fatalf("want 40201 all offline, got %d %s", r.Code, r.Msg)
 	}
@@ -497,6 +504,9 @@ func TestCall_DuplicateRequestReturnsBusyWithExistingRoom(t *testing.T) {
 	roomID := dataString(t, r1, "room_id")
 
 	r2 := cs.POST(t, "/v1/call/request", jwtA, map[string]any{"targets": []string{c}, "call_type": "video"})
+	if cs.usage.Load() != 1 {
+		t.Fatal("duplicate call counted")
+	}
 	if r2.Code != 40202 {
 		t.Fatalf("second request: want 40202 busy, got %d %s", r2.Code, r2.Msg)
 	}

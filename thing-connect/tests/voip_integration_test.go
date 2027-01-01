@@ -346,10 +346,10 @@ func TestVoipNotificationDedupeTracksProcessingAndCompletion(t *testing.T) {
 	wxAppID := "dedupe-app"
 	roomID := fmt.Sprintf("dedupe-room-%d", time.Now().UnixNano())
 	t.Cleanup(func() {
-		server.ReleaseVoipNotification(ctx, wxAppID, roomID)
+		s.rdb.Del(ctx, "voip:notify:"+wxAppID+":"+roomID)
 	})
 
-	acquired, err := server.AcquireVoipNotification(ctx, wxAppID, roomID)
+	acquired, err := server.AcquireVoipNotification(ctx, wxAppID, roomID, "first")
 	if err != nil || !acquired {
 		t.Fatalf("first acquire: acquired=%v err=%v", acquired, err)
 	}
@@ -359,11 +359,14 @@ func TestVoipNotificationDedupeTracksProcessingAndCompletion(t *testing.T) {
 		t.Fatal("processing notification must not be reported complete")
 	}
 
-	acquired, err = server.AcquireVoipNotification(ctx, wxAppID, roomID)
+	acquired, err = server.AcquireVoipNotification(ctx, wxAppID, roomID, "second")
 	if err != nil || acquired {
 		t.Fatalf("processing duplicate: acquired=%v err=%v", acquired, err)
 	}
-	if err := server.CompleteVoipNotification(ctx, wxAppID, roomID); err != nil {
+	if err := server.BeginVoipPublish(ctx, wxAppID, roomID, "first"); err != nil {
+		t.Fatal(err)
+	}
+	if err := server.CompleteVoipNotification(ctx, wxAppID, roomID, "first"); err != nil {
 		t.Fatal(err)
 	}
 	if complete, err := server.IsVoipNotificationComplete(ctx, wxAppID, roomID); err != nil {

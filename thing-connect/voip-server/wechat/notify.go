@@ -20,11 +20,13 @@ import (
 	"time"
 
 	"thing-connect/internal/deviceprofile"
+	"thing-connect/internal/mqttc"
 	internaltirtcapi "thing-connect/internal/tirtcapi"
 	"thing-connect/internal/voip"
 	"thing-connect/voip-server/tirtcapi"
 
 	"github.com/gin-gonic/gin"
+	guuid "github.com/google/uuid"
 )
 
 const (
@@ -73,10 +75,44 @@ type DeviceOnlineChecker interface {
 // NotificationDeduper is optional. Implementations prevent WeChat retries from
 // creating duplicate TiRTC sessions and duplicate call_incoming messages.
 type NotificationDeduper interface {
-	AcquireVoipNotification(ctx context.Context, wxAppID, roomID string) (bool, error)
+	AcquireVoipNotification(ctx context.Context, wxAppID, roomID, owner string) (bool, error)
 	IsVoipNotificationComplete(ctx context.Context, wxAppID, roomID string) (bool, error)
-	CompleteVoipNotification(ctx context.Context, wxAppID, roomID string) error
-	ReleaseVoipNotification(ctx context.Context, wxAppID, roomID string)
+	BeginVoipPublish(ctx context.Context, app, room, owner string) error
+	CompleteVoipNotification(ctx context.Context, wxAppID, roomID, owner string) error
+	ReleaseVoipNotification(ctx context.Context, wxAppID, roomID, owner string, sending bool)
+}
+
+type reservedPublisher struct {
+	publisher          MQTTPublisher
+	deduper            NotificationDeduper
+	app, room, owner   string
+	sending, uncertain bool
+}
+
+func (p *reservedPublisher) PublishContext(ctx context.Context, topic string, qos byte, payload any) error {
+	if err := p.deduper.BeginVoipPublish(ctx, p.app, p.room, p.owner); err != nil {
+		return err
+	}
+	p.sending = true
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	err := p.publisher.PublishContext(ctx, topic, qos, payload)
+	p.uncertain = err != nil && !mqttc.PublishRejectedBeforeSend(err)
+	return err
+}
+
+func (p *reservedPublisher) complete(parent context.Context) {
+	for attempt := 0; attempt < 2; attempt++ {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), time.Second)
+		err := p.deduper.CompleteVoipNotification(ctx, p.app, p.room, p.owner)
+		cancel()
+		if err == nil {
+			return
+		}
+		slog.WarnContext(parent, "voip notify mark complete failed", "attempt", attempt+1)
+	}
+	// Never release after publish. The sending marker still suppresses replays.
 }
 
 // OutgoingCallGuardReleaser is optional. A successful room notification means
@@ -239,10 +275,11 @@ func HandleNotification(
 		}
 		return
 	}
-	var deduper NotificationDeduper
+	var reservation *reservedPublisher
 	if candidate, ok := profiler.(NotificationDeduper); ok && msg.RoomID != "" {
+		owner := guuid.NewString()
 		acquired, acquireErr := candidate.AcquireVoipNotification(
-			c.Request.Context(), wxAppID, msg.RoomID,
+			c.Request.Context(), wxAppID, msg.RoomID, owner,
 		)
 		if acquireErr != nil {
 			rejectNotification(c, msg, ErrCodeWxaPushToDeviceFailed, "记录 VoIP 回调处理状态失败", "deduplicate", "reserve_error")
@@ -262,11 +299,14 @@ func HandleNotification(
 			rejectNotification(c, msg, ErrCodeWxaPushToDeviceFailed, "回调仍在处理中，请稍后重试", "deduplicate", "in_progress")
 			return
 		}
-		deduper = candidate
+		reservation = &reservedPublisher{publisher: publisher, deduper: candidate, app: wxAppID, room: msg.RoomID, owner: owner}
+		publisher = reservation
 	}
 	if err := pushJoinToDevice(c, appCfg, tirtcCfg, wxAppID, uuid, msg, publisher, profiler); err != nil {
-		if deduper != nil {
-			deduper.ReleaseVoipNotification(c.Request.Context(), wxAppID, msg.RoomID)
+		if reservation != nil && !reservation.uncertain {
+			ctx, cancel := context.WithTimeout(context.WithoutCancel(c.Request.Context()), time.Second)
+			reservation.deduper.ReleaseVoipNotification(ctx, wxAppID, msg.RoomID, reservation.owner, reservation.sending)
+			cancel()
 		}
 		var recheck roomRecheckError
 		if errors.Is(err, voip.ErrSharedCallUnavailable) {
@@ -284,6 +324,9 @@ func HandleNotification(
 		rejectNotification(c, msg, ErrCodeWxaPushToDeviceFailed, "向设备下发 VoIP 通知失败", "notify_device", "delivery_error")
 		return
 	}
+	if recorder, ok := profiler.(interface{ RecordIncomingCall() }); ok && (msg.PayloadData == nil || msg.PayloadData.From != uuid) {
+		recorder.RecordIncomingCall()
+	}
 	if releaser, ok := profiler.(OutgoingCallGuardReleaser); ok {
 		callID := ""
 		if msg.PayloadData != nil {
@@ -293,15 +336,8 @@ func HandleNotification(
 			c.Request.Context(), wxAppID, uuid, msg.OpenID, callID,
 		)
 	}
-	if deduper != nil {
-		if completeErr := deduper.CompleteVoipNotification(
-			c.Request.Context(), wxAppID, msg.RoomID,
-		); completeErr != nil {
-			// MQTT publish already succeeded. Return success to WeChat so a
-			// transient Redis error does not create a second device session.
-			slog.ErrorContext(c.Request.Context(), "voip notify mark complete failed")
-			deduper.ReleaseVoipNotification(c.Request.Context(), wxAppID, msg.RoomID)
-		}
+	if reservation != nil {
+		reservation.complete(c.Request.Context())
 	}
 	slog.InfoContext(c.Request.Context(), "voip notify push to device ok")
 	c.JSON(200, gin.H{"errcode": 0, "errmsg": "ok"})

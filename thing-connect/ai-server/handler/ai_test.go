@@ -90,6 +90,7 @@ func TestGetAIToken_UpstreamBusinessError(t *testing.T) {
 	srv := newTestServer(func(_ context.Context, _, _ string) (string, string, int32, string, error) {
 		return "", "", 10023, "device not found", nil
 	})
+	srv.RecordUsage = func() { t.Error("rejected issuance counted") }
 	r := gin.New()
 	srv.Register(r)
 
@@ -119,6 +120,8 @@ func TestGetAIToken_Success(t *testing.T) {
 		calls++
 		return "peer1", "tok1", 0, "", nil
 	})
+	count := 0
+	srv.RecordUsage = func() { count++ }
 	r := gin.New()
 	srv.Register(r)
 
@@ -145,6 +148,9 @@ func TestGetAIToken_Success(t *testing.T) {
 		if resp.Data.PeerID != "peer1" || resp.Data.Token != "tok1" || resp.Data.RoleID != "fin63bby1og0" {
 			t.Errorf("request %d: unexpected data %+v", i+1, resp.Data)
 		}
+	}
+	if count != 1 {
+		t.Fatalf("usage=%d", count)
 	}
 	// Second request should hit cache — fetch called only once
 	if calls != 1 {

@@ -162,10 +162,12 @@ func (s *stubPublisher) PublishContext(_ context.Context, _ string, _ byte, payl
 
 type notificationProfiler struct {
 	stubProfiler
-	state string
+	state           string
+	releases, usage int
+	failComplete    bool
 }
 
-func (p *notificationProfiler) AcquireVoipNotification(_ context.Context, _, _ string) (bool, error) {
+func (p *notificationProfiler) AcquireVoipNotification(_ context.Context, _, _, _ string) (bool, error) {
 	if p.state != "" {
 		return false, nil
 	}
@@ -177,24 +179,36 @@ func (p *notificationProfiler) IsVoipNotificationComplete(_ context.Context, _, 
 	return p.state == "complete", nil
 }
 
-func (p *notificationProfiler) CompleteVoipNotification(_ context.Context, _, _ string) error {
+func (p *notificationProfiler) CompleteVoipNotification(_ context.Context, _, _, _ string) error {
+	if p.failComplete {
+		return context.DeadlineExceeded
+	}
 	p.state = "complete"
 	return nil
 }
 
-func (p *notificationProfiler) ReleaseVoipNotification(_ context.Context, _, _ string) {
+func (p *notificationProfiler) ReleaseVoipNotification(_ context.Context, _, _, _ string, _ bool) {
+	p.releases++
 	p.state = ""
 }
 
+func (p *notificationProfiler) BeginVoipPublish(context.Context, string, string, string) error {
+	p.state = "sending"
+	return nil
+}
+func (p *notificationProfiler) RecordIncomingCall() { p.usage++ }
+
 func TestHandleNotificationRoomTypeAndRetry(t *testing.T) {
 	tests := []struct {
-		name     string
-		payload  string
-		roomType string
-		retry    bool
+		name              string
+		payload           string
+		roomType          string
+		retry             bool
+		completionFailure bool
 	}{
 		{name: "older payload without room type", payload: `{"id":"fixture-call"}`, roomType: "voice"},
 		{name: "older mini program nonce only", payload: "2026120501234-abcdef", roomType: "voice"},
+		{name: "completion unavailable", payload: `{"room_type":"voice"}`, roomType: "voice", completionFailure: true},
 		{name: "explicit voice", payload: `{"room_type":"voice"}`, roomType: "voice"},
 		{name: "video retries after device reports a codec", payload: `{"room_type":"video"}`, roomType: "video", retry: true},
 	}
@@ -221,12 +235,15 @@ func TestHandleNotificationRoomTypeAndRetry(t *testing.T) {
 			}
 			prof := &notificationProfiler{stubProfiler: stubProfiler{profile: `{"down_video_mt":"none","audio_rate":8000,"audio_channels":1}`}}
 			var publisher stubPublisher
+			proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, `{"errcode":987}`) }))
+			defer proxy.Close()
+			endpoint := proxy.URL
 			router := gin.New()
 			router.POST("/notification", func(c *gin.Context) {
 				HandleNotification(c, "fixture-app",
 					WxAppCfg{ModelID: "fixture-model", Token: "testtoken"},
 					TirtcServerCfg{BaseURL: srv.URL, AccessID: "id", AppID: "app", SecretKey: "secret"},
-					&publisher, prof, nil)
+					&publisher, prof, func(string) string { return endpoint })
 			})
 			post := func(wantCode int) {
 				t.Helper()
@@ -243,6 +260,11 @@ func TestHandleNotificationRoomTypeAndRetry(t *testing.T) {
 				}
 			}
 
+			post(987)
+			if prof.usage != 0 || publisher.called || prof.state != "" {
+				t.Fatal("proxy callback entered local dispatch")
+			}
+			endpoint = ""
 			if tt.retry {
 				post(ErrCodeWxaPushToDeviceFailed)
 				if publisher.called || len(requests) != 0 || prof.state != "" {
@@ -250,7 +272,19 @@ func TestHandleNotificationRoomTypeAndRetry(t *testing.T) {
 				}
 				prof.profile = `{"down_video_mt":"mjpeg","audio_rate":8000,"audio_channels":1}`
 			}
+			before := prof.releases
+			prof.failComplete = tt.completionFailure
 			post(0)
+			if prof.usage != 1 || prof.releases != before || publisher.count != 1 {
+				t.Fatal("first success lost or released")
+			}
+			if prof.failComplete {
+				post(ErrCodeWxaPushToDeviceFailed)
+				if prof.usage != 1 || prof.releases != before || publisher.count != 1 {
+					t.Fatal("replayed after uncertain completion")
+				}
+				return
+			}
 			post(0)
 			if publisher.count != 1 || len(requests) != 1 || prof.state != "complete" {
 				t.Fatalf("completed callback retry produced tokens=%d notifications=%d state=%q", len(requests), publisher.count, prof.state)

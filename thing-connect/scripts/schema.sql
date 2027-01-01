@@ -151,7 +151,8 @@ CREATE TABLE IF NOT EXISTS device_bind_log (
     created_at  DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (id),
     KEY idx_device (device_id),
-    KEY idx_user   (user_id)
+    KEY idx_user   (user_id),
+    KEY idx_bind_log_created_action (created_at, action, id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS call_contact (
@@ -472,7 +473,8 @@ CREATE TABLE IF NOT EXISTS call_rooms (
  participant_limit SMALLINT NOT NULL COMMENT '有效连接容量上限',
  updated_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6) COMMENT '更新时间',
  PRIMARY KEY (room_id),
- KEY idx_intercom_due (status, empty_deadline)
+ KEY idx_intercom_due (status, empty_deadline),
+ KEY idx_call_rooms_created (created_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin COMMENT='多人对讲房间';
 
 CREATE TABLE IF NOT EXISTS call_room_codes (
@@ -732,7 +734,8 @@ CREATE TABLE IF NOT EXISTS recognition_task (
  KEY idx_rec_task_device_cursor (device_id, bind_id, id),
  KEY idx_rec_task_schedule (status, next_at, id),
  KEY idx_rec_task_quota_charged (device_id, month, charged),
- KEY idx_rec_task_result_expire (result_expires_at)
+ KEY idx_rec_task_result_expire (result_expires_at),
+ KEY idx_rec_task_created_charged (created_at, charged)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='异步识别父任务和原始音频';
 CREATE TABLE IF NOT EXISTS recognition_media (
  id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY COMMENT '媒体记录主键',
@@ -1941,3 +1944,14 @@ CREATE TABLE IF NOT EXISTS device_player_controls (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='实时查看播放页主人自定义硬件控制配置';
 INSERT IGNORE INTO schema_migrations (component, version) VALUES ('core', 39);
 INSERT IGNORE INTO schema_migrations (component, version) VALUES ('core', 40);
+
+CREATE TABLE IF NOT EXISTS feature_usage_daily (
+    stat_date DATE NOT NULL COMMENT '统计自然日（北京时间 YYYY-MM-DD）',
+    feature_key VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL COMMENT '核心功能标识：ai_talk|voip_call|device_call',
+    usage_count BIGINT UNSIGNED NOT NULL DEFAULT 0 COMMENT '当日累计使用次数',
+    updated_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6) COMMENT '最后刷盘更新时间',
+    PRIMARY KEY (stat_date, feature_key),
+    KEY idx_feature_usage_key_date (feature_key, stat_date)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='核心功能按日（北京时间）轻量使用次数聚合';
+
+INSERT IGNORE INTO schema_migrations (component, version) VALUES ('core', 41);

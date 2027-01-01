@@ -102,6 +102,9 @@ MFA 用于登录及首次绑定确认。登录后的管理写操作和恢复码�
 
 | 接口 | 权限码 |
 |---|---|
+| `GET /v1/admin/overview/summary` | `dashboard.read` |
+| `GET /v1/admin/overview/weekly` | `dashboard.read` |
+| `GET /v1/admin/overview/geo` | `dashboard.read` |
 | `GET /v1/admin/services/status` | `dashboard.read` |
 | `GET /v1/admin/services/:service/status` | `service.status.read` |
 | `GET /v1/admin/users` | `user.read` |
@@ -247,6 +250,44 @@ Admin 按设备返回状态：
 | `processing_expired` | 处理记录超时，无法确认是否提交 |
 | `submission_unconfirmed` | 请求已尝试，供应商提交结果未知 |
 | `code_unavailable` | 供应商确认受理，用户服务未能确认验证码写入 |
+
+## 数据概览
+
+三个 GET 接口均要求 `dashboard.read`。可传 `refresh=1` 强制查询并更新当前进程的缓存，默认 `0`。相同参数的并发查询共享结果。日期格式为 `YYYY-MM-DD`，按北京时间计算，起止日均计入，最多 366 天。非法参数、缺少配对日期或起止反转返回 HTTP 400、业务码 `40000`。
+
+比率按小数返回，分母为零时返回 `null`。分布数组按数量降序、同量按名称升序，元素含 `name`、`count`、`share`，占比分母为对应对象总数。各项返回全量分布，客户端可截取前 N 项。
+
+### 经营与硬件概览
+
+`GET /v1/admin/overview/summary` 缓存 30 秒。`as_of` 为统计时刻，周指标从本周一零点算起，24 小时和 7 日指标采用滚动窗口。
+
+| 字段 | 含义 |
+|---|---|
+| `user_total`、`bound_users`、`conversion_rate`、`devices_per_bound_user`、`new_users` | 用户总数、持设备用户、持设备用户占比、每位持设备用户的平均设备数、本周注册量 |
+| `bound_total`、`weekly_binds`、`weekly_unbinds`、`weekly_net`、`weekly_unbind_rate` | 在绑设备总数、绑定次数、解绑次数、绑定减解绑、解绑次数除以在绑总数与解绑次数之和 |
+| `online_devices`、`online_known`、`online_rate` | 在绑设备在线数、在线状态是否可信、在线占比。Redis 或在线观测覆盖不足时 `online_known=false`，忽略数量，在线率为 `null` |
+| `active_devices_7d`、`active_rate_7d`、`login_users_7d` | 最近 7 日连接过的在绑设备数、占全部在绑设备比例、最近 7 日登录用户数 |
+| `pulse` | `available_pool` 可分配设备，`binds_24h`、`unbinds_24h` 为绑定、解绑次数，`voip_authorized` 为有有效授权的在绑设备数，`cleanup_pending` 为待清理任务，`failed_admin_jobs` 为异常管理任务 |
+| `pulse.push_delivery_rate_7d` | 近 7 日推送 accepted 数除以 accepted、failed、expired、unknown、unsubscribed 总数 |
+| `pulse.sms_acceptance_rate_7d` | 近 7 日短信 accepted 数除以 accepted、rejected、unconfirmed 总数 |
+| `hardware` | `firmware_versions`、`chip_models`、`board_models` 分别为在绑设备的固件、芯片、板型分布，设备档案的板型、芯片、固件版本和系列遇到空值或去除两端空格后等于 `null`（忽略大小写）时使用后备资料，缺少资料归入“未上报” |
+| `hardware.ota` | `latest`、`latest_rate` 为版本与构建号均匹配同板型、芯片和固件系列最近公开发布版本的设备数及占比。优先匹配硬件修订号，无对应发布时取通用版本。`in_progress` 为下载、校验或重启中，`failed` 含失败和回滚 |
+
+### 周报
+
+`GET /v1/admin/overview/weekly` 缓存 60 秒。可同时指定 `start_date`、`end_date`，默认从七周前的周一到今天。`weeks` 按周一至周日升序，`start_date`、`end_date` 为实际范围，非完整周标记 `truncated=true`。
+
+- `new_users` 为新增用户，`new_users_wow` 为相对上行的增幅，首行与前一完整自然周比较。
+- `weekly_binds`、`weekly_unbinds` 为区间内操作次数，`cumulative_bound_devices` 按截至该行结束日的最后绑定事件还原，孤立解绑不扣减存量。
+- `board_models` 使用该批设备的当前板型资料。优先设备档案，再取 OTA 上报，缺失时取 OTA 目标版本关联的开发板或目标版本记录的板型。已登记型号使用资料库标准名称，其他型号统一大写。
+- 每周和区间 `totals` 均含五项使用次数。`ai_recognition` 计已计费识别任务，`multi_intercom` 计创建的全部多人房间。`ai_talk` 计 60 秒缓存未命中且签发成功的凭证，`device_call` 计成功新建设备通话，`voip_call` 计主人和访客设备外呼成功及小程序来电下发成功，跳过外呼回调和重复回调。
+- 后三项从启用计数起按日异步累计。`usage_since` 是三项中最早有记录的日期，无记录为 `null`。异常退出可能损失未刷盘次数，统计仅用于趋势分析。
+
+### 地域分布
+
+`GET /v1/admin/overview/geo` 缓存 120 秒。`scope=all` 默认统计全部用户及当前在绑设备。`scope=range` 须同时传 `start_date` 和 `end_date`，分别按用户注册时间、设备当前绑定时间筛选。用户取最近登录 IP，缺失时取注册 IP，设备取最近上线 IP。
+
+`users`、`devices` 各含 `total`、`provinces`、`cities`、`overseas` 和 `coverage`。城市元素另含 `province`，仅能定位到省时不计入城市。直辖市和港澳使用同名城市。覆盖统计中的 `domestic`、`hmt`、`overseas`、`unknown_ip` 分别为大陆、港澳台、海外和无法定位的数量，合计等于总数。无可用地域库时 `ipdb_available=false`，全部计入未知。
 
 ## 动态配置
 

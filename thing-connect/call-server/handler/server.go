@@ -45,6 +45,7 @@ type CallProfileLookup interface {
 }
 
 type Server struct {
+	RecordUsage      func()
 	callProfiles     CallProfileLookup
 	contactAccess    contactDeviceAccess
 	connectionProofs *call.ConnectionProofs

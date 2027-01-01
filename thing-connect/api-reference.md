@@ -2476,7 +2476,7 @@ TiRTC 连接票据有效期为 1 小时。播放器连接后直接订阅媒体�
 | 9 | 请求体为空、解析失败、AES 消息签名 msg_signature 无效或解密失败 |
 | 10 | 视频呼叫缺少可用视频编码、向设备推送 `call_incoming` 失败，或同一房间 10 分钟内重复回调仍在处理中 |
 
-> **去重 / 重试**：以 `voip:notify:{wx_app_id}:{room_id}` 为键做 10 分钟去重。微信重试时，若上一笔仍在处理中 → `errcode 10`；若已完成 → `errcode 0`（幂等返回成功，避免重复建立 TiRTC 会话或向设备重复推送 `call_incoming`）。
+> **去重 / 重试**：以 `voip:notify:{wx_app_id}:{room_id}` 为键做 10 分钟去重。微信重试时，若上一笔仍在处理中 → `errcode 10`；若已完成 → `errcode 0`（幂等返回成功，避免重复建立 TiRTC 会话或向设备重复推送 `call_incoming`）。明确未下发时可重试。若无法确认 MQTT 下发结果或完成标记写入失败，窗口内保留占用，重推可能返回 `errcode 10`，不会据此再次下发。
 
 **推送设备消息格式** (topic: `device/sn_{id}/cmd`):
 

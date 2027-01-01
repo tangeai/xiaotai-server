@@ -13,6 +13,8 @@ import (
 	"unicode"
 
 	"github.com/oschwald/maxminddb-golang"
+	"golang.org/x/text/language"
+	"golang.org/x/text/language/display"
 	"thing-connect/internal/admin"
 )
 
@@ -81,6 +83,9 @@ type cityRecord struct {
 }
 
 func (r *Reader) Lookup(value string) admin.IPLocation {
+	return r.lookup(value, false)
+}
+func (r *Reader) lookup(value string, geo bool) admin.IPLocation {
 	result := admin.IPLocation{Status: "unknown"}
 	ip, err := netip.ParseAddr(strings.TrimSpace(value))
 	if err != nil {
@@ -110,10 +115,31 @@ func (r *Reader) Lookup(value string) admin.IPLocation {
 		result.Status = "unavailable"
 		return result
 	}
+	region, provider := r.qq.lookup(ip)
+	if hasChinese(region) {
+		result.Region = region
+	}
+	if geo && domestic(result.Region).City != "" {
+		return result
+	}
 	if r.city != nil {
 		var record cityRecord
 		if r.city.Lookup(net.IP(ip.AsSlice()), &record) == nil {
 			result.Country = chineseName(record.Country.Names)
+			if geo {
+				switch record.Country.Code {
+				case "HK":
+					result.Country = "香港"
+				case "MO":
+					result.Country = "澳门"
+				case "TW":
+					result.Country = "台湾"
+				default:
+					if region, e := language.ParseRegion(record.Country.Code); e == nil && region.IsCountry() {
+						result.Country = display.Chinese.Regions().Name(region)
+					}
+				}
+			}
 			if len(record.Subdivisions) > 0 {
 				result.Province = chineseName(record.Subdivisions[0].Names)
 				if result.Province == "" && record.Country.Code == "CN" {
@@ -129,9 +155,8 @@ func (r *Reader) Lookup(value string) admin.IPLocation {
 			}
 		}
 	}
-	region, provider := r.qq.lookup(ip)
-	if hasChinese(region) {
-		result.Region = region
+	if geo {
+		return result
 	}
 	result.ISP = operatorChinese(provider)
 	if result.ISP == "" && r.asn != nil {

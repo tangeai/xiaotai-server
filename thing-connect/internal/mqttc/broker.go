@@ -302,6 +302,10 @@ func (b *Broker) Publish(topic string, qos byte, payload any) error {
 	return b.PublishContext(context.Background(), topic, qos, payload)
 }
 
+// PublishRejectedBeforeSend identifies a Paho rejection before any enqueue.
+// Other token errors may follow delivery, so callers must not assume a retry is safe.
+func PublishRejectedBeforeSend(err error) bool { return errors.Is(err, mqtt.ErrNotConnected) }
+
 // PublishContext sends a message and waits for the broker to accept it until
 // ctx ends or tokenTimeout passes.
 func (b *Broker) PublishContext(ctx context.Context, topic string, qos byte, payload any) error {

@@ -123,6 +123,9 @@ func (s *Server) postCallRequest(c *gin.Context) {
 		return
 	}
 
+	if s.RecordUsage != nil {
+		s.RecordUsage()
+	}
 	apiresp.OK(c, gin.H{
 		"room_id": roomID,
 		"online":  online,
