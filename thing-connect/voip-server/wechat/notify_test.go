@@ -196,7 +196,7 @@ func (p *notificationProfiler) BeginVoipPublish(context.Context, string, string,
 	p.state = "sending"
 	return nil
 }
-func (p *notificationProfiler) RecordIncomingCall() { p.usage++ }
+func (p *notificationProfiler) RecordIncomingCall(string) { p.usage++ }
 
 func TestHandleNotificationRoomTypeAndRetry(t *testing.T) {
 	tests := []struct {

@@ -96,7 +96,8 @@ func verifyOverview(t *testing.T, db *sqlx.DB) {
 			db.Exec("DELETE FROM " + table + " WHERE device_id LIKE 'overview175-%'")
 		}
 		db.Exec("DELETE FROM call_rooms WHERE room_id LIKE 'overview175-%'")
-		db.Exec("DELETE FROM feature_usage_daily WHERE stat_date='2037-02-02' AND feature_key='ai_talk'")
+		db.Exec("DELETE FROM feature_usage_daily WHERE stat_date IN ('2037-02-01','2037-02-02') AND feature_key IN ('ai_talk','voip_call')")
+		db.Exec("DELETE FROM admin_stats_daily_feature_usage WHERE stat_date='2037-02-02' AND feature_key IN ('ai_talk','voip_call','device_call')")
 		db.Exec("DELETE FROM sms_delivery_log WHERE reason='overview175'")
 		db.Exec("DELETE FROM user_connection WHERE user_id IN (SELECT id FROM users WHERE email LIKE 'overview175-%')")
 		db.Exec("DELETE FROM users WHERE email LIKE 'overview175-%'")
@@ -127,11 +128,8 @@ func verifyOverview(t *testing.T, db *sqlx.DB) {
 	for _, status := range []string{"accepted", "rejected", "unconfirmed", "not_sent"} {
 		exec("INSERT INTO sms_delivery_log(requested_at_ms,phone_mask,purpose,status,reason) VALUES(?,'','',?,'overview175')", at.UnixMilli(), status)
 	}
-	for i := 0; i < 2; i++ {
-		if err := (mysql.FeatureUsage{DB: db}).AddDailyUsage(ctx, "ai_talk", map[int64]uint64{tz.BeijingDayIndex(at): 3}); err != nil {
-			t.Fatal(err)
-		}
-	}
+	exec("INSERT INTO feature_usage_daily(stat_date,feature_key,usage_count) VALUES ('2037-02-02','ai_talk',99),('2037-02-02','voip_call',4),('2037-02-01','ai_talk',3)")
+	exec("INSERT INTO admin_stats_daily_feature_usage(stat_date,feature_key,dim_key,dim_val,usage_count) VALUES ('2037-02-02','ai_talk','','',6),('2037-02-02','voip_call','direction','inbound',9),('2037-02-02','device_call','','',2)")
 	now := at.Add(8*time.Hour - time.Second)
 	cutoff := now.Add(-24 * time.Hour)
 	for _, ts := range []time.Time{cutoff.Add(-time.Second), cutoff} {
@@ -173,7 +171,7 @@ func verifyOverview(t *testing.T, db *sqlx.DB) {
 			t.Fatalf("day %v users=%v usage=%v", d, h.Users, h.Usage)
 		}
 	}
-	if h.Since == nil || h.Usage[at].AI != 6 || len(events) < 7 || events[len(events)-1].Action != 1 || !events[len(events)-1].At.Equal(at) {
+	if h.Since == nil || h.Usage[at.AddDate(0, 0, -1)].AI != 3 || h.Usage[at].AI != 6 || h.Usage[at].VoIP != 4 || h.Usage[at].Call != 2 || len(events) < 7 || events[len(events)-1].Action != 1 || !events[len(events)-1].At.Equal(at) {
 		t.Fatal(h, events)
 	}
 }
@@ -268,10 +266,4 @@ func TestOverviewProfileFallback(t *testing.T) {
 	verifyHistory("")
 	set(nulls)
 	check("", "", "", false)
-}
-
-func TestEmptyDailyUsage(t *testing.T) {
-	if err := (mysql.FeatureUsage{}).AddDailyUsage(context.Background(), "ai_talk", map[int64]uint64{}); err != nil {
-		t.Fatal(err)
-	}
 }

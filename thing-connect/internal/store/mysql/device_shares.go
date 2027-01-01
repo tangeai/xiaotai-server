@@ -97,10 +97,10 @@ func (s *deviceShares) PreviewInvite(ctx context.Context, user int64, digest dev
 	return preview, err
 }
 
-func (s *deviceShares) ClaimInvite(ctx context.Context, user int64, digest deviceshare.Digest) (int64, error) {
+func (s *deviceShares) ClaimInvite(ctx context.Context, user int64, digest deviceshare.Digest) (int64, bool, error) {
 	tx, err := s.db.BeginTxx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	defer tx.Rollback()
 
@@ -109,23 +109,23 @@ func (s *deviceShares) ClaimInvite(ctx context.Context, user int64, digest devic
 	var device string
 	err = tx.GetContext(ctx, &device, `SELECT device_id FROM device_shares WHERE token_digest=?`, digest[:])
 	if errors.Is(err, sql.ErrNoRows) {
-		return 0, deviceshare.ErrUnavailable
+		return 0, false, deviceshare.ErrUnavailable
 	}
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	binding, err := readShareBinding(ctx, tx, device)
 	if errors.Is(err, sql.ErrNoRows) {
-		return 0, deviceshare.ErrUnavailable
+		return 0, false, deviceshare.ErrUnavailable
 	}
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	if binding.Owner == user {
-		return 0, deviceshare.ErrForbidden
+		return 0, false, deviceshare.ErrForbidden
 	}
 	if err := activeShareAccounts(ctx, tx, binding.Owner, user); err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	var invite struct {
 		ID        int64         `db:"id"`
@@ -135,32 +135,33 @@ func (s *deviceShares) ClaimInvite(ctx context.Context, user int64, digest devic
 		WHERE token_digest=? AND binding_id=? AND binding_revision=? AND owner_id=? FOR UPDATE`,
 		digest[:], binding.ID, binding.Revision, binding.Owner)
 	if errors.Is(err, sql.ErrNoRows) {
-		return 0, deviceshare.ErrUnavailable
+		return 0, false, deviceshare.ErrUnavailable
 	}
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	if invite.ClaimedBy.Valid {
 		if invite.ClaimedBy.Int64 != user {
-			return 0, deviceshare.ErrUnavailable
+			return 0, false, deviceshare.ErrUnavailable
 		}
-		return invite.ID, nil
+		return invite.ID, false, nil
 	}
 	res, err := tx.ExecContext(ctx, `UPDATE device_shares SET claimed_by=?,claimed_at=UTC_TIMESTAMP(6) WHERE id=? AND expires_at>UNIX_TIMESTAMP()`, user, invite.ID)
 	var duplicate *driver.MySQLError
 	if errors.As(err, &duplicate) && duplicate.Number == 1062 {
-		return 0, deviceshare.ErrAlreadyShared
+		return 0, false, deviceshare.ErrAlreadyShared
 	}
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	if n, err := res.RowsAffected(); err != nil || n != 1 {
 		if err != nil {
-			return 0, err
+			return 0, false, err
 		}
-		return 0, deviceshare.ErrUnavailable
+		return 0, false, deviceshare.ErrUnavailable
 	}
-	return invite.ID, tx.Commit()
+	err = tx.Commit()
+	return invite.ID, err == nil, err
 }
 
 func (s *deviceShares) ManageDevice(ctx context.Context, owner int64, device string) ([]deviceshare.ManagedShare, error) {

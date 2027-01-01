@@ -155,7 +155,12 @@ func newCallSuiteWithLookup(t *testing.T, rooms func(*cache.CallRooms) callservi
 	calls := callservice.NewService(callPresenceOK, rooms(cache.NewCallRooms(rdb)), callNotifier)
 	contactHTTP := callhandler.NewServer(cfg, sqlDB, calls, broker, devStore, mysqlstore.NewCallCleanupStore(sqlDB), mysqlstore.NewVoipAuthorizations(sqlDB))
 	usage := new(atomic.Int64)
-	contactHTTP.RecordUsage = func() { usage.Add(1) }
+	contactHTTP.RecordUsage = func(id, kind string) {
+		if id == "" || (kind != "video" && kind != "audio") {
+			t.Error("invalid call analytics")
+		}
+		usage.Add(1)
+	}
 	contactHTTP.SetCallProfiles(profiles)
 	contactHTTP.SetConnectionProofs(callservice.NewConnectionProofs(cache.NewCallRooms(rdb), deviceprofile.NewService(mysqlstore.NewDeviceProfileStore(sqlDB))))
 	contactHTTP.SetContactNames(mysqlstore.NewContactNamesStore(sqlDB))

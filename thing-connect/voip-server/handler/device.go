@@ -366,7 +366,7 @@ func (s *Server) postDeviceCall(c *gin.Context) {
 	}
 	releaseGuard = false
 	if s.RecordUsage != nil {
-		s.RecordUsage()
+		s.RecordUsage(req.DeviceID, "outbound")
 	}
 	_, _ = s.db.ExecContext(c.Request.Context(),
 		`UPDATE voip_device_auth SET last_verified_at=NOW()

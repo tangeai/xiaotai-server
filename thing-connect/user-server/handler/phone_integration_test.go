@@ -133,8 +133,11 @@ func TestPhoneAuthEndToEndWithFakeSMSAndCaptcha(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.Use(logging.RequestID("user"))
+	var registered, loggedIn, active []int64
+	users.RecordActiveUser = func(id int64) { registered = append(registered, id) }
+	users.RecordUserLogin = func(id int64) { loggedIn = append(loggedIn, id) }
 	handler.RegisterPhone(r, phone)
-	handler.RegisterAccount(r, handler.JWTAuth(cfg.JWTSecret, rdb, db), service.NewAccountService(mysql.NewAccountReader(db)))
+	handler.RegisterAccount(r, handler.JWTAuth(cfg.JWTSecret, rdb, db, func(id int64) { active = append(active, id) }), service.NewAccountService(mysql.NewAccountReader(db)))
 	postWithLanguage := func(locale, path string, body gin.H, status, code int) map[string]any {
 		t.Helper()
 		raw, err := json.Marshal(body)
@@ -214,6 +217,9 @@ func TestPhoneAuthEndToEndWithFakeSMSAndCaptcha(t *testing.T) {
 	post("/password-reset", gin.H{"phone": number, "code": reset, "password": "changed-password"}, 400, apiresp.CodeInvalidCode)
 	if w := me(who["token"]); w.Code != 401 {
 		t.Fatal("session issued before reset was not revoked")
+	}
+	if len(registered) != 1 || len(loggedIn) != 1 || len(active) != 1 || registered[0] != loggedIn[0] || active[0] != registered[0] {
+		t.Fatal("registration, login or authenticated activity counted incorrectly")
 	}
 	post("/login", gin.H{"phone": number, "password": "test-password", "captcha": miniProof}, 401, apiresp.CodeInvalidCreds)
 	post("/login", gin.H{"phone": number, "password": "changed-password", "captcha": miniProof}, 200, 200)

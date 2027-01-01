@@ -23,7 +23,7 @@ type fetchFn func(ctx context.Context, deviceID, roleID string) (peerID, token s
 
 // Server holds handler dependencies.
 type Server struct {
-	RecordUsage   func()
+	RecordUsage   func(string)
 	mu            sync.RWMutex
 	generation    uint64
 	jwtSecret     string
@@ -126,7 +126,7 @@ func (s *Server) getAIToken(c *gin.Context) {
 	}
 
 	if s.RecordUsage != nil {
-		s.RecordUsage()
+		s.RecordUsage(deviceID)
 	}
 	resp := apiresp.JSON{
 		Code: apiresp.CodeOK,

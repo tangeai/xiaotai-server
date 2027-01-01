@@ -52,7 +52,7 @@ func TestEmbeddedMigrationFilesAreNonEmpty(t *testing.T) {
 }
 
 func TestCurrentMigrationCatalogVersions(t *testing.T) {
-	want := map[string]int{"core": 41, "admin": 9}
+	want := map[string]int{"core": 42, "admin": 9}
 	if got := CurrentMigrationVersions(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("versions=%v want=%v", got, want)
 	}
@@ -111,6 +111,26 @@ func TestMigrationCatalogDiscoversOrderedContiguousVersions(t *testing.T) {
 		"migrations/admin/001_schema.sql",
 	}); err == nil || !strings.Contains(err.Error(), "gap at version 2") {
 		t.Fatalf("migration gap was accepted: %v", err)
+	}
+}
+
+func TestAdminStatsMigrationContract(t *testing.T) {
+	statements, err := statementsFromFiles("migrations/core/042_admin_stats_daily.sql")
+	if err != nil || len(statements) != 6 {
+		t.Fatalf("statements=%d err=%v", len(statements), err)
+	}
+	forbidden := regexp.MustCompile(`\b(?:CHECK|(?:TINY|SMALL|MEDIUM|BIG)?INT)\s*\(`)
+	chinese := regexp.MustCompile(`\p{Han}`)
+	for _, q := range statements {
+		if !strings.HasPrefix(q, "CREATE TABLE IF NOT EXISTS admin_stats_") || forbidden.MatchString(strings.ToUpper(q)) {
+			t.Fatalf("unexpected DDL: %s", q)
+		}
+		for _, part := range strings.Split(q, "COMMENT")[1:] {
+			parts := strings.SplitN(part, "'", 3)
+			if len(parts) != 3 || !chinese.MatchString(parts[1]) {
+				t.Errorf("missing Chinese comment: %s", part)
+			}
+		}
 	}
 }
 

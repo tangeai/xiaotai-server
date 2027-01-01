@@ -114,7 +114,7 @@ func (callbackProfile) GetDeviceProfile(context.Context, string) (string, error)
 func (callbackProfile) GetDeviceVoipContactRemark(context.Context, string, string, string) (string, error) {
 	return "", nil
 }
-func (p callbackProfile) RecordIncomingCall() { p.usage.Add(1) }
+func (p callbackProfile) RecordIncomingCall(string) { p.usage.Add(1) }
 
 type callbackBroker struct {
 	count  atomic.Int32

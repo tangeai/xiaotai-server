@@ -324,8 +324,8 @@ func HandleNotification(
 		rejectNotification(c, msg, ErrCodeWxaPushToDeviceFailed, "向设备下发 VoIP 通知失败", "notify_device", "delivery_error")
 		return
 	}
-	if recorder, ok := profiler.(interface{ RecordIncomingCall() }); ok && (msg.PayloadData == nil || msg.PayloadData.From != uuid) {
-		recorder.RecordIncomingCall()
+	if recorder, ok := profiler.(interface{ RecordIncomingCall(string) }); ok && (msg.PayloadData == nil || msg.PayloadData.From != uuid) {
+		recorder.RecordIncomingCall(uuid)
 	}
 	if releaser, ok := profiler.(OutgoingCallGuardReleaser); ok {
 		callID := ""

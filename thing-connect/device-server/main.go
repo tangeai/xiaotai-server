@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"net/http"
 	"os"
 	"os/signal"
@@ -20,6 +21,7 @@ import (
 	"thing-connect/internal/presence"
 
 	devhandler "thing-connect/device-server/handler"
+	"thing-connect/internal/analytics"
 	"thing-connect/internal/cache"
 	"thing-connect/internal/config"
 	"thing-connect/internal/db"
@@ -126,6 +128,8 @@ func main() {
 	})
 	presenceStore := &cache.PresenceStore{Client: presenceRedis}
 	projector := presence.New(presenceStore, mysqlstore.NewDeviceConnectionStore(sqlDB), devSvc.CodeTTL)
+	collector := analytics.New("device-server", mysqlstore.NewAnalytics(sqlDB), cache.NewAnalyticsHLL(rdb))
+	projector.RecordActiveDevice = collector.RecordActiveDevice
 	presenceCtx, presenceCancel := context.WithCancel(context.Background())
 	presenceDone := make(chan struct{})
 	go func() { defer close(presenceDone); projector.Run(presenceCtx) }()
@@ -168,12 +172,16 @@ func main() {
 	if guardErr != nil {
 		log.Fatal(guardErr)
 	}
-	reporter, err := servicestatus.NewReporter(rdb, "device-server", probes, revisions)
+	collectorDone := make(chan struct{})
+	go func() { defer close(collectorDone); collector.Run(statusCtx) }()
+	statusProbes := maps.Clone(probes)
+	statusProbes["analytics"] = collector.Health
+	reporter, err := servicestatus.NewReporter(rdb, "device-server", statusProbes, revisions)
 	if err != nil {
 		log.Fatalf("service status: %v", err)
 	}
 	reporter.SetCapabilities(servicestatus.OTAFirmwareFamily)
-	reporter.SetMetrics(deviceStatusMetrics(presenceBroker, projector.Metrics, presenceStore.Metrics, cacheStore.DeviceVerificationReviewMetrics, guard.Metrics, servicestatus.PoolMetrics(sqlDB, rdb)))
+	reporter.SetMetrics(deviceStatusMetrics(presenceBroker, projector.Metrics, presenceStore.Metrics, cacheStore.DeviceVerificationReviewMetrics, guard.Metrics, collector.Metrics, servicestatus.PoolMetrics(sqlDB, rdb)))
 	go reporter.Run(statusCtx)
 
 	addr := fmt.Sprintf(":%d", cfg.Server.HTTPPort)
@@ -204,12 +212,13 @@ func main() {
 	}
 	gcCancel()
 	<-gcDone
-	statusCancel()
 	reconcileCancel()
 	<-reconcileDone
 	presenceBroker.Close()
 	presenceCancel()
 	<-presenceDone
+	statusCancel()
+	<-collectorDone
 	if err := presenceRedis.Close(); err != nil {
 		log.Printf("presence redis close: %v", err)
 	}

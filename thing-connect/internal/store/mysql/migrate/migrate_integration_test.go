@@ -42,6 +42,15 @@ func TestMigrateNewTables(t *testing.T) {
 		t.Fatalf("Migrate: %v", err)
 	}
 	var count int
+	if err := sqlDB.Get(&count, `SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE()
+ AND table_name IN ('feature_usage_daily','admin_stats_daily_overview','admin_stats_daily_feature_usage','admin_stats_daily_hardware','admin_stats_daily_geo','admin_stats_rollup_run','admin_stats_flush_batch')`); err != nil || count != 7 {
+		t.Fatalf("analytics and legacy tables=%d err=%v", count, err)
+	}
+	if err := sqlDB.Get(&count, `SELECT COUNT(DISTINCT index_name) FROM information_schema.statistics WHERE table_schema=DATABASE()
+ AND index_name IN ('idx_admin_stats_overview_finalized','idx_admin_stats_feature_key_date','idx_admin_stats_hw_dim_date',
+ 'idx_admin_stats_geo_scope_date','idx_admin_stats_rollup_status','idx_admin_stats_rollup_lease','idx_admin_stats_flush_cleanup')`); err != nil || count != 7 {
+		t.Fatalf("stats indexes=%d err=%v", count, err)
+	}
 	if err := sqlDB.Get(&count, `SELECT COUNT(DISTINCT index_name) FROM information_schema.statistics WHERE table_schema=DATABASE()
  AND ((table_name='feature_usage_daily' AND index_name='idx_feature_usage_key_date')
  OR (table_name='device_bind_log' AND index_name='idx_bind_log_created_action')

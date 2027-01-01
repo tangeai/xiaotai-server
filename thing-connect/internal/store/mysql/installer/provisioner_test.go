@@ -36,7 +36,7 @@ func TestRuntimeDMLTablesCoverSharedAccountConsumers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, optionalTable := range []string{"voip_device_auth", "ai_user_resource", "call_contact"} {
+	for _, optionalTable := range []string{"voip_device_auth", "ai_user_resource", "call_contact", "admin_stats_daily_overview", "admin_stats_daily_feature_usage", "admin_stats_daily_hardware", "admin_stats_daily_geo", "admin_stats_rollup_run", "admin_stats_flush_batch"} {
 		if !slices.Contains(minimal, optionalTable) {
 			t.Fatalf("shared runtime account omitted %s privileges", optionalTable)
 		}

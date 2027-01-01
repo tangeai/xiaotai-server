@@ -49,7 +49,7 @@ func TestGuestForbiddenShareAndResetRoutes(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := gin.New()
-	auth := JWTAuth(cfg.JWTSecret, rdb, db)
+	auth := JWTAuth(cfg.JWTSecret, rdb, db, nil)
 	NewServer(users, bind, nil, watchPresence{}, auth, []string{"ai", "voip", "call"}).Register(r)
 	RegisterDeviceShares(r, auth, shares)
 
