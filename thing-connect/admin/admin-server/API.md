@@ -271,7 +271,7 @@ Admin 按设备返回状态：
 | `pulse.push_delivery_rate_7d` | 近 7 日推送 accepted 数除以 accepted、failed、expired、unknown、unsubscribed 总数 |
 | `pulse.sms_acceptance_rate_7d` | 近 7 日短信 accepted 数除以 accepted、rejected、unconfirmed 总数 |
 | `hardware` | `firmware_versions`、`chip_models`、`board_models` 分别为在绑设备的固件、芯片、板型分布，空值归入“未上报” |
-| `hardware.ota` | `latest`、`latest_rate` 为版本与构建号均匹配同板型、芯片和固件系列最近公开发布版本的设备数及占比，`in_progress` 为下载、校验或重启中，`failed` 含失败和回滚 |
+| `hardware.ota` | `latest`、`latest_rate` 为版本与构建号均匹配同板型、芯片和固件系列最近公开发布版本的设备数及占比。优先匹配硬件修订号，无对应发布时取通用版本。`in_progress` 为下载、校验或重启中，`failed` 含失败和回滚 |
 
 ### 周报
 
@@ -279,7 +279,7 @@ Admin 按设备返回状态：
 
 - `new_users` 为新增用户，`new_users_wow` 为相对上行的增幅，首行与前一完整自然周比较。
 - `weekly_binds`、`weekly_unbinds` 为区间内操作次数，`cumulative_bound_devices` 按截至该行结束日的最后绑定事件还原，孤立解绑不扣减存量。
-- `board_models` 使用该批设备的当前板型资料。优先设备档案，再取 OTA 上报，缺失时取 OTA 目标版本关联的开发板。已登记型号使用资料库标准名称，其他型号统一大写。
+- `board_models` 使用该批设备的当前板型资料。优先设备档案，再取 OTA 上报，缺失时取 OTA 目标版本关联的开发板或目标版本记录的板型。已登记型号使用资料库标准名称，其他型号统一大写。
 - 每周和区间 `totals` 均含五项使用次数。`ai_recognition` 计已计费识别任务，`multi_intercom` 计创建的全部多人房间。`ai_talk` 计 60 秒缓存未命中且签发成功的凭证，`device_call` 计成功新建设备通话，`voip_call` 计主人和访客设备外呼成功及小程序来电下发成功，跳过外呼回调和重复回调。
 - 后三项从启用计数起按日异步累计。`usage_since` 是三项中最早有记录的日期，无记录为 `null`。异常退出可能损失未刷盘次数，统计仅用于趋势分析。
 

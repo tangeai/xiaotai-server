@@ -50,7 +50,8 @@ type WeeklyOverview struct {
 }
 
 func (s *OverviewService) Weekly(ctx context.Context, start, end time.Time, refresh bool) (WeeklyOverview, error) {
-	return loadOverview(s, "weekly"+start.String()+end.String(), time.Minute, refresh, func() (WeeklyOverview, error) {
+	start, end = start.In(beijing), end.In(beijing)
+	return loadOverview(ctx, s, "weekly"+start.String()+end.String(), time.Minute, refresh, func(ctx context.Context) (WeeklyOverview, error) {
 		var out WeeklyOverview
 		var ends []time.Time
 		for day := start; day.Before(end); {

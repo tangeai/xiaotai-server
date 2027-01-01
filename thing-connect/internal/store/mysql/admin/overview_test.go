@@ -3,6 +3,7 @@ package adminmysql
 import (
 	"context"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -109,5 +110,82 @@ func TestOverviewBoundaries(t *testing.T) {
 	}
 	if h.Since == nil || h.Usage[at].AI != 6 || len(events) < 7 || events[len(events)-1].Action != 1 || !events[len(events)-1].At.Equal(at) {
 		t.Fatal(h, events)
+	}
+}
+
+func TestOverviewProfileFallback(t *testing.T) {
+	cfg := testenv.LoadConfigOrSkip(t, "../../../../tests/testdata/config.yaml")
+	db := testenv.OpenDBOrSkip(t, cfg)
+	t.Cleanup(func() { db.Close() })
+	if err := migrate.MigrateAdmin(db); err != nil {
+		t.Fatal(err)
+	}
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := db.Exec(q, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() {
+		for _, table := range []string{"device_bind", "device_profile", "device_ota_state"} {
+			db.Exec("DELETE FROM " + table + " WHERE device_id='ov175profile'")
+		}
+		db.Exec("DELETE FROM ota_firmware_releases WHERE id IN ('ov175target','ov175specific','ov175generic')")
+		db.Exec("DELETE FROM board_resources WHERE id='ov175board'")
+	})
+	exec("INSERT INTO device_bind(device_id,user_id) VALUES('ov175profile',1)")
+	exec("INSERT INTO board_resources(id,vendor,name,model,chip,summary,capabilities,adaptation_status,image_url,detail_slug) VALUES('ov175board','','','Board175X','资源芯片','',JSON_OBJECT(),'','','ov175board')")
+	for _, r := range []struct{ id, rev, version, model string }{{"ov175target", "", "目标", "target175"}, {"ov175specific", "v1", "固件A", "Board175X"}, {"ov175generic", "", "通用", "Board175X"}} {
+		exec(`INSERT INTO ota_firmware_releases(id,board_model,chip_model,firmware_family,hw_rev,version,build_number,download_url,file_size,sha256,signature,changelog,allowlist_device_ids,publish_status,published_at)
+ VALUES(?,?,'资源芯片','系列A',?,?,7,'',0,'','','',JSON_ARRAY(),'published',NOW(6))`, r.id, r.model, r.rev, r.version)
+	}
+	exec("INSERT INTO device_profile(device_id,profile) VALUES('ov175profile',JSON_OBJECT())")
+	exec("INSERT INTO device_ota_state(device_id,board_model,chip_model,hw_rev,firmware_family,current_version,current_build_number,target_release_id) VALUES('ov175profile','board175x','资源芯片','v1','系列A','固件A',7,'ov175target')")
+	check := func(board, chip, version string, latest bool) {
+		t.Helper()
+		now := time.Now()
+		v, err := NewOverview(db).Snapshot(context.Background(), now.Add(-time.Hour), now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, d := range v.Devices {
+			if d.ID != "ov175profile" {
+				continue
+			}
+			if d.Board != board || d.Chip != chip || d.Firmware != version || d.Latest != latest {
+				t.Fatalf("got %+v want %s %s %s latest=%v", d, board, chip, version, latest)
+			}
+			return
+		}
+		t.Fatal("missing device")
+	}
+	set := func(raw string) {
+		t.Helper()
+		exec("UPDATE device_profile SET profile=? WHERE device_id='ov175profile'", raw)
+	}
+	const nulls = `{"hardware":{"board_model":null,"chip_model":null,"hw_rev":null},"firmware_version":null,"firmware_family":null,"build_number":null}`
+	for _, raw := range []string{nulls, `{}`, `{"hardware":{"board_model":42,"chip_model":{},"hw_rev":false},"firmware_version":[],"firmware_family":true,"build_number":"3"}`, `{"hardware":{"board_model":" ","chip_model":" ","hw_rev":" "},"firmware_version":" ","firmware_family":" ","build_number":2.5}`} {
+		set(raw)
+		check("Board175X", "资源芯片", "固件A", true)
+	}
+	exec("UPDATE device_ota_state SET hw_rev='v2',current_version='通用',chip_model='' WHERE device_id='ov175profile'")
+	check("Board175X", "资源芯片", "通用", true)
+	exec("UPDATE device_ota_state SET board_model='',current_build_number=1 WHERE device_id='ov175profile'")
+	check("TARGET175", "", "通用", false)
+	const valid = `{"hardware":{"board_model":" Board175X ","chip_model":" 资源芯片 ","hw_rev":" v1 "},"firmware_version":" 固件A ","firmware_family":" 系列A ","build_number":7}`
+	set(valid)
+	check("Board175X", "资源芯片", "固件A", true)
+	set(strings.Replace(valid, "固件A", "固件a", 1))
+	check("Board175X", "资源芯片", "固件a", false)
+	set(strings.Replace(valid, "系列A", "系列a", 1))
+	check("Board175X", "资源芯片", "固件A", false)
+	set(nulls)
+	exec("DELETE FROM device_ota_state WHERE device_id='ov175profile'")
+	check("", "", "", false)
+}
+
+func TestEmptyDailyUsage(t *testing.T) {
+	if err := (mysql.FeatureUsage{}).AddDailyUsage(context.Background(), "ai_talk", map[int64]uint64{}); err != nil {
+		t.Fatal(err)
 	}
 }

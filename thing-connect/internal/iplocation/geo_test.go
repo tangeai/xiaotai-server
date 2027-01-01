@@ -1,6 +1,7 @@
 package iplocation
 
 import (
+	"strings"
 	"testing"
 	"thing-connect/internal/admin"
 )
@@ -38,5 +39,51 @@ func TestGeoDivisions(t *testing.T) {
 		if r.Available() || r.Locate(ip) != (admin.GeoPlace{}) {
 			t.Fatal(ip)
 		}
+	}
+}
+
+func TestPrefectureAliases(t *testing.T) {
+	for raw, want := range map[string]string{
+		"新疆巴州": "巴音郭楞蒙古自治州", "新疆博州": "博尔塔拉蒙古自治州", "新疆克州": "克孜勒苏柯尔克孜自治州", "广东省深圳广州市": "",
+		"云南省大理州": "大理白族自治州", "湖北省恩施州": "恩施土家族苗族自治州", "吉林省延边州": "延边朝鲜族自治州", "新疆喀什": "喀什地区", "黑龙江省大兴安岭": "大兴安岭地区",
+		"广西自治区南宁市": "南宁市", "新疆自治区乌鲁木齐市": "乌鲁木齐市", "宁夏自治区银川市": "银川市", "广东省深圳南山区": "深圳市", "广东省惠州博罗县": "惠州市",
+		"青海省海南州": "海南藏族自治州", "海南省海口市": "海口市", "湖北省大理州": "", "广东省中山大学": "", "广东省深圳电信": "", "广东省深圳区": "", "新疆自治区": "", "云南省大理石厂": "", "黑龙江省大兴安岭林业局": "",
+	} {
+		if got := domestic(raw); got.City != want {
+			t.Errorf("%s = %+v, want %s", raw, got, want)
+		}
+	}
+	for _, tc := range []struct{ province, city, want string }{{"云南", "大理", "大理白族自治州"}, {"新疆", "喀什", "喀什地区"}, {"广东", "大理", ""}} {
+		if p := normalize(admin.IPLocation{Province: tc.province, City: tc.city}); p.City != tc.want {
+			t.Error(tc, p)
+		}
+	}
+	if p := normalize(admin.IPLocation{Region: "广东省", Province: "云南", City: "大理"}); p.Province != "广东省" || p.City != "" {
+		t.Fatal(p)
+	}
+	var states, regions int
+	for province, rules := range prefectures {
+		for _, r := range rules {
+			if !r.short || strings.HasSuffix(r.prefix, "州") {
+				continue
+			}
+			switch {
+			case strings.HasSuffix(r.name, "自治州"):
+				states++
+				if domestic(province+r.prefix+"州").City != r.name {
+					t.Fatal(r)
+				}
+			case strings.HasSuffix(r.name, "地区"):
+				regions++
+			default:
+				continue
+			}
+			if domestic(province+r.prefix).City != r.name {
+				t.Fatal(r)
+			}
+		}
+	}
+	if states != 30 || regions != 7 {
+		t.Fatal(states, regions)
 	}
 }

@@ -14,28 +14,37 @@ type Overview struct{ db *sqlx.DB }
 
 func NewOverview(db *sqlx.DB) *Overview { return &Overview{db} }
 
+const profileBoard = `CASE WHEN JSON_TYPE(p.profile->'$.hardware.board_model')='STRING' THEN NULLIF(TRIM(p.profile->>'$.hardware.board_model'),'') END`
 const boardSource = ` LEFT JOIN device_profile p ON p.device_id=d.device_id
  LEFT JOIN device_ota_state o ON o.device_id=d.device_id
  LEFT JOIN ota_firmware_releases target ON target.id=o.target_release_id
- LEFT JOIN board_resources br ON br.model=COALESCE(NULLIF(TRIM(p.profile->>'$.hardware.board_model'),''),NULLIF(TRIM(o.board_model),'')) COLLATE utf8mb4_0900_ai_ci
+ LEFT JOIN board_resources br ON br.model=COALESCE(` + profileBoard + `,NULLIF(TRIM(o.board_model),''),NULLIF(TRIM(target.board_model),'')) COLLATE utf8mb4_0900_ai_ci
  LEFT JOIN board_resources fallback ON fallback.id=target.board_id `
-const boardName = `COALESCE(br.model,UPPER(NULLIF(TRIM(p.profile->>'$.hardware.board_model'),'')),UPPER(NULLIF(TRIM(o.board_model),'')),fallback.model,'')`
+const boardName = `COALESCE(br.model,UPPER(` + profileBoard + `),UPPER(NULLIF(TRIM(o.board_model),'')),fallback.model,UPPER(NULLIF(TRIM(target.board_model),'')),'')`
 
 const hardwareQuery = `WITH hardware AS (
  SELECT d.device_id,` + boardName + ` AS board,
- COALESCE(NULLIF(TRIM(p.profile->>'$.hardware.chip_model'),''),NULLIF(TRIM(o.chip_model),''),br.chip,fallback.chip,'') AS chip,
- COALESCE(NULLIF(TRIM(p.profile->>'$.firmware_version'),''),o.current_version,'') AS firmware,
- COALESCE(NULLIF(p.profile->>'$.firmware_family',''),o.firmware_family,'') AS family,
- COALESCE(p.profile->>'$.build_number',o.current_build_number) AS build,
+ COALESCE(CASE WHEN JSON_TYPE(p.profile->'$.hardware.chip_model')='STRING' THEN NULLIF(TRIM(p.profile->>'$.hardware.chip_model'),'') END,NULLIF(TRIM(o.chip_model),''),br.chip,fallback.chip,'') AS chip,
+ COALESCE(CASE WHEN JSON_TYPE(p.profile->'$.firmware_version')='STRING' THEN NULLIF(TRIM(p.profile->>'$.firmware_version'),'') END,o.current_version,'') AS firmware,
+ COALESCE(CASE WHEN JSON_TYPE(p.profile->'$.firmware_family')='STRING' THEN NULLIF(TRIM(p.profile->>'$.firmware_family'),'') END,o.firmware_family,'') AS family,
+ COALESCE(CASE WHEN JSON_TYPE(p.profile->'$.build_number') IN ('INTEGER','UNSIGNED INTEGER')
+ THEN CAST(p.profile->>'$.build_number' AS UNSIGNED) END,o.current_build_number) AS build,
+ COALESCE(CASE WHEN JSON_TYPE(p.profile->'$.hardware.hw_rev')='STRING' THEN NULLIF(TRIM(p.profile->>'$.hardware.hw_rev'),'') END,NULLIF(TRIM(o.hw_rev),''),'') AS hw_rev,
  COALESCE(o.status,'') AS state FROM device_bind d ` + boardSource + ` WHERE d.user_id>0
  ), releases_by_date AS (
- SELECT board_model,chip_model,firmware_family,version,build_number,
- ROW_NUMBER() OVER(PARTITION BY board_model,chip_model,firmware_family ORDER BY published_at DESC,id DESC) AS position_no
+ SELECT board_model,chip_model,firmware_family,hw_rev,version,build_number,
+ ROW_NUMBER() OVER(PARTITION BY board_model,chip_model,firmware_family,hw_rev ORDER BY published_at DESC,id DESC) AS position_no
  FROM ota_firmware_releases WHERE publish_status='published')
  SELECT h.device_id,h.board,h.chip,h.firmware,h.state,
- COALESCE(BINARY h.firmware=BINARY r.version AND h.build=r.build_number,0)
- FROM hardware h LEFT JOIN releases_by_date r ON r.position_no=1 AND r.board_model=h.board COLLATE utf8mb4_0900_ai_ci
- AND r.chip_model=h.chip COLLATE utf8mb4_0900_ai_ci AND BINARY r.firmware_family=BINARY h.family`
+ COALESCE(h.firmware COLLATE utf8mb4_bin=COALESCE(r.version,g.version) COLLATE utf8mb4_bin
+ AND h.build=COALESCE(r.build_number,g.build_number),0)
+ FROM hardware h
+ LEFT JOIN releases_by_date r ON r.position_no=1 AND r.board_model=h.board COLLATE utf8mb4_0900_ai_ci
+ AND r.chip_model=h.chip COLLATE utf8mb4_0900_ai_ci AND r.firmware_family=h.family COLLATE utf8mb4_bin
+ AND r.hw_rev=h.hw_rev COLLATE utf8mb4_0900_ai_ci
+ LEFT JOIN releases_by_date g ON g.position_no=1 AND g.board_model=h.board COLLATE utf8mb4_0900_ai_ci
+ AND g.chip_model=h.chip COLLATE utf8mb4_0900_ai_ci AND g.firmware_family=h.family COLLATE utf8mb4_bin
+ AND g.hw_rev='' AND r.version IS NULL`
 
 func utcDate(t time.Time) string { return t.UTC().Format("2006-01-02 15:04:05.000000") }
 

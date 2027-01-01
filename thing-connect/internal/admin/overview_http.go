@@ -2,6 +2,7 @@ package admin
 
 import (
 	"context"
+	"log/slog"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -54,8 +55,11 @@ func (s *HTTPServer) overviewHandler(kind string) gin.HandlerFunc {
 				return
 			}
 		}
-		ctx, cancel := context.WithTimeout(c.Request.Context(), 20*time.Second)
-		defer cancel()
+		if s.overview == nil {
+			apiresp.Internal(c, "概览服务未配置")
+			return
+		}
+		ctx := c.Request.Context()
 		var data any
 		var err error
 		switch kind {
@@ -67,6 +71,7 @@ func (s *HTTPServer) overviewHandler(kind string) gin.HandlerFunc {
 			data, err = s.overview.Geo(ctx, start, end, refresh == "1")
 		}
 		if err != nil {
+			slog.ErrorContext(ctx, "读取概览统计失败", "kind", kind, "err", err)
 			apiresp.Internal(c, "读取概览统计失败")
 			return
 		}

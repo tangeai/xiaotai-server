@@ -2,7 +2,9 @@ package iplocation
 
 import (
 	"net/netip"
+	"sort"
 	"strings"
+	"unicode"
 
 	"golang.org/x/text/language"
 	"golang.org/x/text/language/display"
@@ -77,6 +79,57 @@ func normalize(l admin.IPLocation) admin.GeoPlace {
 	return admin.GeoPlace{}
 }
 
+// Prefecture abbreviations omit ethnicity. Keep the alternatives scoped to
+// their province, including short forms used in offline address databases.
+var prefectures = func() map[string][]placeRule {
+	byProvince := make(map[string][]placeRule)
+	compact := map[string]string{"博尔塔拉": "博州", "巴音郭楞": "巴州", "克孜勒苏": "克州"}
+	stems := strings.Fields("延边 恩施 湘西 阿坝 甘孜 凉山 黔西南 黔东南 黔南 楚雄 红河 文山 西双版纳 大理 德宏 怒江 迪庆 临夏 甘南 海北 黄南 海南 果洛 玉树 海西 昌吉 博尔塔拉 巴音郭楞 克孜勒苏 伊犁")
+	for _, row := range divisions {
+		var rules []placeRule
+		for _, name := range row[1:] {
+			rules = append(rules, placeRule{name, name, false})
+			switch {
+			case strings.HasSuffix(name, "自治州"):
+				for _, stem := range stems {
+					if strings.HasPrefix(name, stem) {
+						if alias := compact[stem]; alias != "" {
+							rules = append(rules, placeRule{alias, name, true})
+						}
+						rules = append(rules, placeRule{stem + "州", name, false}, placeRule{stem + "自治州", name, false}, placeRule{stem, name, true})
+						break
+					}
+				}
+			case strings.HasSuffix(name, "地区"):
+				rules = append(rules, placeRule{strings.TrimSuffix(name, "地区"), name, true})
+			case strings.HasSuffix(name, "市"):
+				rules = append(rules, placeRule{strings.TrimSuffix(name, "市"), name, true})
+			}
+		}
+		sort.SliceStable(rules, func(i, j int) bool { return len(rules[i].prefix) > len(rules[j].prefix) })
+		byProvince[row[0]] = rules
+	}
+	return byProvince
+}()
+
+type placeRule struct {
+	prefix, name string
+	short        bool
+}
+
+// A bare stem must end the name or lead directly into a district/county.
+func districtSuffix(s string) bool {
+	if s == "" {
+		return true
+	}
+	for _, suffix := range []string{"区", "县", "旗"} {
+		if stem, ok := strings.CutSuffix(s, suffix); ok && stem != "" && strings.IndexFunc(stem, func(r rune) bool { return !unicode.Is(unicode.Han, r) }) < 0 {
+			return true
+		}
+	}
+	return false
+}
+
 func domestic(raw string) admin.GeoPlace {
 	raw = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(raw), "中国"))
 	for _, row := range divisions {
@@ -99,11 +152,14 @@ func domestic(raw string) admin.GeoPlace {
 		rest, full := strings.CutPrefix(raw, p)
 		if !full {
 			rest = strings.TrimPrefix(raw, short)
+			if strings.HasSuffix(p, "自治区") {
+				rest = strings.TrimPrefix(rest, "自治区")
+			}
 		}
 		rest = strings.TrimSpace(rest)
-		for _, city := range row[1:] {
-			if strings.HasPrefix(rest, city) || strings.TrimSuffix(city, "市") == rest {
-				result.City = city
+		for _, rule := range prefectures[p] {
+			if tail, ok := strings.CutPrefix(rest, rule.prefix); ok && (!rule.short || districtSuffix(tail)) {
+				result.City = rule.name
 				break
 			}
 		}

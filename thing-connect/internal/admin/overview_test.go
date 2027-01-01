@@ -3,6 +3,7 @@ package admin
 import (
 	"context"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -45,7 +46,7 @@ func TestOverviewReports(t *testing.T) {
 	ctx := context.Background()
 	start := time.Date(2037, 1, 31, 0, 0, 0, 0, beijing)
 	end := start.AddDate(0, 0, 4)
-	out, err := s.Weekly(ctx, start, end, false)
+	out, err := s.Weekly(ctx, start.UTC(), end.UTC(), false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,7 +55,7 @@ func TestOverviewReports(t *testing.T) {
 		t.Fatal(out)
 	}
 	a, b := out.Weeks[0], out.Weeks[1]
-	if !a.Truncated || !b.Truncated || a.End != "2037-02-01" || b.Start != "2037-02-02" || a.Bound != 2 || a.Unbinds != 1 || a.Binds != 2 || *a.Change != 0.5 || b.Bound != 1 || b.Boards[0].Name != "未上报" {
+	if a.Start != "2037-01-31" || b.End != "2037-02-03" || !a.Truncated || !b.Truncated || a.End != "2037-02-01" || b.Start != "2037-02-02" || a.Bound != 2 || a.Unbinds != 1 || a.Binds != 2 || *a.Change != 0.5 || b.Bound != 1 || b.Boards[0].Name != "未上报" {
 		t.Fatal(out)
 	}
 	v, err := s.Summary(ctx, false)
@@ -112,5 +113,56 @@ func TestOverviewHTTPAndCache(t *testing.T) {
 	get("/geo?scope=range&start_date=2036-01-01&end_date=2036-12-31", 200)
 	if f.reads.Load() != 5 {
 		t.Fatal(f.reads.Load())
+	}
+}
+
+type blockedOverview struct {
+	overviewFixture
+	started chan context.Context
+	release chan struct{}
+}
+
+func (f *blockedOverview) Snapshot(ctx context.Context, _ time.Time, _ time.Time) (OverviewSnapshot, error) {
+	f.reads.Add(1)
+	f.started <- ctx
+	select {
+	case <-ctx.Done():
+		return OverviewSnapshot{}, ctx.Err()
+	case <-f.release:
+		return OverviewSnapshot{}, nil
+	}
+}
+func TestOverviewCallerCancellation(t *testing.T) {
+	f := &blockedOverview{started: make(chan context.Context, 2), release: make(chan struct{})}
+	s := NewOverviewService(f, f, f)
+	caller, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	results := make(chan error, 2)
+	query := func(ctx context.Context) { _, err := s.Summary(ctx, false); results <- err }
+	go query(caller)
+	shared := <-f.started
+	go query(context.Background())
+	cancel()
+	if deadline, ok := shared.Deadline(); !ok || time.Until(deadline) > 20*time.Second || shared.Err() != nil {
+		t.Fatal("shared query depends on first caller")
+	}
+	close(f.release)
+	for i := 0; i < 2; i++ {
+		if err := <-results; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if f.reads.Load() != 1 || shared.Err() == nil {
+		t.Fatal("unexpected query count or context leak")
+	}
+}
+
+func TestOverviewMissingService(t *testing.T) {
+	r := gin.New()
+	r.GET("/", new(HTTPServer).overviewHandler("summary"))
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest("GET", "/", nil))
+	if w.Code != 500 || strings.Contains(w.Body.String(), "未配置") {
+		t.Fatal(w.Code, w.Body.String())
 	}
 }

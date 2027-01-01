@@ -12,6 +12,9 @@ import (
 type FeatureUsage struct{ DB *sqlx.DB }
 
 func (s FeatureUsage) AddDailyUsage(ctx context.Context, key string, batch map[int64]uint64) error {
+	if len(batch) == 0 {
+		return nil
+	}
 	days := make([]int64, 0, len(batch))
 	for day := range batch {
 		days = append(days, day)

@@ -116,7 +116,7 @@ func (c *Counter) flush(parent context.Context) bool {
 		}
 		c.oldest = oldest
 		c.mu.Unlock()
-		slog.Warn("usage flush failed", "feature", c.key)
+		slog.Warn("usage flush failed", "feature", c.key, "err", err)
 		return false
 	}
 	c.mu.Unlock()

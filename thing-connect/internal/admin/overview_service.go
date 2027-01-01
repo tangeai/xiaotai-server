@@ -44,7 +44,7 @@ func NewOverviewService(store OverviewStore, presence OverviewPresence, locator 
 	return &OverviewService{store: store, presence: presence, locator: locator, cache: make(map[string]overviewEntry)}
 }
 
-func loadOverview[T any](s *OverviewService, key string, ttl time.Duration, refresh bool, query func() (T, error)) (T, error) {
+func loadOverview[T any](ctx context.Context, s *OverviewService, key string, ttl time.Duration, refresh bool, query func(context.Context) (T, error)) (T, error) {
 	if !refresh {
 		s.mu.Lock()
 		cached := s.cache[key]
@@ -60,7 +60,9 @@ func loadOverview[T any](s *OverviewService, key string, ttl time.Duration, refr
 		if !refresh && time.Now().Before(e.expires) {
 			return e.data, nil
 		}
-		data, err := query()
+		shared, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
+		defer cancel()
+		data, err := query(shared)
 		if err != nil {
 			return nil, err
 		}
@@ -182,7 +184,7 @@ func monday(t time.Time) time.Time {
 	return time.Date(t.Year(), t.Month(), t.Day()-(int(t.Weekday())+6)%7, 0, 0, 0, 0, beijing)
 }
 func (s *OverviewService) Summary(ctx context.Context, refresh bool) (OverviewSummary, error) {
-	return loadOverview(s, "summary", 30*time.Second, refresh, func() (OverviewSummary, error) {
+	return loadOverview(ctx, s, "summary", 30*time.Second, refresh, func(ctx context.Context) (OverviewSummary, error) {
 		now := time.Now().In(beijing)
 		raw, err := s.store.Snapshot(ctx, monday(now), now)
 		if err != nil {
