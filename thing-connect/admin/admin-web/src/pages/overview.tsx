@@ -62,7 +62,7 @@ export function OverviewPage() {
           <Button
             icon={<DownloadOutlined />}
             disabled={!weekly?.weeks.length || loading}
-            onClick={() => weekly && exportWeekly(weekly.weeks)}
+            onClick={() => weekly && exportWeekly(weekly)}
           >
             导出周报 CSV
           </Button>

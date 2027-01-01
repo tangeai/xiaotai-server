@@ -30,7 +30,16 @@ use([
   VisualMapComponent,
   CanvasRenderer,
 ]);
-export const colors = ['#1677ff', '#00ad76', '#8754eb', '#ef961b', '#089bbf', '#9aa8bf'];
+export const colors = [
+  '#1677ff',
+  '#00ad76',
+  '#8754eb',
+  '#ef961b',
+  '#089bbf',
+  '#9aa8bf',
+  '#dc548b',
+  '#4361b5',
+];
 export function Chart({
   option,
   label,

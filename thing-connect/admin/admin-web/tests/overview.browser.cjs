@@ -8,6 +8,8 @@ const fixture = require('./overview-fixture.cjs');
 const output = path.resolve(__dirname, '../../../../output/playwright/', 'admin-overview');
 fs.mkdirSync(output, { recursive: true });
 const atlas = require('./abstract-geo.cjs')();
+const cityPoints = Object.values(require('../src/pages/overview/cities.json')).flatMap(Object.keys);
+assert.equal(cityPoints.length, 348);
 let mode = 'missing';
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, 'http://localhost');
@@ -154,9 +156,18 @@ function parse(text) {
     await page.clock.setFixedTime(new Date('2027-01-31T08:15:00Z'));
     await page.addInitScript(() => {
       window.drawn = new Set();
+      window.trend = new Set();
+      const clear = CanvasRenderingContext2D.prototype.clearRect;
+      CanvasRenderingContext2D.prototype.clearRect = function (...args) {
+        if (window.shenzhenLayer === this.canvas) window.shenzhenLayer = null;
+        return clear.apply(this, args);
+      };
       const original = CanvasRenderingContext2D.prototype.fillText;
       CanvasRenderingContext2D.prototype.fillText = function (text, ...args) {
         if (this.canvas.closest('[aria-label$="热力与重点城市"]')) window.drawn.add(text);
+        if (this.canvas.closest('[aria-label$="热力与重点城市"]') && text === '深圳市')
+          window.shenzhenLayer = this.canvas;
+        if (this.canvas.closest('[aria-label="功能使用设备周趋势"]')) window.trend.add(text);
         return original.call(this, text, ...args);
       };
     });
@@ -167,7 +178,28 @@ function parse(text) {
     await page.goto(base + '/admin/overview');
     await ready();
     assert.equal(await page.locator('.ov-metrics section').count(), 3);
-    assert.equal(await page.locator('.ov-usage button').count(), 5);
+    const cards = page.locator('.ov-usage button strong');
+    assert.deepEqual(await cards.allTextContents(), [
+      '520',
+      '250',
+      '920',
+      '280',
+      '230',
+      '310',
+      '0',
+    ]);
+    const activity = page.locator('.ov-activity strong');
+    assert.deepEqual(await activity.allTextContents(), [
+      '3,123',
+      '7,123',
+      '2,345',
+      '5,678',
+      '1,234',
+      '4,321',
+    ]);
+    await page.getByText('有效共享关系 387').waitFor();
+    await page.getByText(/AI识别覆盖全历史/).waitFor();
+    await page.getByText(/自 2027-01-04 起统计，启用前未知/).waitFor();
     assert.ok((await page.locator('.ov canvas').count()) >= 3);
     assert.equal(await page.getByText('最近管理操作').count(), 0);
     assert.match(geo().at(-1), /scope=all/);
@@ -238,15 +270,55 @@ function parse(text) {
       .click();
     await page.getByText('未上报', { exact: true }).first().waitFor();
     await click('用户与绑定增长');
-    for (const name of ['AI对讲', 'VOIP功能', 'AI识别', '设备互呼', '多人对讲']) {
+    fixture.weekly.features.unshift({
+      ...fixture.weekly.features[0],
+      key: 'custom_feature',
+      label: '自定义测试',
+      since: '2027-01-11',
+    });
+    fixture.weekly.device_usage_totals.custom_feature = 9;
+    fixture.weekly.weeks.forEach((w, i) => {
+      w.device_usage.custom_feature = [null, null, 0, 7, 6][i];
+    });
+    await click('本月');
+    await page.locator('.ov-usage button').filter({ hasText: '自定义测试' }).waitFor();
+    assert.equal(await cards.first().innerText(), '9');
+    const trend = page.getByRole('img', { name: '功能使用设备周趋势' });
+    await trend.hover({ position: { x: 110, y: 125 } });
+    await page.waitForFunction(() => window.trend.has('—') && window.trend.has('自定义测试(台)'));
+    for (const { label: name } of fixture.weekly.features) {
       const button = page.locator('.ov-usage button').filter({ hasText: name });
       await button.click();
       await page.locator('[aria-label="' + name + '周柱图"] canvas').waitFor();
       await button.click();
-      await page.locator('[aria-label="五项周趋势"] canvas').waitFor();
+      await page.locator('[aria-label="功能使用设备周趋势"] canvas').waitFor();
     }
     await click('周明细表');
-    await page.locator('.ov-usage + .ov-scroll table').waitFor();
+    const details = page.locator('.ov-details');
+    await details.locator('table').waitFor();
+    assert.deepEqual(
+      (await details.locator('th').allTextContents()).slice(3),
+      fixture.weekly.features.map((f) => f.label + '(' + f.unit + ')'),
+    );
+    assert.deepEqual(
+      (await details.locator('tbody tr').first().locator('td').allTextContents()).slice(1),
+      ['—', '—', '—', '—', '—', '300', '—', '—', '—', '—'],
+    );
+    assert.deepEqual(
+      (await details.locator('tbody tr').nth(2).locator('td').allTextContents()).slice(1, 5),
+      ['6,400', '5,030', '0', '200'],
+    );
+    await shot('details');
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.waitForFunction(
+      () =>
+        document.querySelector('.ov').clientWidth > 300 &&
+        [...document.querySelectorAll('.ov canvas')].every((c) => c.clientWidth <= 390),
+    );
+    await checkWidth();
+    await shot('details-mobile');
+    await page.setViewportSize({ width: 1440, height: 960 });
+    await page.waitForFunction(() => document.querySelector('.ov-metrics').clientWidth > 900);
     await click('周趋势图');
     for (const name of ['芯片型号', '开发板占比', '固件版本']) {
       await click(name);
@@ -328,12 +400,24 @@ function parse(text) {
     assert.deepEqual([...bytes.slice(0, 3)], [239, 187, 191]);
     const rows = parse(bytes.slice(3).toString());
     assert.equal(rows.length, 6);
-    for (const row of rows) assert.equal(row.length, 13);
-    assert.equal(
-      rows[0].join(','),
-      '自然周,开始日期,结束日期,新增用户量,当周新增绑定,当周解绑,累计绑定设备量,AI对讲(次),VOIP功能(次),AI识别(次),设备互呼(次),多人对讲(房),开发板型号分布',
-    );
-    assert.ok(rows[1][12].startsWith('\'=TEST,"引号"\n换行'));
+    const header = [
+      '自然周',
+      '开始日期',
+      '结束日期',
+      '新增用户量',
+      '当周新增绑定',
+      '当周解绑',
+      '累计绑定设备量',
+      '活跃设备 WAU(台)',
+      '活跃用户 WAU(人)',
+      ...fixture.weekly.features.map((f) => f.label + '(' + f.unit + ')'),
+      '开发板型号分布',
+    ];
+    for (const row of rows) assert.equal(row.length, header.length);
+    assert.deepEqual(rows[0], header);
+    assert.deepEqual(rows[1].slice(7, -1), ['—', '—', '—', '—', '—', '300', '—', '—', '—', '—']);
+    assert.deepEqual(rows[3].slice(7, 11), ['6400', '5030', '0', '200']);
+    assert.ok(rows[1].at(-1).startsWith('\'=TEST,"引号"\n换行'));
     await page.getByRole('button', { name: /重\s*置$/ }).click();
     await ready();
     await page.getByText(/运维监控与最近操作/).click();
@@ -375,12 +459,13 @@ function parse(text) {
     console.log('synthetic city map', baseline);
     assert.equal(baseline.bands.length, 2);
     assert.ok(baseline.filled > 50);
-    await cityMap.hover({ position: position(111, 36) });
-    await page.waitForTimeout(500);
+    await cityMap.hover({ position: position(96.8, 15.5) });
+    await page.waitForFunction(() => window.shenzhenLayer?.isConnected);
     await page.evaluate(() => window.drawn.clear());
     await cityMap.hover({ position: position(111, 37) });
-    await page.waitForTimeout(200);
-    assert.deepEqual(await page.evaluate(() => [...window.drawn]), []);
+    await page.waitForFunction(() => !window.shenzhenLayer?.isConnected, undefined, {
+      timeout: 4000,
+    });
     for (const [x, y, name, u, d] of [
       [96.8, 15.5, '深圳市', 3600, 1800],
       [121.45806, 31.22222, '上海市', 2800, 1400],
@@ -427,10 +512,11 @@ function parse(text) {
       if (kind === 'summary') {
         data.online_known = false;
         data.weekly_net = -3;
+        for (const key in data.activity) data.activity[key] = null;
       }
       if (kind === 'weekly') {
         data.weeks = [];
-        data.usage_since = null;
+        data.device_usage_totals = { ai_talk: null, ai_recognition: 0 };
       }
       if (kind === 'geo')
         for (const key of ['users', 'devices']) {
@@ -457,7 +543,9 @@ function parse(text) {
     assert.equal(requests.slice(before).filter((x) => x.includes('refresh=1')).length, 3);
     await page.getByText('在线状态同步中').waitFor();
     await page.getByText(/未配置可用 IP 库/).waitFor();
-    await page.getByText(/暂无计数记录/).waitFor();
+    await page.getByText('暂无使用记录').waitFor();
+    assert.deepEqual(await activity.allTextContents(), Array(6).fill('—'));
+    assert.deepEqual(await cards.allTextContents(), ['—', '—', '—', '0', '—', '—', '—', '—']);
     assert.equal(await page.locator('.ov-metrics section:last-child em').count(), 0);
     await page.locator('.ov-negative').filter({ hasText: '本周净增 -3' }).waitFor();
     await shot('fallback');
@@ -473,6 +561,9 @@ function parse(text) {
     await ready();
     assert.equal(await page.locator('.ov-metrics section').count(), 3);
     assert.equal(await page.getByText(/不可用，请刷新重试/).count(), 0);
+    assert.deepEqual(await activity.allTextContents(), Array(6).fill('—'));
+    assert.deepEqual(await cards.allTextContents(), ['—', '—', '—', '0', '—', '—', '—', '—']);
+    await page.getByText(/未配置可用 IP 库/).waitFor();
     await page.unroute('**/v1/admin/overview/**', limit);
     limiting = false;
     const alerts = page.locator('.admin-error-feedback .ant-alert');
@@ -497,7 +588,12 @@ function parse(text) {
     assert.equal(oversizeRequests.size, 1);
     assert.ok(cancellations.length <= 1);
     assert.deepEqual(errors, []);
-    console.log('PASS overview interactions, CSP, CSV, fallback, desktop/mobile', geo());
+    console.log(
+      'PASS overview interactions, CSP, CSV, fallback, desktop/mobile',
+      cityPoints.length,
+      'city points, 7 + custom device features, DAU/WAU, cooldown, 429',
+      geo(),
+    );
   } catch (e) {
     console.log(
       errors,

@@ -25,7 +25,16 @@ const summary = {
   active_devices_7d: 6548,
   active_rate_7d: 0.76,
   login_users_7d: 4812,
+  activity: {
+    dau_devices: 3123,
+    wau_devices: 7123,
+    dau_users: 2345,
+    wau_users: 5678,
+    login_users_1d: 1234,
+    login_users_7d: 4321,
+  },
   pulse: {
+    active_shares: 387,
     available_pool: 1385,
     binds_24h: 64,
     unbinds_24h: 7,
@@ -60,21 +69,47 @@ const weeks = ['01', '04', '11', '18', '25'].map((d, i) => ({
   board_models: boards.map((p, j) =>
     j === 0 && i === 0 ? { ...p, name: '=TEST,"引号"\n换行' } : p,
   ),
-  ai_talk: 6400 + i * 810,
-  voip_call: 1200 + i * 320,
-  ai_recognition: 13100 + i * 1100,
-  device_call: 1200 + i * 90,
-  multi_intercom: 210 + i * 23,
+  wau_devices: [null, 6123, 6400, 6920, 7123][i],
+  wau_users: [null, 4810, 5030, 5250, 5678][i],
+  device_usage: {
+    ai_talk: i ? 100 * i : null,
+    voip_call: i ? 50 * i : null,
+    ai_recognition: 300 + i * 90,
+    device_call: i ? 45 * i : null,
+    multi_intercom: i ? 35 * i : null,
+    device_watch: i ? (i - 1) * 70 : null,
+    device_share_claim: i ? 0 : null,
+  },
 }));
 const weekly = {
   weeks,
-  usage_since: '2026-12-22',
-  totals: Object.fromEntries(
-    ['ai_talk', 'voip_call', 'ai_recognition', 'device_call', 'multi_intercom'].map((k) => [
-      k,
-      weeks.reduce((n, w) => n + w[k], 0),
-    ]),
-  ),
+  features: [
+    ['ai_talk', 'AI对讲', 'ai'],
+    ['voip_call', 'VOIP功能', 'voice'],
+    ['ai_recognition', 'AI识别', 'ai'],
+    ['device_call', '设备互呼', 'voice'],
+    ['multi_intercom', '多人对讲', 'voice'],
+    ['device_watch', '实时查看', 'device'],
+    ['device_share_claim', '共享领取', 'collaboration'],
+  ].map(([key, label, category], i) => ({
+    key,
+    label,
+    category,
+    unit: '台',
+    sort_order: (i + 1) * 10,
+    subject_type: 'device',
+    source: key === 'ai_recognition' ? 'rollup_sql' : 'collector',
+    since: key === 'ai_recognition' ? null : '2027-01-04',
+  })),
+  device_usage_totals: {
+    ai_talk: 520,
+    voip_call: 250,
+    ai_recognition: 920,
+    device_call: 280,
+    multi_intercom: 230,
+    device_watch: 310,
+    device_share_claim: 0,
+  },
 };
 function stats(scale) {
   const total = 5000 * scale;

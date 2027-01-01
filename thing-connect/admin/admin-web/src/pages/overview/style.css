@@ -150,7 +150,7 @@
   color: #1764c7;
 }
 .ov-usage {
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(128px, 1fr));
   margin: 12px 0;
 }
 .ov-usage .ant-btn,
@@ -162,6 +162,34 @@
   min-width: 0;
   padding: 8px;
   font-size: 13px;
+}
+.ov-activity {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr));
+  gap: 12px;
+}
+.ov-activity > div {
+  background: #f6f9fd;
+  padding: 12px;
+  border-radius: 8px;
+}
+.ov-activity strong {
+  color: #185ab0;
+  font-size: 20px;
+  margin-left: 4px;
+}
+.ov-details th {
+  white-space: nowrap;
+}
+.ov-value {
+  flex: 1;
+  min-width: 0;
+}
+.ov-value i {
+  display: block;
+  height: 4px;
+  border-radius: 2px;
+  margin-top: 6px;
 }
 .ov-usage strong {
   display: inline-block;

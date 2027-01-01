@@ -9,14 +9,14 @@ import {
   inclusiveDays,
   presets,
   weekName,
-  features,
-  keys,
+  usageColumns,
+  coverageNotes,
+  countText,
   signed,
   percent,
   type Dates,
   type Weekly,
   type Week,
-  type Feature,
 } from './report';
 import { Panel, Parts } from './summary';
 import { Chart, colors } from './chart';
@@ -233,79 +233,102 @@ export function Growth({ weeks, stack }: { weeks: Week[]; stack: boolean }) {
 }
 export function UsagePanel({ report }: { report: Weekly }) {
   const [mode, set] = useState('周趋势图');
-  const [focus, pick] = useState<Feature>();
-  const { weeks, totals, usage_since } = report;
+  const [focus, pick] = useState<string>();
+  const { weeks, features } = report;
+  const columns = usageColumns(report).map((c, i) => ({ ...c, color: colors[i % colors.length] }));
+  const selected = columns.find((c) => c.key === focus);
+  const max = Math.max(1, ...columns.map((c) => c.total ?? 0));
+  const base = axes(weeks);
   return (
     <Panel
-      title="五大核心功能周度使用次数"
+      title="功能使用设备（台 · 按设备去重）"
       extra={<Segmented options={['周趋势图', '周明细表']} value={mode} onChange={set} />}
     >
+      <div className="ov-line">
+        所选区间跨天、跨周按设备精确去重，同一设备使用同一功能只计一台，不能将各周相加。
+      </div>
       <div className="ov-usage">
-        {keys.map((k, i) => (
+        {columns.map(({ key, label, unit, total, color }) => (
           <Button
-            key={k}
-            aria-pressed={focus === k}
-            icon={<BarChartOutlined style={{ color: colors[i] }} />}
+            key={key}
+            aria-pressed={focus === key}
+            icon={<BarChartOutlined style={{ color }} />}
             onClick={() => {
               set('周趋势图');
-              pick(focus === k ? undefined : k);
+              pick(focus === key ? undefined : key);
             }}
           >
-            <span>
-              {features[k]}
+            <span className="ov-value">
+              {label}
               <br />
-              <strong>{totals[k].toLocaleString()}</strong>
-              {k === 'multi_intercom' ? '房' : '次'}
+              <strong>{countText(total)}</strong>
+              {unit}
+              {total != null && (
+                <i style={{ width: (100 * total) / max + '%', background: color }} />
+              )}
             </span>
           </Button>
         ))}
       </div>
+      <p>每个自然周内跨天按设备去重，截断周仅统计所选日期。点击卡片聚焦，再次点击恢复对比。</p>
       {!weeks.length ? (
         <Empty description="暂无使用记录" />
       ) : mode === '周趋势图' ? (
         <Chart
-          label={focus ? features[focus] + '周柱图' : '五项周趋势'}
+          label={selected ? selected.label + '周柱图' : '功能使用设备周趋势'}
           option={{
-            ...axes(weeks),
-            series: (focus ? [focus] : keys).map((k) => ({
-              type: focus ? 'bar' : 'line',
+            ...base,
+            tooltip: {
+              ...base.tooltip,
+              valueFormatter: (value: number | null) => countText(value),
+            },
+            series: (selected ? [selected] : columns).map(({ key, title, color, data }) => ({
+              id: key,
+              type: selected ? 'bar' : 'line',
+              connectNulls: false,
               barMaxWidth: 44,
-              name: features[k],
-              color: colors[keys.indexOf(k)],
-              data: weeks.map((w) => w[k]),
+              name: title,
+              color,
+              data,
             })),
           }}
         />
       ) : (
-        <div className="ov-scroll">
+        <div className="ov-scroll ov-details">
           <table>
             <thead>
               <tr>
                 <th>自然周</th>
-                {keys.map((k) => (
-                  <th key={k}>{features[k]}</th>
+                <th>活跃设备 WAU(台)</th>
+                <th>活跃用户 WAU(人)</th>
+                {columns.map((c) => (
+                  <th key={c.key}>{c.title}</th>
                 ))}
               </tr>
             </thead>
             <tbody>
-              {weeks.map((w) => (
+              {weeks.map((w, i) => (
                 <tr key={w.start_date}>
                   <td>
                     <Period w={w} />
                   </td>
-                  {keys.map((k) => (
-                    <td key={k}>{w[k]}</td>
+                  <td>{countText(w.wau_devices)}</td>
+                  <td>{countText(w.wau_users)}</td>
+                  {columns.map((c) => (
+                    <td key={c.key}>{countText(c.data[i])}</td>
                   ))}
                 </tr>
               ))}
             </tbody>
           </table>
+          <p>WAU 为截至该行结束日的近 7 个自然日活跃估算值，截断周也取 7 日。</p>
         </div>
       )}
       <aside>
-        AI对讲、VOIP功能、设备互呼
-        {usage_since ? '自 ' + usage_since + ' 起陆续计数，之前的零值不代表未使用' : '暂无计数记录'}
-        。AI识别按计费任务，多人对讲按创建房间统计。点击功能聚焦，再次点击恢复对比。
+        {coverageNotes(features).map((note) => (
+          <div key={note}>{note}。</div>
+        ))}
+        — 表示数据未知，0 表示未使用。
       </aside>
     </Panel>
   );

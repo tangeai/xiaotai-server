@@ -1,3 +1,4 @@
+import fixture from '../../../tests/overview-fixture.cjs';
 import { prepareAtlas, areaCounts } from './atlas.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -9,9 +10,15 @@ import {
   interval,
   inclusiveDays,
   exportWeekly,
+  csv,
+  usageColumns,
+  countText,
+  coverageNotes,
+  type Weekly,
   weekName,
 } from './report.ts';
 import cities from './cities.json' with { type: 'json' };
+const weekly: Weekly = fixture.weekly;
 test('natural weeks use Beijing midnight and ISO week years', () => {
   const now = new Date('2026-12-31T16:01:00Z');
   assert.deepEqual(interval('本月', now), ['2027-01-01', '2027-01-01']);
@@ -55,7 +62,7 @@ test('inclusive dates ignore DST transitions and enforce the 366-day boundary', 
   assert.equal(inclusiveDays('2024-01-01', '2025-01-01'), 367);
 });
 test('empty weekly export does not access the browser', () =>
-  assert.doesNotThrow(() => exportWeekly([])));
+  assert.doesNotThrow(() => exportWeekly({ ...weekly, weeks: [] })));
 test('missing or incomplete atlas falls back to provincial totals', () => {
   const provinces = Object.keys(cities);
   const hasProvinceCoverage = (input: unknown) => prepareAtlas(input)?.level === 'province';
@@ -215,4 +222,55 @@ test('city atlas resolves aliases and Taiwan once, retains every boundary path',
     null,
   );
   assert.equal(prepareAtlas({ type, features: [...features, boundary(100)] }), null);
+});
+
+test('seven device series preserve gaps, zero and independent interval counts', () => {
+  const cols = usageColumns(weekly);
+  assert.equal(cols.length, 7);
+  assert.deepEqual(
+    cols.map((c) => c.title),
+    [
+      'AI对讲(台)',
+      'VOIP功能(台)',
+      'AI识别(台)',
+      '设备互呼(台)',
+      '多人对讲(台)',
+      '实时查看(台)',
+      '共享领取(台)',
+    ],
+  );
+  assert.equal(cols[0].total, 520);
+  assert.deepEqual(cols[0].data, [null, 100, 200, 300, 400]);
+  assert.deepEqual(cols[5].data, [null, 0, 70, 140, 210]);
+  assert.equal(countText(cols[6].total), '0');
+  assert.equal(countText(undefined), '—');
+  assert.equal(countText(null), '—');
+  assert.deepEqual(coverageNotes(weekly.features), [
+    'AI对讲、VOIP功能、设备互呼、多人对讲、实时查看、共享领取自 2027-01-04 起统计，启用前未知',
+    'AI识别覆盖全历史',
+  ]);
+});
+test('custom column drives chart, detail and safe CSV in response order', () => {
+  const r = structuredClone(weekly);
+  r.features.unshift({
+    ...r.features[0],
+    key: 'custom_feature',
+    label: '=新功能',
+    unit: '套',
+    since: '2027-01-11',
+  });
+  r.weeks[1].device_usage.custom_feature = null;
+  r.weeks[2].device_usage.custom_feature = 0;
+  r.weeks[3].device_usage.custom_feature = 4;
+  r.weeks[4].device_usage.custom_feature = 5;
+  const [extra] = usageColumns(r);
+  assert.equal(extra.title, '=新功能(套)');
+  assert.equal(extra.total, null);
+  assert.deepEqual(extra.data, [null, null, 0, 4, 5]);
+  assert.match(coverageNotes(r.features)[0], /2027-01-11/);
+  const lines = csv(r).split('\r\n');
+  assert.equal(lines[0].charCodeAt(0), 0xfeff);
+  assert.ok(lines[0].includes(`"活跃设备 WAU(台)","活跃用户 WAU(人)","'=新功能(套)","AI对讲(台)"`));
+  assert.ok(lines[1].includes('"—","—","—","—","—","300"'));
+  assert.ok(lines[3].includes('"6400","5030","0","200"'));
 });
