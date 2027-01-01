@@ -19,7 +19,7 @@ type ActivityCounts struct {
 }
 
 type ActivityReader interface {
-	Activity(context.Context, time.Time, bool) ActivityCounts
+	Activity(context.Context, time.Time, int) ActivityCounts
 }
 
 type RollupLease struct {
@@ -27,6 +27,7 @@ type RollupLease struct {
 	Attempt      int64
 }
 
+var ErrRollupBusy = errors.New("date already claimed, retry after current worker finishes")
 var ErrRollupLease = errors.New("analytics rollup lease lost")
 
 type BindingDay struct {
@@ -52,6 +53,7 @@ type RollupDay struct {
 type RollupStore interface {
 	Finalized(context.Context, string, string) (map[string]bool, error)
 	StreamBindings(context.Context, time.Time, func(BindingEvent, int64)) error
+	// ClaimDay returns false,nil for an already finalized date and ErrRollupBusy for a live lease.
 	ClaimDay(context.Context, string, string, string, bool) (RollupLease, bool, error)
 	RenewDay(context.Context, RollupLease) error
 	CommitDay(context.Context, RollupLease, RollupDay) error
@@ -188,7 +190,7 @@ func (r *AnalyticsRollup) runRange(ctx context.Context, from, to, today time.Tim
 					bindings = result
 				}
 				day.BindingDay = bindings[i]
-				day.ActivityCounts = r.activity.Activity(ctx, day.Start, day.Recent)
+				day.ActivityCounts = r.activity.Activity(ctx, day.Start, age)
 				if day.Recent && r.locator.Available() {
 					geo, err := r.geo(ctx, day.Start)
 					if err != nil {
@@ -201,8 +203,8 @@ func (r *AnalyticsRollup) runRange(ctx context.Context, from, to, today time.Tim
 			if err == nil && age == 1 {
 				err = r.store.CleanBatches(ctx)
 			}
-		} else if err == nil && cli {
-			err = errors.New("date already claimed, retry after current worker finishes")
+		} else if !cli && errors.Is(err, ErrRollupBusy) {
+			continue
 		}
 		if err != nil {
 			failures = errors.Join(failures, fmt.Errorf("%s: %w", d.Format(time.DateOnly), err))

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -106,8 +107,11 @@ func (s *Rollup) claim(ctx context.Context, date, worker, mode string, force boo
 	var status string
 	var live bool
 	err = tx.QueryRowContext(ctx, `SELECT status,COALESCE(lease_until>UTC_TIMESTAMP(6),0),attempts FROM admin_stats_rollup_run WHERE stat_date=? FOR UPDATE`, date).Scan(&status, &live, &l.Attempt)
-	if err != nil || status == "running" && live || status == "finalized" && !force {
+	if err != nil || status == "finalized" && !force {
 		return l, false, err
+	}
+	if status == "running" && live {
+		return l, false, admin.ErrRollupBusy
 	}
 	_, err = tx.ExecContext(ctx, `UPDATE admin_stats_rollup_run SET status='running',worker_id=?,run_mode=?,attempts=attempts+1,
  lease_until=UTC_TIMESTAMP(6)+INTERVAL 5 MINUTE,started_at=UTC_TIMESTAMP(6),finished_at=NULL,duration_ms=0,last_error='' WHERE stat_date=?`, worker, mode, date)
@@ -215,6 +219,10 @@ func replaceDimensions(ctx context.Context, tx *sqlx.Tx, date string, d admin.Ro
 			return hw, err
 		}
 	} else {
+		var archived bool
+		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM admin_stats_daily_hardware WHERE stat_date=? AND source='rollup')", date).Scan(&archived); err != nil || archived {
+			return hw, err
+		}
 		hw.Counts = make(map[[2]string]int, len(d.Boards))
 		for board, n := range d.Boards {
 			hw.Counts[[2]string{"board", board}] = n
@@ -224,7 +232,13 @@ func replaceDimensions(ctx context.Context, tx *sqlx.Tx, date string, d admin.Ro
 		return hw, err
 	}
 	var args []any
-	for key, n := range hw.Counts {
+	keys := make([][2]string, 0, len(hw.Counts))
+	for key := range hw.Counts {
+		keys = append(keys, key)
+	}
+	slices.SortFunc(keys, func(a, b [2]string) int { return slices.Compare(a[:], b[:]) })
+	for _, key := range keys {
+		n := hw.Counts[key]
 		args = append(args, date, key[0], key[1], n, source)
 	}
 	if err := insertChunks(ctx, tx, "INSERT INTO admin_stats_daily_hardware(stat_date,dim_type,dim_value,device_count,source) VALUES ", 5, args); err != nil {
@@ -237,7 +251,16 @@ func replaceDimensions(ctx context.Context, tx *sqlx.Tx, date string, d admin.Ro
 		return hw, err
 	}
 	args = nil
-	for k, n := range d.Geo {
+	buckets := make([]admin.GeoBucket, 0, len(d.Geo))
+	for k := range d.Geo {
+		buckets = append(buckets, k)
+	}
+	geoKey := func(k admin.GeoBucket) []string {
+		return []string{k.Scope, k.Subject, k.Kind, k.Country, k.Province, k.City}
+	}
+	slices.SortFunc(buckets, func(a, b admin.GeoBucket) int { return slices.Compare(geoKey(a), geoKey(b)) })
+	for _, k := range buckets {
+		n := d.Geo[k]
 		args = append(args, date, k.Scope, k.Subject, k.Kind, k.Country, k.Province, k.City, n)
 	}
 	return hw, insertChunks(ctx, tx, "INSERT INTO admin_stats_daily_geo(stat_date,scope,subject_type,region_kind,country,province,city,item_count) VALUES ", 8, args)

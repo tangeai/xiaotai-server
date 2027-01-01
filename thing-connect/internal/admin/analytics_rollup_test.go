@@ -41,7 +41,7 @@ func (p *rollupProbe) CommitDay(_ context.Context, l RollupLease, d RollupDay) e
 	return nil
 }
 func (p *rollupProbe) CleanBatches(context.Context) error { return nil }
-func (p *rollupProbe) Activity(context.Context, time.Time, bool) ActivityCounts {
+func (p *rollupProbe) Activity(context.Context, time.Time, int) ActivityCounts {
 	return ActivityCounts{}
 }
 func (p *rollupProbe) Available() bool        { return false }
