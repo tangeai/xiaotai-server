@@ -37,7 +37,7 @@ func TestAccountStateAcrossCallAndVoipHTTP(t *testing.T) {
 	cs.seedDevice(t, device, uid)
 	r := gin.New()
 	r.Use(userauth.EnforceState(cs.sqlDB, cs.cfg.JWTSecret))
-	calls := callservice.NewService(cache.NewCallRooms(cs.rdb), mqttc.NewCallNotifier(cs.broker))
+	calls := callservice.NewService(callPresenceOK, cache.NewCallRooms(cs.rdb), mqttc.NewCallNotifier(cs.broker))
 	callhandler.NewServer(cs.cfg, cs.sqlDB, calls, cs.broker, mysqlstore.NewDeviceStore(cs.sqlDB), mysqlstore.NewCallCleanupStore(cs.sqlDB), mysqlstore.NewVoipAuthorizations(cs.sqlDB)).Register(r)
 	voiphandler.NewServer(cs.cfg, cs.sqlDB, cs.rdb, cs.broker, deviceprofile.NewService(mysqlstore.NewDeviceProfileStore(cs.sqlDB)), nil, cache.WeChatRefreshGate(cs.rdb), mysqlstore.NewVoipAuthorizations(cs.sqlDB), mysqlstore.NewVoipSharedRooms(cs.sqlDB), cache.NewVoipSharedCallAttempts(cs.rdb)).Register(r)
 	server := httptest.NewServer(r)

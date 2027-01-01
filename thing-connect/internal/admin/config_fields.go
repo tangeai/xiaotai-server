@@ -145,7 +145,9 @@ func defaultConfigFields(namespace, key string) []ConfigFieldDefinition {
 			textConfigField("token_timeout", "获取连接凭证超时", "例如 15s、5m、24h"),
 		},
 		definitionID("call-server", "call.room_policy"): {
-			numberConfigField("room_ttl_hours", "呼叫房间保留时间（小时）"),
+			numberConfigField("room_ttl_hours", "接听后保留时间（小时）"),
+			numberConfigField("ring_ttl_seconds", "振铃时间（15–600 秒）"),
+			offlineGraceField(),
 		},
 		definitionID("common", "tirtc"): {
 			optionalConfigField(textConfigField("endpoint", "服务地址", "使用默认地址时可留空")),
@@ -230,6 +232,12 @@ func textConfigField(path, label, description string) ConfigFieldDefinition {
 func booleanConfigField(path, label, description string) ConfigFieldDefinition {
 	field := textConfigField(path, label, description)
 	field.Kind = "boolean"
+	return field
+}
+
+func offlineGraceField() ConfigFieldDefinition {
+	field := numberConfigField("offline_grace_seconds", "离线宽限期（15–3600 秒，0 关闭）")
+	*field.Min = 0
 	return field
 }
 

@@ -36,6 +36,12 @@ internal:
 admin:
   server_url: "http://127.0.0.1:9000"
 
+# 未发布 call.room_policy 时使用的一对一呼叫策略。
+service:
+  room_ttl_hours: 12
+  ring_ttl_seconds: 90
+  offline_grace_seconds: 60
+
 # 未发布 call-server 命名空间的 room.policy 时使用以下 YAML 策略。
 room:
   participant_limit: 100

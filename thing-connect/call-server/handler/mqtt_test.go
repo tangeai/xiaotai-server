@@ -58,7 +58,7 @@ func TestInternalUnbindPublishesAfterRequestCancellation(t *testing.T) {
 	var batchContext context.Context
 	server := &Server{
 		cfg:             cfg,
-		rooms:           call.NewService(unbindRooms{}, unbindPublisher{}),
+		rooms:           call.NewService(callPresenceOK, unbindRooms{}, unbindPublisher{}),
 		cleanupContacts: committingContacts{commit: cancel},
 		broker: unbindPublishFunc(func(publishCtx context.Context, topic string, qos byte, msg any) error {
 			if ctx.Err() != context.Canceled || publishCtx.Err() != nil || publishCtx.Value(traceKey{}) != "unbind-trace" {
@@ -99,3 +99,5 @@ func TestInternalUnbindPublishesAfterRequestCancellation(t *testing.T) {
 		t.Fatal("notification budget was not released")
 	}
 }
+
+func callPresenceOK(context.Context) (bool, error) { return true, nil }

@@ -6192,7 +6192,7 @@ curl -X POST "$AI_SERVER/v1/ai/knowledge/files" \
 | 40000 | targets 为空或 call_type 不是 audio/video，或呼叫了自己 |
 | 40205 | 存在非"已接受"联系人的 target（整单失败，不做部分过滤） |
 | 40201 | 所有 target 均离线 |
-| 40202 | 主叫已在其他房间中（`data.room_id` 为已有房间，需先 `/v1/call/hangup` 或 `/v1/call/cancel` 才能重呼） |
+| 40202 | 主叫已在其他房间中（`data.room_id` 为已有房间，可调用 `/v1/call/hangup` 或 `/v1/call/cancel` 结束后重呼，异常释放见[房间通知与异常恢复](device-call.md#房间通知与异常恢复)） |
 
 > 建房间时离线的 target 直接计入 `rejected_by`（它们收不到 `call_incoming`，永远不会主动拒接）。
 

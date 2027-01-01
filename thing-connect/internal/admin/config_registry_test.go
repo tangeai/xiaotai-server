@@ -345,3 +345,16 @@ func TestLegacySendPolicies(t *testing.T) {
 		}
 	}
 }
+
+func TestCallRoomPolicyRegistration(t *testing.T) {
+	registry := DefaultConfigRegistry()
+	d, ok := registry.Lookup("call-server", "call.room_policy")
+	if !ok || d.Reload != "runtime" || len(d.Fields) != 3 || d.Fields[2].Min == nil || *d.Fields[2].Min != 0 || string(d.Default) != `{"room_ttl_hours":12,"ring_ttl_seconds":90,"offline_grace_seconds":60}` {
+		t.Fatal(d)
+	}
+	for _, raw := range []string{`{"room_ttl_hours":12}`, `{"room_ttl_hours":1,"offline_grace_seconds":0}`, `{"room_ttl_hours":1,"ring_ttl_seconds":600,"offline_grace_seconds":3600}`} {
+		if err := registry.Validate(d.Namespace, d.Key, []byte(raw)); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

@@ -63,6 +63,8 @@ type Server struct {
 	dev    store.DeviceStore
 }
 
+func (s *Server) UpdateRoomPolicy(p call.RoomPolicy) error { return s.rooms.UpdateRoomPolicy(p) }
+
 func (s *Server) Config() *config.Config {
 	s.mu.RLock()
 	defer s.mu.RUnlock()

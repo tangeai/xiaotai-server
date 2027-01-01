@@ -30,6 +30,7 @@ import (
 	"thing-connect/internal/config"
 	"thing-connect/internal/deviceprofile"
 	"thing-connect/internal/mqttc"
+	"thing-connect/internal/presence/redisview"
 	mysqlstore "thing-connect/internal/store/mysql"
 	mysqlmigrate "thing-connect/internal/store/mysql/migrate"
 	"thing-connect/internal/testenv"
@@ -112,6 +113,7 @@ func (b *fakeBroker) findPublished(msgType, clientIDSubstr string) *publishedMsg
 // ── suite ────────────────────────────────────────────────────────────────────
 
 type callSuite struct {
+	calls   *callservice.Service
 	callSrv *httptest.Server
 	sqlDB   *sqlx.DB
 	rdb     *redis.Client
@@ -148,7 +150,8 @@ func newCallSuiteWithLookup(t *testing.T, rooms func(*cache.CallRooms) callservi
 	profiles := lookup(sqlDB)
 	callNotifier := mqttc.NewCallNotifier(broker)
 	callNotifier.SetCallProfiles(profiles)
-	contactHTTP := callhandler.NewServer(cfg, sqlDB, callservice.NewService(rooms(cache.NewCallRooms(rdb)), callNotifier), broker, devStore, mysqlstore.NewCallCleanupStore(sqlDB), mysqlstore.NewVoipAuthorizations(sqlDB))
+	calls := callservice.NewService(callPresenceOK, rooms(cache.NewCallRooms(rdb)), callNotifier)
+	contactHTTP := callhandler.NewServer(cfg, sqlDB, calls, broker, devStore, mysqlstore.NewCallCleanupStore(sqlDB), mysqlstore.NewVoipAuthorizations(sqlDB))
 	contactHTTP.SetCallProfiles(profiles)
 	contactHTTP.SetConnectionProofs(callservice.NewConnectionProofs(cache.NewCallRooms(rdb), deviceprofile.NewService(mysqlstore.NewDeviceProfileStore(sqlDB))))
 	contactHTTP.SetContactNames(mysqlstore.NewContactNamesStore(sqlDB))
@@ -156,10 +159,10 @@ func newCallSuiteWithLookup(t *testing.T, rooms func(*cache.CallRooms) callservi
 	contactHTTP.Register(r)
 
 	srv := httptest.NewServer(r)
-	cs := &callSuite{callSrv: srv, sqlDB: sqlDB, rdb: rdb, cfg: cfg, broker: broker}
+	cs := &callSuite{calls: calls, callSrv: srv, sqlDB: sqlDB, rdb: rdb, cfg: cfg, broker: broker}
 	t.Cleanup(func() {
 		for _, deviceID := range cs.devices {
-			_ = rdb.Del(context.Background(), "room:unbound-revision:"+deviceID).Err()
+			_ = rdb.Del(context.Background(), "room:unbound-revision:"+deviceID, "room:lock:"+deviceID).Err()
 			_, _ = sqlDB.Exec(`DELETE FROM call_contact WHERE device_id_a=? OR device_id_b=?`, deviceID, deviceID)
 			_, _ = sqlDB.Exec(`DELETE FROM voip_device_auth WHERE device_id=?`, deviceID)
 			_, _ = sqlDB.Exec(`DELETE FROM device_profile WHERE device_id=?`, deviceID)
@@ -175,7 +178,16 @@ func newCallSuiteWithLookup(t *testing.T, rooms func(*cache.CallRooms) callservi
 
 func (cs *callSuite) POST(t *testing.T, path, jwtTok string, body any) *apiResp {
 	t.Helper()
-	return doPost(t, cs.callSrv.URL+path, jwtTok, body)
+	resp := doPost(t, cs.callSrv.URL+path, jwtTok, body)
+	if path == "/v1/call/request" && resp.Code == 200 {
+		id := dataString(t, resp, "room_id")
+		t.Cleanup(func() {
+			ctx := context.Background()
+			cs.rdb.ZRem(ctx, "call:rooms:active", id)
+			cs.rdb.Del(ctx, "room:"+id, "room:"+id+":answered", "room:"+id+":rejected_by")
+		})
+	}
+	return resp
 }
 
 func (cs *callSuite) POSTInternal(t *testing.T, path string, body any) *apiResp {
@@ -953,7 +965,7 @@ func TestCall_InternalUnbindEndsRoomAnsweredDuringUnbind(t *testing.T) {
 	var store *cache.CallRooms
 	race := &unbindRaceRooms{}
 	race.switchTo = func() {
-		if _, err := store.Answer(context.Background(), newRoom.RoomID, newCaller, device, false); err != nil {
+		if _, err := store.Answer(context.Background(), newRoom.RoomID, newCaller, device, false, callservice.DefaultRoomPolicy()); err != nil {
 			t.Errorf("concurrent answer: %v", err)
 		}
 	}
@@ -967,6 +979,7 @@ func TestCall_InternalUnbindEndsRoomAnsweredDuringUnbind(t *testing.T) {
 		for _, id := range []string{oldRoom.RoomID, newRoom.RoomID} {
 			n := cs.rdb.LLen(ctx, "call:outbox:room:"+id).Val()
 			cs.rdb.Del(ctx, "call:outbox:room:"+id, "room:"+id, "room:"+id+":answered", "room:"+id+":rejected_by")
+			cs.rdb.ZRem(ctx, "call:rooms:active", id)
 			cs.rdb.ZRem(ctx, "call:outbox:due", id)
 			cs.rdb.ZRem(ctx, "call:outbox:age", id)
 			cs.rdb.HDel(ctx, "call:outbox:leases", id)
@@ -976,11 +989,11 @@ func TestCall_InternalUnbindEndsRoomAnsweredDuringUnbind(t *testing.T) {
 		cs.rdb.Del(ctx, "room:lock:"+device, "room:lock:"+oldCaller, "room:lock:"+newCaller)
 	})
 	for _, r := range []callservice.Room{oldRoom, newRoom} {
-		if existing, err := store.Create(ctx, r, nil, time.Hour); err != nil || existing != "" {
+		if existing, err := store.Create(ctx, r, nil, callservice.DefaultRoomPolicy()); err != nil || existing != "" {
 			t.Fatalf("create %s: %q %v", r.RoomID, existing, err)
 		}
 	}
-	if _, err := store.Answer(ctx, oldRoom.RoomID, oldCaller, device, false); err != nil {
+	if _, err := store.Answer(ctx, oldRoom.RoomID, oldCaller, device, false, callservice.DefaultRoomPolicy()); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1006,7 +1019,7 @@ func TestDelayedUnbindPreservesReboundCallAndContacts(t *testing.T) {
 	cs.seedDevice(t, device, 0)
 	cs.seedDevice(t, peer, 8172)
 	store := cache.NewCallRooms(cs.rdb)
-	calls := callservice.NewService(store, mqttc.NewCallNotifier(cs.broker))
+	calls := callservice.NewService(callPresenceOK, store, mqttc.NewCallNotifier(cs.broker))
 	room := callservice.Room{RoomID: "cleanup-" + uniqueDeviceID(t), Caller: device, Targets: []string{peer}, CallType: "audio", CreatedAt: time.Now().UTC().Format(time.RFC3339)}
 	notify := func() {
 		t.Helper()
@@ -1019,7 +1032,7 @@ func TestDelayedUnbindPreservesReboundCallAndContacts(t *testing.T) {
 		t.Fatal(err)
 	}
 	cs.seedContact(t, device, peer, 8173, 8172, 1)
-	if existing, err := calls.Create(ctx, room, nil, time.Minute); err != nil || existing != "" {
+	if existing, err := calls.Create(ctx, room, nil); err != nil || existing != "" {
 		t.Fatalf("new room %q: %v", existing, err)
 	}
 	defer func() { _, _ = calls.End(ctx, room.RoomID, device, true, "hangup") }()
@@ -2075,7 +2088,7 @@ func TestCall_HangupPublishFailureRecoversAfterRestart(t *testing.T) {
 	if err := cs.rdb.ZAdd(context.Background(), "call:outbox:due", redis.Z{Score: 0, Member: roomID}).Err(); err != nil {
 		t.Fatal(err)
 	}
-	restarted := callservice.NewService(cache.NewCallRooms(cs.rdb), mqttc.NewCallNotifier(cs.broker))
+	restarted := callservice.NewService(callPresenceOK, cache.NewCallRooms(cs.rdb), mqttc.NewCallNotifier(cs.broker))
 	if err := restarted.Dispatch(context.Background(), 128); err != nil {
 		t.Fatal(err)
 	}
@@ -2237,7 +2250,7 @@ func TestCall_VideoProfilesPropagationAndFallbacks(t *testing.T) {
 					}
 					notifier := mqttc.NewCallNotifier(cs.broker)
 					notifier.SetCallProfiles(mysqlstore.NewCallProfileStore(cs.sqlDB))
-					if err := callservice.NewService(cache.NewCallRooms(cs.rdb), notifier).Dispatch(ctx, 128); err != nil {
+					if err := callservice.NewService(callPresenceOK, cache.NewCallRooms(cs.rdb), notifier).Dispatch(ctx, 128); err != nil {
 						t.Fatal(err)
 					}
 					if n, err := cs.rdb.LLen(ctx, "call:outbox:room:"+room).Result(); err != nil || n != 0 {
@@ -2281,5 +2294,216 @@ func TestCall_VideoProfilesPropagationAndFallbacks(t *testing.T) {
 				t.Fatal(msg)
 			}
 		})
+	}
+}
+
+func callPresenceOK(context.Context) (bool, error) { return true, nil }
+
+func TestCall_RoomLockRecovery(t *testing.T) {
+	for _, scenario := range []string{"ring_timeout", "caller_offline", "callee_offline", "both_offline", "alternating", "degraded", "disabled", "hangup_race"} {
+		t.Run(scenario, func(t *testing.T) {
+			ctx := context.Background()
+			cs := newCallSuite(t)
+			a, b := uniqueDeviceID(t), uniqueDeviceID(t)
+			cs.seedDevice(t, a, 1001)
+			cs.seedDevice(t, b, 1002)
+			cs.seedContact(t, a, b, 1001, 1002, 1)
+			p := callservice.RoomPolicy{RingTTL: 300 * time.Millisecond, AnsweredTTL: time.Minute, OfflineGrace: 150 * time.Millisecond, ReapInterval: 5 * time.Millisecond}
+			configure := func(s *callservice.Service) {
+				t.Helper()
+				if err := s.UpdateRoomPolicy(p); err != nil {
+					t.Fatal(err)
+				}
+			}
+			configure(cs.calls)
+			online := func(device string, on bool) {
+				t.Helper()
+				key := "online:sn_" + device
+				if on {
+					if err := cs.rdb.Set(ctx, key, "1", time.Minute).Err(); err != nil {
+						t.Fatal(err)
+					}
+				} else if err := cs.rdb.Del(ctx, key).Err(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			t.Cleanup(func() { cs.rdb.Del(ctx, "online:sn_"+a, "online:sn_"+b) })
+			for _, device := range []string{a, b} {
+				cs.broker.SetOnline(device)
+				online(device, true)
+			}
+			post := func(device, path string, body map[string]any) *apiResp {
+				t.Helper()
+				r := cs.POST(t, "/v1/call/"+path, deviceJWT(t, cs.cfg.JWTSecret, device), body)
+				if r.Code != 200 {
+					t.Fatalf("%s code=%d msg=%s", path, r.Code, r.Msg)
+				}
+				return r
+			}
+			request := func(from, to string) string {
+				t.Helper()
+				return dataString(t, post(from, "request", map[string]any{"targets": []string{to}, "call_type": "audio"}), "room_id")
+
+			}
+			id := request(a, b)
+			key := "room:" + id
+			due := func() {
+				t.Helper()
+				if err := cs.rdb.ZAddXX(ctx, "call:rooms:active", redis.Z{Member: id, Score: -1}).Err(); err != nil {
+					t.Fatal(err)
+				}
+				if score, err := cs.rdb.ZScore(ctx, "call:rooms:active", id).Result(); err != nil || score != -1 {
+					t.Fatal("missing active index", score, err)
+				}
+			}
+			check := func() { t.Helper(); due(); cs.calls.ReapOnce(ctx) }
+			locked := func() {
+				t.Helper()
+				if cs.roomIDForLock(t, a) != id || cs.roomIDForLock(t, b) != id {
+					t.Fatal("premature release")
+				}
+			}
+			if scenario == "ring_timeout" {
+				check()
+				if ttl := cs.rdb.PTTL(ctx, key).Val(); ttl <= 0 || ttl > p.RingTTL {
+					t.Fatal(ttl)
+				}
+				time.Sleep(p.RingTTL + 10*time.Millisecond)
+				check()
+			} else {
+				post(b, "device/info", map[string]any{"device_id": a, "room_id": id, "purpose": "call"})
+				locked()
+				check()
+				if ttl := cs.rdb.PTTL(ctx, key).Val(); ttl <= p.RingTTL || ttl > p.AnsweredTTL {
+					t.Fatal(ttl)
+				}
+				if scenario == "callee_offline" || scenario == "both_offline" {
+					online(b, false)
+				}
+				if scenario != "callee_offline" {
+					online(a, false)
+				}
+				check()
+				locked()
+				field := "caller_offline_since"
+				if scenario == "callee_offline" {
+					field = "callee_offline_since"
+				}
+				if !cs.rdb.HExists(ctx, key, field).Val() {
+					t.Fatal("missing first observation")
+				}
+				// Advance the observed outage without relying on scheduling between requests.
+				if err := cs.rdb.HSet(ctx, key, field, 1).Err(); err != nil {
+					t.Fatal(err)
+				}
+				switch scenario {
+				case "alternating":
+					online(a, true)
+					online(b, false)
+					check()
+					locked()
+					if cs.rdb.HExists(ctx, key, field).Val() || !cs.rdb.HExists(ctx, key, "callee_offline_since").Val() {
+						t.Fatal("outages merged")
+					}
+					online(b, true)
+					check()
+					locked()
+					if cs.rdb.HExists(ctx, key, "callee_offline_since").Val() {
+						t.Fatal("recovery not recorded")
+					}
+					return
+				case "disabled":
+					p.OfflineGrace = 0
+					configure(cs.calls)
+					check()
+					locked()
+					if cs.rdb.HExists(ctx, key, field).Val() {
+						t.Fatal("disabled timer retained")
+					}
+					return
+				case "degraded":
+					due()
+					for _, probe := range []callservice.PresenceProbe{
+						callservice.NewPresenceProbe(func(context.Context) error { return errors.New("broker disconnected") }, callPresenceOK),
+						callservice.NewPresenceProbe(func(context.Context) error { return nil }, redisview.DeviceList{Client: cs.rdb}.CoversMissing),
+						func(context.Context) (bool, error) { return false, errors.New("redis unavailable") },
+					} {
+						s := callservice.NewService(probe, cache.NewCallRooms(cs.rdb), mqttc.NewCallNotifier(cs.broker))
+						configure(s)
+						s.ReapOnce(ctx)
+						locked()
+						if s.Metrics()["call_reap_skipped_total"] != 1 {
+							t.Fatal(s.Metrics())
+						}
+					}
+					return
+				}
+				due()
+				other := callservice.NewService(callPresenceOK, cache.NewCallRooms(cs.rdb), mqttc.NewCallNotifier(cs.broker))
+				configure(other)
+				cs.raceRoomRecovery(t, other, id, a, b, scenario)
+			}
+			if cs.roomIDForLock(t, a) != "" || cs.roomIDForLock(t, b) != "" || cs.rdb.Exists(ctx, key, key+":answered").Val() != 0 || !errors.Is(cs.rdb.ZScore(ctx, "call:rooms:active", id).Err(), redis.Nil) {
+				t.Fatal("room, index or lock retained")
+			}
+			online(a, true)
+			online(b, true)
+			for _, pair := range [][2]string{{a, b}, {b, a}} {
+				next := request(pair[0], pair[1])
+				if _, err := cache.NewCallRooms(cs.rdb).ReapRoom(ctx, id, p); err != nil || cs.roomIDForLock(t, pair[0]) != next {
+					t.Fatal("stale reap affected new room", err)
+				}
+				post(pair[0], "cancel", map[string]any{"room_id": next})
+			}
+		})
+	}
+}
+
+func (cs *callSuite) raceRoomRecovery(t *testing.T, other *callservice.Service, id, a, b, scenario string) {
+	t.Helper()
+	ctx := context.Background()
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	race := func(fn func()) { wg.Add(1); go func() { defer wg.Done(); <-start; fn() }() }
+	race(func() { other.ReapOnce(ctx) })
+	race(func() { cs.calls.ReapOnce(ctx) })
+	race(func() {
+		if _, err := cs.calls.Answer(ctx, id, a, b, false); err != nil && !errors.Is(err, callservice.ErrNotFound) {
+			t.Error(err)
+		}
+	})
+	if scenario == "hangup_race" {
+		race(func() {
+			if _, err := other.End(ctx, id, a, false, "hangup"); err != nil && !errors.Is(err, callservice.ErrNotFound) {
+				t.Error(err)
+			}
+		})
+	}
+	close(start)
+	wg.Wait()
+	count := 0
+	for _, m := range cs.broker.published {
+		if m.Type != "room_cancel" || m.Msg["room_id"] != id {
+			continue
+		}
+		count++
+		target := b
+		if scenario == "callee_offline" {
+			target = a
+		}
+		validReason := m.Msg["reason"] == "peer_offline" || (scenario == "hangup_race" && m.Msg["reason"] == "hangup")
+		if !strings.Contains(m.Topic, "sn_"+target) || !validReason {
+			t.Fatalf("unexpected cancellation %+v", m)
+		}
+	}
+	want := 1
+	if scenario == "both_offline" {
+		want = 0
+	}
+	if count != want {
+		t.Fatalf("got %d cancels, want %d", count, want)
+	}
+	if scenario != "hangup_race" && cs.calls.Metrics()["call_rooms_reclaimed_total"]+other.Metrics()["call_rooms_reclaimed_total"] != 1 {
+		t.Fatal("expected one reclaim")
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"slices"
+	"sync/atomic"
 	"time"
 
 	"thing-connect/internal/backoff"
@@ -50,18 +51,24 @@ type Publisher interface {
 // A successful state mutation stays successful if immediate delivery fails;
 // the room store retains the message for Run, including after process restart.
 type Service struct {
-	store     Rooms
-	publisher Publisher
+	policy             atomic.Pointer[RoomPolicy]
+	probe              PresenceProbe
+	reclaimed, skipped atomic.Int64
+	store              Rooms
+	publisher          Publisher
 }
 
-func NewService(store Rooms, publisher Publisher) *Service {
-	if store == nil || publisher == nil {
-		panic("call service requires room store and publisher")
+func NewService(probe PresenceProbe, store Rooms, publisher Publisher) *Service {
+	if probe == nil || store == nil || publisher == nil {
+		panic("call service requires presence probe, room store and publisher")
 	}
-	return &Service{store: store, publisher: publisher}
+	s := &Service{probe: probe, store: store, publisher: publisher}
+	p := DefaultRoomPolicy()
+	s.policy.Store(&p)
+	return s
 }
-func (s *Service) Create(ctx context.Context, r Room, offline []string, ttl time.Duration) (string, error) {
-	existing, err := s.store.Create(ctx, r, offline, ttl)
+func (s *Service) Create(ctx context.Context, r Room, offline []string) (string, error) {
+	existing, err := s.store.Create(ctx, r, offline, s.RoomPolicy())
 	if err == nil && existing == "" {
 		s.flush(ctx, r.RoomID)
 	}
@@ -72,7 +79,7 @@ func (s *Service) Current(ctx context.Context, id string) (*Room, error) {
 	return s.store.Current(ctx, id)
 }
 func (s *Service) Answer(ctx context.Context, id, caller, self string, proofRequired bool) (AnswerResult, error) {
-	result, err := s.store.Answer(ctx, id, caller, self, proofRequired)
+	result, err := s.store.Answer(ctx, id, caller, self, proofRequired, s.RoomPolicy())
 	if err == nil {
 		if result.Previous != nil {
 			s.flush(ctx, id, result.Previous.RoomID)
@@ -202,6 +209,9 @@ func (s *Service) publish(ctx context.Context, event Notification) error {
 }
 
 func (s *Service) Run(ctx context.Context) {
+	done := make(chan struct{})
+	go func() { defer close(done); s.runReaper(ctx) }()
+	defer func() { <-done }()
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	for {

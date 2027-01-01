@@ -181,3 +181,25 @@ func TestTrustedProxyPrefix(t *testing.T) {
 		}
 	}
 }
+
+func TestCallRoomPolicyYAML(t *testing.T) {
+	for _, tc := range []struct {
+		fields      string
+		ring, grace int
+	}{
+		{"room_ttl_hours: 4", 90, 60},
+		{"room_ttl_hours: 4\n  ring_ttl_seconds: 30\n  offline_grace_seconds: 0", 30, 0},
+	} {
+		path := filepath.Join(t.TempDir(), "config.yaml")
+		if err := os.WriteFile(path, []byte("jwt_secret: test-secret\nservice:\n  "+tc.fields+"\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := LoadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.Service.RoomTTLHours != 4 || cfg.Service.RingTTLSeconds != tc.ring || cfg.Service.OfflineGraceSeconds != tc.grace {
+			t.Fatal(cfg.Service)
+		}
+	}
+}

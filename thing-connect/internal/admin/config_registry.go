@@ -14,6 +14,7 @@ import (
 
 	"thing-connect/internal/bindlimit"
 	"thing-connect/internal/brokerapi"
+	"thing-connect/internal/call"
 	"thing-connect/internal/config"
 	"thing-connect/internal/deviceshare"
 	"thing-connect/internal/objstore"
@@ -121,7 +122,7 @@ func DefaultConfigRegistry() *ConfigRegistry {
 		def("ai-server", "ai.role_policy", "ai", "AI 角色策略", `{"default_role_id":"fin63bby1og0","base_url":"https://api-tirtc.tange365.com","base_role_url":"https://openapi-cn01.tange365.com"}`, nil, []string{"ai-server"}, validateAIRolePolicy),
 		def("ai-server", "ai.resource_policy", "ai", "AI 资源策略", `{"resource_quota":{"mcp":4,"device_plugin":20,"kb":5},"default_resources":{"mcp":[],"device_plugin":[],"kb":[]}}`, nil, []string{"ai-server"}, validateAIResourcePolicy),
 		def("call-server", "call.contact_policy", "call", "联系人策略", `{"max_contacts_per_device":200}`, nil, []string{"call-server"}, validatePositiveFields("max_contacts_per_device")),
-		def("call-server", "call.room_policy", "call", "房间策略", `{"room_ttl_hours":12}`, nil, []string{"call-server"}, validatePositiveFields("room_ttl_hours")),
+		def("call-server", "call.room_policy", "call", "房间策略", `{"room_ttl_hours":12,"ring_ttl_seconds":90,"offline_grace_seconds":60}`, nil, []string{"call-server"}, func(raw json.RawMessage) error { _, err := call.ParseRoomPolicy(raw); return err }),
 		testDef(restartDef(blockingDef(def("call-server", "mqtt.connection", "mqtt", "MQTT 连接", `{"broker":"","auth_mode":"username","username":"","client_id":""}`, []string{"password"}, []string{"call-server"}, validateMQTTConnection), "设备通话服务启动前必须配置可用的 MQTT 连接")), "mqtt"),
 		restartDef(blockingDef(def("common", "tirtc", "tirtc", "TiRTC", `{"endpoint":"","app_id":""}`, []string{"access_key_id", "secret_key_id"}, []string{"user-server", "voip-server", "ai-server", "call-server"}, validateTiRTC), "TiRTC 凭证缺失时，登录令牌、呼叫和 AI 能力不可用")),
 		testDef(def("system", "ota.storage", "ota", "OTA 固件对象存储（OSS）", otaDefaults, []string{"access_key_secret"}, []string{"admin-server"}, func(raw json.RawMessage) error { _, e := parseOTAConfig(raw); return e }), "ota_storage"),

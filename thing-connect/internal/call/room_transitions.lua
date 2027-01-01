@@ -6,10 +6,12 @@
 -- table with room_id, caller, targets, status, answered_by, call_type):
 --   room(id) -> r | nil              owned_room(device) -> id | false
 --   room_winner(id) -> device | false  room_ttl(id) -> remaining ms
---   insert_room(r, offline, ttl)     save_answer(id, device, ttl)
+--   insert_room(r, offline, ttl, interval)     save_answer(id, caller, device, ttl, interval)
 --   release(r)                       unlock(device, id)
 --   add_rejection(id, device) -> bool  rejected_by(id, device) -> bool
---   enqueue(r, target, kind, from, payload)
+--   enqueue(r, target, kind, from, payload)  require_proof(id)
+--   now_ms()  due(id, now)  schedule(id, at)  unschedule(id)
+--   online(device)  offline_since(id, field, is_online, now)
 local function contains(values, candidate)
     for _, value in ipairs(values) do
         if value == candidate then return true end
@@ -41,10 +43,14 @@ local function notify_end(r, actor, reason, all_targets)
     end)
 end
 
-local function create_room(r, offline, ttl)
+local function create_room(r, offline, ttl, interval)
     local existing = owned_room(r.caller)
-    if existing then return existing end
-    insert_room(r, offline, ttl)
+    if existing then
+        local cur = room(existing)
+        if cur and (cur.caller == r.caller or cur.answered_by == r.caller) then return existing end
+        unlock(r.caller, existing)
+    end
+    insert_room(r, offline, ttl, interval)
     notify_targets(r.targets, nil, function(target)
         if contains(offline, target) then return end
         local name = r.caller_names and r.caller_names[target]
@@ -56,7 +62,7 @@ local function create_room(r, offline, ttl)
     return ''
 end
 
-local function answer_room(id, caller, actor, proof_required)
+local function answer_room(id, caller, actor, proof_required, answered_ttl, interval)
     local r = room(id)
     if not r then return 'not_found' end
     if r.caller ~= caller or not contains(r.targets, actor) then return 'forbidden' end
@@ -86,7 +92,7 @@ local function answer_room(id, caller, actor, proof_required)
             unlock(actor, previous_id)
         end
     end
-    save_answer(id, actor, ttl)
+    save_answer(id, caller, actor, answered_ttl, interval)
     r.status = 'answered'
     r.answered_by = actor
     enqueue(r, caller, 'callee_answered', '', {room_id=id, callee_id=actor, call_type=r.call_type})
@@ -140,4 +146,48 @@ local function reject_room(id, actor, reason)
         enqueue(r, r.caller, 'room_cancel', '', {room_id=id, reason='all_rejected'})
     end
     return cjson.encode({room=r, applied=applied, all_rejected=all})
+end
+
+-- Recheck the score inside the transition. A stale batch may race an answer,
+-- another worker, or a hangup. Only the current due generation may act.
+local function reap_room(id, grace, interval)
+    local now = now_ms()
+    local r = room(id)
+    if not r then
+        unschedule(id)
+        return cjson.encode({action='cleaned_expired'})
+    end
+    if not due(id, now) then return cjson.encode({action='stale'}) end
+    local next_check = now + interval
+    if r.status ~= 'answered' then
+        schedule(id, next_check)
+        return cjson.encode({action='ringing'})
+    end
+    if grace <= 0 then
+        offline_since(id, 'caller_offline_since', true, now)
+        offline_since(id, 'callee_offline_since', true, now)
+        schedule(id, next_check)
+        return cjson.encode({action='disabled'})
+    end
+    local caller_on, callee_on = online(r.caller), online(r.answered_by)
+    local caller = offline_since(id, 'caller_offline_since', caller_on, now)
+    local callee = offline_since(id, 'callee_offline_since', callee_on, now)
+    if caller or callee then
+        local deadline = math.min(caller or now, callee or now) + grace
+        if now >= deadline then
+            release(r)
+            local count = 0
+            local function cancel(target)
+                enqueue(r, target, 'room_cancel', '', {room_id=id, reason='peer_offline'})
+                count = count + 1
+            end
+            if caller_on then cancel(r.caller) end
+            if callee_on then cancel(r.answered_by) end
+            return cjson.encode({action='reclaimed', room_id=id, notified_count=count})
+        end
+        schedule(id, math.min(next_check, deadline))
+        return cjson.encode({action='grace_waiting'})
+    end
+    schedule(id, next_check)
+    return cjson.encode({action='alive'})
 end

@@ -127,6 +127,7 @@ Linux C 参考实现使用一个带 `room_id`、代次和 45 秒有效期的全�
 | `callers_update` + VoIP 来源 | VoIP 状态机 | 微信授权列表变化 |
 | `call_incoming` + `channel=device` | 设备呼设备状态机 | 设备来电 |
 | `room_assignment_changed` | ROOM 状态机 | 同步多人房间关系，按仲裁结果加入或恢复 |
+| `callee_answered` | 设备呼设备状态机 | 主叫核对房间并记录胜出被叫，等待媒体接通 |
 | `room_cancel` | 设备呼设备状态机 | 房间结束 |
 | `call_reject` | 设备呼设备状态机 | 某个被叫拒接 |
 | `callers_update` + call 来源 | 设备呼设备状态机 | 联系人变化 |

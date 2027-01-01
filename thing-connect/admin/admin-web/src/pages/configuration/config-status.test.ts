@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { commonServiceRows, configBadges, sendLimitValues } from './config-status.ts';
+import { commonServiceRows, configBadges, configFormValues } from './config-status.ts';
 
 test('published MQTT shows usable state without blocking warnings', () => {
   const badges = configBadges(
@@ -85,15 +85,26 @@ test('editing legacy limits fills only omitted settings and preserves explicit v
     max_per_day: 2000,
     max_per_minute: 30,
   };
-  const edited = sendLimitValues('email.send_rate_limit', defaults, old);
+  const edited = configFormValues('email.send_rate_limit', defaults, old);
   assert.deepEqual(JSON.parse(JSON.stringify(edited)), { ...defaults, ...old });
   assert.deepEqual(
-    sendLimitValues('sms.send_rate_limit', { max_per_day: 1000 }, { max_per_day: 0 }),
+    configFormValues('sms.send_rate_limit', { max_per_day: 1000 }, { max_per_day: 0 }),
     { max_per_day: 0 },
   );
   const sms = { max_per_day: 1000, max_per_ip_day: 200 };
   const published = { max_per_day: 300, max_per_ip_day: 50 };
-  assert.deepEqual(sendLimitValues('sms.send_rate_limit', sms, {}), sms);
-  assert.deepEqual(sendLimitValues('sms.send_rate_limit', sms, published), published);
-  assert.equal(sendLimitValues('smtp', defaults, old), old);
+  assert.deepEqual(configFormValues('sms.send_rate_limit', sms, {}), sms);
+  assert.deepEqual(configFormValues('sms.send_rate_limit', sms, published), published);
+  assert.equal(configFormValues('smtp', defaults, old), old);
+});
+
+test('room policy fills old rows and preserves disabled offline recovery', () => {
+  const defaults = { room_ttl_hours: 12, ring_ttl_seconds: 90, offline_grace_seconds: 60 };
+  const old = { room_ttl_hours: 2 };
+  assert.deepEqual(configFormValues('call.room_policy', defaults, old), { ...defaults, ...old });
+  const disabled = { ...old, offline_grace_seconds: 0 };
+  assert.deepEqual(configFormValues('call.room_policy', defaults, disabled), {
+    ...defaults,
+    ...disabled,
+  });
 });

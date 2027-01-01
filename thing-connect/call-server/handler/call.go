@@ -113,7 +113,7 @@ func (s *Server) postCallRequest(c *gin.Context) {
 			return
 		}
 	}
-	existingRoomID, err := s.rooms.Create(ctx, room, offline, time.Duration(s.Config().Service.RoomTTLHours)*time.Hour)
+	existingRoomID, err := s.rooms.Create(ctx, room, offline)
 	if err != nil {
 		s.callError(c, err)
 		return

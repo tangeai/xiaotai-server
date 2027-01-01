@@ -43,7 +43,7 @@ func TestPendingNotificationUsesCurrentParticipants(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			called := false
-			s := NewService(notificationRoom{current: tc.room, err: tc.lookupErr}, publisherFunc(func(context.Context, Notification) error { called = true; return nil }))
+			s := NewService(callPresenceOK, notificationRoom{current: tc.room, err: tc.lookupErr}, publisherFunc(func(context.Context, Notification) error { called = true; return nil }))
 			err := s.publish(context.Background(), Notification{Kind: tc.kind, Target: "target", Payload: map[string]string{"callee_id": "winner"}})
 			if !errors.Is(err, tc.lookupErr) || called != tc.send {
 				t.Fatalf("published=%t err=%v", called, err)
@@ -84,7 +84,7 @@ func TestDispatchDropsSignalingOlderThanMaxAge(t *testing.T) {
 		{ID: "fresh", Kind: "room_cancel", CreatedAt: skewed, Age: MaxNotificationAge - time.Second},
 	}}
 	var published []string
-	s := NewService(q, publisherFunc(func(_ context.Context, n Notification) error {
+	s := NewService(callPresenceOK, q, publisherFunc(func(_ context.Context, n Notification) error {
 		published = append(published, n.ID)
 		return nil
 	}))
@@ -95,3 +95,5 @@ func TestDispatchDropsSignalingOlderThanMaxAge(t *testing.T) {
 		t.Fatalf("published=%v completed=%v expired=%v", published, q.complete, q.expired)
 	}
 }
+
+func callPresenceOK(context.Context) (bool, error) { return true, nil }
