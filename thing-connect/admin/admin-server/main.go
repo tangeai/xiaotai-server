@@ -323,9 +323,11 @@ func main() {
 		}
 	}()
 	overview := adminapp.NewOverviewService(adminmysql.NewOverview(sqlDB), admincache.NewAdminPresenceReader(redisClient), ipReader)
+	activity := admincache.NewActivityReader(redisClient)
+	overview.SetActivityReader(activity)
 	overview.SetCache(admincache.NewOverview(redisClient))
 	rollupDone := make(chan struct{})
-	rollup := adminapp.NewAnalyticsRollup(adminmysql.NewRollup(sqlDB), admincache.NewActivityReader(redisClient), ipReader)
+	rollup := adminapp.NewAnalyticsRollup(adminmysql.NewRollup(sqlDB), activity, ipReader)
 	go func() { defer close(rollupDone); rollup.Run(workerCtx) }()
 	adminHTTP.SetOverview(overview)
 	adminHTTP.SetExternalDataStatus(func() adminapp.ExternalDataStatus {

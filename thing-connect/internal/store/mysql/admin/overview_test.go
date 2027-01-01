@@ -161,6 +161,11 @@ func verifyOverview(t *testing.T, db *sqlx.DB) {
 			t.Fatal(r)
 		}
 	}
+	weekly := weeklyReport(t, db, at, at.AddDate(0, 0, 1), false)
+	w := weekly.Weeks[0]
+	if w.PushOK == nil || *w.PushOK != 1 || *w.PushTotal != 5 || w.SMSOK != 1 || w.SMSTotal != 3 || weekly.Since == nil || weekly.Totals != (admin.UsageCounts{AI: 6, VoIP: 4, Recognition: 1, Call: 2, Rooms: 1}) {
+		t.Fatal(weekly)
+	}
 	var events []admin.BindingEvent
 	h, err := store.History(ctx, at.AddDate(0, 0, -7), at.AddDate(0, 0, -1), at.AddDate(0, 0, 1), func(e admin.BindingEvent) { events = append(events, e) })
 	if err != nil {

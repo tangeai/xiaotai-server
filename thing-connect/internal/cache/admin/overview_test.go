@@ -12,6 +12,7 @@ import (
 	"github.com/redis/go-redis/v9"
 	"thing-connect/internal/admin"
 	"thing-connect/internal/testenv"
+	"thing-connect/internal/tz"
 )
 
 type snapshots struct {
@@ -36,7 +37,7 @@ func TestOverviewSharedCache(t *testing.T) {
 	defer client.Close()
 	ctx := context.Background()
 	clean := func() {
-		client.Del(ctx, overviewPrefix+"summary", overviewPrefix+"refresh-cd:summary", overviewPrefix+"refresh-user:178", overviewPrefix+"refresh-user:179")
+		client.Del(ctx, overviewPrefix+"summary", refreshPrefix+"refresh-cd:summary", refreshPrefix+"refresh-user:178", refreshPrefix+"refresh-user:179")
 	}
 	clean()
 	defer clean()
@@ -117,9 +118,16 @@ func TestOverviewCacheTimeoutFallback(t *testing.T) {
 	if elapsed := time.Since(start); err == nil || elapsed < 400*time.Millisecond || elapsed > time.Second {
 		t.Fatal(elapsed, err)
 	}
-	client.Close()
 	f := new(snapshots)
+	timed := admin.NewOverviewService(f, f, f)
+	timed.SetActivityReader(NewActivityReader(client))
+	if v, err := timed.Summary(ctx, false); err != nil || v.Activity != (admin.ActivityCounts{}) {
+		t.Fatal(v, err)
+	}
+	client.Close()
+	f = new(snapshots)
 	s := admin.NewOverviewService(f, f, f)
+	s.SetActivityReader(NewActivityReader(client))
 	s.SetCache(cache)
 	for i := 0; i < 2; i++ {
 		if v, err := s.Summary(ctx, false); err != nil || v.Users != 1 {
@@ -129,5 +137,34 @@ func TestOverviewCacheTimeoutFallback(t *testing.T) {
 		if (decision == admin.RefreshAllowed) != (i == 0) {
 			t.Fatal(decision)
 		}
+	}
+}
+
+func TestOverviewActivityAndFailure(t *testing.T) {
+	ctx := context.Background()
+	cfg := testenv.LoadConfigOrSkip(t, "../../../tests/testdata/config.yaml")
+	client := testenv.OpenRedisOrSkip(t, cfg)
+	defer client.Close()
+	day := tz.StartOfBeijingDay(time.Now())
+	key := "thingconnect:admin:stats:hll:dau:device:" + day.Format(time.DateOnly)
+	if err := client.PFAdd(ctx, key, "overview179").Err(); err != nil {
+		t.Fatal(err)
+	}
+	defer client.Del(ctx, key)
+	f := new(snapshots)
+	s := admin.NewOverviewService(f, f, f)
+	s.SetActivityReader(NewActivityReader(client))
+	v, err := s.Summary(ctx, false)
+	if err != nil || v.Activity.Devices == nil || *v.Activity.Devices < 1 || v.Activity.WeeklyDevices == nil || *v.Activity.WeeklyDevices < 1 || v.Activity.Users == nil || v.Activity.WeeklyUsers == nil || v.Activity.Logins == nil || v.Activity.WeeklyLogins == nil {
+		t.Fatal(v, err)
+	}
+	if err := client.Set(ctx, key, "invalid", time.Minute).Err(); err != nil {
+		t.Fatal(err)
+	}
+	if cached, err := s.Summary(ctx, false); err != nil || cached.Activity.Devices == nil {
+		t.Fatal(cached, err)
+	}
+	if v, err := s.Summary(ctx, true); err != nil || v.Activity != (admin.ActivityCounts{}) {
+		t.Fatal(v, err)
 	}
 }

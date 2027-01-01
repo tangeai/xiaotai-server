@@ -38,14 +38,18 @@ func (f *overviewFixture) Snapshot(context.Context, time.Time, time.Time) (Overv
 	f.reads.Add(1)
 	return OverviewSnapshot{OverviewSummary: OverviewSummary{Unbinds: 1}, Devices: []OverviewDevice{{Board: "A", Status: "failed"}, {Board: "A", Status: "rebooting"}, {}}}, nil
 }
-func (f *overviewFixture) History(_ context.Context, previous, start, end time.Time, visit func(BindingEvent)) (OverviewHistory, error) {
+func (f *overviewFixture) GeoBuckets(context.Context, string, time.Time, time.Time) (map[GeoBucket]int, bool, error) {
+	return nil, false, nil
+}
+func (f *overviewFixture) Report(_ context.Context, q ReportWindow, visit func(BindingEvent)) (OverviewHistory, error) {
+	previous, start, end := q.Previous, q.Start, q.End
 	f.reads.Add(1)
 	visit(BindingEvent{"a", "A", 1, previous})
 	visit(BindingEvent{"dirty", "", 2, start})
 	visit(BindingEvent{"b", "", 1, start})
 	visit(BindingEvent{"b", "", 1, start})
 	visit(BindingEvent{"a", "A", 2, end.AddDate(0, 0, -1)})
-	return OverviewHistory{Users: map[time.Time]int{previous: 2, start: 3}, Usage: map[time.Time]UsageCounts{start: {1, 2, 3, 4, 5}}}, nil
+	return OverviewHistory{CollectorSince: "2026-01-01", Users: map[time.Time]int{previous: 2, start: 3}, Usage: map[time.Time]UsageCounts{start: {1, 2, 3, 4, 5}}}, nil
 }
 
 func TestOverviewReports(t *testing.T) {
@@ -300,5 +304,25 @@ func TestOverviewCanonicalKeys(t *testing.T) {
 	end := start.Add(24 * time.Hour)
 	if overviewKey("weekly", start, end) != "weekly:2037-02-02:2037-02-03" || overviewKey("geo", start, end) != "geo:range:2037-02-02:2037-02-03" || overviewKey("geo", time.Time{}, time.Time{}) != "geo:all" {
 		t.Fatal("noncanonical overview key")
+	}
+}
+
+func TestOverviewActivityNullHTTP(t *testing.T) {
+	f := new(overviewFixture)
+	h := &HTTPServer{overview: NewOverviewService(f, f, f)}
+	r := gin.New()
+	r.GET("/", h.overviewHandler("summary"))
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest("GET", "/", nil))
+	var body struct {
+		Data struct{ Activity map[string]*int64 }
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil || w.Code != 200 || len(body.Data.Activity) != 6 {
+		t.Fatal(w.Body.String(), err)
+	}
+	for _, key := range []string{"dau_devices", "wau_devices", "dau_users", "wau_users", "login_users_1d", "login_users_7d"} {
+		if v, ok := body.Data.Activity[key]; !ok || v != nil {
+			t.Fatal(w.Body.String())
+		}
 	}
 }

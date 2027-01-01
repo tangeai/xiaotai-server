@@ -14,7 +14,8 @@ import (
 
 type OverviewStore interface {
 	Snapshot(context.Context, time.Time, time.Time) (OverviewSnapshot, error)
-	History(context.Context, time.Time, time.Time, time.Time, func(BindingEvent)) (OverviewHistory, error)
+	Report(context.Context, ReportWindow, func(BindingEvent)) (OverviewHistory, error)
+	GeoBuckets(context.Context, string, time.Time, time.Time) (map[GeoBucket]int, bool, error)
 	Locations(context.Context, time.Time, time.Time) ([]IPCount, error)
 }
 type OverviewPresence interface {
@@ -25,6 +26,7 @@ type OverviewLocator interface {
 	Available() bool
 }
 type OverviewService struct {
+	activity ActivityReader
 	store    OverviewStore
 	presence OverviewPresence
 	locator  OverviewLocator
@@ -41,6 +43,8 @@ func NewOverviewService(store OverviewStore, presence OverviewPresence, locator 
 	}
 	return &OverviewService{store: store, presence: presence, locator: locator, cache: make(map[string]overviewEntry), limits: make(map[string]refreshWindow)}
 }
+
+func (s *OverviewService) SetActivityReader(r ActivityReader) { s.activity = r }
 
 type Breakdown struct {
 	Name     string   `json:"name"`
@@ -73,6 +77,7 @@ func distribution(counts map[string]int, total int) []Breakdown {
 }
 
 type OverviewPulse struct {
+	ActiveShares  int      `json:"active_shares"`
 	AvailablePool int      `json:"available_pool"`
 	Binds24H      int      `json:"binds_24h"`
 	Unbinds24H    int      `json:"unbinds_24h"`
@@ -94,6 +99,7 @@ type OverviewHardware struct {
 	} `json:"ota"`
 }
 type OverviewSummary struct {
+	Activity   ActivityCounts   `json:"activity"`
 	AsOf       time.Time        `json:"as_of"`
 	Users      int              `json:"user_total"`
 	Owners     int              `json:"bound_users"`
@@ -140,6 +146,9 @@ func (s *OverviewService) Summary(ctx context.Context, refresh bool) (OverviewSu
 		}
 		v := raw.OverviewSummary
 		v.AsOf = now
+		if s.activity != nil {
+			v.Activity = s.activity.Activity(ctx, tz.StartOfBeijingDay(now), 0)
+		}
 		ids := make([]string, 0, len(raw.Devices))
 		boards, chips, firmware := map[string]int{}, map[string]int{}, map[string]int{}
 		for _, d := range raw.Devices {

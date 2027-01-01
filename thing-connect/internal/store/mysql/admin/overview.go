@@ -91,7 +91,8 @@ func (s *Overview) Snapshot(ctx context.Context, week, now time.Time) (admin.Ove
  (SELECT COUNT(*) FROM device_pool p LEFT JOIN device_bind b ON b.device_id=p.device_id WHERE p.status=0 AND b.id IS NULL),
  (SELECT COUNT(DISTINCT a.device_id) FROM voip_device_auth a JOIN device_bind d ON d.device_id=a.device_id WHERE d.user_id>0 AND a.auth_status='active'),
  (SELECT COUNT(*) FROM cleanup_outbox),
- (SELECT COUNT(*) FROM admin_jobs WHERE status IN (3,4))`, from, to, since, now, since, now).Scan(&v.Users, &v.Owners, &v.New, &v.Active, &v.Logins, &p.AvailablePool, &p.Authorized, &p.Cleanup, &p.Failed)
+ (SELECT COUNT(*) FROM device_shares s JOIN device_bind d ON d.id=s.binding_id AND d.device_id=s.device_id AND d.user_id=s.owner_id AND d.binding_revision=s.binding_revision WHERE s.claimed_by IS NOT NULL),
+ (SELECT COUNT(*) FROM admin_jobs WHERE status IN (3,4))`, from, to, since, now, since, now).Scan(&v.Users, &v.Owners, &v.New, &v.Active, &v.Logins, &p.AvailablePool, &p.Authorized, &p.Cleanup, &p.ActiveShares, &p.Failed)
 	if err != nil {
 		return v, err
 	}
@@ -159,7 +160,11 @@ func (s *Overview) Locations(ctx context.Context, start, end time.Time) ([]admin
 }
 
 func (s *Overview) History(ctx context.Context, previous, start, end time.Time, visit func(admin.BindingEvent)) (admin.OverviewHistory, error) {
-	boards := map[string]string{}
+	return s.Report(ctx, admin.ReportWindow{Previous: previous, Start: start, End: end}, visit)
+}
+
+func (s *Overview) Report(ctx context.Context, q admin.ReportWindow, visit func(admin.BindingEvent)) (admin.OverviewHistory, error) {
+	previous, start, end := q.Previous, q.Start, q.End
 	h := admin.OverviewHistory{Users: map[time.Time]int{}, Usage: map[time.Time]admin.UsageCounts{}}
 	tx, err := s.db.BeginTxx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
@@ -190,34 +195,48 @@ func (s *Overview) History(ctx context.Context, previous, start, end time.Time, 
 		}
 		return rows.Err()
 	}
-	err = scan("SELECT d.device_id,"+boardName+" FROM (SELECT device_id FROM device_profile UNION SELECT device_id FROM device_ota_state) d"+boardSource, func(r *sql.Rows) error {
-		var id, name string
-		if err := r.Scan(&id, &name); err != nil {
-			return err
+	if !q.Today.IsZero() {
+		if err := readDays(ctx, tx, q, &h); err != nil {
+			return h, err
 		}
-		boards[id] = name
-		return nil
-	})
-	if err != nil {
-		return h, err
+		if err := reportDevices(ctx, tx, clock, q, &h); err != nil {
+			return h, err
+		}
+		if err := prepareDays(ctx, tx, clock, q, &h); err != nil {
+			return h, err
+		}
 	}
-	err = scan("SELECT device_id,action,DATE_FORMAT(created_at, '%Y-%m-%d %H:%i:%s') FROM device_bind_log WHERE created_at<? ORDER BY created_at,id", func(r *sql.Rows) error {
-		var e admin.BindingEvent
-		var stamp string
-		if err := r.Scan(&e.Device, &e.Action, &stamp); err != nil {
-			return err
-		}
-		at, err := time.ParseInLocation(time.DateTime, stamp, clock.dbLoc)
+	if !h.SnapshotBindings {
+		boards := map[string]string{}
+		err = scan("SELECT d.device_id,"+boardName+" FROM (SELECT device_id FROM device_profile UNION SELECT device_id FROM device_ota_state) d"+boardSource, func(r *sql.Rows) error {
+			var id, name string
+			if err := r.Scan(&id, &name); err != nil {
+				return err
+			}
+			boards[id] = name
+			return nil
+		})
 		if err != nil {
-			return err
+			return h, err
 		}
-		e.At = at
-		e.Board = boards[e.Device]
-		visit(e)
-		return nil
-	}, clock.stamp(end))
-	if err != nil {
-		return h, err
+		err = scan("SELECT device_id,action,DATE_FORMAT(created_at, '%Y-%m-%d %H:%i:%s') FROM device_bind_log WHERE created_at<? ORDER BY created_at,id", func(r *sql.Rows) error {
+			var e admin.BindingEvent
+			var stamp string
+			if err := r.Scan(&e.Device, &e.Action, &stamp); err != nil {
+				return err
+			}
+			at, err := time.ParseInLocation(time.DateTime, stamp, clock.dbLoc)
+			if err != nil {
+				return err
+			}
+			e.At = at
+			e.Board = boards[e.Device]
+			visit(e)
+			return nil
+		}, clock.stamp(end))
+		if err != nil {
+			return h, err
+		}
 	}
 	bucket := func(add func(time.Time, int)) func(*sql.Rows) error {
 		return func(r *sql.Rows) error {
@@ -230,10 +249,13 @@ func (s *Overview) History(ctx context.Context, previous, start, end time.Time, 
 			return nil
 		}
 	}
-	err = scan(`SELECT DATE(TIMESTAMPADD(SECOND, ?, created_at)),COUNT(*) FROM users WHERE created_at>=? AND created_at<? GROUP BY 1`,
-		bucket(func(day time.Time, n int) { h.Users[day] = n }), tz.BeijingOffsetSeconds-clock.mysqlOffsetSec, clock.stamp(previous), clock.stamp(end))
-	if err != nil {
-		return h, err
+	if !h.SnapshotBindings {
+		h.Users = map[time.Time]int{}
+		err = scan(`SELECT DATE(TIMESTAMPADD(SECOND, ?, created_at)),COUNT(*) FROM users WHERE created_at>=? AND created_at<? GROUP BY 1`,
+			bucket(func(day time.Time, n int) { h.Users[day] = n }), tz.BeijingOffsetSeconds-clock.mysqlOffsetSec, clock.stamp(previous), clock.stamp(end))
+		if err != nil {
+			return h, err
+		}
 	}
 	err = scan(`SELECT DATE(TIMESTAMPADD(SECOND, ?, created_at)),COUNT(*) FROM call_rooms WHERE created_at>=? AND created_at<? GROUP BY 1`,
 		bucket(func(day time.Time, n int) { v := h.Usage[day]; v.Rooms = uint64(n); h.Usage[day] = v }), tz.BeijingOffsetSeconds-clock.driverOffsetSec, start, end)
