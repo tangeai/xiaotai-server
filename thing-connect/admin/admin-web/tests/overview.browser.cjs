@@ -5,7 +5,11 @@ const assert = require('node:assert/strict'),
   http = require('node:http');
 const installFixture = require('./page-fixture.cjs');
 const fixture = require('./overview-fixture.cjs');
-const output = path.resolve(__dirname, '../../../../output/playwright/admin-overview');
+const output = path.resolve(
+  __dirname,
+  '../../../../output/playwright/',
+  process.env.OVERVIEW_TEST_DIST ? 'admin-abstract' : 'admin-overview',
+);
 fs.mkdirSync(output, { recursive: true });
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, 'http://localhost');
@@ -81,7 +85,11 @@ function parse(text) {
   });
   const click = (t) => page.getByText(t, { exact: true }).first().click();
   const shot = (name) =>
-    page.screenshot({ path: path.join(output, name + '.png'), fullPage: true });
+    page.screenshot({
+      path: path.join(output, name + '.png'),
+      fullPage: true,
+      animations: 'disabled',
+    });
   const ready = () => page.waitForLoadState('networkidle');
   const geo = () => requests.filter((r) => r.includes('/overview/geo'));
   async function checkWidth() {
@@ -121,13 +129,21 @@ function parse(text) {
     assert.match(geo().at(-1), /scope=all/);
     await click('本月');
     await ready();
+    await page.getByText('2027-01-01 至 2027-01-31', { exact: true }).first().waitFor();
+    await page.locator('.ov-scroll tbody tr').first().waitFor();
     await shot('desktop');
     await checkWidth();
     await page.setViewportSize({ width: 390, height: 844 });
     await ready();
+    await page.waitForFunction(
+      () =>
+        document.documentElement.scrollWidth === 390 &&
+        [...document.querySelectorAll('.ov canvas')].every((c) => c.clientWidth <= 390),
+    );
     await shot('mobile');
     await checkWidth();
     await page.setViewportSize({ width: 1440, height: 960 });
+    await page.waitForFunction(() => document.querySelector('.ov-metrics').clientWidth > 900);
     await click('开发板放量');
     await page.locator('[aria-label="开发板放量"] canvas').waitFor();
     await page
@@ -184,6 +200,16 @@ function parse(text) {
     await ready();
     assert.match(geo().at(-1), /start_date=2027-01-01&end_date=2027-01-31/);
     await page.getByText('截断', { exact: true }).first().waitFor();
+    const first = await page.locator('.ov-scroll tbody tr').first().innerText();
+    assert.match(first, /2026-W53/);
+    assert.match(first, /2027-01-01 至 2027-01-03/);
+    const repeated = geo().length;
+    await Promise.all([
+      page.waitForResponse((r) => r.url().includes('/overview/geo') && r.status() === 200),
+      page.getByRole('button', { name: /查\s*询/ }).click(),
+    ]);
+    await page.locator('.ov-scroll tbody tr').first().waitFor();
+    assert.equal(geo().length, repeated + 1);
     const download = page.waitForEvent('download');
     await click('导出周报 CSV');
     const bytes = fs.readFileSync(await (await download).path());

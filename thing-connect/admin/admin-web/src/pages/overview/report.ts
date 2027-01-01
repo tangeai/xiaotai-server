@@ -132,3 +132,15 @@ export function exportWeekly(weeks: Week[]) {
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
+
+// Reject incomplete build inputs before ECharts tries to create regions.
+export function hasProvinceCoverage(json: unknown, provinces: string[]) {
+  if (!json || typeof json !== 'object' || !('features' in json) || !Array.isArray(json.features))
+    return false;
+  const names = json.features.map((f) => f?.properties?.name);
+  return provinces.every((p) => names.filter((name) => name === p).length === 1);
+}
+export function locationHint(available: boolean, count: number) {
+  if (!available) return '未配置可用 IP 库，暂时无法定位';
+  return count ? '' : '暂无省市定位数据';
+}

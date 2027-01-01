@@ -5,7 +5,7 @@ import { Button, Empty, Input, Segmented, Space, Progress } from 'antd';
 import { registerMap } from 'echarts/core';
 import { Chart } from './chart';
 import { Panel, Parts } from './summary';
-import { percent, type Geo, type Part } from './report';
+import { hasProvinceCoverage, locationHint, percent, type Geo, type Part } from './report';
 import cities from './cities.json';
 type City = Part & { province: string };
 const coordinates: Record<string, Record<string, number[]>> = cities;
@@ -18,7 +18,7 @@ async function loadMap() {
   const loaders = Object.values(assets);
   if (loaders.length !== 1) return;
   const { source, approval, geoJSON } = await loaders[0]();
-  if (!source || !approval || !geoJSON) return;
+  if (!source || !approval || !hasProvinceCoverage(geoJSON, Object.keys(coordinates))) return;
   registerMap('overview', geoJSON);
   return source + ' · ' + approval;
 }
@@ -44,8 +44,8 @@ function Distribution({
       d = count('devices');
     return '用户 ' + u + ' · 设备 ' + d + ' · 设备/用户 ' + (u ? (d / u).toFixed(2) : '—');
   };
-  if (!data.coverage.ipdb_available) return <Empty description="未配置可用 IP 库，暂时无法定位" />;
-  if (!data.provinces.length) return <Empty description="暂无省市定位数据" />;
+  const hint = locationHint(data.coverage.ipdb_available, data.provinces.length);
+  if (hint) return <Empty description={hint} />;
   const markers = data.cities.filter(point).slice(0, 20);
   if (selected && point(selected) && !markers.includes(selected)) markers.push(selected);
   return (

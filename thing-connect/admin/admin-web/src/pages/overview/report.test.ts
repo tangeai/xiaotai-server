@@ -1,7 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { csvCell, percent, interval, weekName } from './report.ts';
+import {
+  hasProvinceCoverage,
+  locationHint,
+  csvCell,
+  percent,
+  interval,
+  weekName,
+} from './report.ts';
 import cities from './cities.json' with { type: 'json' };
 test('natural weeks use Beijing midnight and ISO week years', () => {
   const now = new Date('2026-12-31T16:01:00Z');
@@ -30,4 +37,15 @@ test('all 34 divisions match the IP locator exactly', () => {
   assert.equal(provinces.length, 34);
   assert.deepEqual(Object.keys(cities), provinces);
   assert.ok(Object.values(cities).flatMap((c) => Object.keys(c)).length >= 330);
+});
+test('missing or incomplete atlas falls back to provincial totals', () => {
+  const provinces = Object.keys(cities);
+  const features = provinces.map((name) => ({ properties: { name } }));
+  assert.equal(hasProvinceCoverage(undefined, provinces), false);
+  assert.equal(hasProvinceCoverage({ features: features.slice(1) }, provinces), false);
+  assert.equal(hasProvinceCoverage({ features: [...features, features[0]] }, provinces), false);
+  assert.equal(hasProvinceCoverage({ features }, provinces), true);
+  assert.match(locationHint(false, 0), /IP 库/);
+  assert.match(locationHint(true, 0), /暂无省市/);
+  assert.equal(locationHint(true, 1), '');
 });
