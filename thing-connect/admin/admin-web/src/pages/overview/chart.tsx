@@ -1,6 +1,13 @@
 import { useEffect, useRef } from 'react';
 import { init, use, type ECharts, type EChartsCoreOption } from 'echarts/core';
-import { BarChart, LineChart, PieChart, EffectScatterChart, MapChart } from 'echarts/charts';
+import {
+  LinesChart,
+  BarChart,
+  LineChart,
+  PieChart,
+  EffectScatterChart,
+  MapChart,
+} from 'echarts/charts';
 import {
   GridComponent,
   LegendComponent,
@@ -10,6 +17,7 @@ import {
 } from 'echarts/components';
 import { CanvasRenderer } from 'echarts/renderers';
 use([
+  LinesChart,
   BarChart,
   LineChart,
   PieChart,

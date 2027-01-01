@@ -1,14 +1,17 @@
 package main
 
 import (
+	"compress/gzip"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -245,5 +248,96 @@ func TestOptionalGeoFiles(t *testing.T) {
 	check("GET", "/admin/geo/china.json", 404, "")
 	for _, suffix := range []string{"", "/", "/other.json", "/sub/china.json", "/../index.html", "/%2e%2e/index.html"} {
 		check("GET", "/admin/geo"+suffix, 404, "")
+	}
+}
+
+func TestGeoEncodingAndReplacement(t *testing.T) {
+	dir := t.TempDir()
+	r := gin.New()
+	serveStatic(r, dir, dir)
+	get := func(name, encoding, tag string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest("GET", "/admin/geo/"+name, nil)
+		req.Header.Set("Accept-Encoding", encoding)
+		if tag != "" {
+			req.Header.Set("If-None-Match", tag)
+		}
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		return w
+	}
+	for _, name := range []string{"china.json", "meta.json"} {
+		path := filepath.Join(dir, name)
+		write := func(data string) {
+			t.Helper()
+			if err := os.WriteFile(path+".new", []byte(data), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Rename(path+".new", path); err != nil {
+				t.Fatal(err)
+			}
+		}
+		write("[1]")
+		for _, encoding := range []string{"identity", "gzip;q=0", "*;q=1, gzip;q=0.0", "br"} {
+			w := get(name, encoding, "")
+			if w.Code != 200 || w.Body.String() != "[1]" || w.Header().Get("Content-Encoding") != "" {
+				t.Fatalf("identity: %s %v", encoding, w)
+			}
+		}
+		w := get(name, "br, GZIP;q=0.8", "")
+		h := w.Header()
+		tag := h.Get("ETag")
+		if w.Code != 200 || h.Get("Content-Encoding") != "gzip" || tag == "" || h.Get("Vary") != "Accept-Encoding" || h.Get("Cache-Control") != "no-cache" {
+			t.Fatal(h)
+		}
+		reader, err := gzip.NewReader(w.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := io.ReadAll(reader)
+		if err != nil || string(b) != "[1]" {
+			t.Fatal(err, string(b))
+		}
+		if err := reader.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if w = get(name, "gzip", tag); w.Code != 304 || w.Body.Len() != 0 || w.Header().Get("ETag") != tag {
+			t.Fatal(w)
+		}
+		if w = get(name, "identity", tag); w.Code != 200 || w.Header().Get("ETag") == tag {
+			t.Fatal(w)
+		}
+		write("[2]")
+		if w = get(name, "gzip", tag); w.Code != 200 || w.Header().Get("ETag") == tag {
+			t.Fatal(w)
+		}
+		var wg sync.WaitGroup
+		for i := 0; i < 8; i++ {
+			wg.Add(1)
+			go func(name string) {
+				defer wg.Done()
+				for j := 0; j < 8; j++ {
+					res := get(name, "gzip", "")
+					if res.Code != 200 && res.Code != 404 {
+						t.Errorf("concurrent replacement: %d", res.Code)
+					}
+				}
+			}(name)
+		}
+		for i := 0; i < 8; i++ {
+			write(fmt.Sprintf("[%d]", i))
+		}
+		wg.Wait()
+		if err := os.Truncate(path, geoFileLimit); err != nil {
+			t.Fatal(err)
+		}
+		if w = get(name, "gzip", ""); w.Code != 200 {
+			t.Fatal(w.Code)
+		}
+		if err := os.Truncate(path, geoFileLimit+1); err != nil {
+			t.Fatal(err)
+		}
+		if w = get(name, "gzip", ""); w.Code != 413 {
+			t.Fatal(w.Code)
+		}
 	}
 }

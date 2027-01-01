@@ -296,7 +296,7 @@ Admin 按设备返回状态：
 | GET | `/admin/geo/china.json` | 外置地图 |
 | GET | `/admin/geo/meta.json` | 可选来源与审图标注 |
 
-两者均为公开静态文件，不使用业务响应封装或会话鉴权。成功返回 HTTP 200、`Content-Type: application/json; charset=utf-8`、`Cache-Control: no-cache`。缺失文件、目录、文件符号链接及目录下其他路径返回 HTTP 404，不返回单页应用。格式和运维约束见[数据概览离线地图](README.md#数据概览离线地图)。
+两者均为公开静态文件，不使用业务响应封装或会话鉴权。成功返回 HTTP 200、`Content-Type: application/json; charset=utf-8`、`Cache-Control: no-cache`。两条路径均按 `Accept-Encoding` 协商 gzip（`gzip;q=0` 禁用），响应含 `Vary: Accept-Encoding` 和对应编码的 `ETag`。`If-None-Match` 命中时返回 304。单文件超过 20 MiB 返回 413。缺失文件、目录、文件符号链接及目录下其他路径返回 HTTP 404，不返回单页应用。格式和运维约束见[数据概览离线地图](README.md#数据概览离线地图)。
 
 ## 动态配置
 

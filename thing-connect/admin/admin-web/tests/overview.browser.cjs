@@ -26,6 +26,14 @@ const server = http.createServer((req, res) => {
       return res.end(
         JSON.stringify({ source: '原创合成矩形 <测试>', approval: '仅验证元数据展示' }),
       );
+    if (mode === 'city' || mode === 'oversize') {
+      const text = JSON.stringify(require('./abstract-geo.cjs').city());
+      const bytes = 20 * 1024 * 1024 + Number(mode === 'oversize');
+      res.setHeader('Content-Encoding', 'gzip');
+      return res.end(
+        require('node:zlib').gzipSync(text + ' '.repeat(bytes - Buffer.byteLength(text))),
+      );
+    }
     if (mode === 'invalid') return res.end('{');
     return res.end(
       JSON.stringify(mode === 'partial' ? { ...atlas, features: atlas.features.slice(1) } : atlas),
@@ -105,9 +113,16 @@ function parse(text) {
     if (r.status() === 404 && optional(r.url())) expected404.push(r.url());
     else if (r.status() >= 400) errors.push(r.url());
   });
-  page.on('requestfailed', (r) => errors.push(r.url()));
+  const oversizeRequests = new Set();
+  const cancellations = [];
+  page.on('requestfailed', (r) => {
+    const reason = r.failure()?.errorText;
+    if (oversizeRequests.has(r) && reason === 'net::ERR_ABORTED') cancellations.push(reason);
+    else errors.push([r.url(), reason]);
+  });
   page.on('request', (r) => {
     if (!r.url().startsWith(base)) errors.push(r.url());
+    if (mode === 'oversize' && r.url() === base + '/admin/geo/china.json') oversizeRequests.add(r);
     requests.push(r.url());
   });
   const click = (t) => page.getByText(t, { exact: true }).first().click();
@@ -138,7 +153,7 @@ function parse(text) {
       window.drawn = new Set();
       const original = CanvasRenderingContext2D.prototype.fillText;
       CanvasRenderingContext2D.prototype.fillText = function (text, ...args) {
-        if (this.canvas.closest('[aria-label="省份热力与重点城市"]')) window.drawn.add(text);
+        if (this.canvas.closest('[aria-label$="热力与重点城市"]')) window.drawn.add(text);
         return original.call(this, text, ...args);
       };
     });
@@ -167,7 +182,7 @@ function parse(text) {
     await shot('missing');
     await search.fill('');
     const refresh = page.getByRole('button', { name: '刷新', exact: true });
-    for (const next of ['invalid', 'partial', 'no-meta', 'ready']) {
+    for (const next of ['invalid', 'partial', 'oversize', 'no-meta', 'ready']) {
       mode = next;
       await Promise.all([
         page.waitForResponse((r) => r.url() === base + '/admin/geo/china.json'),
@@ -175,7 +190,7 @@ function parse(text) {
       ]);
       await refresh.evaluate((el) => el.blur());
       await page.waitForFunction(() => !document.querySelector('[aria-label="刷新"]').disabled);
-      if (next === 'invalid' || next === 'partial') await fallback.waitFor();
+      if (next === 'invalid' || next === 'partial' || next === 'oversize') await fallback.waitFor();
       else {
         await page.locator('.ov-geo canvas').first().waitFor();
         assert.equal(await page.locator('.ov-geo small').count(), next === 'ready' ? 1 : 0);
@@ -313,7 +328,7 @@ function parse(text) {
       '自然周,开始日期,结束日期,新增用户量,当周新增绑定,当周解绑,累计绑定设备量,AI对讲(次),VOIP功能(次),AI识别(次),设备互呼(次),多人对讲(房),开发板型号分布',
     );
     assert.ok(rows[1][12].startsWith('\'=TEST,"引号"\n换行'));
-    await page.getByRole('button', { name: /重\s*置/ }).click();
+    await page.getByRole('button', { name: /重\s*置$/ }).click();
     await ready();
     await page.getByText(/运维监控与最近操作/).click();
     await page.getByText('最近管理操作').waitFor();
@@ -321,6 +336,85 @@ function parse(text) {
     await page.getByText('程序版本').first().waitFor();
     await shot('operations');
     await page.getByText(/运维监控与最近操作/).click();
+    mode = 'city';
+    await refresh.click();
+    const cityMap = page.getByRole('img', { name: '城市热力与重点城市' });
+    await cityMap.waitFor();
+    await ready();
+    await cityMap.scrollIntoViewIfNeeded();
+    const box = await cityMap.boundingBox();
+    const scale = (0.96 * Math.min(box.width, box.height)) / 35;
+    const position = (x, y) => ({
+      x: box.width / 2 + (x - 113.5) * scale,
+      y: box.height / 2 - ((y - 26.5) * scale) / 0.75,
+    });
+    // Inspect actual strokes on the rendered layers. Count distinct horizontal bands.
+    async function pixels() {
+      return cityMap.evaluate((el) => {
+        const rows = new Set();
+        let filled = 0;
+        for (const canvas of el.querySelectorAll('canvas')) {
+          const { width, height } = canvas;
+          const rgba = canvas.getContext('2d').getImageData(0, 0, width, height).data;
+          for (let i = 0; i < rgba.length; i += 4) {
+            const [r, g, b, a] = [rgba[i], rgba[i + 1], rgba[i + 2], rgba[i + 3]];
+            if (r === 105 && g === 83 && b === 142 && a > 240) rows.add(Math.floor(i / 4 / width));
+            if (r === 66 && g === 136 && b === 235 && a > 240) filled++;
+          }
+        }
+        return { bands: [...rows].filter((y) => !rows.has(y - 1)), filled };
+      });
+    }
+    const baseline = await pixels();
+    console.log('synthetic city map', baseline);
+    assert.equal(baseline.bands.length, 2);
+    assert.ok(baseline.filled > 50);
+    await cityMap.hover({ position: position(111, 36) });
+    await page.waitForTimeout(500);
+    await page.evaluate(() => window.drawn.clear());
+    await cityMap.hover({ position: position(111, 37) });
+    await page.waitForTimeout(200);
+    assert.deepEqual(await page.evaluate(() => [...window.drawn]), []);
+    for (const [x, y, name, u, d] of [
+      [96.8, 15.5, '深圳市', 3600, 1800],
+      [121.45806, 31.22222, '上海市', 2800, 1400],
+    ]) {
+      await page.evaluate(() => window.drawn.clear());
+      await cityMap.hover({ position: position(x, y) });
+      await page.waitForFunction(
+        ([n, u, d]) =>
+          [n, '用户 ' + u, '设备 ' + d, '设备/用户 0.50'].every((t) => window.drawn.has(t)),
+        [name, u, d],
+      );
+    }
+    await click('设备城市分布');
+    await search.fill('深圳');
+    await page.getByRole('button', { name: /深圳市/ }).click();
+    await page.waitForFunction(() => window.drawn.has('深圳市'));
+    await page.locator('.ov-geo').screenshot({ path: path.join(output, 'city-canvas.png') });
+    await cityMap.scrollIntoViewIfNeeded();
+    await cityMap.hover();
+    await page.mouse.wheel(0, -120);
+    await page.waitForTimeout(350);
+    const zoomed = await pixels();
+    assert.notDeepEqual(zoomed.bands, baseline.bands);
+    const center = await cityMap.boundingBox();
+    await page.mouse.down();
+    await page.mouse.move(center.x + center.width / 2 + 35, center.y + center.height / 2 + 40, {
+      steps: 8,
+    });
+    await page.mouse.up();
+    await page.waitForTimeout(300);
+    assert.notDeepEqual((await pixels()).bands, zoomed.bands);
+    await click('重置视图');
+    await cityMap.locator('canvas').first().waitFor();
+    await page.waitForTimeout(350);
+    assert.deepEqual((await pixels()).bands, baseline.bands);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.waitForTimeout(400);
+    await checkWidth();
+    await page.locator('.ov-geo').screenshot({ path: path.join(output, 'city-mobile.png') });
+    await page.setViewportSize({ width: 1440, height: 960 });
     await page.route('**/v1/admin/overview/**', async (route) => {
       const kind = new URL(route.request().url()).pathname.split('/').pop();
       const data = structuredClone(fixture[kind]);
@@ -364,6 +458,9 @@ function parse(text) {
       native404,
     );
     assert.deepEqual(expected404, [base + '/admin/geo/china.json', base + '/admin/geo/meta.json']);
+    console.log('Intentional reader cancellation beyond 20 MiB', cancellations);
+    assert.equal(oversizeRequests.size, 1);
+    assert.ok(cancellations.length <= 1);
     assert.deepEqual(errors, []);
     console.log('PASS overview interactions, CSP, CSV, fallback, desktop/mobile', geo());
   } catch (e) {

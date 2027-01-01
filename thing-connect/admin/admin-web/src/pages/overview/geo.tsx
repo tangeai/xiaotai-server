@@ -1,43 +1,65 @@
 import { useMemo, useState } from 'react';
-import { AimOutlined } from '@ant-design/icons';
+import { AimOutlined, UndoOutlined } from '@ant-design/icons';
 import { Button, Empty, Input, Segmented, Space, Progress } from 'antd';
 import { registerMap } from 'echarts/core';
 import { Chart } from './chart';
 import { Panel, Parts } from './summary';
-import { hasProvinceCoverage, locationHint, percent, type Geo, type Part } from './report';
-import cities from './cities.json';
+import { prepareAtlas, areaCounts, maxAtlasBytes } from './atlas';
+import { locationHint, percent, type Geo, type Part } from './report';
+import cities from './cities.json' with { type: 'json' };
 type City = Part & { province: string };
 const coordinates: Record<string, Record<string, number[]>> = cities;
 const point = (c: City) => coordinates[c.province]?.[c.name];
 const id = (c: City) => c.province + '/' + c.name;
-type Atlas = { credit: string } | null;
+type Atlas =
+  ({ credit: string } & Omit<NonNullable<ReturnType<typeof prepareAtlas>>, 'collection'>) | null;
 let mapPromise: Promise<Atlas> | undefined;
 async function readAsset(file: 'china' | 'meta') {
   const response = await fetch('/admin/geo/' + file + '.json', {
     mode: 'same-origin',
     redirect: 'error',
     cache: 'no-cache',
-    signal: AbortSignal.timeout(8000),
+    signal: AbortSignal.timeout(30000),
   });
   if (!response.ok) return null;
-  return response.json();
+  const reader = response.body?.getReader();
+  if (!reader) return null;
+  const decoder = new TextDecoder('utf-8', { fatal: true });
+  let length = 0,
+    text = '';
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    length += value.byteLength;
+    if (length > maxAtlasBytes) {
+      await reader.cancel();
+      return null;
+    }
+    text += decoder.decode(value, { stream: true });
+  }
+  return JSON.parse(text + decoder.decode());
 }
-async function registerAtlas(): Promise<Atlas> {
+let generation = 0;
+async function registerAtlas(request: number): Promise<Atlas> {
   const data = await readAsset('china');
   const json = data?.geoJSON ?? data;
-  if (!hasProvinceCoverage(json, Object.keys(coordinates))) return null;
+  const parsed = prepareAtlas(json);
+  if (!parsed) return null;
   const meta = (await readAsset('meta').catch(() => null)) ?? (data.geoJSON ? data : null);
   const credit = [meta?.source, meta?.approval]
     .filter((v) => typeof v === 'string' && v.trim())
     .join(' · ');
-  registerMap('overview', json);
-  return { credit };
+  const { collection, ...atlas } = parsed;
+  if (request !== generation) return null;
+  registerMap('overview', collection);
+  return { ...atlas, credit };
 }
 // useLoad owns the generation and unmount checks. Share the promise until an explicit refresh.
 export function loadAtlas() {
-  return (mapPromise ??= registerAtlas().catch(() => null));
+  return (mapPromise ??= registerAtlas(generation).catch(() => null));
 }
 export function invalidateAtlas() {
+  generation++;
   mapPromise = undefined;
 }
 function counts(users?: Part, devices?: Part) {
@@ -66,15 +88,19 @@ function Distribution({
   atlas?: Atlas;
 }) {
   const data = geo[dimension];
+  const [reset, resetView] = useState(0);
+  const title = atlas?.level === 'city' ? '城市热力与重点城市' : '省份热力与重点城市';
   const { option, focus } = useMemo(() => {
-    const provinceTip = ({ name }: { name: string }) =>
-      tooltip(
-        name,
-        counts(
-          geo.users.provinces.find((p) => p.name === name),
-          geo.devices.provinces.find((p) => p.name === name),
-        ),
-      );
+    const areaTip = ({ name }: { name: string }) => {
+      const area = atlas?.areas.get(name);
+      return area
+        ? tooltip(area.name, counts(areaCounts(area, geo.users), areaCounts(area, geo.devices)))
+        : '';
+    };
+    const fills = Array.from(atlas?.areas ?? [], ([name, area]) => ({
+      name,
+      value: areaCounts(area, data)?.count ?? 0,
+    }));
     const markers = data.cities.filter(point).slice(0, 20);
     if (selected && point(selected) && !markers.includes(selected)) markers.push(selected);
     return {
@@ -83,8 +109,10 @@ function Distribution({
         tooltip: { trigger: 'item', renderMode: 'richText', confine: true },
         geo: {
           map: 'overview',
-          tooltip: { show: true, formatter: provinceTip },
-          roam: false,
+          tooltip: { show: true, formatter: areaTip },
+          roam: true,
+          scaleLimit: { min: 0.75, max: 12 },
+          boundingCoords: atlas?.boundingCoords,
           layoutCenter: ['50%', '50%'],
           layoutSize: '96%',
           itemStyle: { areaColor: '#f1f6fc', borderColor: '#9db4cb' },
@@ -92,16 +120,16 @@ function Distribution({
         visualMap: {
           show: false,
           min: 0,
-          max: data.provinces[0]?.count ?? 1,
+          max: fills.reduce((max, item) => Math.max(max, item.value), 1),
           seriesIndex: 0,
           inRange: { color: ['#eff6ff', '#4288eb'] },
         },
         series: [
           {
             type: 'map',
-            tooltip: { formatter: provinceTip },
+            tooltip: { formatter: areaTip },
             geoIndex: 0,
-            data: data.provinces.map((p) => ({ name: p.name, value: p.count })),
+            data: fills,
           },
           {
             type: 'effectScatter',
@@ -114,20 +142,40 @@ function Distribution({
                 tooltip(markers[dataIndex].name, cityCounts(geo, markers[dataIndex])),
             },
           },
+          {
+            type: 'lines',
+            coordinateSystem: 'geo',
+            geoIndex: 0,
+            polyline: true,
+            silent: true,
+            z: 3,
+            tooltip: { show: false },
+            emphasis: { disabled: true },
+            lineStyle: { color: '#69538e', width: 2, opacity: 1 },
+            data: atlas?.lines.map((coords) => ({ coords })),
+          },
         ],
       },
     };
-  }, [geo, data, selected]);
+  }, [geo, data, selected, atlas]);
   const hint = locationHint(data.coverage.ipdb_available, data.provinces.length);
   if (hint) return <Empty description={hint} />;
   return (
     <div>
-      <h4>{atlas ? '省份热力与重点城市' : '省份分布'}</h4>
+      <header>
+        <h4>{atlas ? title : '省份分布'}</h4>
+        {atlas && (
+          <Button icon={<UndoOutlined />} size="small" onClick={() => resetView((v) => v + 1)}>
+            重置视图
+          </Button>
+        )}
+      </header>
       {atlas ? (
         <>
           <Chart
             height={390}
-            label="省份热力与重点城市"
+            key={reset}
+            label={title}
             focus={focus}
             focusEvent={selection}
             option={option}

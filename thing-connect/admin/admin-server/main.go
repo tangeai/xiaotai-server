@@ -1,18 +1,24 @@
 package main
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -718,35 +724,107 @@ func geoDirectory(root, configured string) string {
 	return filepath.Join(root, configured)
 }
 
-// Only operator-supplied regular files are public. Never serve a directory or follow a file symlink.
+const geoFileLimit = 20 << 20
+
+func acceptsGzip(header string) bool {
+	wildcard := false
+	for _, entry := range strings.Split(header, ",") {
+		name, params, _ := strings.Cut(entry, ";")
+		quality := 1.0
+		for _, param := range strings.Split(params, ";") {
+			key, value, _ := strings.Cut(param, "=")
+			if strings.EqualFold(strings.TrimSpace(key), "q") {
+				q, err := strconv.ParseFloat(strings.TrimSpace(value), 64)
+				if err != nil || q < 0 || q > 1 {
+					q = 0
+				}
+				quality = q
+			}
+		}
+		switch strings.ToLower(strings.TrimSpace(name)) {
+		case "gzip":
+			return quality > 0
+		case "*":
+			wildcard = quality > 0
+		}
+	}
+	return wildcard
+}
+
+// Only regular files are public. Compare the opened descriptor with the original entry.
+func readGeoFile(dir, name string) ([]byte, int) {
+	directory, err := os.Lstat(filepath.Clean(dir))
+	if err != nil || !directory.IsDir() {
+		return nil, http.StatusNotFound
+	}
+	path := filepath.Join(dir, name)
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return nil, http.StatusNotFound
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, http.StatusNotFound
+	}
+	defer func() { _ = file.Close() }()
+	opened, err := file.Stat()
+	if err != nil || !os.SameFile(info, opened) {
+		return nil, http.StatusNotFound
+	}
+	if opened.Size() > geoFileLimit {
+		return nil, http.StatusRequestEntityTooLarge
+	}
+	data, err := io.ReadAll(io.LimitReader(file, geoFileLimit+1))
+	if err != nil {
+		return nil, http.StatusInternalServerError
+	}
+	if len(data) > geoFileLimit {
+		return nil, http.StatusRequestEntityTooLarge
+	}
+	return data, http.StatusOK
+}
+
+// Limit concurrent reads per file and cache the compressed representation by content.
 func geoFile(dir, name string) gin.HandlerFunc {
+	var mu sync.Mutex
+	var compressed []byte
+	var cachedDigest [sha256.Size]byte
+	snapshot := func(encode bool) ([]byte, int) {
+		mu.Lock()
+		defer mu.Unlock()
+		data, status := readGeoFile(dir, name)
+		if status != http.StatusOK || !encode {
+			return data, status
+		}
+		digest := sha256.Sum256(data)
+		if compressed == nil || digest != cachedDigest {
+			var buf bytes.Buffer
+			writer := gzip.NewWriter(&buf)
+			if _, err := writer.Write(data); err != nil {
+				return nil, http.StatusInternalServerError
+			}
+			if err := writer.Close(); err != nil {
+				return nil, http.StatusInternalServerError
+			}
+			compressed, cachedDigest = buf.Bytes(), digest
+		}
+		return compressed, http.StatusOK
+	}
 	return func(c *gin.Context) {
 		c.Header("Cache-Control", "no-cache")
-		directory, err := os.Lstat(filepath.Clean(dir))
-		if err != nil || !directory.IsDir() {
-			c.Status(http.StatusNotFound)
+		c.Writer.Header().Add("Vary", "Accept-Encoding")
+		encode := acceptsGzip(strings.Join(c.Request.Header.Values("Accept-Encoding"), ","))
+		data, status := snapshot(encode)
+		if status != http.StatusOK {
+			c.Status(status)
 			return
 		}
-		path := filepath.Join(dir, name)
-		info, err := os.Lstat(path)
-		if err != nil || !info.Mode().IsRegular() {
-			c.Status(http.StatusNotFound)
-			return
-		}
-		file, err := os.Open(path)
-		if err != nil {
-			c.Status(http.StatusNotFound)
-			return
-		}
-		defer func() { _ = file.Close() }()
-		opened, err := file.Stat()
-		if err != nil || !os.SameFile(info, opened) {
-			c.Status(http.StatusNotFound)
-			return
+		if encode {
+			c.Header("Content-Encoding", "gzip")
 		}
 		c.Header("Content-Type", "application/json; charset=utf-8")
-		// A replacement within the same second must not validate against an old Last-Modified.
-		http.ServeContent(c.Writer, c.Request, name, time.Time{}, file)
+		c.Header("ETag", fmt.Sprintf(`"%x"`, sha256.Sum256(data)))
+		http.ServeContent(c.Writer, c.Request, name, time.Time{}, bytes.NewReader(data))
 	}
 }
 
