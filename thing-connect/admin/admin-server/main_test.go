@@ -1,14 +1,17 @@
 package main
 
 import (
+	"compress/gzip"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -145,7 +148,7 @@ func TestManagementRoutesWithoutWebsite(t *testing.T) {
 	if err != nil || refresh != nil {
 		t.Fatal("unexpected website registration", err)
 	}
-	serveStatic(router, dir)
+	serveStatic(router, dir, "")
 	for route, want := range map[string]int{"/": 302, "/admin/": 200, "/admin/login": 200, "/admin/assets/app-abc123.js": 200, "/boards": 404, "/v1/unknown": 404} {
 		res := httptest.NewRecorder()
 		router.ServeHTTP(res, httptest.NewRequest("GET", route, nil))
@@ -160,6 +163,181 @@ func TestManagementRoutesWithoutWebsite(t *testing.T) {
 		}
 		if route == "/admin/assets/app-abc123.js" && !strings.Contains(res.Header().Get("Cache-Control"), "immutable") {
 			t.Errorf("hashed asset Cache-Control = %q, want immutable", res.Header().Get("Cache-Control"))
+		}
+	}
+}
+
+func TestOptionalGeoFiles(t *testing.T) {
+	root := t.TempDir()
+	dir := geoDirectory(root, "")
+	if dir != filepath.Join(root, "admin-server", "geo") || geoDirectory(root, "custom") != filepath.Join(root, "custom") || geoDirectory(root, dir) != dir {
+		t.Fatal("geo directory resolution")
+	}
+	write := func(path, data string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(filepath.Join(root, "index.html"), "SPA")
+	r := gin.New()
+	r.Use(securityHeaders())
+	serveStatic(r, root, dir)
+	check := func(method, path string, code int, body string) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(method, path, nil))
+		if w.Code != code {
+			t.Fatalf("%s %s: status %d, want %d", method, path, w.Code, code)
+		}
+		if code == http.StatusNotFound {
+			if w.Body.Len() != 0 && w.Body.String() != "404 page not found" {
+				t.Fatalf("%s %s: unexpected response %q", method, path, w.Body.String())
+			}
+			return
+		}
+		if w.Body.String() != body {
+			t.Fatalf("%s %s: %d %q", method, path, w.Code, w.Body.String())
+		}
+		h := w.Header()
+		if path != "/admin/overview" && (h.Get("Content-Type") != "application/json; charset=utf-8" || h.Get("Cache-Control") != "no-cache" || h.Get("X-Content-Type-Options") != "nosniff" || !strings.Contains(h.Get("Content-Security-Policy"), "connect-src 'self'")) {
+			t.Fatal(h)
+		}
+	}
+	check("GET", "/admin/overview", 200, "SPA")
+	for _, name := range []string{"china.json", "meta.json"} {
+		check("GET", "/admin/geo/"+name, 404, "")
+	}
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	write(filepath.Join(dir, "other.json"), "private")
+	for _, name := range []string{"china.json", "meta.json"} {
+		path := filepath.Join(dir, name)
+		route := "/admin/geo/" + name
+		write(path, "{}")
+		check("GET", route, 200, "{}")
+		write(path+".new", "{\"version\":2}")
+		if err := os.Rename(path+".new", path); err != nil {
+			t.Fatal(err)
+		}
+		check("GET", route, 200, "{\"version\":2}")
+		check("POST", route, 404, "")
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(filepath.Join(root, "index.html"), path); err != nil {
+			t.Fatal(err)
+		}
+		check("GET", route, 404, "")
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Mkdir(path, 0700); err != nil {
+			t.Fatal(err)
+		}
+		check("GET", route, 404, "")
+	}
+	if err := os.Rename(dir, dir+".old"); err != nil {
+		t.Fatal(err)
+	}
+	write(filepath.Join(root, "china.json"), "outside")
+	if err := os.Symlink(root, dir); err != nil {
+		t.Fatal(err)
+	}
+	check("GET", "/admin/geo/china.json", 404, "")
+	for _, suffix := range []string{"", "/", "/other.json", "/sub/china.json", "/../index.html", "/%2e%2e/index.html"} {
+		check("GET", "/admin/geo"+suffix, 404, "")
+	}
+}
+
+func TestGeoEncodingAndReplacement(t *testing.T) {
+	dir := t.TempDir()
+	r := gin.New()
+	serveStatic(r, dir, dir)
+	get := func(name, encoding, tag string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest("GET", "/admin/geo/"+name, nil)
+		req.Header.Set("Accept-Encoding", encoding)
+		if tag != "" {
+			req.Header.Set("If-None-Match", tag)
+		}
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		return w
+	}
+	for _, name := range []string{"china.json", "meta.json"} {
+		path := filepath.Join(dir, name)
+		write := func(data string) {
+			t.Helper()
+			if err := os.WriteFile(path+".new", []byte(data), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Rename(path+".new", path); err != nil {
+				t.Fatal(err)
+			}
+		}
+		write("[1]")
+		for _, encoding := range []string{"identity", "gzip;q=0", "*;q=1, gzip;q=0.0", "br"} {
+			w := get(name, encoding, "")
+			if w.Code != 200 || w.Body.String() != "[1]" || w.Header().Get("Content-Encoding") != "" {
+				t.Fatalf("identity: %s %v", encoding, w)
+			}
+		}
+		w := get(name, "br, GZIP;q=0.8", "")
+		h := w.Header()
+		tag := h.Get("ETag")
+		if w.Code != 200 || h.Get("Content-Encoding") != "gzip" || tag == "" || h.Get("Vary") != "Accept-Encoding" || h.Get("Cache-Control") != "no-cache" {
+			t.Fatal(h)
+		}
+		reader, err := gzip.NewReader(w.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := io.ReadAll(reader)
+		if err != nil || string(b) != "[1]" {
+			t.Fatal(err, string(b))
+		}
+		if err := reader.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if w = get(name, "gzip", tag); w.Code != 304 || w.Body.Len() != 0 || w.Header().Get("ETag") != tag {
+			t.Fatal(w)
+		}
+		if w = get(name, "identity", tag); w.Code != 200 || w.Header().Get("ETag") == tag {
+			t.Fatal(w)
+		}
+		write("[2]")
+		if w = get(name, "gzip", tag); w.Code != 200 || w.Header().Get("ETag") == tag {
+			t.Fatal(w)
+		}
+		var wg sync.WaitGroup
+		for i := 0; i < 8; i++ {
+			wg.Add(1)
+			go func(name string) {
+				defer wg.Done()
+				for j := 0; j < 8; j++ {
+					res := get(name, "gzip", "")
+					if res.Code != 200 && res.Code != 404 {
+						t.Errorf("concurrent replacement: %d", res.Code)
+					}
+				}
+			}(name)
+		}
+		for i := 0; i < 8; i++ {
+			write(fmt.Sprintf("[%d]", i))
+		}
+		wg.Wait()
+		if err := os.Truncate(path, geoFileLimit); err != nil {
+			t.Fatal(err)
+		}
+		if w = get(name, "gzip", ""); w.Code != 200 {
+			t.Fatal(w.Code)
+		}
+		if err := os.Truncate(path, geoFileLimit+1); err != nil {
+			t.Fatal(err)
+		}
+		if w = get(name, "gzip", ""); w.Code != 413 {
+			t.Fatal(w.Code)
 		}
 	}
 }

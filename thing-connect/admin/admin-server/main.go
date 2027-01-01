@@ -1,18 +1,24 @@
 package main
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -361,7 +367,7 @@ func main() {
 	setupOptions.RuntimeDatabaseDSN = cfg.Database.DSN
 	bootstrap := newInstaller(setupOptions)
 	newSetupHTTP(bootstrap).Register(r)
-	serveStatic(r, cfg.Server.StaticDir)
+	serveStatic(r, cfg.Server.StaticDir, geoDirectory(root, cfg.Geo.Directory))
 
 	server := &http.Server{
 		Addr: fmt.Sprintf(":%d", cfg.Server.HTTPPort), Handler: r,
@@ -532,7 +538,7 @@ func runSetupServer(options installer.Options) error {
 		c.JSON(http.StatusServiceUnavailable, apiresp.JSON{Code: 503, Msg: "等待首次安装完成"})
 	})
 	newSetupHTTP(bootstrap).Register(router)
-	serveStatic(router, options.StaticDir)
+	serveStatic(router, options.StaticDir, "")
 	server := &http.Server{
 		Addr: net.JoinHostPort(options.SetupBind, fmt.Sprintf("%d", options.HTTPPort)), Handler: router,
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second,
@@ -708,7 +714,125 @@ func adminWebDirectory(configured string) string {
 	return ""
 }
 
-func serveStatic(r *gin.Engine, configured string) {
+func geoDirectory(root, configured string) string {
+	if configured == "" {
+		return filepath.Join(root, "admin-server", "geo")
+	}
+	if filepath.IsAbs(configured) {
+		return configured
+	}
+	return filepath.Join(root, configured)
+}
+
+const geoFileLimit = 20 << 20
+
+func acceptsGzip(header string) bool {
+	wildcard := false
+	for _, entry := range strings.Split(header, ",") {
+		name, params, _ := strings.Cut(entry, ";")
+		quality := 1.0
+		for _, param := range strings.Split(params, ";") {
+			key, value, _ := strings.Cut(param, "=")
+			if strings.EqualFold(strings.TrimSpace(key), "q") {
+				q, err := strconv.ParseFloat(strings.TrimSpace(value), 64)
+				if err != nil || q < 0 || q > 1 {
+					q = 0
+				}
+				quality = q
+			}
+		}
+		switch strings.ToLower(strings.TrimSpace(name)) {
+		case "gzip":
+			return quality > 0
+		case "*":
+			wildcard = quality > 0
+		}
+	}
+	return wildcard
+}
+
+// Only regular files are public. Compare the opened descriptor with the original entry.
+func readGeoFile(dir, name string) ([]byte, int) {
+	directory, err := os.Lstat(filepath.Clean(dir))
+	if err != nil || !directory.IsDir() {
+		return nil, http.StatusNotFound
+	}
+	path := filepath.Join(dir, name)
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return nil, http.StatusNotFound
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, http.StatusNotFound
+	}
+	defer func() { _ = file.Close() }()
+	opened, err := file.Stat()
+	if err != nil || !os.SameFile(info, opened) {
+		return nil, http.StatusNotFound
+	}
+	if opened.Size() > geoFileLimit {
+		return nil, http.StatusRequestEntityTooLarge
+	}
+	data, err := io.ReadAll(io.LimitReader(file, geoFileLimit+1))
+	if err != nil {
+		return nil, http.StatusInternalServerError
+	}
+	if len(data) > geoFileLimit {
+		return nil, http.StatusRequestEntityTooLarge
+	}
+	return data, http.StatusOK
+}
+
+// Limit concurrent reads per file and cache the compressed representation by content.
+func geoFile(dir, name string) gin.HandlerFunc {
+	var mu sync.Mutex
+	var compressed []byte
+	var cachedDigest [sha256.Size]byte
+	snapshot := func(encode bool) ([]byte, int) {
+		mu.Lock()
+		defer mu.Unlock()
+		data, status := readGeoFile(dir, name)
+		if status != http.StatusOK || !encode {
+			return data, status
+		}
+		digest := sha256.Sum256(data)
+		if compressed == nil || digest != cachedDigest {
+			var buf bytes.Buffer
+			writer := gzip.NewWriter(&buf)
+			if _, err := writer.Write(data); err != nil {
+				return nil, http.StatusInternalServerError
+			}
+			if err := writer.Close(); err != nil {
+				return nil, http.StatusInternalServerError
+			}
+			compressed, cachedDigest = buf.Bytes(), digest
+		}
+		return compressed, http.StatusOK
+	}
+	return func(c *gin.Context) {
+		c.Header("Cache-Control", "no-cache")
+		c.Writer.Header().Add("Vary", "Accept-Encoding")
+		encode := acceptsGzip(strings.Join(c.Request.Header.Values("Accept-Encoding"), ","))
+		data, status := snapshot(encode)
+		if status != http.StatusOK {
+			c.Status(status)
+			return
+		}
+		if encode {
+			c.Header("Content-Encoding", "gzip")
+		}
+		c.Header("Content-Type", "application/json; charset=utf-8")
+		c.Header("ETag", fmt.Sprintf(`"%x"`, sha256.Sum256(data)))
+		http.ServeContent(c.Writer, c.Request, name, time.Time{}, bytes.NewReader(data))
+	}
+}
+
+func serveStatic(r *gin.Engine, configured, geoDir string) {
+	if geoDir != "" {
+		r.GET("/admin/geo/china.json", geoFile(geoDir, "china.json"))
+		r.GET("/admin/geo/meta.json", geoFile(geoDir, "meta.json"))
+	}
 	if candidate := adminWebDirectory(configured); candidate != "" {
 		assetsDir := filepath.Join(candidate, "assets")
 		assetsCache := func(c *gin.Context) {
@@ -724,6 +848,10 @@ func serveStatic(r *gin.Engine, configured string) {
 		}
 		index := filepath.Join(candidate, "index.html")
 		r.NoRoute(func(c *gin.Context) {
+			if c.Request.URL.Path == "/admin/geo" || strings.HasPrefix(c.Request.URL.Path, "/admin/geo/") {
+				c.Status(http.StatusNotFound)
+				return
+			}
 			if strings.HasPrefix(c.Request.URL.Path, "/v1/") {
 				c.JSON(http.StatusNotFound, apiresp.JSON{Code: 404, Msg: "接口不存在"})
 				return

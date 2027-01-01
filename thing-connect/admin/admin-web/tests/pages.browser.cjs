@@ -7,6 +7,7 @@ const output=path.resolve(__dirname,'../../../../output/playwright/admin-pages')
 fs.mkdirSync(output,{recursive:true});
 const server=http.createServer((req,res)=>{
  const url=new URL(req.url,'http://localhost');
+ if(url.pathname.startsWith('/admin/geo/')){res.writeHead(404).end();return;}
  const file=url.pathname.startsWith('/admin/assets/')?path.join(dist,url.pathname.slice(7)):path.join(dist,'index.html');
  if(!fs.existsSync(file)){res.writeHead(404).end();return;}
  res.setHeader('Content-Type',file.endsWith('.js')?'text/javascript':file.endsWith('.css')?'text/css':'text/html');res.end(fs.readFileSync(file));

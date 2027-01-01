@@ -1518,6 +1518,8 @@ go run ./tests/presence-load -broker tcp://<测试Broker>:1883 -devices 10000 -c
 
 数据文件准备见 [IP 库说明](resources/ipdb/README.md)。
 
+数据概览可选使用外置地图。部署方在部署根目录下的 `admin-server/geo/` 单独放置获准公开提供的 `china.json` 和可选 `meta.json`，确保代理将 `/admin/geo/` 原样转发至 Admin，透传压缩协商、条件请求和缓存响应头，保留 304、404 和 413 状态码。配置覆盖、文件格式和替换步骤见[数据概览离线地图](admin/admin-server/README.md#数据概览离线地图)。
+
 中文 IP 归属地使用三个离线库。发布前把库放到源码的 `thing-connect/resources/ipdb/`，安装与更新脚本只复制指定库文件到私有的 `admin-server/ipdb/`。库文件独立于 Git 传输，目录、打包与重启步骤见 [Admin IP 中文归属地](admin/admin-server/README.md#ip-中文归属地)。
 
 ### 小程序设备提醒服务
