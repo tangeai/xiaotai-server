@@ -4,6 +4,8 @@ import (
 	"context"
 	"strings"
 	"time"
+
+	"thing-connect/internal/tz"
 )
 
 type IPCount struct {
@@ -81,11 +83,32 @@ func (g *geoAccumulator) stats(available bool) GeoStats {
 }
 func (s *OverviewService) Geo(ctx context.Context, start, end time.Time, refresh bool) (map[string]GeoStats, error) {
 	return loadOverview(ctx, s, overviewKey("geo", start, end), 2*time.Minute, refresh, func(ctx context.Context) (map[string]GeoStats, error) {
+		users, devices := newAccumulator(), newAccumulator()
+		today := tz.StartOfBeijingDay(time.Now())
+		scope, from, to := "new", start.In(tz.Beijing), end.In(tz.Beijing)
+		if start.IsZero() {
+			scope, from, to = "eod", today, today.AddDate(0, 0, 1)
+		}
+		if !refresh || today.Before(from) || !today.Before(to) {
+			buckets, available, err := s.store.GeoBuckets(ctx, scope, from, to, today)
+			if err != nil {
+				return nil, err
+			}
+			if available {
+				for b, n := range buckets {
+					if b.Subject == "user" {
+						users.add(b.GeoPlace, n)
+					} else {
+						devices.add(b.GeoPlace, n)
+					}
+				}
+				return map[string]GeoStats{"users": users.stats(true), "devices": devices.stats(true)}, nil
+			}
+		}
 		rows, err := s.store.Locations(ctx, start, end)
 		if err != nil {
 			return map[string]GeoStats{}, err
 		}
-		users, devices := newAccumulator(), newAccumulator()
 		available := s.locator.Available()
 		for _, row := range rows {
 			var p GeoPlace

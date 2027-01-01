@@ -263,7 +263,7 @@ Admin 按设备返回状态：
 
 ### 经营与硬件概览
 
-`GET /v1/admin/overview/summary` 缓存 30 秒。`as_of` 为统计时刻，周指标从本周一零点算起，24 小时和 7 日指标采用滚动窗口。
+`GET /v1/admin/overview/summary` 缓存 30 秒。`as_of` 为统计时刻，周指标从本周一零点算起，除 `activity` 外的 24 小时和 7 日指标采用滚动窗口。
 
 | 字段 | 含义 |
 |---|---|
@@ -272,6 +272,8 @@ Admin 按设备返回状态：
 | `online_devices`、`online_known`、`online_rate` | 在绑设备在线数、在线状态是否可信、在线占比。Redis 或在线观测覆盖不足时 `online_known=false`，忽略数量，在线率为 `null` |
 | `active_devices_7d`、`active_rate_7d`、`login_users_7d` | 最近 7 日连接过的在绑设备数、占全部在绑设备比例、最近 7 日登录用户数 |
 | `pulse` | `available_pool` 可分配设备，`binds_24h`、`unbinds_24h` 为绑定、解绑次数，`voip_authorized` 为有有效授权的在绑设备数，`cleanup_pending` 为待清理任务，`failed_admin_jobs` 为异常管理任务 |
+| `activity` | `dau_devices`、`dau_users`、`login_users_1d` 分别为今日活跃正式设备、活跃用户和登录用户的估算去重数。`wau_devices`、`wau_users`、`login_users_7d` 为对应的近七个自然日（含今天）估算去重数。Redis 读取失败、超时或未配置活跃数据源时六项均为 `null`，汇总仍返回 HTTP 200 |
+| `pulse.active_shares` | 统计时刻已领取且设备、所有者和绑定代次仍匹配的共享关系数 |
 | `pulse.push_delivery_rate_7d` | 近 7 日推送 accepted 数除以 accepted、failed、expired、unknown、unsubscribed 总数 |
 | `pulse.sms_acceptance_rate_7d` | 近 7 日短信 accepted 数除以 accepted、rejected、unconfirmed 总数 |
 | `hardware` | `firmware_versions`、`chip_models`、`board_models` 分别为在绑设备的固件、芯片、板型分布，设备档案的板型、芯片、固件版本和系列遇到空值或去除两端空格后等于 `null`（忽略大小写）时使用后备资料，缺少资料归入“未上报” |
@@ -282,21 +284,44 @@ Admin 按设备返回状态：
 `GET /v1/admin/overview/weekly` 缓存 60 秒。可同时指定 `start_date`、`end_date`，默认从七周前的周一到今天。`weeks` 按周一至周日升序，`start_date`、`end_date` 为实际范围，非完整周标记 `truncated=true`。
 
 - `new_users` 为新增用户，`new_users_wow` 为相对上行的增幅，首行与前一完整自然周比较。
-- `weekly_binds`、`weekly_unbinds` 为区间内操作次数，`cumulative_bound_devices` 按截至该行结束日的最后绑定事件还原，孤立解绑不扣减存量。
-- `board_models` 使用该批设备的当前板型资料。优先设备档案，再取 OTA 上报，缺失时取 OTA 目标版本关联的开发板或目标版本记录的板型。已登记型号使用资料库标准名称，其他型号统一大写。
+- `weekly_binds`、`weekly_unbinds` 为区间内操作次数，`cumulative_bound_devices` 为该行结束日在绑设备存量。
+- `board_models` 取该行结束日的板型分布。历史回填或实时重算使用计算时可用的板型资料。优先设备档案，再取 OTA 上报，缺失时取 OTA 目标版本关联的开发板或目标版本记录的板型。已登记型号使用资料库标准名称，其他型号统一大写。
+- `push_accepted`、`push_terminal_total` 为推送受理数、终态总数，缺少已封账快照时仅能回查含今天在内的最近七个北京自然日，周内任一日超出回查窗口且无有效归档计数时两项均为 `null`。`sms_accepted`、`sms_submitted_total` 为短信受理数、提交总数。状态范围与汇总中的相应比率一致。
+- `wau_devices`、`wau_users` 取该行结束日快照中的近七个自然日活跃设备数和用户数，缺失为 `null`，截断周也取七日窗口。
+- 新增用户、绑定与解绑、存量、板型、推送和短信优先取日快照。历史日期缺失或未封账时按区间从现存业务数据重算，孤立解绑不扣减存量，已清理的投递记录无法恢复。今日缺少快照或请求刷新时仅重算今日，历史快照仍可用。
 - 每周和区间 `totals` 均含五项使用次数。`ai_recognition` 计已计费识别任务，`multi_intercom` 计创建的全部多人房间。`ai_talk` 计 60 秒缓存未命中且签发成功的凭证，`device_call` 计成功新建设备通话，`voip_call` 计主人和访客设备外呼成功及小程序来电下发成功，跳过外呼回调和重复回调。
 - 后三项从启用计数起按日异步累计。`usage_since` 是三项中最早有记录的日期，无记录为 `null`。异常退出可能损失未刷盘次数，统计仅用于趋势分析。
+
+#### 功能使用设备数
+
+顶层 `features` 按 `sort_order` 升序提供 `key`、`label`、`unit`（台）、`category`、`subject_type`（`device`）、`source`、`sort_order` 和 `since`。每周 `device_usage` 和顶层 `device_usage_totals` 均以功能键映射到整数或 `null`。
+
+| 功能键 | 设备计入条件 |
+|---|---|
+| `ai_talk`、`voip_call` | 对应凭证签发或呼叫计数涉及的设备 |
+| `ai_recognition` | 有已计费识别任务，历史未回填或未封账时查询任务，已封账的零使用日计 0，今日刷新或缺快照时用实时任务替代今日明细 |
+| `device_call` | 主叫或首次成功接听的被叫，未接振铃不计 |
+| `multi_intercom` | 成功接入多人对讲 |
+| `device_watch` | 成功打开实时查看 |
+| `device_share_claim` | 成功领取共享 |
+
+每个实际周区间和完整查询区间分别按设备 ID 精确去重。同设备跨日、跨周使用同一功能在区间总计中只算一台，不能累加日数或周数。设备日明细独立于活跃估算的 35 天保留窗口。
+
+- `rollup_sql` 的识别功能支持全历史，`since=null`，无记录返回 0。
+- 六个 `collector` 功能共用启用日 `since`。取最早设备采集明细日、今日刷新任务的最早统计日、core 42 迁移的北京日期三者中的最早可用值，均缺失时取今天。整段早于启用日返回 `null`，包含启用日或更晚日期时返回实际台数，无记录为 0。
 
 ### 地域分布
 
 `GET /v1/admin/overview/geo` 缓存 120 秒。`scope=all` 默认统计全部用户及当前在绑设备。`scope=range` 须同时传 `start_date` 和 `end_date`，分别按用户注册时间、设备当前绑定时间筛选。用户取最近登录 IP，缺失时取注册 IP，设备取最近上线 IP。
+
+全部范围优先取今日可用的全量地域快照。日期范围要求每天均有可用地域快照且历史日均已封账，按日累计新增用户和新绑设备的地域分布。快照缺失、地域库标记不可用或刷新包含今天的统计时，整个范围实时查询。仅刷新历史日期时可复用日快照。
 
 顶层 `external_data` 反映当前实例，不参与统计缓存。两个对象的 `source` 为 `explicit`（单项指定）、`external_data`（指定统一根）、`default`、`legacy` 或 `none`。响应不包含物理目录。
 
 - `ipdb` 提供 `available`（可定位）、`loaded_files`（已打开的库文件名数组）、`partial`（加载时发生错误）和 `source`。
 - `geo` 提供 `available`（底图为大小合规的常规文件）、`has_meta`（有对应元数据文件）和底图的 `source`。客户端仍需校验内容。
 
-`users`、`devices` 各含 `total`、`provinces`、`cities`、`overseas` 和 `coverage`。城市元素另含 `province`，仅能定位到省时不计入城市。直辖市和港澳使用同名城市。覆盖统计中的 `domestic`、`hmt`、`overseas`、`unknown_ip` 分别为大陆、港澳台、海外和无法定位的数量，合计等于总数。无可用地域库时 `ipdb_available=false`，全部计入未知。
+`users`、`devices` 各含 `total`、`provinces`、`cities`、`overseas` 和 `coverage`。城市元素另含 `province`，仅能定位到省时不计入城市。直辖市和港澳使用同名城市。覆盖统计中的 `domestic`、`hmt`、`overseas`、`unknown_ip` 分别为大陆、港澳台、海外和无法定位的数量，合计等于总数。`ipdb_available` 反映生成该统计时的地域库状态，实时查询无可用地域库时为 `false`，全部计入未知。
 
 ### 概览地图静态资源
 

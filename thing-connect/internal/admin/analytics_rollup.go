@@ -15,7 +15,12 @@ import (
 )
 
 type ActivityCounts struct {
-	Users, WeeklyUsers, Logins, WeeklyLogins, Devices, WeeklyDevices *int64
+	Users         *int64 `json:"dau_users"`
+	WeeklyUsers   *int64 `json:"wau_users"`
+	Logins        *int64 `json:"login_users_1d"`
+	WeeklyLogins  *int64 `json:"login_users_7d"`
+	Devices       *int64 `json:"dau_devices"`
+	WeeklyDevices *int64 `json:"wau_devices"`
 }
 
 type ActivityReader interface {

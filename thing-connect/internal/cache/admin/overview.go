@@ -11,7 +11,8 @@ import (
 	"thing-connect/internal/admin"
 )
 
-const overviewPrefix = "thingconnect:admin:overview:v1:"
+const refreshPrefix = "thingconnect:admin:overview:v1:"
+const overviewPrefix = "thingconnect:admin:overview:v2:"
 const overviewTimeout = 500 * time.Millisecond
 
 type Overview struct{ client *redis.Client }
@@ -62,12 +63,12 @@ func (r *Overview) SetNegative(ctx context.Context, key string, ttl time.Duratio
 func (r *Overview) AllowRefresh(ctx context.Context, key string, ttl time.Duration) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, overviewTimeout)
 	defer cancel()
-	return r.client.SetNX(ctx, overviewPrefix+"refresh-cd:"+key, 1, ttl).Result()
+	return r.client.SetNX(ctx, refreshPrefix+"refresh-cd:"+key, 1, ttl).Result()
 }
 func (r *Overview) AllowAdminRefreshBurst(ctx context.Context, id int64, ttl time.Duration, max int) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, overviewTimeout)
 	defer cancel()
-	key := overviewPrefix + "refresh-user:" + strconv.FormatInt(id, 10)
+	key := refreshPrefix + "refresh-user:" + strconv.FormatInt(id, 10)
 	count, err := r.client.Eval(ctx, `local n=redis.call("INCR",KEYS[1])
  if n==1 then redis.call("PEXPIRE",KEYS[1],ARGV[1]) end
  return n`, []string{key}, ttl.Milliseconds()).Int()
