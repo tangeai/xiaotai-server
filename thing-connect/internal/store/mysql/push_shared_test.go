@@ -43,7 +43,7 @@ func TestSharedAlarmLifecycle(t *testing.T) {
 		digest := deviceshare.Digest{seq}
 		_, err := shares.CreateInvite(ctx, owner, device, digest, 900)
 		must(err)
-		id, _, err := shares.ClaimInvite(ctx, guest, digest)
+		id, _, _, err := shares.ClaimInvite(ctx, guest, digest)
 		must(err)
 		return id
 	}

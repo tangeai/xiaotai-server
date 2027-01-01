@@ -44,9 +44,9 @@ var registry = []FeatureMeta{
 	{VoIPCall, "VOIP功能", "次", "voice", "device", "collector", "voip-server", 20, nil, []DimMeta{{"direction", "方向", []DimOption{{"outbound", "设备外呼"}, {"inbound", "小程序来电"}}}}},
 	{AIRecognition, "AI识别", "次", "ai", "device", "rollup_sql", "recognition-server", 30, nil, []DimMeta{{"pipeline", "识别流程", []DimOption{{"audio_direct", "直接语音"}, {"audio_asr_llm", "语音转写识别"}, {"image_batch_llm", "批量图像识别"}}}}},
 	{DeviceCall, "设备互呼", "次", "voice", "device", "collector", "call-server", 40, nil, []DimMeta{{"call_type", "通话类型", []DimOption{{"audio", "语音"}, {"video", "视频"}}}}},
-	{MultiIntercom, "多人对讲", "房", "voice", "user", "rollup_sql", "call-server", 50, nil, nil},
-	{DeviceWatch, "实时查看", "次", "device", "user", "collector", "user-server", 60, nil, []DimMeta{{"role", "身份", []DimOption{{"owner", "主人"}, {"guest", "访客"}}}}},
-	{DeviceShareClaim, "共享领取", "次", "collaboration", "user", "collector", "user-server", 70, nil, nil},
+	{MultiIntercom, "多人对讲", "次", "voice", "device", "collector", "call-server", 50, nil, nil},
+	{DeviceWatch, "实时查看", "次", "device", "device", "collector", "user-server", 60, nil, []DimMeta{{"role", "身份", []DimOption{{"owner", "主人"}, {"guest", "访客"}}}}},
+	{DeviceShareClaim, "共享领取", "次", "collaboration", "device", "collector", "user-server", 70, nil, nil},
 }
 
 // Registry returns a private copy so report enrichment cannot change validation.

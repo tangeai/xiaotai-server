@@ -19,7 +19,7 @@ func NewAnalytics(db *sqlx.DB) analytics.CounterStore {
 }
 
 func (s analyticsStore) ApplyBatch(ctx context.Context, b analytics.FlushBatch) error {
-	if len(b.Rows) == 0 {
+	if len(b.Rows) == 0 && len(b.DeviceRows) == 0 {
 		return nil
 	}
 	tx, err := s.db.BeginTxx(ctx, nil)
@@ -38,13 +38,33 @@ func (s analyticsStore) ApplyBatch(ctx context.Context, b analytics.FlushBatch) 
 	if n == 0 {
 		return tx.Commit()
 	}
-	args := make([]any, 0, 5*len(b.Rows))
-	for _, r := range b.Rows {
-		args = append(args, r.Date, r.Feature, r.DimKey, r.DimVal, r.Count)
+	// Lock devices before the shared totals. Every chunk belongs to this
+	// transaction, including the ledger insert.
+	const chunkSize = 1000
+	const increment = " ON DUPLICATE KEY UPDATE usage_count=usage_count+VALUES(usage_count)"
+	for rows := b.DeviceRows; len(rows) > 0; {
+		n := min(chunkSize, len(rows))
+		args := make([]any, 0, n*4)
+		for _, r := range rows[:n] {
+			args = append(args, r.Date, r.Feature, r.DeviceID, r.Count)
+		}
+		q := "INSERT INTO admin_stats_daily_device_feature(stat_date,feature_key,device_id,usage_count) VALUES " + strings.TrimSuffix(strings.Repeat("(?,?,?,?),", n), ",") + increment
+		if _, err := tx.ExecContext(ctx, q, args...); err != nil {
+			return err
+		}
+		rows = rows[n:]
 	}
-	_, err = tx.ExecContext(ctx, "INSERT INTO admin_stats_daily_feature_usage(stat_date,feature_key,dim_key,dim_val,usage_count) VALUES "+strings.TrimSuffix(strings.Repeat("(?,?,?,?,?),", len(b.Rows)), ",")+" ON DUPLICATE KEY UPDATE usage_count=usage_count+VALUES(usage_count)", args...)
-	if err != nil {
-		return err
+	for rows := b.Rows; len(rows) > 0; {
+		n := min(chunkSize, len(rows))
+		args := make([]any, 0, n*5)
+		for _, r := range rows[:n] {
+			args = append(args, r.Date, r.Feature, r.DimKey, r.DimVal, r.Count)
+		}
+		q := "INSERT INTO admin_stats_daily_feature_usage(stat_date,feature_key,dim_key,dim_val,usage_count) VALUES " + strings.TrimSuffix(strings.Repeat("(?,?,?,?,?),", n), ",") + increment
+		if _, err := tx.ExecContext(ctx, q, args...); err != nil {
+			return err
+		}
+		rows = rows[n:]
 	}
 	return tx.Commit()
 }

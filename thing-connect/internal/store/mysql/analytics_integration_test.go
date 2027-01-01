@@ -28,14 +28,16 @@ func TestAnalyticsConcurrentReplay(t *testing.T) {
 	const date = "2099-01-17"
 	defer db.Exec("DELETE FROM admin_stats_daily_feature_usage WHERE stat_date=? AND feature_key='voip_call'", date)
 	defer db.Exec("DELETE FROM admin_stats_flush_batch WHERE service_name='analytics-test'")
-	// A failed upsert must roll back its ledger insert.
-	bad := analytics.FlushBatch{BatchID: fmt.Sprintf("%032x", 179000), Service: "analytics-test", Rows: []analytics.Row{{Key: analytics.Key{Date: "not-a-date", Feature: analytics.VoIPCall}, Count: 1}}}
+	defer db.Exec("DELETE FROM admin_stats_daily_device_feature WHERE stat_date=? AND feature_key='voip_call'", date)
+	devices := []analytics.DeviceRow{{DeviceKey: analytics.DeviceKey{Date: date, Feature: analytics.VoIPCall, DeviceID: "B"}, Count: 3}}
+	// A failed summary upsert must roll back the ledger and device writes.
+	bad := analytics.FlushBatch{BatchID: fmt.Sprintf("%032x", 179000), Service: "analytics-test", DeviceRows: devices, Rows: []analytics.Row{{Key: analytics.Key{Date: "not-a-date", Feature: analytics.VoIPCall}, Count: 1}}}
 	if err := store.ApplyBatch(ctx, bad); err == nil {
 		t.Fatal("invalid date accepted")
 	}
 	var wg sync.WaitGroup
 	for i := 0; i < 8; i++ {
-		b := analytics.FlushBatch{BatchID: fmt.Sprintf("%032x", 179000+i), Service: "analytics-test", Rows: []analytics.Row{
+		b := analytics.FlushBatch{BatchID: fmt.Sprintf("%032x", 179000+i), Service: "analytics-test", DeviceRows: devices, Rows: []analytics.Row{
 			{Key: analytics.Key{Date: date, Feature: analytics.VoIPCall}, Count: 3},
 			{Key: analytics.Key{Date: date, Feature: analytics.VoIPCall, DimKey: "direction", DimVal: "inbound"}, Count: 1},
 			{Key: analytics.Key{Date: date, Feature: analytics.VoIPCall, DimKey: "direction", DimVal: "outbound"}, Count: 2},
@@ -59,6 +61,10 @@ func TestAnalyticsConcurrentReplay(t *testing.T) {
 	if err := db.Get(&n, "SELECT COUNT(*) FROM admin_stats_flush_batch WHERE service_name='analytics-test'"); err != nil || n != 8 {
 		t.Fatal(n, err)
 	}
+	var deviceCount int
+	if err := db.Get(&deviceCount, "SELECT usage_count FROM admin_stats_daily_device_feature WHERE stat_date=? AND feature_key='voip_call' AND device_id='B'", date); err != nil || deviceCount != 24 {
+		t.Fatal(deviceCount, err)
+	}
 	t.Logf("committed batches=%d total/inbound/outbound=%v", n, counts)
 }
 
@@ -68,7 +74,7 @@ func TestAnalyticsHLLRedis(t *testing.T) {
 	defer client.Close()
 	store := cache.NewAnalyticsHLL(client)
 	ctx := context.Background()
-	for _, kind := range []string{"dau:device", "dau:user", "login:user", "feat:device_watch"} {
+	for _, kind := range []string{"dau:device", "dau:user", "login:user"} {
 		suffix := kind + ":2099-01-17"
 		key := "thingconnect:admin:stats:hll:" + suffix
 		defer client.Del(ctx, key)
@@ -83,4 +89,55 @@ func TestAnalyticsHLLRedis(t *testing.T) {
 		}
 		t.Logf("%s TTL=%v UV=2", key, ttl)
 	}
+}
+
+func TestAnalyticsChunkRollbackAndDistinctDevices(t *testing.T) {
+	cfg := testenv.LoadConfigOrSkip(t, "../../../tests/testdata/config.yaml")
+	db := testenv.OpenDBOrSkip(t, cfg)
+	defer db.Close()
+	if err := migrate.Migrate(db); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	store := mysql.NewAnalytics(db)
+	defer db.Exec("DELETE FROM admin_stats_flush_batch WHERE service_name='analytics-chunks'")
+	for _, table := range []string{"admin_stats_daily_device_feature", "admin_stats_daily_feature_usage"} {
+		defer db.Exec("DELETE FROM " + table + " WHERE feature_key='chunk_test'")
+	}
+	b := analytics.FlushBatch{BatchID: fmt.Sprintf("%032x", 179101), Service: "analytics-chunks"}
+	for i := 0; i < 1051; i++ {
+		id := fmt.Sprintf("d%04d", i)
+		b.DeviceRows = append(b.DeviceRows, analytics.DeviceRow{DeviceKey: analytics.DeviceKey{Date: "2099-02-01", Feature: "chunk_test", DeviceID: id}, Count: 1})
+		b.Rows = append(b.Rows, analytics.Row{Key: analytics.Key{Date: "2099-02-01", Feature: "chunk_test", DimKey: "kind", DimVal: id}, Count: 1})
+	}
+	b.Rows[1050].Date = "invalid"
+	if err := store.ApplyBatch(ctx, b); err == nil {
+		t.Fatal("expected final chunk error")
+	}
+	b.Rows[1050].Date = "2099-02-01"
+	for i := 0; i < 2; i++ {
+		if err := store.ApplyBatch(ctx, b); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, table := range []string{"admin_stats_daily_device_feature", "admin_stats_daily_feature_usage"} {
+		var total int
+		if err := db.Get(&total, "SELECT SUM(usage_count) FROM "+table+" WHERE feature_key='chunk_test'"); err != nil || total != 1051 {
+			t.Fatal(table, total, err)
+		}
+	}
+	b.BatchID = fmt.Sprintf("%032x", 179102)
+	b.Rows = nil
+	b.DeviceRows = nil
+	for _, id := range []string{"D0000", "d0000"} {
+		b.DeviceRows = append(b.DeviceRows, analytics.DeviceRow{DeviceKey: analytics.DeviceKey{Date: "2099-02-02", Feature: "chunk_test", DeviceID: id}, Count: 1})
+	}
+	if err := store.ApplyBatch(ctx, b); err != nil {
+		t.Fatal(err)
+	}
+	var distinct int
+	if err := db.Get(&distinct, "SELECT COUNT(DISTINCT device_id) FROM admin_stats_daily_device_feature WHERE feature_key='chunk_test' AND stat_date BETWEEN '2099-02-01' AND '2099-02-02'"); err != nil || distinct != 1052 {
+		t.Fatal(distinct, err)
+	}
+	t.Log("1051 rows per table, 1053 device-days, 1052 distinct devices")
 }

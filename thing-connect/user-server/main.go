@@ -12,7 +12,6 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -152,7 +151,7 @@ func main() {
 	if err != nil {
 		log.Fatalf("device share service: %v", err)
 	}
-	shareSvc.RecordClaim = func(user int64) { collector.Record(analytics.DeviceShareClaim, strconv.FormatInt(user, 10)) }
+	shareSvc.RecordClaim = func(device string) { collector.Record(analytics.DeviceShareClaim, device) }
 	shareFallback, err := json.Marshal(cfg.DeviceShare)
 	if err != nil {
 		log.Fatalf("device share policy: %v", err)
@@ -254,12 +253,12 @@ func main() {
 	}
 	reporter.SetMetrics(servicestatus.MergeMetrics(broker.Metrics, outbox.Metrics, commandBacklog.Metrics, guard.Metrics, collector.Metrics, phoneAuth.Metrics, servicestatus.PoolMetrics(sqlDB, rdb)))
 	watch := devicewatch.New(mysqlstore.NewDeviceWatch(sqlDB))
-	watch.RecordOpen = func(user int64, owner bool) {
+	watch.RecordOpen = func(device string, owner bool) {
 		role := "guest"
 		if owner {
 			role = "owner"
 		}
-		collector.Record(analytics.DeviceWatch, strconv.FormatInt(user, 10), analytics.Dim{Key: "role", Val: role})
+		collector.Record(analytics.DeviceWatch, device, analytics.Dim{Key: "role", Val: role})
 	}
 	statusCtx, statusCancel := context.WithCancel(context.Background())
 	collectorDone := make(chan struct{})

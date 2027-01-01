@@ -1996,11 +1996,22 @@ CREATE TABLE IF NOT EXISTS admin_stats_daily_feature_usage (
     dim_key VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL DEFAULT '' COMMENT '细分维度名，空串表示该功能当日总计',
     dim_val VARCHAR(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL DEFAULT '' COMMENT '细分维度取值，dim_key 为空时必须为空串',
     usage_count BIGINT UNSIGNED NOT NULL DEFAULT 0 COMMENT '当日累计使用次数',
-    unique_subjects INT UNSIGNED NULL COMMENT '当日去重活跃主体数（设备或用户 UV，来自 Redis HLL 或 SQL 精确去重；无数据时为 NULL）',
+    unique_subjects INT UNSIGNED NULL COMMENT '当日去重活跃设备数（来自明细表聚合或 SQL 精确去重；无数据时为 NULL）',
     updated_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6) COMMENT '最后刷盘或归档更新时间 UTC',
     PRIMARY KEY (stat_date, feature_key, dim_key, dim_val),
     KEY idx_admin_stats_feature_key_date (feature_key, dim_key, stat_date)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='全业务功能按日（北京时间）使用次数与去重活跃主体聚合';
+
+CREATE TABLE IF NOT EXISTS admin_stats_daily_device_feature (
+    stat_date DATE NOT NULL COMMENT '统计自然日（北京时间 YYYY-MM-DD）',
+    feature_key VARCHAR(48) CHARACTER SET ascii COLLATE ascii_bin NOT NULL COMMENT '功能唯一标识，定义见后端 Feature 元数据注册表',
+    device_id VARCHAR(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL COMMENT '使用该功能的正式设备 ID',
+    usage_count BIGINT UNSIGNED NOT NULL DEFAULT 0 COMMENT '该设备当日使用该功能的累计次数',
+    updated_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6) COMMENT '最后刷盘或归档更新时间 UTC',
+    PRIMARY KEY (stat_date, feature_key, device_id),
+    KEY idx_admin_stats_df_feature_date (feature_key, stat_date),
+    KEY idx_admin_stats_df_device_date (device_id, stat_date)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='按日（北京时间）单设备各功能使用次数明细，支撑跨天精确去重';
 
 CREATE TABLE IF NOT EXISTS admin_stats_daily_hardware (
     stat_date DATE NOT NULL COMMENT '统计自然日（北京时间 YYYY-MM-DD）',

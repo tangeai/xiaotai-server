@@ -52,9 +52,9 @@ func TestDeviceWatchChecksCurrentAccessOnEveryOpen(t *testing.T) {
 		t.Fatal(err)
 	}
 	claims := 0
-	sharing.RecordClaim = func(id int64) {
-		if id != guest {
-			t.Error("wrong recipient")
+	sharing.RecordClaim = func(id string) {
+		if id != deviceID {
+			t.Error("wrong claimed device")
 		}
 		claims++
 	}
@@ -77,9 +77,11 @@ func TestDeviceWatchChecksCurrentAccessOnEveryOpen(t *testing.T) {
 	share := claim()
 	watching := devicewatch.New(mysqlstore.NewDeviceWatch(db))
 	opens := 0
-	watching.RecordOpen = func(id int64, isOwner bool) {
-		if isOwner != (id == owner) {
-			t.Error("wrong watch role")
+	var ownerRole bool
+	watching.RecordOpen = func(id string, isOwner bool) {
+		ownerRole = isOwner
+		if id != deviceID {
+			t.Error("wrong watched device")
 		}
 		opens++
 	}
@@ -87,7 +89,7 @@ func TestDeviceWatchChecksCurrentAccessOnEveryOpen(t *testing.T) {
 		t.Helper()
 		before := opens
 		c, err := watching.Open(ctx, deviceID, user)
-		if opens != before+1 {
+		if ownerRole != (user == owner) || opens != before+1 {
 			t.Error("watch not counted")
 		}
 		if err != nil || c.IsOwner != (user == owner) || c.BindingRevision != 1 || c.DeviceName != "查看测试" || c.DeviceKey != "fixture" {

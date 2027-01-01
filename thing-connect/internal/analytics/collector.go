@@ -7,14 +7,24 @@ import (
 	"errors"
 	"log/slog"
 	"sort"
+	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"thing-connect/internal/tz"
 )
 
-// 5 placeholders per row, below MySQL's 65535 parameter limit.
-const maxRows = 8192
+const (
+	maxRows       = 8192
+	maxDeviceRows = 16384
+)
+
+type DeviceKey struct{ Date, Feature, DeviceID string }
+type DeviceRow struct {
+	DeviceKey
+	Count uint64
+}
 
 type Key struct{ Date, Feature, DimKey, DimVal string }
 
@@ -24,6 +34,7 @@ type Row struct {
 }
 
 type FlushBatch struct {
+	DeviceRows       []DeviceRow
 	BatchID, Service string
 	Oldest           time.Time
 	Rows             []Row
@@ -36,6 +47,7 @@ type CounterStore interface {
 }
 
 type Collector struct {
+	devicePending             map[DeviceKey]uint64
 	service                   string
 	store                     CounterStore
 	hll                       *hllBuffer
@@ -51,7 +63,10 @@ func New(service string, store CounterStore, hll HLLStore) *Collector {
 	if service == "" || len(service) > 32 || store == nil || hll == nil {
 		panic("invalid analytics dependencies")
 	}
-	return &Collector{service: service, store: store, hll: newHLL(hll), wake: make(chan struct{}, 1), pending: make(map[Key]uint64)}
+	return &Collector{
+		service: service, store: store, hll: newHLL(hll), wake: make(chan struct{}, 1),
+		pending: make(map[Key]uint64), devicePending: make(map[DeviceKey]uint64),
+	}
 }
 
 func signal(wake chan struct{}) {
@@ -61,13 +76,23 @@ func signal(wake chan struct{}) {
 	}
 }
 
-func (c *Collector) Record(feature, subject string, dims ...Dim) {
+func (c *Collector) Record(feature, deviceID string, dims ...Dim) {
+	c.record(feature, deviceID, dims, false)
+}
+
+// RecordDeviceOnly counts a participant without counting a second call.
+func (c *Collector) RecordDeviceOnly(feature, deviceID string) {
+	c.record(feature, deviceID, nil, true)
+}
+
+func (c *Collector) record(feature, deviceID string, dims []Dim, deviceOnly bool) {
 	now := time.Now()
 	date := now.In(tz.Beijing).Format(time.DateOnly)
 	total := Key{Date: date, Feature: feature}
-	accepted := valid(feature, dims)
+	device := DeviceKey{date, feature, deviceID}
+	accepted := valid(feature, dims) && len(deviceID) <= 64 && !strings.HasPrefix(deviceID, "tmp_") && utf8.ValidString(deviceID) && (!deviceOnly || deviceID != "")
 	c.mu.Lock()
-	if !accepted || !c.hasCapacity(total, dims) {
+	if !accepted || !c.hasCapacity(total, dims, device, deviceOnly) {
 		c.dropped++
 		warn := now.Sub(c.lastWarning) >= time.Minute
 		if warn {
@@ -83,21 +108,29 @@ func (c *Collector) Record(feature, subject string, dims ...Dim) {
 		c.oldest = now
 	}
 	c.events++
-	c.pending[total]++
-	for _, d := range dims {
-		c.pending[Key{date, feature, d.Key, d.Val}]++
+	if deviceID != "" {
+		c.devicePending[device]++
 	}
-	if c.events == 100 {
+	if !deviceOnly {
+		c.pending[total]++
+		for _, d := range dims {
+			c.pending[Key{date, feature, d.Key, d.Val}]++
+		}
+	}
+	if c.events == 100 || len(c.devicePending) == 500 {
 		signal(c.wake)
 	}
 	c.mu.Unlock()
-	if subject != "" {
-		c.hll.add(now, subject, "feat:"+feature)
-	}
 }
 
-// Admit the total and all dimensions together, even near the buffer limit.
-func (c *Collector) hasCapacity(total Key, dims []Dim) bool {
+// Admit the device, total and dimensions together, even near either limit.
+func (c *Collector) hasCapacity(total Key, dims []Dim, device DeviceKey, deviceOnly bool) bool {
+	if device.DeviceID != "" && len(c.devicePending) >= maxDeviceRows && c.devicePending[device] == 0 {
+		return false
+	}
+	if deviceOnly {
+		return true
+	}
 	n := len(c.pending)
 	if n+1+len(dims) <= maxRows {
 		return true
@@ -179,6 +212,21 @@ func (c *Collector) freeze() (*FlushBatch, error) {
 		}
 		return a.DimVal < b.DimVal
 	})
+	b.DeviceRows = make([]DeviceRow, 0, len(c.devicePending))
+	for k, n := range c.devicePending {
+		b.DeviceRows = append(b.DeviceRows, DeviceRow{k, n})
+	}
+	sort.Slice(b.DeviceRows, func(i, j int) bool {
+		x, y := b.DeviceRows[i], b.DeviceRows[j]
+		if x.Date != y.Date {
+			return x.Date < y.Date
+		}
+		if x.Feature != y.Feature {
+			return x.Feature < y.Feature
+		}
+		return x.DeviceID < y.DeviceID
+	})
+	clear(c.devicePending)
 	c.frozen = b
 	clear(c.pending)
 	c.events = 0
@@ -192,7 +240,7 @@ func (c *Collector) flush(parent context.Context) bool {
 		if b == nil {
 			return true
 		}
-		ctx, cancel := context.WithTimeout(parent, 3*time.Second)
+		ctx, cancel := context.WithTimeout(parent, 5*time.Second)
 		err = c.store.ApplyBatch(ctx, *b)
 		cancel()
 	}
@@ -204,6 +252,9 @@ func (c *Collector) flush(parent context.Context) bool {
 		return false
 	}
 	c.frozen = nil
+	if c.events >= 100 {
+		signal(c.wake)
+	}
 	c.mu.Unlock()
 	return true
 }

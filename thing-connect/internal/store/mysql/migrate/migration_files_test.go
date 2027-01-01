@@ -116,7 +116,7 @@ func TestMigrationCatalogDiscoversOrderedContiguousVersions(t *testing.T) {
 
 func TestAdminStatsMigrationContract(t *testing.T) {
 	statements, err := statementsFromFiles("migrations/core/042_admin_stats_daily.sql")
-	if err != nil || len(statements) != 6 {
+	if err != nil || len(statements) != 7 {
 		t.Fatalf("statements=%d err=%v", len(statements), err)
 	}
 	forbidden := regexp.MustCompile(`\b(?:CHECK|(?:TINY|SMALL|MEDIUM|BIG)?INT)\s*\(`)

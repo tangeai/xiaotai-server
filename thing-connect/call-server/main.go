@@ -102,6 +102,7 @@ func main() {
 	callHTTP.SetContactNames(mysqlstore.NewContactNamesStore(sqlDB))
 	callHTTP.SetContactAccess(mysqlstore.NewDeviceAccess(sqlDB))
 	collector := analytics.New("call-server", mysqlstore.NewAnalytics(sqlDB), cache.NewAnalyticsHLL(rdb))
+	callHTTP.RecordDeviceOnly = func(id string) { collector.RecordDeviceOnly(analytics.DeviceCall, id) }
 	callHTTP.RecordUsage = func(id, kind string) {
 		collector.Record(analytics.DeviceCall, id, analytics.Dim{Key: "call_type", Val: kind})
 	}
@@ -136,6 +137,7 @@ func main() {
 	if err != nil {
 		log.Fatalf("room: %v", err)
 	}
+	rooms.RecordConnect = func(id string) { collector.Record(analytics.MultiIntercom, id) }
 	roomRefs := []dynamicconfig.Ref{{Namespace: "call-server", Key: "room.policy", Apply: func(snapshot dynamicconfig.Snapshot) error {
 		if snapshot.Revision == 0 {
 			return rooms.UpdatePolicy(roomPolicy)

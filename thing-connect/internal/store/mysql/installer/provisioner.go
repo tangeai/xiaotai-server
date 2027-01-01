@@ -30,7 +30,7 @@ var managedTableNames = []string{
 	"schema_migrations", "feature_usage_daily",
 	"admin_stats_daily_overview",
 	"admin_stats_daily_feature_usage",
-	"admin_stats_daily_hardware",
+	"admin_stats_daily_device_feature", "admin_stats_daily_hardware",
 	"admin_stats_daily_geo",
 	"admin_stats_rollup_run",
 	"admin_stats_flush_batch",

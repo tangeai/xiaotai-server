@@ -261,6 +261,7 @@ func TestIntercomLeaveDuringTokenRequest(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
+	svc.RecordConnect = func(string) { t.Error("stale session counted") }
 	credentials, e := svc.Connect(ctx, device, room.Presence{RoomID: a.RoomID, Version: a.Version, SessionID: "connect-race-session"})
 	if !errors.Is(e, room.ErrStale) || credentials.Token != "" {
 		t.Fatalf("credentials escaped leave: %+v %v", credentials, e)
@@ -283,6 +284,13 @@ func TestIntercomSessionFencingAndUnbind(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := room.Presence{RoomID: a.RoomID, Version: a.Version, SessionID: "first-session", State: "joined"}
+	connects := 0
+	svc.RecordConnect = func(id string) {
+		if id != device {
+			t.Error("wrong device")
+		}
+		connects++
+	}
 	if _, err = svc.Connect(ctx, device, p); err != nil {
 		t.Fatal(err)
 	}
@@ -304,6 +312,9 @@ func TestIntercomSessionFencingAndUnbind(t *testing.T) {
 	next.State = "joined"
 	if _, err = svc.Connect(ctx, device, next); err != nil {
 		t.Fatal(err)
+	}
+	if connects != 2 {
+		t.Fatal(connects)
 	}
 	if err = svc.Report(ctx, device, p); !errors.Is(err, room.ErrStale) {
 		t.Fatalf("stale suspension=%v", err)

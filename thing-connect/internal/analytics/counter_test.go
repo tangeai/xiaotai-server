@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -28,6 +29,7 @@ func TestConcurrentUsageRetryShutdown(t *testing.T) {
 	var members map[string][]string
 	c := New("user-server", writeFunc(func(_ context.Context, b FlushBatch) error {
 		b.Rows = slices.Clone(b.Rows)
+		b.DeviceRows = slices.Clone(b.DeviceRows)
 		attempts = append(attempts, b)
 		if len(attempts) == 1 {
 			close(started)
@@ -36,6 +38,7 @@ func TestConcurrentUsageRetryShutdown(t *testing.T) {
 		}
 		return nil
 	}), hllFunc(func(_ context.Context, b map[string][]string) error { members = b; return nil }))
+	c.RecordUserLogin(7)
 	c.Record(DeviceWatch, "7", Dim{"role", "owner"})
 	c.Record(DeviceWatch, "7", Dim{"role", "guest"})
 	c.oldest = time.Now().Add(-2 * time.Minute)
@@ -62,7 +65,7 @@ func TestConcurrentUsageRetryShutdown(t *testing.T) {
 		t.Fatal(attempts)
 	}
 	rows := attempts[0].Rows
-	if len(rows) != 3 || rows[0].Count != 2 || rows[1].DimVal != "guest" || rows[2].DimVal != "owner" || attempts[2].Rows[0].Count != 50 {
+	if len(attempts[0].DeviceRows) != 1 || attempts[0].DeviceRows[0].Count != 2 || attempts[2].DeviceRows[0].Count != 50 || len(rows) != 3 || rows[0].Count != 2 || rows[1].DimVal != "guest" || rows[2].DimVal != "owner" || attempts[2].Rows[0].Count != 50 {
 		t.Fatal(attempts)
 	}
 	if m := c.Metrics(); m["analytics_pending"] != 0 || m["analytics_hll_pending"] != 0 || c.Health(ctx) != nil || len(members) != 2 {
@@ -116,7 +119,11 @@ func TestHLLDayAndCapacity(t *testing.T) {
 		t.Fatal(h.size, h.dropped)
 	}
 	for i := 0; i < maxSeen; i++ {
-		h.add(midnight.AddDate(0, 0, 2), strconv.Itoa(i), "feat:"+strconv.Itoa(i/maxMembers))
+		if i%maxMembers == 0 {
+			clear(h.pending)
+			h.size = 0
+		}
+		h.add(midnight.AddDate(0, 0, 2), strconv.Itoa(i), "dau:user")
 	}
 	if len(h.seenToday) != maxSeen {
 		t.Fatal(len(h.seenToday))
@@ -197,5 +204,68 @@ func TestCountersRemainUnhealthyWhenReplayLeavesOverdueEvents(t *testing.T) {
 	}
 	if !c.flush(ctx) || c.Health(ctx) != nil {
 		t.Fatal(c.Metrics())
+	}
+}
+
+func TestDeviceCapacityAndValidation(t *testing.T) {
+	c := New("test", writeFunc(func(context.Context, FlushBatch) error { return nil }), hllFunc(func(context.Context, map[string][]string) error { t.Error("unexpected HLL"); return nil }))
+	for _, m := range Registry() {
+		if m.SubjectType != "device" || (m.Key == AIRecognition) != (m.Source == "rollup_sql") {
+			t.Fatal(m)
+		}
+	}
+	for _, id := range []string{"tmp_x", strings.Repeat("台", 22)} {
+		c.Record(DeviceCall, id)
+		c.RecordDeviceOnly(DeviceCall, id)
+	}
+	c.RecordDeviceOnly(DeviceCall, "")
+	c.RecordDeviceOnly("unknown", "x")
+	if c.dropped != 6 || c.events != 0 {
+		t.Fatal(c.Metrics())
+	}
+	c.Record(MultiIntercom, "")
+	if len(c.devicePending) != 0 || len(c.pending) != 1 {
+		t.Fatal(c.Metrics())
+	}
+	for i := 0; i < maxDeviceRows; i++ {
+		c.RecordDeviceOnly(DeviceCall, strconv.Itoa(i))
+		if i == 98 || i == 499 {
+			select {
+			case <-c.wake:
+			default:
+				t.Fatal("missing wake", i)
+			}
+		}
+	}
+	c.Record(DeviceWatch, "excess", Dim{"role", "guest"})
+	c.RecordDeviceOnly(DeviceCall, "0")
+	if c.dropped != 7 || len(c.pending) != 1 || len(c.devicePending) != maxDeviceRows || c.hll.size != 0 {
+		t.Fatal(c.Metrics())
+	}
+	clear(c.devicePending)
+	for i := 1; i < maxRows; i++ {
+		c.pending[Key{Feature: strconv.Itoa(i)}] = 1
+	}
+	c.Record(AITalk, "new")
+	if len(c.devicePending) != 0 || c.dropped != 8 {
+		t.Fatal("partial admission")
+	}
+}
+
+func TestDeviceOnlySorted(t *testing.T) {
+	var got FlushBatch
+	c := New("test", writeFunc(func(ctx context.Context, b FlushBatch) error {
+		deadline, ok := ctx.Deadline()
+		if !ok || time.Until(deadline) < 4*time.Second {
+			t.Fatal("short deadline")
+		}
+		got = b
+		return nil
+	}), hllFunc(func(context.Context, map[string][]string) error { t.Error("unexpected HLL"); return nil }))
+	for _, id := range []string{"设备", "a", "Z", "a"} {
+		c.RecordDeviceOnly(DeviceCall, id)
+	}
+	if !c.flush(context.Background()) || len(got.Rows) != 0 || len(got.DeviceRows) != 3 || got.DeviceRows[0].DeviceID != "Z" || got.DeviceRows[1].Count != 2 || got.DeviceRows[2].DeviceID != "设备" || c.hll.size != 0 {
+		t.Fatal(got)
 	}
 }
