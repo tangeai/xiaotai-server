@@ -18,6 +18,7 @@ import (
 	"thing-connect/internal/db"
 	"thing-connect/internal/deviceprofile"
 	"thing-connect/internal/dynamicconfig"
+	"thing-connect/internal/featureusage"
 	"thing-connect/internal/logging"
 	"thing-connect/internal/mqttc"
 	"thing-connect/internal/queuehealth"
@@ -84,6 +85,8 @@ func main() {
 	notifier := mqttc.NewVoipAuthNotifier(broker)
 	roomStore := mysqlstore.NewVoipSharedRooms(sqlDB)
 	voipHTTP := handler.NewServer(cfg, sqlDB, rdb, broker, deviceprofile.NewService(mysqlstore.NewDeviceProfileStore(sqlDB)), voip.NewCleanup(mysqlstore.NewVoipCleanupStore(sqlDB), cache.NewVoipCallGuards(rdb), notifier), cache.WeChatRefreshGate(rdb), mysqlstore.NewVoipAuthorizations(sqlDB), roomStore, cache.NewVoipSharedCallAttempts(rdb))
+	usage := featureusage.New(featureusage.VoIPCall, mysqlstore.FeatureUsage{DB: sqlDB})
+	voipHTTP.RecordUsage = usage.Record
 	voipHTTP.Register(r)
 	cancellationPolicy := cfg.Voip.ShareCancel
 	dynamicClient, dynamicRefs, err := voipDynamicConfig(dynamicClient, cfg.Tirtc, &cancellationPolicy, voipHTTP)
@@ -92,6 +95,8 @@ func main() {
 		os.Exit(1)
 	}
 	statusCtx, statusCancel := context.WithCancel(context.Background())
+	usageDone := make(chan struct{})
+	go func() { defer close(usageDone); usage.Run(statusCtx) }()
 	configCtx, cancelConfig := context.WithTimeout(context.Background(), 10*time.Second)
 	if err := dynamicClient.ApplyInitial(configCtx, dynamicRefs); err != nil {
 		cancelConfig()
@@ -124,12 +129,13 @@ func main() {
 			return errors.Join(backlog.Health(ctx), bounded.Health(ctx))
 		}
 	}
+	statusProbes["feature_usage"] = usage.Health
 	reporter, err := servicestatus.NewReporter(rdb, "voip-server", statusProbes, dynamicClient.Revisions)
 	if err != nil {
 		slog.Error("service status init failed", "err", err)
 		os.Exit(1)
 	}
-	metrics := []func() map[string]int64{broker.Metrics, guard.Metrics, backlog.Metrics, servicestatus.PoolMetrics(sqlDB, rdb)}
+	metrics := []func() map[string]int64{broker.Metrics, guard.Metrics, backlog.Metrics, usage.Metrics, servicestatus.PoolMetrics(sqlDB, rdb)}
 	if bounded != nil {
 		metrics = append(metrics, bounded.Metrics)
 	}
@@ -184,6 +190,7 @@ func main() {
 	if err := rdb.Close(); err != nil {
 		slog.Error("voip-server close redis", "err", err)
 	}
+	<-usageDone
 	if err := sqlDB.Close(); err != nil {
 		slog.Error("voip-server close database", "err", err)
 	}

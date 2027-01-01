@@ -42,6 +42,14 @@ func TestMigrateNewTables(t *testing.T) {
 		t.Fatalf("Migrate: %v", err)
 	}
 	var count int
+	if err := sqlDB.Get(&count, `SELECT COUNT(DISTINCT index_name) FROM information_schema.statistics WHERE table_schema=DATABASE()
+ AND ((table_name='feature_usage_daily' AND index_name='idx_feature_usage_key_date')
+ OR (table_name='device_bind_log' AND index_name='idx_bind_log_created_action')
+ OR (table_name='recognition_task' AND index_name='idx_rec_task_created_charged')
+ OR (table_name='call_rooms' AND index_name='idx_call_rooms_created'))`); err != nil || count != 4 {
+		t.Fatalf("overview indexes=%d err=%v", count, err)
+	}
+
 	if err := sqlDB.Get(&count, `SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name='device_bind'`); err != nil || count == 0 {
 		t.Errorf("device_bind table missing: n=%d err=%v", count, err)
 	}

@@ -83,19 +83,8 @@ func TestRBACSavedGrantsNavigationAndRevocation(t *testing.T) {
 	}
 	s := &HTTPServer{store: store, auth: auth, access: access}
 	router := gin.New()
-	protected := router.Group("/v1/admin", s.AuthMiddleware())
-	protected.GET("/me/navigation", s.navigation)
-	protected.PUT("/me/password", s.changeOwnPassword)
-	protected.PUT("/roles/:id", s.Require("role.manage"), s.updateRole)
-	protected.POST("/menus", s.Require("menu.manage"), s.createMenu)
-	protected.PUT("/menus/:id", s.Require("menu.manage"), s.updateMenu)
-	protected.PUT("/admin-users/:id/roles", s.Require("admin.write"), s.updateAdminRoles)
-	protected.PUT("/roles/:id/menus", s.Require("role.manage"), s.updateRoleMenus)
-	protected.PUT("/roles/:id/permissions", s.Require("role.manage"), s.updateRolePermissions)
-	// Exercise the same permission middleware used by the users endpoint.
-	protected.GET("/read-probe", s.Require("user.read"), func(c *gin.Context) { c.Status(200) })
-	protected.GET("/sms-logs", s.Require("sms_log.read"), s.listSMSLogs)
-
+	s.Register(router)
+	router.GET("/v1/admin/read-probe", s.AuthMiddleware(), s.Require("user.read"), func(c *gin.Context) { c.Status(200) })
 	for _, id := range []int64{operatorID, memberID} {
 		execID(`INSERT INTO admin_mfa_factors(admin_user_id,factor_type,secret_enc,status) VALUES (?,'totp','unused-recovery-test',1)`, id)
 	}
@@ -131,6 +120,10 @@ func TestRBACSavedGrantsNavigationAndRevocation(t *testing.T) {
 			t.Fatalf("%s %s: status=%d want=%d body=%s", method, path, response.Code, want, response.Body.String())
 		}
 		return response
+	}
+	for _, kind := range []string{"weekly", "summary", "geo"} {
+		request("GET", "/overview/"+kind, "", member.AccessToken, 403)
+		request("GET", "/overview/"+kind+"?refresh=2", "", operator.AccessToken, 400)
 	}
 	request("GET", "/sms-logs", "", member.AccessToken, http.StatusForbidden)
 	request("GET", "/sms-logs?date=invalid", "", operator.AccessToken, http.StatusBadRequest)

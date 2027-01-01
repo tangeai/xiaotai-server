@@ -36,3 +36,29 @@ func (r *AdminPresenceReader) Read(ctx context.Context, ids []string) (map[strin
 	}
 	return result, nil
 }
+
+func (r *AdminPresenceReader) OnlineCount(ctx context.Context, ids []string) (int, bool) {
+	covered, err := r.view.CoversMissing(ctx)
+	if err != nil || !covered {
+		return 0, false
+	}
+	count := 0
+	for len(ids) > 0 {
+		n := min(1000, len(ids))
+		keys := make([]string, n)
+		for i, id := range ids[:n] {
+			keys[i] = "online:sn_" + id
+		}
+		values, err := r.view.Client.MGet(ctx, keys...).Result()
+		if err != nil {
+			return 0, false
+		}
+		for _, v := range values {
+			if raw, ok := v.(string); ok && raw != "" {
+				count++
+			}
+		}
+		ids = ids[n:]
+	}
+	return count, true
+}

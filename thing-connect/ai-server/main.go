@@ -22,6 +22,7 @@ import (
 	"thing-connect/internal/config"
 	"thing-connect/internal/db"
 	"thing-connect/internal/dynamicconfig"
+	"thing-connect/internal/featureusage"
 	"thing-connect/internal/logging"
 	"thing-connect/internal/queuehealth"
 	"thing-connect/internal/requestguard"
@@ -84,6 +85,8 @@ func main() {
 		cfg.Tirtc.SecretKeyID,
 		roleStore,
 	)
+	usage := featureusage.New(featureusage.AITalk, mysqlstore.FeatureUsage{DB: sqlDB})
+	legacyAI.RecordUsage = usage.Record
 	legacyAI.Register(r)
 
 	// Agent management (user-facing)
@@ -122,6 +125,8 @@ func main() {
 	}
 	dynamicRefs = append(dynamicRefs, dynamicconfig.Ref{Namespace: "ai-server", Key: "web.language", Apply: func(snapshot dynamicconfig.Snapshot) error { return language.Apply(snapshot.Value, snapshot.Revision) }})
 	statusCtx, statusCancel := context.WithCancel(context.Background())
+	usageDone := make(chan struct{})
+	go func() { defer close(usageDone); usage.Run(statusCtx) }()
 	configCtx, cancelConfig := context.WithTimeout(context.Background(), 10*time.Second)
 	if err := dynamicClient.ApplyInitial(configCtx, dynamicRefs); err != nil {
 		cancelConfig()
@@ -142,11 +147,12 @@ func main() {
 	if guardErr != nil {
 		log.Fatal(guardErr)
 	}
+	statusProbes["feature_usage"] = usage.Health
 	reporter, err := servicestatus.NewReporter(rdb, "ai-server", statusProbes, dynamicClient.Revisions)
 	if err != nil {
 		log.Fatalf("service status: %v", err)
 	}
-	reporter.SetMetrics(servicestatus.MergeMetrics(backlog.Metrics, guard.Metrics, servicestatus.PoolMetrics(sqlDB, rdb)))
+	reporter.SetMetrics(servicestatus.MergeMetrics(backlog.Metrics, guard.Metrics, usage.Metrics, servicestatus.PoolMetrics(sqlDB, rdb)))
 	backlogDone := make(chan struct{})
 	go func() { defer close(backlogDone); backlog.Run(statusCtx) }()
 	go reporter.Run(statusCtx)
@@ -183,6 +189,7 @@ func main() {
 	if err := rdb.Close(); err != nil {
 		log.Printf("ai-server close redis: %v", err)
 	}
+	<-usageDone
 	if err := sqlDB.Close(); err != nil {
 		log.Printf("ai-server close database: %v", err)
 	}

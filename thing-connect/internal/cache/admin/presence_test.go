@@ -67,6 +67,10 @@ func TestAdminPresenceCoverage(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			ids := append(make([]string, 1000), online, empty)
+			if n, ok := reader.OnlineCount(ctx, ids); ok != tc.covered || ok && n != 1 {
+				t.Fatalf("overview online=%d known=%v", n, ok)
+			}
 			rows, err := reader.Read(ctx, []string{missing, online, empty})
 			if err != nil {
 				t.Fatal(err)

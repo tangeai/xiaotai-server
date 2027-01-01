@@ -303,6 +303,9 @@ func HandleNotification(
 			deduper.ReleaseVoipNotification(c.Request.Context(), wxAppID, msg.RoomID)
 		}
 	}
+	if recorder, ok := profiler.(interface{ RecordIncomingCall() }); ok && (msg.PayloadData == nil || msg.PayloadData.From != uuid) {
+		recorder.RecordIncomingCall()
+	}
 	slog.InfoContext(c.Request.Context(), "voip notify push to device ok")
 	c.JSON(200, gin.H{"errcode": 0, "errmsg": "ok"})
 }

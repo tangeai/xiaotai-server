@@ -136,6 +136,8 @@ func TestSharedDeviceWeChatAuthorization(t *testing.T) {
 		}
 		return "fixture-ticket", nil
 	}
+	usage := 0
+	s.RecordUsage = func() { usage++ }
 	var destinations []string
 	s.callWechat = func(_ context.Context, _ string, payload map[string]any) error {
 		if payload["sn"] != device || payload["model_id"] != "model-fixture" {
@@ -218,7 +220,14 @@ func TestSharedDeviceWeChatAuthorization(t *testing.T) {
 	}
 	outgoing := func(identity string, code int) string {
 		t.Helper()
+		want := usage
+		if code == 0 {
+			want++
+		}
 		data := request(http.MethodPost, "/device/call", devJWT, gin.H{"device_id": device, "wx_user_openid": identity, "wx_room_type": "voice"}, code)
+		if usage != want {
+			t.Fatalf("outgoing usage=%d want=%d", usage, want)
+		}
 		if code != 0 {
 			return ""
 		}
@@ -279,7 +288,11 @@ func TestSharedDeviceWeChatAuthorization(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		before := usage
 		logs := postCallback(identity, room, payload, expected)
+		if len(fromMiniProgram) == 0 && before != usage {
+			t.Fatal("counted outgoing callback twice")
+		}
 		if callID != "" && strings.Contains(logs, callID) {
 			t.Fatal("callback log contains the raw ticket")
 		}
@@ -315,7 +328,11 @@ func TestSharedDeviceWeChatAuthorization(t *testing.T) {
 		var proof struct {
 			ID string `json:"call_id"`
 		}
+		before := usage
 		data := request(http.MethodPost, "/user/shared-call-ticket", userJWT(user), miniTicketBody, 0)
+		if before != usage {
+			t.Fatal("counted ticket")
+		}
 		if err := json.Unmarshal(data, &proof); err != nil || proof.ID == "" {
 			t.Fatalf("missing mini-program call ticket: %s, %v", data, err)
 		}
@@ -323,6 +340,7 @@ func TestSharedDeviceWeChatAuthorization(t *testing.T) {
 	}
 	login(other, "other")
 	request(http.MethodPost, "/user/shared-call-ticket", userJWT(other), miniTicketBody, apiresp.ErrForbidden)
+	beforeMini := usage
 	postCallback("owner-openid", "owner-mini-room", `{"room_type":"voice"}`, 0)
 	logs := postCallback("second-openid", "malformed-mini-room", "private-unparseable-payload", wechat.ErrCodeWxaUnexpectedAction)
 	assertLog(logs, `"stage":"authorize_room"`, `"reason":"missing_share_flag"`, `"wechat_errcode":4`, `"payload_encoding":"raw"`, `"payload_parsed":false`)
@@ -335,6 +353,9 @@ func TestSharedDeviceWeChatAuthorization(t *testing.T) {
 	wireCallback("second-openid", "mini-room", miniCall, 0, true)
 	wireCallback("second-openid", "mini-room", miniCall, 0, true)
 	wireCallback("second-openid", "different-mini-room", miniCall, wechat.ErrCodeWxaUnexpectedAction, true)
+	if usage != beforeMini+2 {
+		t.Fatalf("owner and visitor usage=%d", usage-beforeMini)
+	}
 	if broker.rooms["mini-room"] != 1 {
 		t.Fatalf("mini-program callback published %d joins", broker.rooms["mini-room"])
 	}

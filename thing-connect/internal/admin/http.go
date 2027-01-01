@@ -25,6 +25,7 @@ import (
 const identityKey = "admin_identity"
 
 type HTTPServer struct {
+	overview          OverviewQueries
 	ota               *OTAService
 	otaFiles          *OTAFiles
 	store             *Store
@@ -101,6 +102,9 @@ func (s *HTTPServer) Register(r *gin.Engine) {
 	protected.PUT("/me/password", s.changeOwnPassword)
 	protected.GET("/permissions", s.permissions)
 	protected.GET("/me/navigation", s.navigation)
+	protected.GET("/overview/summary", s.Require("dashboard.read"), s.overviewHandler("summary"))
+	protected.GET("/overview/weekly", s.Require("dashboard.read"), s.overviewHandler("weekly"))
+	protected.GET("/overview/geo", s.Require("dashboard.read"), s.overviewHandler("geo"))
 	protected.GET("/services/status", s.Require("dashboard.read"), s.serviceStatus)
 	protected.GET("/services/:service/status", s.Require("service.status.read"), s.singleServiceStatus)
 	protected.GET("/config-definitions", s.RequireConfigRead(), s.configDefinitions)

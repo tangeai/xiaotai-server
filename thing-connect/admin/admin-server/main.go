@@ -299,6 +299,7 @@ func main() {
 			log.Printf("close IP databases: %v", err)
 		}
 	}()
+	adminHTTP.SetOverview(adminapp.NewOverviewService(adminmysql.NewOverview(sqlDB), admincache.NewAdminPresenceReader(redisClient), ipReader))
 	adminHTTP.SetResourceQueries(adminapp.NewResourceService(adminmysql.NewResourceReadStore(sqlDB), admincache.NewAdminPresenceReader(redisClient), ipReader))
 	adminHTTP.SetVoipCancellationQueries(adminmysql.NewVoipCancellationQueries(sqlDB))
 	adminHTTP.SetSMSLogs(adminmysql.NewSMSLogs(sqlDB))

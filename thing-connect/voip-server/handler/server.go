@@ -30,6 +30,7 @@ type Unbinder interface {
 }
 
 type Server struct {
+	RecordUsage     func()
 	refresh         wechat.RefreshGate
 	cleanup         Unbinder
 	mu              sync.RWMutex

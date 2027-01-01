@@ -89,6 +89,13 @@ func TestQQWryRedirectsAndBounds(t *testing.T) {
 				t.Fatal(err)
 			}
 			for _, ip := range []string{"1.2.3.0", "1.2.3.255"} {
+				reader := &Reader{qq: q}
+				if place := reader.Locate(ip); place.Province != "广东省" || place.City != "深圳市" {
+					t.Fatal(place)
+				}
+				if display := reader.Lookup(ip); display.Region != "广东省深圳市" || display.Province != "" || display.City != "" {
+					t.Fatal(display)
+				}
 				region, isp := q.lookup(netip.MustParseAddr(ip))
 				if region != "广东省深圳市" || isp != "电信" {
 					t.Fatalf("%s: %s/%s", ip, region, isp)
