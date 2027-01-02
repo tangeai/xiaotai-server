@@ -775,9 +775,10 @@ test_stop_wait_covers_background_delivery() {
     local root config local_wait
     root="$(cd "$(dirname "$0")/.." && pwd)"
     config="$root/deploy/supervisor/thing-connect.supervisor.conf"
-    sed -n '/^\[program:recognition-server\]$/,/^$/p' "$config" | grep -qx 'stopwaitsecs=100'
+    sed -n '/^\[program:recognition-server\]$/,/^$/p' "$config" | grep -qx 'stopwaitsecs=260'
+    sed -n '/^  recognition-server:$/,/^$/p' "$root/../deploy/docker/docker-compose.yml" | grep -qx '    stop_grace_period: 260s'
     local_wait="$(bash -c 'source <(sed -n "/^stop_wait_seconds() {/,/^}/p" "$1"); stop_wait_seconds recognition-server' _ "$root/scripts/service-local.sh")"
-    assert_eq "100" "$local_wait" "service-local must wait as long as Supervisor for recognition-server"
+    assert_eq "100" "$local_wait" "service-local recognition-server stop budget"
     local program
     for program in user-server user-server-2; do
         sed 's/^;//' "$config" | awk -v header="[program:$program]" '/^\[/{inside=($0==header)} inside' | grep -qx 'stopwaitsecs=50'
