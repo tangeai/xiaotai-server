@@ -233,3 +233,131 @@ func TestClassifyUserDeviceCredentials(t *testing.T) {
 		})
 	}
 }
+
+func TestClassifyServiceRoutes(t *testing.T) {
+	for class, routes := range map[string][]string{
+		"":       {"GET /health/ready", "GET /v1/ai/agent", "GET /v1/board-images/1", "GET /v1/call/group/page"},
+		"upload": {"POST /v1/ai/knowledge/files", "POST /v1/recognition/requests", "POST /v1/admin/boards/images", "POST /v1/admin/ota/files", "POST /v1/admin/device-pool/imports"},
+		"token":  {"POST /v1/device/token", "GET /v1/ai/token", "GET /v1/user/device/rtc-token", "POST /v1/user/device/watch", "POST /v1/call/group/device/connect-token"},
+		"query":  {"GET /v1/recognition/requests", "HEAD /v1/user/device/list", "GET /v1/call/room", "GET /v1/admin/boards/images", "GET /v1/voip/user/contacts"},
+		"upstream": {
+			"GET /v1/ai/roles", "POST /v1/ai/roles", "DELETE /v1/ai/knowledge/files/1", "GET /v1/ai/knowledge/files",
+			"POST /v1/voip/notification/app", "POST /v1/voip/call/start", "POST /v1/voip/device/call",
+			"POST /v1/voip/user/sn-ticket", "POST /v1/voip/user/wechat-mini-login",
+			"POST /v1/user/send-code", "POST /v1/user/reset-password", "POST /v1/user/login", "POST /v1/user/password-reset/send-code",
+			"POST /v1/user/phone/login", "POST /v1/user/phone/send-code", "POST /v1/user/phone/password-reset/send-code",
+			"POST /v1/push/internal/events", "POST /v1/push/user/subscriptions", "POST /v1/push/user/device-subscriptions",
+		},
+		"write": {
+			"POST /v1/device/profile", "POST /v1/device/ota/check", "POST /v1/device/ota/status", "POST /v1/device/report", "POST /v1/internal/ota/notify-check",
+			"POST /v1/call/group/device/presence", "POST /v1/call/group/device/join", "POST /v1/call/request",
+			"POST /v1/call/device/info", "POST /v1/call/device/connection/claim", "POST /v1/call/reject", "POST /v1/call/hangup", "POST /v1/call/cancel",
+			"POST /v1/user/device/shares/claim", "DELETE /v1/user/device/shares/grants/1", "POST /v1/internal/devices/force-unbind",
+			"PUT /v1/user/device/name", "POST /v1/user/register", "POST /v1/user/password-reset", "DELETE /v1/user/device/reset",
+			"POST /v1/recognition/device/negotiate", "PUT /v1/recognition/devices/id/config", "POST /v1/voip/device/call-ended",
+			"POST /v1/voip/user/report-auth", "POST /v1/push/user/subscriptions/id/result", "PUT /v1/push/user/preferences/id/kind",
+		},
+	} {
+		for _, route := range routes {
+			method, path, _ := strings.Cut(route, " ")
+			if got := Classify(httptest.NewRequest(method, path, nil)); got != class {
+				t.Errorf("%s: got %q, want %q", route, got, class)
+			}
+		}
+	}
+}
+
+func TestLocalWritesWhileUpstreamFull(t *testing.T) {
+	g, err := New(Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const upstream = 32
+	const writes = 128
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	entered := make(chan struct{}, upstream+writes)
+	release := make(chan struct{})
+	h := g.Wrap(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		entered <- struct{}{}
+		if r.URL.Path == "/v1/ai/roles" {
+			<-r.Context().Done()
+			return
+		}
+		select {
+		case <-release:
+			w.WriteHeader(200)
+		case <-r.Context().Done():
+			w.WriteHeader(504)
+		}
+	}))
+	post := func(path string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest("POST", path, nil).WithContext(ctx))
+		return w
+	}
+	fill := func(n int, paths ...string) <-chan int {
+		t.Helper()
+		done := make(chan int, n)
+		for i := 0; i < n; i++ {
+			path := paths[i%len(paths)]
+			go func() { done <- post(path).Code }()
+		}
+		for i := 0; i < n; i++ {
+			select {
+			case <-entered:
+			case code := <-done:
+				t.Fatalf("request finished before release: %d", code)
+			case <-ctx.Done():
+				t.Fatal("admission blocked")
+			}
+		}
+		return done
+	}
+	slow := fill(upstream, "/v1/ai/roles")
+	fast := fill(writes, "/v1/device/profile", "/v1/device/ota/check")
+	if m := g.Metrics(); m["request_upstream_active"] != upstream || m["request_write_active"] != writes || m["request_write_rejected_total"] != 0 {
+		t.Fatal(m)
+	}
+	if w := post("/v1/device/profile"); w.Code != 500 || !strings.Contains(w.Body.String(), `"code":50000`) || w.Header().Get("Retry-After") != "1" {
+		t.Fatal(w)
+	}
+	close(release)
+	for i := 0; i < writes; i++ {
+		if code := <-fast; code != 200 {
+			t.Fatalf("write status %d", code)
+		}
+	}
+	metrics := g.Metrics()
+	for key, want := range map[string]int64{"active": 0, "limit": writes, "completed_total": writes, "deadline_exceeded_total": 0, "rejected_total": 1} {
+		if got, ok := metrics["request_write_"+key]; !ok || got != want {
+			t.Errorf("write %s=%d, want %d", key, got, want)
+		}
+	}
+	if _, ok := metrics["request_write_duration_ms_total"]; !ok || metrics["request_upstream_active"] != upstream {
+		t.Fatal(metrics)
+	}
+	cancel()
+	for i := 0; i < upstream; i++ {
+		<-slow
+	}
+}
+
+func TestWriteDeadlineAndLongUpload(t *testing.T) {
+	if _, err := New(Config{Write: Limit{Concurrency: -1}}); err == nil {
+		t.Fatal("accepted invalid write limit")
+	}
+	g, err := New(Config{Write: Limit{Timeout: 10 * time.Millisecond}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	g.EnableLongUpload(300 * time.Second)
+	if g.lanes["upload"].limit.Timeout != 300*time.Second || g.MaxTimeout() != 300*time.Second {
+		t.Fatal("recognition upload budget lost")
+	}
+	h := g.Wrap(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() }))
+	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("POST", "/v1/device/report", nil))
+	if m := g.Metrics(); m["request_write_deadline_exceeded_total"] != 1 || m["request_write_duration_ms_total"] <= 0 || m["request_write_active"] != 0 {
+		t.Fatal(m)
+	}
+}

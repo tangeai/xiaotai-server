@@ -4,8 +4,8 @@ server:
 log: {level: info, format: text}
 database:
   dsn: "app:$APP_PASSWORD@tcp(mysql:3306)/thing_connect?parseTime=true&charset=utf8mb4&loc=Local"
-  max_open_conns: 15
-  max_idle_conns: 5
+  max_open_conns: $MAX_OPEN_CONNS
+  max_idle_conns: $MAX_IDLE_CONNS
 redis: {addr: "redis:6379", password: "$REDIS_PASSWORD", db: 0}
 internal: {key: "$INTERNAL_KEY"}
 jwt_secret: "$JWT_SECRET"

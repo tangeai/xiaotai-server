@@ -22,6 +22,7 @@ type Limit struct {
 // Config is per process and restart-only, like database pool sizing.
 type Config struct {
 	Token    Limit `yaml:"token"`
+	Write    Limit `yaml:"write"`
 	Query    Limit `yaml:"query"`
 	Upload   Limit `yaml:"upload"`
 	Upstream Limit `yaml:"upstream"`
@@ -35,6 +36,7 @@ func (c Config) Resolve() (Config, error) {
 		timeout time.Duration
 	}{
 		{"token", &c.Token, 128, 10 * time.Second}, {"query", &c.Query, 64, 10 * time.Second},
+		{"write", &c.Write, 128, 10 * time.Second},
 		{"upload", &c.Upload, 8, 25 * time.Second}, {"upstream", &c.Upstream, 32, 25 * time.Second},
 	} {
 		if entry.limit.Concurrency == 0 {
@@ -67,7 +69,7 @@ func New(config Config) (*Guard, error) {
 		return nil, err
 	}
 	g := &Guard{lanes: map[string]*lane{}}
-	for name, limit := range map[string]Limit{"token": c.Token, "query": c.Query, "upload": c.Upload, "upstream": c.Upstream} {
+	for name, limit := range map[string]Limit{"token": c.Token, "query": c.Query, "write": c.Write, "upload": c.Upload, "upstream": c.Upstream} {
 		g.lanes[name] = &lane{limit: limit, slots: make(chan struct{}, limit.Concurrency)}
 		g.maxTimeout = max(g.maxTimeout, limit.Timeout)
 	}
@@ -106,20 +108,32 @@ func Classify(r *http.Request) string {
 	if !strings.HasPrefix(p, "/v1/") || p == "/v1/config/language.js" || p == "/v1/ai/config/language.js" || p == "/v1/call/config/language.js" || strings.HasPrefix(p, "/v1/board-images/") || p == "/v1/ai/agent" || p == "/v1/call/group/page" {
 		return ""
 	}
-	if r.Method == http.MethodPost && (p == "/v1/ai/knowledge/files" || p == "/v1/recognition/requests") {
-		return "upload"
+	if r.Method == http.MethodPost {
+		switch p {
+		case "/v1/ai/knowledge/files", "/v1/recognition/requests",
+			"/v1/admin/boards/images", "/v1/admin/ota/files", "/v1/admin/device-pool/imports":
+			return "upload"
+		case "/v1/user/device/watch":
+			return "token"
+		// Captcha, messaging providers and WeChat exchanges can block on remote I/O.
+		case "/v1/user/send-code", "/v1/user/reset-password", "/v1/user/password-reset/send-code", "/v1/user/login",
+			"/v1/user/phone/send-code", "/v1/user/phone/password-reset/send-code", "/v1/user/phone/login",
+			"/v1/voip/device/call", "/v1/voip/user/sn-ticket", "/v1/voip/user/wechat-mini-login",
+			"/v1/push/internal/events", "/v1/push/user/subscriptions", "/v1/push/user/device-subscriptions":
+			return "upstream"
+		}
 	}
-	if p == "/v1/device/token" || p == "/v1/ai/token" || p == "/v1/user/device/rtc-token" || p == "/v1/call/group/device/connect-token" ||
-		(r.Method == http.MethodPost && p == "/v1/user/device/watch") {
+	switch p {
+	case "/v1/device/token", "/v1/ai/token", "/v1/user/device/rtc-token", "/v1/call/group/device/connect-token":
 		return "token"
 	}
-	if strings.HasPrefix(p, "/v1/ai/") || strings.HasPrefix(p, "/v1/voip/notification/") {
+	if strings.HasPrefix(p, "/v1/ai/") || strings.HasPrefix(p, "/v1/voip/notification/") || strings.HasPrefix(p, "/v1/voip/call/") {
 		return "upstream"
 	}
 	if r.Method == http.MethodGet || r.Method == http.MethodHead {
 		return "query"
 	}
-	return "upstream"
+	return "write"
 }
 
 func (g *Guard) Wrap(next http.Handler) http.Handler {

@@ -85,6 +85,9 @@ for round in 1 2; do
     echo "Core to full, round $round"
     ./init-configs.sh
     dc up -d --pull never --wait --wait-timeout 240
+    connections=$(dc exec -T mysql sh -ec 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot -NBe "SELECT @@GLOBAL.max_connections"')
+    echo "MySQL max_connections=$connections"
+    test "$connections" = 500
     deadline=$((SECONDS + 15))
     until dc logs nginx 2>&1 | grep 'recognition-server could not be resolved' >/dev/null; do
         (( SECONDS < deadline )) || exit 1

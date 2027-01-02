@@ -276,18 +276,39 @@ MySQL 和 Redis 可以与应用同机或独立部署。上述工具命令和 `--
 | `database.max_open_conns` | `50`（省略或 `0`） | 负数导致启动失败 |
 | `database.max_idle_conns` | `10`，且不超过连接上限 | 显式设为 `0` 表示不保留空闲连接；负数或大于连接上限导致启动失败 |
 
-- **容量**：按所有服务实例的连接池上限之和计算，并为迁移、管理、监控和并发测试预留连接。
-- **示例**：八个服务各设 `max_open_conns: 10`、`max_idle_conns: 2`，最多占用 80 个连接；MySQL 上限为 100 时剩余 20 个。该示例适用于小型测试环境，生产参数结合实例数、并发负载和数据库内存评估。
+按同一 MySQL 实例上所有服务的连接上限核算，满足 `Σ(instances × max_open_conns) <= 0.8 × max_connections`。滚动更新时计入同时运行的新旧进程，至少预留 20% 给迁移、管理、监控和其他连接。
+
+服务示例与 Docker 新生成配置中，Device、User、Call 每进程推荐 25/8，其余五个服务（含 Admin）推荐 15/5，分别为最大打开和最大空闲连接数。已有配置按实际值计算。
+
+| 部署示例 | Device、User、Call | AI、VoIP、Recognition、Push、Admin | 合计连接上限 | MySQL `max_connections` 建议 |
+|---|---:|---:|---:|---:|
+| 八服务各单副本 | 3 × 25 | 5 × 15 | 150 | Docker 500 |
+| 八服务各两副本 | 6 × 25 | 10 × 15 | 300 | 500 |
+| 10 万在线生产规划示例 | 各 3 副本，共 9 × 25 | 前三项各 2 副本，Push 和 Admin 各 1 副本，共 8 × 15 | 345 | ≥ 1000 |
+
+表中仅估算连接预算。按主机内存、业务负载和实测并发确定实例数与数据库上限，在线容量须经分阶段压测验证。
+
 - **监控**：检查 `max_connections`、账号连接限制，以及 `Threads_connected`、`Max_used_connections`。
 - **连接耗尽**：同时排查连接池总预算、长事务和连接未释放，不要只提高数据库上限。
 
 ### 2.4 验证 Redis
 
+Admin 和七个业务服务使用相同的 Redis 数据节点、认证信息和 DB，修改启动 YAML 后重启。安装向导探测单节点。使用 Sentinel 时，先升级所有读取配置的程序，再为全部服务同时配置同一组 Sentinel，删除 `addr` 并用 `-validate-config-bundle` 检查。回退旧程序前恢复旧格式配置。
+
+| 启动字段 | 取值 |
+|---|---|
+| `redis.addr` | 单节点地址，省略或空值使用 `127.0.0.1:6379`。Sentinel 模式须省略或留空 |
+| `redis.master_name`、`redis.sentinel_addrs` | 同时填写主库名与非空字符串数组，如 `["sentinel-1:26379", "sentinel-2:26379", "sentinel-3:26379"]`。每项为 `host:port`，IPv6 使用方括号，端口为 1–65535 |
+| `redis.sentinel_password` | Sentinel 认证密码，独立于数据节点的 `redis.password`。两种模式都使用 `redis.db` |
+| `redis.pool_size`、`redis.min_idle_conns` | 每进程可独立设置，省略或 0 分别使用 `max(64, 10 × GOMAXPROCS)`、`min(8, 有效池大小)`。负数或最小空闲数超过显式正数池大小时启动失败 |
+
+Device 的在线投影另用大小为 8 的连接池，读写超时各 2 秒。预算还须计入 Sentinel 发现和订阅连接。切主期间请求可能失败，恢复后核对服务就绪状态及在线补写积压，避免直接重放写请求。
+
 连接部署使用的 Redis 实例，确认 `PING` 返回 `PONG`，并读取 `INFO server` 的 `redis_version` 核对 Redis 7+ 要求。[Redis CLI 文档](https://redis.io/docs/latest/develop/tools/cli/)
 
 排查微信通话时，查看运行中的 `voip-server` 通过 `-c` 加载的 YAML。未指定 `-c` 时读取进程工作目录下的 `config.yaml`。标准部署的配置位于 `/opt/thing-connect/config-current/voip-server/config.yaml`，进程目录下的配置链接也指向该文件。
 
-用该配置的 `redis.addr` 主机和端口替换示例值，按 `redis.password` 输入密码。从能访问同一地址的网络环境执行，容器内的地址按服务所在网络解析。
+用该配置的 `redis.addr` 主机和端口替换示例值。Sentinel 模式先在哨兵节点用 `SENTINEL get-master-addr-by-name <master_name>` 查询当前主库，对主库执行以下检查，按 `redis.password` 输入密码。从能访问同一地址的网络环境执行，容器内的地址按服务所在网络解析。
 
 ```bash
 (
@@ -310,8 +331,8 @@ Redis 保存设备在线状态和待写入 MySQL 的连接记录，选型和配�
 
 | 项目 | 要求 | 原因 |
 |---|---|---|
-| 部署形态 | 单一访问地址的单节点或主备高可用实例。阿里云选择 Redis 标准版（双副本 / 高可用），7.0 及以上 | — |
-| 集群版、读写分离版 | 不支持 | 在线状态脚本在一次执行中读写多个 key，集群版无法跨槽执行；从只读副本会读到滞后的在线状态 |
+| 部署形态 | 单节点、统一主库地址的主备实例或 Redis Sentinel。阿里云选择 Redis 标准版（双副本 / 高可用），7.0 及以上 | — |
+| Redis Cluster 分片、读写分离版 | 不支持 | 在线状态和呼叫的多键 Lua 脚本要求同一主库原子执行，无法跨槽执行；从只读副本会读到滞后的在线状态 |
 | 持久化 | 开启 AOF 或 RDB 加 AOF | 主备切换和重启后保留待写记录 |
 | 内存淘汰 | `noeviction`，为在线 key 留足内存 | 在线 key 被淘汰会让设备显示离线；待写记录被淘汰会丢失上线 IP |
 
@@ -335,7 +356,7 @@ Redis 保存设备在线状态和待写入 MySQL 的连接记录，选型和配�
 | Broker 能力 | 部署要求 |
 |---|---|
 | MQTT 协议 | 业务服务的客户端默认使用 MQTT 3.1.1。Broker 须在该协议下支持 QoS 1 发布与订阅、通配订阅和 `$share` 共享订阅 |
-| 在线事件 | Broker 须发布 Device 使用的 EMQX 格式 `$SYS` 连接和断开事件，见[设备在线状态消费与升级验收](#设备在线状态消费与升级验收) |
+| 在线事件 | Broker 须发布 Device 使用的 EMQX 格式 `$SYS` `connected` 事件，见[设备在线状态消费与升级验收](#设备在线状态消费与升级验收) |
 | 认证与授权 | 设备使用 JWT，业务服务使用专用账号。按身份配置 Topic ACL，公网设备接入须启用 TLS。见[设备 MQTT 认证与授权](#设备-mqtt-认证与授权) |
 | HTTP 管理接口 | [EMQX v5 HTTP 管理接口](#device-broker-api)用于在线状态自动核对，Device 单实例可选配，多实例部署必须配置 |
 
@@ -751,7 +772,7 @@ Device、User、VoIP、AI、Call、Recognition 和 Push 七个业务服务可以
 - 以 Call 实际使用的 Redis 主库和 DB 为准。用只读连接分别执行 `SCAN 0 MATCH room:d_roomid_* COUNT 200` 和 `SCAN 0 MATCH room:lock:* COUNT 200`，每次带返回游标继续到 0，空页也要继续。
 - 对去重结果用 `TYPE` 区分房间主键 `room:d_roomid_<32位十六进制串>`（hash，用 `HGET <键> status` 核对 `active`、`answered`）和辅助键 `:answered`、`:rejected_by`。锁为 string，值是房间 ID。用 `PTTL <键>` 看实际剩余毫秒，-2 表示键已消失，-1 或异常类型须排查。期限见[设备互呼房间策略](#设备互呼房间策略)。
 - 封流后连续两次完整扫描确认房间与锁均为零，残留辅助键须查明原因。不要用 MySQL 多人对讲表 `call_rooms`、连接凭据或通知队列推算设备互呼房间数。
-- 结合全链路请求开始与结束记录或代理的逐路由活动请求统计，核对已转发请求的服务端完成情况。客户端断开、代理超时或重试时，须另外核对原请求在服务端已结束。核对每台 Call 封流后连续更新的服务状态，两个 POST 同属 `request_upstream_active`，该采样值应归零。它还包含其他写请求，不能单独证明排空。检查 `call_notification_backlog_measured_at_ms` 持续更新、`call_notification_pending` 归零及 `call_notification_outbox` 健康。只有访问日志完成行、一次零值或过期心跳时不能放行。
+- 结合全链路请求开始与结束记录或代理的逐路由活动请求统计，核对已转发请求的服务端完成情况。客户端断开、代理超时或重试时，须另外核对原请求在服务端已结束。核对每台 Call 封流后连续更新的服务状态，两个 POST 同属 `request_write_active`，该采样值应归零。它还包含其他写请求，不能单独证明排空。检查 `call_notification_backlog_measured_at_ms` 持续更新、`call_notification_pending` 归零及 `call_notification_outbox` 健康。只有访问日志完成行、一次零值或过期心跳时不能放行。
 - 此窗口只针对 Call。整站 `update`、Compose `down` 会影响其他服务，不能用于仅 Call 的停机窗口。按现有托管方式单独更换 Call 制品并保留入口控制。若还需整站更新或数据库迁移，另行安排相应窗口，确保脚本的自动启动或失败恢复不会绕过隔离。
 
 #### 设备互呼房间策略
@@ -1376,9 +1397,10 @@ Device 实例共享同一个 Redis SET `rate_ip_fps:<IP>`。固定窗口实例�
 | 组 | 范围 | 默认并发 | 默认总预算 |
 |---|---|---:|---:|
 | `token` | 设备 MQTT token、AI token、用户 RTC token、创建实时查看会话（`POST /v1/user/device/watch`）、多人对讲 connect-token | 128 | 10 秒 |
-| `query` | 其余非 AI、非微信回调的 GET/HEAD JSON 请求 | 64 | 10 秒 |
-| `upload` | AI 知识库上传、识别音频和多图批次提交 | 8 | AI 25 秒，Recognition 通过 `EnableLongUpload` 将预算下限设为 300 秒 |
-| `upstream` | 其余 AI 请求、微信回调及其他写请求 | 32 | 25 秒 |
+| `query` | 其余 GET/HEAD JSON 请求 | 64 | 10 秒 |
+| `upload` | AI 知识库上传、识别音频和多图批次提交 | 8 | AI 25 秒，Recognition 至少 300 秒 |
+| `upstream` | 其余 AI 请求（含角色查询）、微信回调、VoIP 呼叫发起与微信登录及 SN 票据、邮箱或手机登录及发码、Push 创建订阅及内部事件 | 32 | 25 秒 |
+| `write` | 其余写请求，包括设备 profile、OTA 检查及状态、绑定码上报、多人对讲续租、1v1 信令、设备分享和强制解绑 | 128 | 10 秒 |
 
 - **取值**：格式见各服务的 `config.yaml.example`。并发范围 1–10000，配置值范围为 1 毫秒至 3 分钟，0 表示默认值。
 - **计时范围**：从进入应用开始，覆盖读取请求体、鉴权、数据库/Redis 连接池等待和下游调用；下游已有更短超时时取较短值。健康接口、页面及静态资源不占用名额。外部代理的超时须覆盖所选预算。
@@ -1407,7 +1429,7 @@ Device 实例共享同一个 Redis SET `rate_ip_fps:<IP>`。固定窗口实例�
 | `redis_pool_connections/idle/timeouts_total/misses_total` | 所有业务服务 | Redis 连接池 |
 | `mqtt_ack_active`、`mqtt_ack_completed_total`、`mqtt_ack_failed_total`、`mqtt_ack_timeout_total`、`mqtt_ack_canceled_total`、`mqtt_ack_duration_ms_total` | Device、User、VoIP、Call、Recognition | 从订阅、发布到收到设备 ACK 的完整调用统计；失败包括订阅和发布失败。不证明媒体会话成功 |
 
-累计值只在同一实例生命周期内计算增量，不要直接比较多个实例的累计值。
+本地写通道的 `request_write_active` 和 `request_write_limit` 表示当前并发与上限。`request_write_rejected_total`、`request_write_completed_total`、`request_write_deadline_exceeded_total`、`request_write_duration_ms_total` 分别累计满额拒绝次数、已结束请求数、超时次数和耗时毫秒数。累计值只在同一实例生命周期内计算增量。
 
 #### 异步队列积压
 

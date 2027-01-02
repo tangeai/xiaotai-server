@@ -69,12 +69,6 @@ func (c DatabaseCfg) ConnectionLimits() (int, int, error) {
 	return open, idle, nil
 }
 
-type RedisCfg struct {
-	Addr     string `yaml:"addr"`
-	Password string `yaml:"password"`
-	DB       int    `yaml:"db"`
-}
-
 type MQTTCfg struct {
 	Broker   string `yaml:"broker"`
 	ClientID string `yaml:"client_id"` // clientid 认证模式：固定 ClientID，Username 自动等于 ClientID
@@ -349,9 +343,10 @@ func LoadFile(path string) (*Config, error) {
 	if cfg.Log.Format == "" {
 		cfg.Log.Format = "text"
 	}
-	if cfg.Redis.Addr == "" {
-		cfg.Redis.Addr = "127.0.0.1:6379"
+	if err := cfg.Redis.Validate(); err != nil {
+		return nil, err
 	}
+	cfg.Redis = cfg.Redis.WithDefaults()
 	if cfg.JWTSecret == "" {
 		return nil, fmt.Errorf("config: jwt_secret must be set")
 	}

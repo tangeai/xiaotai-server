@@ -160,6 +160,8 @@ MFA 用于登录及首次绑定确认。登录后的管理写操作和恢复码�
 
 服务状态的 `instances[]` 可包含 `metrics` 整数映射。Device 实例提供 `presence_queued`、`presence_rejected_total`、`presence_write_failures_total`、`connection_pending`、`connection_oldest_pending_age_ms`、`connection_backlog_measured_at_ms`，分别表示内存队列长度、累计拒收数、累计投影失败数、待补写设备数、最老待写年龄（毫秒）和指标采样时间（Unix 毫秒）。
 
+七个业务服务通过 `instances[].metrics` 上报[请求预算](../../deployment.md#请求预算)。本地写通道的 `request_write_active`、`request_write_limit` 表示当前并发数和上限。`request_write_rejected_total`、`request_write_completed_total`、`request_write_deadline_exceeded_total`、`request_write_duration_ms_total` 分别为进程累计满额拒绝次数、已结束请求数、超时次数和总耗时（毫秒）。已结束请求包括失败和超时，不含满额拒绝。
+
 Device 的 `presence` 表示实时在线投影，`presence_connections` 表示上线 IP 补写。补写失败、缺少采样、采样超过 60 秒或最老待写超过 150 秒时，`presence_connections` 不健康，Device 的 `/health/ready` 返回 503。补写成功且新样本确认无超时积压时恢复。单独的补写异常不影响设备列表的在线判断，详见[在线覆盖条件](../../deployment.md#写入缓冲与-readiness)。
 
 User 实例提供 `cleanup_pending`、`cleanup_oldest_pending_age_ms`、`cleanup_unknown_target`、`cleanup_backlog_measured_at_ms`，分别表示解绑清理待处理任务数、最老任务等待时长（毫秒，自首次入队起）、未配置目标任务数和采样时间（Unix 毫秒）；最老任务超过 15 分钟或采样过期时 `cleanup_outbox` 依赖不健康，但不影响 User 的 `/health/ready`。另一个运行中的进程使用同一 `SERVICE_INSTANCE_ID` 时，两个实例的 `instance_id` 依赖都不健康，不影响 `/health/ready`。旧实例或其他服务可以省略该字段。
