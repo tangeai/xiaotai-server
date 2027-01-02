@@ -36,6 +36,11 @@ mqtt:
   broker: "mqtt://127.0.0.1:1883"
   username: "recognition-server"
   password: "replace-with-mqtt-password"
+# 每实例各池的工作协程数，修改后重启生效。各项独立取 1..64，省略或为 0 时使用 4。
+# recognition_workers:
+#   fast: 4     # 声音分析、语音合成和摘要
+#   async: 4    # 异步转写提交与轮询
+#   vision: 4   # 多模态识图
 recognition:
   base_url: "https://dashscope.aliyuncs.com/compatible-mode/v1"
   asr_base_url: "https://dashscope.aliyuncs.com"

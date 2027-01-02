@@ -202,10 +202,10 @@ service_port() {
     printf '%s\n' "$((SERVICE_PORT[$service] + (index-1)*10))"
 }
 
-# 与 Supervisor 的 stopwaitsecs 一致。User 等待邮件投递和确认，Recognition 等待在途模型调用。
+# User 等待邮件投递和确认，Recognition 为最长 240 秒的摘要调用及结果写回预留时间。
 stop_wait_seconds() {
     case "$1" in
-        recognition-server|recognition-server-*) echo 100 ;;
+        recognition-server|recognition-server-*) echo 260 ;;
         user-server|user-server-*) echo 50 ;;
         *) echo 15 ;;
     esac

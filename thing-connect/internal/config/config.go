@@ -219,7 +219,28 @@ type WebCfg struct {
 	Language weblanguage.Config `yaml:"language"`
 }
 
+// RecognitionWorkersCfg is startup-only and separate from recognition.models.
+type RecognitionWorkersCfg struct {
+	Fast   WorkerCount `yaml:"fast"`
+	Async  WorkerCount `yaml:"async"`
+	Vision WorkerCount `yaml:"vision"`
+}
+
+type WorkerCount int
+
+// UnmarshalYAML rejects fractional values that yaml.v3 would truncate to int.
+func (n *WorkerCount) UnmarshalYAML(node *yaml.Node) error {
+	var value int
+	if node.ShortTag() != "!!int" || node.Decode(&value) != nil || value < 0 || value > 64 {
+		return fmt.Errorf("recognition_workers: line %d: expected an integer from 0 to 64", node.Line)
+	}
+	*n = WorkerCount(value)
+	return nil
+}
+
 type Config struct {
+	RecognitionWorkers RecognitionWorkersCfg `yaml:"recognition_workers"`
+
 	DeviceShare        deviceshare.Policy `yaml:"device_share"`
 	Push               push.Config        `yaml:"push"`
 	Web                WebCfg             `yaml:"web"`
@@ -312,6 +333,11 @@ func LoadFile(path string) (*Config, error) {
 	}
 	if cfg.Push.ServerURL != "" && cfg.Internal.Key == "" {
 		return nil, fmt.Errorf("config: push.server_url requires internal.key")
+	}
+	for _, count := range []*WorkerCount{&cfg.RecognitionWorkers.Fast, &cfg.RecognitionWorkers.Async, &cfg.RecognitionWorkers.Vision} {
+		if *count == 0 {
+			*count = recognition.DefaultWorkerCount
+		}
 	}
 	if err := cfg.Recognition.Validate(); err != nil {
 		return nil, fmt.Errorf("config: recognition: %w", err)
