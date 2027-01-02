@@ -336,7 +336,7 @@ func LoadFile(path string) (*Config, error) {
 	}
 	for _, count := range []*WorkerCount{&cfg.RecognitionWorkers.Fast, &cfg.RecognitionWorkers.Async, &cfg.RecognitionWorkers.Vision} {
 		if *count == 0 {
-			*count = 4
+			*count = recognition.DefaultWorkerCount
 		}
 	}
 	if err := cfg.Recognition.Validate(); err != nil {

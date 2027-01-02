@@ -722,7 +722,12 @@ func (s *Service) RunVision(ctx context.Context, workers int) {
 	s.runPool(ctx, PoolVision, workers)
 }
 
+const DefaultWorkerCount = 4
+
 func (s *Service) runPool(ctx context.Context, pool string, workers int) {
+	if workers <= 0 {
+		workers = DefaultWorkerCount
+	}
 	workpoll.Run(ctx, workers, 500*time.Millisecond, nil, func(wake func()) (bool, error) {
 		worked, err := s.stepPool(ctx, pool, wake)
 		if err != nil && !errors.Is(err, context.Canceled) {

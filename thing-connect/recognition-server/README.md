@@ -12,7 +12,7 @@
 
 与其他业务服务共享 jwt_secret 和 internal.key。Admin 使用独立令牌。识别 Key 支持 YAML 回退：Admin 无已发布配置时使用 recognition 段，发布后原子应用并上报配置 revision。未配置 Key 时服务仍可管理配置，但拒绝新模型任务。MQTT 配置与现有服务一样为重启生效配置。
 
-接收 SIGTERM 后停止领取新任务和动态配置轮询；已发出的模型调用继续完成并写入结果，再关闭依赖。摘要调用最长 240 秒，Docker Compose 和 Supervisor 预留 260 秒。`service-local.sh` 只等待 100 秒，滚动重启前应先排空长任务，避免任务被强制中断后在租约到期时标记为 unknown。
+接收 SIGTERM 后停止领取新任务和动态配置轮询，已发出的模型调用继续完成并写入结果，再关闭依赖。摘要调用最长 240 秒，Docker Compose、Supervisor 和 `service-local.sh` 均预留 260 秒。强制中断的任务可能在租约到期后标记为 `unknown`。
 
 任务、原始媒体、完整语音、逐次用量与通知保存在 MySQL；运维应将识别表纳入备份、访问控制和容量监控。原始音频在父任务终止后清除，历史文字及合成文件保留，需按业务保留要求规划存储。
 

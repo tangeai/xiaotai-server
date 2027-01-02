@@ -617,7 +617,7 @@ sudo /opt/thing-connect/service-local.sh start thing-connect:call-server
 - **多实例**：除 Admin 外的业务服务可以运行多个实例，见[业务服务多实例](#multi-instance)。
 - **停止**：发送 `SIGTERM` 并留出后台投递的收尾时间。等待超时后强制终止进程可能中断投递。
   - [Supervisor 模板](deploy/supervisor/thing-connect.supervisor.conf) 的 `stopwaitsecs` 和 [Docker Compose](../deploy/docker/docker-compose.yml) 的 `stop_grace_period` 均为 User 留出 50 秒、Recognition 260 秒（覆盖最长 240 秒的摘要调用及结果写回）、Push 30 秒。自定义部署时请核对这些等待时间。
-  - [service-local.sh](scripts/service-local.sh) 对 User 和 Recognition 分别等待 50 秒和 100 秒。`push-server` 及其多实例（如 `push-server-2`）使用默认的 15 秒，超时后脚本向仍在运行的进程或进程组发送 `SIGKILL`。
+  - [service-local.sh](scripts/service-local.sh) 对 User 和 Recognition 的主实例及多实例分别等待 50 秒和 260 秒。`push-server` 及其多实例（如 `push-server-2`）使用默认的 15 秒，超时后脚本向仍在运行的进程或进程组发送 `SIGKILL`。
 - **健康检查**：对全部业务服务执行 readiness 检查；`/health/live` 不能替代 `/health/ready`。
 - **运维职责**：部署环境负责异常重启、开机自启、日志收集和日志轮转。
 - **运行账号**：首次 Web 安装沿用本地进程管理，需要写入安装状态和激活配置。Supervisor 模板中的服务使用独立账号 `thingconnect`，切换步骤如下。

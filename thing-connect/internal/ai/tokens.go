@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"reflect"
 	"strconv"
 	"sync"
 	"time"
@@ -60,9 +61,26 @@ type Tokens struct {
 	fetch       TokenFetcher
 }
 
+// An interface holding a typed nil is non-nil at the composition root.
+func missingTokenDependency(dep any) bool {
+	v := reflect.ValueOf(dep)
+	switch v.Kind() {
+	case reflect.Invalid:
+		return true
+	case reflect.Ptr, reflect.Func, reflect.Map, reflect.Slice, reflect.Chan:
+		return v.IsNil()
+	}
+	return false
+}
+
 func NewTokens(bindings DeviceBindingChecker, roles TokenRoles, counter TokenCounter, defaultRole string, fetch TokenFetcher, recordUsage func(string)) (*Tokens, error) {
-	if bindings == nil || roles == nil || counter == nil || fetch == nil {
+	if missingTokenDependency(bindings) || missingTokenDependency(roles) || missingTokenDependency(counter) || fetch == nil {
 		return nil, errors.New("AI token dependencies missing")
+	}
+	if validator, ok := counter.(interface{ Validate() error }); ok {
+		if err := validator.Validate(); err != nil {
+			return nil, err
+		}
 	}
 	return &Tokens{bindings: bindings, roles: roles, counter: counter, defaultRole: defaultRole, fetch: fetch, recordUsage: recordUsage,
 		cache: gocache.New(time.Minute, 2*time.Minute)}, nil
@@ -91,6 +109,10 @@ func (s *Tokens) Issue(ctx context.Context, deviceID string) (ChatToken, error) 
 	s.mu.RUnlock()
 	if role, err := s.roles.GetDeviceRole(ctx, deviceID); err == nil && role != "" {
 		roleID = role
+	}
+	// A cancelled lookup must not start a detached call using the default role.
+	if err := ctx.Err(); err != nil {
+		return ChatToken{}, err
 	}
 	key := strconv.FormatUint(generation, 10) + ":" + deviceID + ":" + roleID
 	if value, ok := s.cache.Get(key); ok {

@@ -19,6 +19,40 @@ func (f tokenCounterFunc) CountTokenAttempt(ctx context.Context, id string) (int
 	return f(ctx, id)
 }
 
+type cancellingTokenRoles struct{ cancel context.CancelFunc }
+
+func (r cancellingTokenRoles) GetDeviceRole(ctx context.Context, _ string) (string, error) {
+	r.cancel()
+	return "", ctx.Err()
+}
+
+func TestTokenCancelledDuringRoleLookup(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	attempt := make(chan struct{}, 1)
+	counter := tokenCounterFunc(func(context.Context, string) (int64, int64, error) {
+		attempt <- struct{}{}
+		return 1, 60, nil
+	})
+	fetch := func(context.Context, string, string) (string, string, int32, string, error) {
+		t.Error("cancelled request fetched a token for the fallback role")
+		return "", "", 0, "", context.Canceled
+	}
+	s, err := NewTokens(tokenDevice{}, cancellingTokenRoles{cancel}, counter, "default", fetch, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Issue(ctx, "dev"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("got %v, want cancellation", err)
+	}
+	// A detached flight would execute asynchronously after the waiter returned.
+	select {
+	case <-attempt:
+		t.Fatal("cancelled request consumed quota")
+	case <-time.After(50 * time.Millisecond):
+	}
+}
+
 func TestTokenFailuresAndLimit(t *testing.T) {
 	var attempts, calls int
 	counter := tokenCounterFunc(func(ctx context.Context, id string) (int64, int64, error) {
@@ -37,6 +71,9 @@ func TestTokenFailuresAndLimit(t *testing.T) {
 	}
 	if _, err := NewTokens(tokenDevice{}, tokenDevice{}, nil, "role", fetch, nil); err == nil {
 		t.Fatal("accepted missing Redis counter")
+	}
+	if _, err := NewTokens(tokenDevice{}, tokenDevice{}, tokenCounterFunc(nil), "role", fetch, nil); err == nil {
+		t.Fatal("accepted typed nil counter")
 	}
 	s, err := NewTokens(tokenDevice{}, tokenDevice{}, counter, "role", fetch, func(string) { t.Error("failure counted as issuance") })
 	if err != nil {

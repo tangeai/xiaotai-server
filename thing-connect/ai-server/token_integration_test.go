@@ -42,6 +42,23 @@ func (w *tokenWaiter) Done() <-chan struct{} {
 	return w.Context.Done()
 }
 
+func TestAITokenRejectsUninitializedCounter(t *testing.T) {
+	device := &tokenBinding{bound: true}
+	missing := cache.NewAITokenCounter(nil)
+	if missing != nil {
+		t.Fatal("created a counter without Redis")
+	}
+	for _, counter := range []*cache.AITokenCounter{missing, {}} {
+		// Both a typed nil and a zero-value adapter must fail before serving.
+		if _, err := ai.NewTokens(device, device, counter, "default", tokenFetcher("", "", "", ""), nil); err == nil {
+			t.Fatal("accepted an uninitialized counter")
+		}
+		if _, _, err := counter.CountTokenAttempt(context.Background(), "device"); err == nil {
+			t.Fatal("uninitialized counter returned success")
+		}
+	}
+}
+
 func TestAITokenRedisIntegration(t *testing.T) {
 	cfg := testenv.LoadConfigOrSkip(t, "../tests/testdata/config.yaml")
 	rdb := testenv.OpenRedisOrSkip(t, cfg)
@@ -179,11 +196,23 @@ func TestAITokenRedisIntegration(t *testing.T) {
 	deviceState.role = "r1"
 	check(request(ctx), 200, 200)
 	counts(7, 6)
+
+	// An over-limit counter without expiry must not permanently lock out a device.
+	if removed, err := rdb.Persist(ctx, key).Result(); err != nil || !removed {
+		t.Fatalf("remove expiry: %v, %v", removed, err)
+	}
+	deviceState.role = "r7"
+	w = request(ctx)
+	check(w, 429, 429)
+	counts(8, 6)
+	if ttl := rdb.TTL(ctx, key).Val(); ttl < 59*time.Second || ttl > time.Minute || w.Header().Get("Retry-After") != "60" {
+		t.Fatalf("repaired TTL=%v Retry-After=%q", ttl, w.Header().Get("Retry-After"))
+	}
+
 	// Force a real Redis INCR error without disrupting other tests.
 	if err := rdb.Set(ctx, key, "invalid", time.Minute).Err(); err != nil {
 		t.Fatal(err)
 	}
-	deviceState.role = "r7"
 	check(request(ctx), 200, 200)
 	if upstream.Load() != 7 || usage.Load() != 7 {
 		t.Fatal("Redis error did not fail open")

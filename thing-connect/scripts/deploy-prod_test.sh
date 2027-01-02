@@ -772,18 +772,18 @@ test_supervisor_boot_order_starts_admin_first() {
 }
 
 test_stop_wait_covers_background_delivery() {
-    local root config local_wait
+    local root config program
     root="$(cd "$(dirname "$0")/.." && pwd)"
     config="$root/deploy/supervisor/thing-connect.supervisor.conf"
+    source <(sed -n '/^stop_wait_seconds() {/,/^}/p' "$root/scripts/service-local.sh")
     sed -n '/^\[program:recognition-server\]$/,/^$/p' "$config" | grep -qx 'stopwaitsecs=260'
     sed -n '/^  recognition-server:$/,/^$/p' "$root/../deploy/docker/docker-compose.yml" | grep -qx '    stop_grace_period: 260s'
-    local_wait="$(bash -c 'source <(sed -n "/^stop_wait_seconds() {/,/^}/p" "$1"); stop_wait_seconds recognition-server' _ "$root/scripts/service-local.sh")"
-    assert_eq "100" "$local_wait" "service-local recognition-server stop budget"
-    local program
+    for program in recognition-server recognition-server-2; do
+        assert_eq "260" "$(stop_wait_seconds "$program")" "allow in-flight $program model calls and result writes to finish"
+    done
     for program in user-server user-server-2; do
         sed 's/^;//' "$config" | awk -v header="[program:$program]" '/^\[/{inside=($0==header)} inside' | grep -qx 'stopwaitsecs=50'
-        local_wait="$(bash -c 'source <(sed -n "/^stop_wait_seconds() {/,/^}/p" "$1"); stop_wait_seconds "$2"' _ "$root/scripts/service-local.sh" "$program")"
-        assert_eq "50" "$local_wait" "allow in-flight $program mail and acknowledgement to finish"
+        assert_eq "50" "$(stop_wait_seconds "$program")" "allow in-flight $program mail and acknowledgement to finish"
     done
 }
 

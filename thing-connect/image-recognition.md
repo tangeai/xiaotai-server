@@ -45,7 +45,7 @@ AI 识图（`pipeline=image_batch_llm`）由 `recognition-server` 承载，复�
 | `image_batch_llm` 方案隔离 | 旧版 `recognition-server` 不识别 `image_batch_llm` 流水线与 `PoolVision`。发布期间在全部 `recognition-server` 实例完成停旧换新前，**保持所有识图方案处于停用状态**，避免在途旧实例收到相关任务或配置。 |
 | 历史结果版本兼容 | 每条任务受理时冻结 `scheme_id`、`scheme_version`、`schema_version` 与 `output_schema` 快照；后续修改方案模板仅影响新任务，不影响历史记录读取。 |
 | 管理后台权限点 | 原图签发接口校验独立权限 `recognition.media.read`。`super_admin` 角色在 `admin-server` 启动时自动补齐该权限；既有 `operations_admin` 等角色与自定义角色如需查看非主绑原图，须由管理员在角色管理中显式授予 `recognition.media.read`。 |
-| 停止优雅等待 | 单次视觉调用与纠错受阶段超时约束，进程托管停止等待时间保持 ≥ 100 秒（Supervisor 模板与 `service-local.sh` 默认 100 秒），防止强制强杀导致在途任务在租约到期后进入 `unknown`。 |
+| 优雅停机 | Docker Compose、Supervisor 和 `service-local.sh` 均为识别服务预留 260 秒，供在途模型调用完成并写回结果。强制中断的任务可能在租约到期后进入 `unknown`。 |
 
 ### 3. 迁移前备份与数据副本演练
 
@@ -318,7 +318,7 @@ unset DASHSCOPE_API_KEY
 | `DASHSCOPE_BASE_URL` | `https://dashscope.aliyuncs.com/compatible-mode/v1` | OpenAI 兼容接口地址 |
 | `VISION_EVAL_MODEL` | 方案默认（`qwen3-vl-plus`） | 覆盖测试使用的多模态视觉模型 |
 | `VISION_EVAL_CRITICAL_MIN` | `0.8` | 覆盖 `critical` 置信度门槛，用于多组门槛对比 |
-| `VISION_EVAL_CONCURRENCY` | `2` | 并发工作数（对齐 `PoolVision` 默认并发） |
+| `VISION_EVAL_CONCURRENCY` | `2` | 评估脚本的并发工作数（1–8）。服务端识图池通过 [`recognition_workers.vision`](deployment.md#ai-识别服务) 独立设置，每实例默认 4。 |
 | `VISION_EVAL_OUT` | `<仓库根>/output/image-recognition/real-model-eval` | 报告输出目录（已被 `.gitignore` 忽略，不入库） |
 
 ### 3. 输出报告
