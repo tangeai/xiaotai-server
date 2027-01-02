@@ -20,6 +20,11 @@ import (
 // fetchFn is the function signature for fetching AI-chat credentials.
 type fetchFn func(ctx context.Context, deviceID, roleID string) (peerID, token string, upstreamCode int32, upstreamMsg string, err error)
 
+// DeviceBindingChecker reports the current binding independently of cached credentials.
+type DeviceBindingChecker interface {
+	IsDeviceBound(ctx context.Context, deviceID string) (bool, error)
+}
+
 // Server holds handler dependencies.
 type Server struct {
 	RecordUsage   func(string)
@@ -28,6 +33,7 @@ type Server struct {
 	jwtSecret     string
 	defaultRoleID string
 	roleStore     store.RoleBindingStore
+	bindings      DeviceBindingChecker
 	cache         *gocache.Cache
 	fetch         fetchFn
 }
@@ -51,12 +57,13 @@ func (s *Server) runtime() (string, fetchFn, uint64) {
 }
 
 // NewServer creates a production Server wired to the real upstream.
-func NewServer(jwtSecret, defaultRoleID, baseURL, accessKeyID, appID, secretKeyID string, roleStore store.RoleBindingStore) *Server {
+func NewServer(jwtSecret, defaultRoleID, baseURL, accessKeyID, appID, secretKeyID string, roleStore store.RoleBindingStore, bindings DeviceBindingChecker) *Server {
 	client := &http.Client{Timeout: 10 * time.Second}
 	return &Server{
 		jwtSecret:     jwtSecret,
 		defaultRoleID: defaultRoleID,
 		roleStore:     roleStore,
+		bindings:      bindings,
 		cache:         gocache.New(60*time.Second, 120*time.Second),
 		fetch: func(ctx context.Context, deviceID, roleID string) (string, string, int32, string, error) {
 			return aichatapi.PostTokenAichat(ctx, client, baseURL, accessKeyID, appID, secretKeyID, deviceID, roleID)
@@ -74,6 +81,21 @@ func (s *Server) getAIToken(c *gin.Context) {
 	deviceID, err := deviceauth.FormalFromRequest(c, s.jwtSecret)
 	if err != nil {
 		apiresp.Unauthorized(c)
+		return
+	}
+
+	// A cached credential can outlive the binding, even on another instance.
+	if s.bindings == nil {
+		apiresp.Internal(c, "AI device binding checker unavailable")
+		return
+	}
+	isBound, err := s.bindings.IsDeviceBound(c.Request.Context(), deviceID)
+	if err != nil {
+		apiresp.Internal(c, "AI device binding lookup failed")
+		return
+	}
+	if !isBound {
+		apiresp.Fail(c, http.StatusGone, apiresp.CodeDevReset, "设备已解绑，请重新绑定")
 		return
 	}
 

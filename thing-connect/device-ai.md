@@ -71,7 +71,9 @@ sequenceDiagram
 
 鉴权头直接复用：
 
-- `Authorization: Bearer <mqtt_token>`
+- `Authorization: Bearer <mqtt_token>`，使用已绑定设备的正式凭证
+
+每次获取 AI 凭证都会校验设备绑定状态，包括命中 60 秒缓存的请求。收到 HTTP 410 且数值 `code=6006` 时，设备应结束本次对话准备，丢弃旧凭证并停止重试。按[设备接入流程](device-integration.md)重新签名上报、完成绑定并取得新的 `mqtt_token` 后再发起对话。
 
 返回值里关键字段：
 
@@ -411,13 +413,15 @@ static void on_command(tirtc_conn_t hconn, uint32_t cmdw, const void *data, uint
 AI 的角色管理属于 H5 管理端职责，不在设备侧处理，但设备需要理解服务端的绑定逻辑：
 
 - H5 可通过 [`PUT /v1/ai/device/:device_id/role`](api-reference.md#put-v1aidevicedevice_idrole) 给某台设备绑角色
-- 解绑后设备回退到默认角色
+- 解除角色绑定后，仍绑定用户的设备回退到默认角色
 - 设备每次调 [`GET /v1/ai/token`](api-reference.md#get-v1aitoken) 时，服务端都会重新计算当前生效角色
 
 设备端按以下方式处理角色：
 
 - 每次开启 AI 对话前都重新调一次 [`/v1/ai/token`](api-reference.md#get-v1aitoken)
 - 不要长期缓存 `peer_id` / `role_id`
+
+设备主人和有效分享访客均可查看 [AI 对话记录](api-reference.md#会话记录)的列表和详情，仅设备主人可删除会话。
 
 ---
 
