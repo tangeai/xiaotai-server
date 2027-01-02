@@ -132,6 +132,70 @@ func checkCount(t *testing.T, db *sqlx.DB, want int, q string, args ...any) {
 	}
 }
 
+func TestTodayBindingsAgainstReplay(t *testing.T) {
+	for _, zone := range []string{"+00:00", "+08:00"} {
+		for _, loc := range []*time.Location{time.UTC, tz.Beijing} {
+			t.Run(zone+"/"+loc.String(), func(t *testing.T) {
+				const date = "2011-08-15"
+				db := rollupDB(t, zone, loc, date, date)
+				// Keep fixtures on one session, independent of unrelated bindings
+				// and historical logs left by other integration packages.
+				db.SetMaxOpenConns(1)
+				db.MustExec("CREATE TEMPORARY TABLE today_bind LIKE device_bind")
+				db.MustExec("ALTER TABLE today_bind RENAME TO device_bind")
+				db.MustExec("CREATE TEMPORARY TABLE today_log LIKE device_bind_log")
+				db.MustExec("ALTER TABLE today_log RENAME TO device_bind_log")
+				start, _ := time.ParseInLocation(time.DateOnly, date, tz.Beijing)
+				end := start.AddDate(0, 0, 1)
+				wall := time.UTC
+				if zone == "+08:00" {
+					wall = tz.Beijing
+				}
+				stamp := func(at time.Time) string { return at.In(wall).Format(time.DateTime) }
+				ctx := context.Background()
+				store := NewRollup(db)
+				empty, err := store.TodayBindings(ctx, start)
+				if err != nil || empty.Binds != 0 || empty.Unbinds != 0 || empty.BoundDevices != 0 || empty.Owners != 0 {
+					t.Fatal(empty, err)
+				}
+				db.MustExec(`INSERT INTO device_bind_log(device_id,user_id,action,created_at)
+ WITH RECURSIVE nums AS (SELECT 1 n UNION ALL SELECT n+1 FROM nums WHERE n<1000)
+ SELECT 'old',1,2,'2010-01-01' FROM nums`)
+				db.MustExec(`INSERT INTO device_bind_log(device_id,user_id,action,created_at) VALUES
+ ('a',1,1,?),('b',1,1,?),('a',1,2,?),('a',2,1,?),('c',2,1,?),('d',3,1,?),('d',3,2,?),('a',2,2,?)`,
+					stamp(start.Add(-time.Second)), stamp(start), stamp(start), stamp(start),
+					stamp(start.Add(time.Hour)), stamp(start.Add(time.Hour)), stamp(end.Add(-time.Second)), stamp(end))
+				db.MustExec("INSERT INTO device_bind(device_id,user_id) VALUES ('a',2),('b',1),('c',2),('d',0)")
+				got, err := store.TodayBindings(ctx, start.UTC())
+				if err != nil {
+					t.Fatal(err)
+				}
+				r := admin.NewAnalyticsRollup(store, admincache.NewActivityReader(nil), rollupLocator(false))
+				if err := r.Backfill(ctx, date, date, true); err != nil {
+					t.Fatal(err)
+				}
+				var replay [4]int
+				if err := db.QueryRow("SELECT eod_bound_devices,bound_users,binds_count,unbinds_count FROM admin_stats_daily_overview WHERE stat_date=?", date).Scan(&replay[0], &replay[1], &replay[2], &replay[3]); err != nil {
+					t.Fatal(err)
+				}
+				current := [4]int{got.BoundDevices, got.Owners, got.Binds, got.Unbinds}
+				t.Logf("bound, owners, binds, unbinds: current=%v replay=%v", current, replay)
+				if current != replay || replay != [4]int{3, 2, 4, 2} {
+					t.Fatal("binding totals differ")
+				}
+				var plan string
+				if err := db.Get(&plan, "EXPLAIN ANALYZE "+todayBindingActions, stamp(start), stamp(end)); err != nil {
+					t.Fatal(err)
+				}
+				t.Log(plan)
+				if !strings.Contains(plan, "idx_bind_log_created_action") || !strings.Contains(strings.ToLower(plan), "range scan") {
+					t.Fatal("daily actions must use the time range index")
+				}
+			})
+		}
+	}
+}
+
 func TestRollupTimezones(t *testing.T) {
 	for _, zone := range []string{"+00:00", "+08:00"} {
 		for _, loc := range []*time.Location{time.UTC, tz.Beijing} {

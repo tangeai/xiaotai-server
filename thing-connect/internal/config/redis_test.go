@@ -9,6 +9,8 @@ import (
 func TestRedisValidate(t *testing.T) {
 	for _, cfg := range []RedisCfg{
 		{}, {Addr: "redis:6379", DB: 1, PoolSize: 4, MinIdleConns: 4},
+		{Password: "data-secret", DB: 0},
+		{MasterName: "primary", SentinelAddrs: []string{"a:1"}, DB: 1, Password: "data-secret", SentinelPassword: "sentinel-secret"},
 		{MasterName: "primary", SentinelAddrs: []string{"sentinel-1.local:26379", "127.0.0.1:1", "[::1]:65535"}},
 	} {
 		if err := cfg.Validate(); err != nil {
@@ -16,6 +18,8 @@ func TestRedisValidate(t *testing.T) {
 		}
 	}
 	invalid := []RedisCfg{
+		{DB: -1}, {DB: -1, MasterName: "primary", SentinelAddrs: []string{"a:1"}},
+		{SentinelPassword: "sentinel-secret"}, {Addr: "local:6379", SentinelPassword: " "},
 		{MasterName: "primary"}, {SentinelAddrs: []string{"a:1"}},
 		{MasterName: " ", SentinelAddrs: []string{"a:1"}},
 		{Addr: "local:6379", MasterName: "primary", SentinelAddrs: []string{"a:1"}},
@@ -25,9 +29,12 @@ func TestRedisValidate(t *testing.T) {
 		invalid = append(invalid, RedisCfg{MasterName: "primary", SentinelAddrs: []string{"a:1", addr}})
 	}
 	for i, cfg := range invalid {
-		cfg.Password, cfg.SentinelPassword = "data-secret", "sentinel-secret"
+		cfg.Password = "data-secret"
+		if cfg.MasterName != "" {
+			cfg.SentinelPassword = "sentinel-secret"
+		}
 		err := cfg.Validate()
-		if err == nil || strings.Contains(err.Error(), cfg.Password) || strings.Contains(err.Error(), cfg.SentinelPassword) {
+		if err == nil || strings.Contains(err.Error(), cfg.Password) || strings.Contains(err.Error(), "sentinel-secret") {
 			t.Errorf("invalid Redis case %d accepted or leaked credentials", i)
 		}
 	}

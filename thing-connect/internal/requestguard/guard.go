@@ -116,7 +116,7 @@ func Classify(r *http.Request) string {
 		case "/v1/user/device/watch":
 			return "token"
 		// Captcha, messaging providers and WeChat exchanges can block on remote I/O.
-		case "/v1/user/send-code", "/v1/user/reset-password", "/v1/user/password-reset/send-code", "/v1/user/login",
+		case "/v1/user/send-code", "/v1/user/password-reset/send-code", "/v1/user/login",
 			"/v1/user/phone/send-code", "/v1/user/phone/password-reset/send-code", "/v1/user/phone/login",
 			"/v1/voip/device/call", "/v1/voip/user/sn-ticket", "/v1/voip/user/wechat-mini-login",
 			"/v1/push/internal/events", "/v1/push/user/subscriptions", "/v1/push/user/device-subscriptions":
@@ -127,7 +127,7 @@ func Classify(r *http.Request) string {
 	case "/v1/device/token", "/v1/ai/token", "/v1/user/device/rtc-token", "/v1/call/group/device/connect-token":
 		return "token"
 	}
-	if strings.HasPrefix(p, "/v1/ai/") || strings.HasPrefix(p, "/v1/voip/notification/") || strings.HasPrefix(p, "/v1/voip/call/") {
+	if strings.HasPrefix(p, "/v1/ai/") || strings.HasPrefix(p, "/v1/voip/notification/") {
 		return "upstream"
 	}
 	if r.Method == http.MethodGet || r.Method == http.MethodHead {

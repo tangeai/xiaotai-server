@@ -12,9 +12,50 @@ import (
 
 type rollupProbe struct {
 	RollupStore
-	scans   int
-	commits []RollupDay
-	failure string
+	scans      int
+	todayReads int
+	todayErr   error
+	commits    []RollupDay
+	failure    string
+}
+
+func (p *rollupProbe) TodayBindings(context.Context, time.Time) (BindingDay, error) {
+	p.todayReads++
+	return BindingDay{BoundDevices: 7, Owners: 3, Binds: 2, Unbinds: 1}, p.todayErr
+}
+
+func TestTodayRefreshOnly(t *testing.T) {
+	today := time.Date(2025, 1, 3, 0, 0, 0, 0, tz.Beijing)
+	yesterday := today.AddDate(0, 0, -1)
+	ctx := context.Background()
+	p := new(rollupProbe)
+	r := NewAnalyticsRollup(p, p, p)
+	if err := r.runRange(ctx, today, today, today, false, false); err != nil {
+		t.Fatal(err)
+	}
+	if p.scans != 0 || p.todayReads != 1 || len(p.commits) != 1 {
+		t.Fatal(p)
+	}
+	d := p.commits[0]
+	if d.Final || !d.Recent || d.BoundDevices != 7 || d.Owners != 3 || d.Binds != 2 || d.Unbinds != 1 {
+		t.Fatal(d)
+	}
+	// Yesterday is finalized. Filtering to one outstanding day must not
+	// turn a range into a today-only request.
+	if err := r.runRange(ctx, yesterday, today, today, false, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.runRange(ctx, yesterday, yesterday, today, true, false); err != nil {
+		t.Fatal(err)
+	}
+	if p.scans != 2 || p.todayReads != 1 || len(p.commits) != 3 {
+		t.Fatal(p)
+	}
+	p.todayErr = errors.New("private query failure")
+	err := r.runRange(ctx, today, today, today, false, false)
+	if !errors.Is(err, p.todayErr) || p.failure == "" || strings.Contains(p.failure, "private") || p.scans != 2 || len(p.commits) != 3 {
+		t.Fatal(err, p)
+	}
 }
 
 func (p *rollupProbe) Finalized(context.Context, string, string) (map[string]bool, error) {

@@ -22,10 +22,16 @@ type RedisCfg struct {
 }
 
 func (c RedisCfg) Validate() error {
+	if c.DB < 0 {
+		return fmt.Errorf("redis.db must be nonnegative")
+	}
 	if c.PoolSize < 0 || c.MinIdleConns < 0 || (c.PoolSize > 0 && c.MinIdleConns > c.PoolSize) {
 		return fmt.Errorf("redis.pool_size and redis.min_idle_conns must be nonnegative and idle must not exceed an explicit pool size")
 	}
 	if c.MasterName == "" && len(c.SentinelAddrs) == 0 {
+		if c.SentinelPassword != "" {
+			return fmt.Errorf("redis.sentinel_password requires Sentinel")
+		}
 		return nil
 	}
 	if name := strings.TrimSpace(c.MasterName); name == "" || name != c.MasterName || len(c.SentinelAddrs) == 0 {

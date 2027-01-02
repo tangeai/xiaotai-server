@@ -242,9 +242,9 @@ func TestClassifyServiceRoutes(t *testing.T) {
 		"query":  {"GET /v1/recognition/requests", "HEAD /v1/user/device/list", "GET /v1/call/room", "GET /v1/admin/boards/images", "GET /v1/voip/user/contacts"},
 		"upstream": {
 			"GET /v1/ai/roles", "POST /v1/ai/roles", "DELETE /v1/ai/knowledge/files/1", "GET /v1/ai/knowledge/files",
-			"POST /v1/voip/notification/app", "POST /v1/voip/call/start", "POST /v1/voip/device/call",
+			"POST /v1/voip/notification/app", "POST /v1/voip/device/call",
 			"POST /v1/voip/user/sn-ticket", "POST /v1/voip/user/wechat-mini-login",
-			"POST /v1/user/send-code", "POST /v1/user/reset-password", "POST /v1/user/login", "POST /v1/user/password-reset/send-code",
+			"POST /v1/user/send-code", "POST /v1/user/login", "POST /v1/user/password-reset/send-code",
 			"POST /v1/user/phone/login", "POST /v1/user/phone/send-code", "POST /v1/user/phone/password-reset/send-code",
 			"POST /v1/push/internal/events", "POST /v1/push/user/subscriptions", "POST /v1/push/user/device-subscriptions",
 		},

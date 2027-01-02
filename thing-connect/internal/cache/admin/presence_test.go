@@ -3,14 +3,96 @@ package admincache
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
 	"testing"
 	"time"
+
+	"github.com/redis/go-redis/v9"
 
 	"thing-connect/internal/presence"
 	"thing-connect/internal/presence/redisview"
 	"thing-connect/internal/servicestatus"
 	"thing-connect/internal/testenv"
 )
+
+type onlineBatches struct {
+	sizes      []int
+	failSecond bool
+}
+
+func (*onlineBatches) DialHook(next redis.DialHook) redis.DialHook          { return next }
+func (*onlineBatches) ProcessHook(next redis.ProcessHook) redis.ProcessHook { return next }
+func (h *onlineBatches) ProcessPipelineHook(next redis.ProcessPipelineHook) redis.ProcessPipelineHook {
+	return func(ctx context.Context, cmds []redis.Cmder) error {
+		h.sizes = append(h.sizes, len(cmds))
+		for _, cmd := range cmds {
+			if cmd.Name() != "mget" || len(cmd.Args()) > 1001 {
+				return errors.New("unexpected online pipeline command")
+			}
+		}
+		if h.failSecond && len(h.sizes) == 2 {
+			return errors.New("second pipeline failed")
+		}
+		return next(ctx, cmds)
+	}
+}
+
+func TestAdminOnlineBatches(t *testing.T) {
+	cfg := testenv.LoadConfigOrSkip(t, "../../../tests/testdata/config.yaml")
+	client := testenv.OpenRedisOrSkip(t, cfg)
+	defer client.Close()
+	ctx := context.Background()
+	const index = "thingconnect:services:instances"
+	const heartbeat = "thingconnect:service:instance:device-server:admin-batches"
+	now := time.Now().UTC()
+	payload, err := json.Marshal(servicestatus.Instance{
+		Service: "device-server", StartedAt: now.Add(-presence.TTL), LastHeartbeat: now,
+		Dependencies: map[string]string{"mqtt": "healthy", "presence": "healthy", "redis": "healthy"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := make([]string, 12500)
+	keys := []string{heartbeat}
+	pipe := client.Pipeline()
+	pipe.Set(ctx, heartbeat, payload, time.Minute)
+	pipe.SAdd(ctx, index, heartbeat)
+	for i := range ids {
+		ids[i] = fmt.Sprintf("admin-batches-%d", i)
+		if i%2 == 0 {
+			key := "online:sn_" + ids[i]
+			keys = append(keys, key)
+			pipe.Set(ctx, key, "seen", time.Minute)
+		}
+	}
+	defer client.Del(ctx, keys...)
+	defer client.SRem(ctx, index, heartbeat)
+	if _, err := pipe.Exec(ctx); err != nil {
+		t.Fatal(err)
+	}
+	hook := new(onlineBatches)
+	client.AddHook(hook)
+	reader := NewAdminPresenceReader(client)
+	for _, tc := range []struct {
+		size    int
+		batches []int
+	}{{0, nil}, {1, []int{1}}, {2500, []int{3}}, {12500, []int{10, 3}}} {
+		t.Run(fmt.Sprint(tc.size), func(t *testing.T) {
+			hook.sizes = nil
+			n, ok := reader.OnlineCount(ctx, ids[:tc.size])
+			t.Logf("online=%d known=%v MGET batches=%v", n, ok, hook.sizes)
+			if !ok || n != (tc.size+1)/2 || !slices.Equal(hook.sizes, tc.batches) {
+				t.Fatal("wrong online count or pipeline limits")
+			}
+		})
+	}
+	hook.sizes, hook.failSecond = nil, true
+	if n, ok := reader.OnlineCount(ctx, ids); ok || n != 0 || len(hook.sizes) != 2 {
+		t.Fatalf("partial batch result: %d, %v, %v", n, ok, hook.sizes)
+	}
+}
 
 func TestAdminPresenceCoverage(t *testing.T) {
 	cfg := testenv.LoadConfigOrSkip(t, "../../../tests/testdata/config.yaml")

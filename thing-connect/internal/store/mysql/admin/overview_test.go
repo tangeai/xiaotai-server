@@ -3,6 +3,7 @@ package adminmysql
 import (
 	"context"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -17,6 +18,110 @@ import (
 	"thing-connect/internal/testenv"
 	"thing-connect/internal/tz"
 )
+
+// Compare grouped rows and the separate presence IDs to the per-device query
+// still used by the daily hardware archive.
+func checkHardwareGroups(t *testing.T, db *sqlx.DB, v admin.OverviewSnapshot) map[string]admin.OverviewDevice {
+	t.Helper()
+	rows, err := db.Query(hardwareQuery)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	devices := map[string]admin.OverviewDevice{}
+	want := map[[4]string][2]int{}
+	for rows.Next() {
+		var d admin.OverviewDevice
+		if err := rows.Scan(&d.ID, &d.Board, &d.Chip, &d.Firmware, &d.Status, &d.Latest); err != nil {
+			t.Fatal(err)
+		}
+		devices[d.ID] = d
+		key := [4]string{d.Board, d.Chip, d.Firmware, d.Status}
+		counts := want[key]
+		counts[0]++
+		if d.Latest {
+			counts[1]++
+		}
+		want[key] = counts
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	got := map[[4]string][2]int{}
+	for _, g := range v.Groups {
+		got[[4]string{g.Board, g.Chip, g.Firmware, g.Status}] = [2]int{g.Count, g.Latest}
+	}
+	if len(v.Groups) != len(want) || !reflect.DeepEqual(got, want) {
+		t.Fatalf("groups %v want %v", got, want)
+	}
+	ids := slices.Clone(v.DeviceIDs)
+	slices.Sort(ids)
+	if len(ids) != len(devices) || len(slices.Compact(ids)) != len(devices) {
+		t.Fatal("presence ID count mismatch")
+	}
+	for _, id := range ids {
+		if _, ok := devices[id]; !ok {
+			t.Fatal("unexpected presence ID")
+		}
+	}
+	return devices
+}
+
+func TestOverviewHardwareGroups(t *testing.T) {
+	cfg := testenv.LoadConfigOrSkip(t, "../../../../tests/testdata/config.yaml")
+	db := testenv.OpenDBOrSkip(t, cfg)
+	defer db.Close()
+	if err := migrate.MigrateAdmin(db); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	check := func() admin.OverviewSummary {
+		t.Helper()
+		store := NewOverview(db)
+		now := time.Now()
+		v, err := store.Snapshot(ctx, tz.StartOfBeijingWeek(now), now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		checkHardwareGroups(t, db, v)
+		t.Logf("%d device IDs, %d hardware groups", len(v.DeviceIDs), len(v.Groups))
+		summary, err := admin.NewOverviewService(store, reportPresence{}, rollupLocator(false)).Summary(ctx, false)
+		if err != nil || summary.Bound != len(v.DeviceIDs) {
+			t.Fatal(summary, err)
+		}
+		return summary
+	}
+	before := check()
+	if before.Bound == 0 && (before.Hardware.OTA.Coverage != nil || before.Hardware.Boards == nil || len(before.Hardware.Boards) != 0) {
+		t.Fatal(before.Hardware)
+	}
+	defer db.Exec("DELETE FROM device_bind WHERE device_id LIKE 'groups186-%'")
+	defer db.Exec("DELETE FROM device_ota_state WHERE device_id LIKE 'groups186-%'")
+	db.MustExec(`INSERT INTO device_bind(device_id,user_id) VALUES
+ ('groups186-a',1),('groups186-b',1),('groups186-c',2),('groups186-d',2),('groups186-e',2),('groups186-f',2),('groups186-g',0)`)
+	db.MustExec(`INSERT INTO device_ota_state(device_id,board_model,chip_model,current_version,status) VALUES
+ ('groups186-a','board186','chip186','V186','failed'),
+ ('groups186-b','board186','chip186','V186','failed'),
+ ('groups186-c','board186','chip186','v186','failed'),
+ ('groups186-d','board186','chip186','V186','FAILED'),
+ ('groups186-e','other186','CHIP186','v186','verifying')`)
+	after := check()
+	hw := after.Hardware
+	if after.Bound != before.Bound+6 || hw.OTA.Failed != before.Hardware.OTA.Failed+3 || hw.OTA.Progress != before.Hardware.OTA.Progress+1 {
+		t.Fatal(after)
+	}
+	for _, tc := range []struct {
+		items []admin.Breakdown
+		name  string
+		count int
+	}{{hw.Boards, "BOARD186", 4}, {hw.Boards, "OTHER186", 1}, {hw.Chips, "CHIP186", 5}, {hw.Firmware, "V186", 3}, {hw.Firmware, "v186", 2}} {
+		if !slices.ContainsFunc(tc.items, func(b admin.Breakdown) bool {
+			return b.Name == tc.name && b.Count == tc.count && b.Share != nil && *b.Share == float64(b.Count)/float64(after.Bound)
+		}) {
+			t.Fatal(tc)
+		}
+	}
+}
 
 func TestOverviewBoundaries(t *testing.T) {
 	cfg := testenv.LoadConfigOrSkip(t, "../../../../tests/testdata/config.yaml")
@@ -143,7 +248,7 @@ func verifyOverview(t *testing.T, db *sqlx.DB) {
 		t.Fatalf("snapshot %+v", snapshot)
 	}
 	got := map[string]string{}
-	for _, d := range snapshot.Devices {
+	for _, d := range checkHardwareGroups(t, db, snapshot) {
 		got[d.ID] = d.Board
 		if d.ID == "overview175-0" && !d.Latest {
 			t.Errorf("latest %+v", d)
@@ -216,7 +321,7 @@ func TestOverviewProfileFallback(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, d := range v.Devices {
+		for _, d := range checkHardwareGroups(t, db, v) {
 			if d.ID != "ov175profile" {
 				continue
 			}

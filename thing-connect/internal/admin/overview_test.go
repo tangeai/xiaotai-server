@@ -36,7 +36,8 @@ func (f *overviewFixture) Locations(context.Context, time.Time, time.Time) ([]IP
 }
 func (f *overviewFixture) Snapshot(context.Context, time.Time, time.Time) (OverviewSnapshot, error) {
 	f.reads.Add(1)
-	return OverviewSnapshot{OverviewSummary: OverviewSummary{Unbinds: 1}, Devices: []OverviewDevice{{Board: "A", Status: "failed"}, {Board: "A", Status: "rebooting"}, {}}}, nil
+	return OverviewSnapshot{OverviewSummary: OverviewSummary{Unbinds: 1}, DeviceIDs: []string{"a", "b", "c"},
+		Groups: []OverviewHardwareGroup{{Board: "A", Status: "failed", Count: 1}, {Board: "A", Status: "rebooting", Count: 1}, {Count: 1}}}, nil
 }
 func (f *overviewFixture) GeoBuckets(context.Context, string, time.Time, time.Time, time.Time) (map[GeoBucket]int, bool, error) {
 	return nil, false, nil
