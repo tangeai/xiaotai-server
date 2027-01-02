@@ -30,7 +30,7 @@ func TestPutDeviceNameCodePoints(t *testing.T) {
 			names := &deviceNameStore{}
 			server := Server{
 				userSvc: service.NewUserService(names, nil, nil, nil, "", service.ServiceConfig{}),
-				auth:    func(c *gin.Context) { c.Set(ctxUserID, int64(7)) },
+				auth:    func(c *gin.Context) { c.Set("user_id", int64(7)) },
 			}
 			router := gin.New()
 			server.Register(router)

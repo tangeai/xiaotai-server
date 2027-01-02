@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+
 	"thing-connect/internal/cache"
 	"thing-connect/internal/config"
 	"thing-connect/internal/db"
@@ -85,7 +86,7 @@ func main() {
 	if err = router.SetTrustedProxies(cfg.Server.TrustedProxies); err != nil {
 		log.Fatal(err)
 	}
-	router.Use(gin.Recovery(), logging.RequestID("push"), userauth.EnforceState(database, cfg.JWTSecret))
+	router.Use(gin.Recovery(), logging.RequestID("push"), userauth.EnforceState(mysql.NewUserStore(database), cfg.JWTSecret))
 	probes := map[string]servicestatus.DependencyProbe{"database": servicestatus.SQLProbe(database), "redis": servicestatus.RedisProbe(redis)}
 	servicestatus.RegisterHealth(router, probes)
 	handler.Register(router, live.service, cfg.Internal.Key, cfg.JWTSecret)

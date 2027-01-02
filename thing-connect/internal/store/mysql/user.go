@@ -24,6 +24,13 @@ var (
 	_ service.PhoneUserStore = (*userStore)(nil)
 )
 
+func (s *userStore) UserAuthState(ctx context.Context, id int64) (int8, int64, error) {
+	var status int8
+	var revision int64
+	err := s.db.QueryRowContext(ctx, "SELECT status,auth_revision FROM users WHERE id=?", id).Scan(&status, &revision)
+	return status, revision, err
+}
+
 func (s *userStore) GetUserByEmail(ctx context.Context, email string) (*model.User, error) {
 	var u model.User
 	err := s.db.GetContext(ctx, &u, `SELECT u.id,u.email,u.password,u.bind_quota,u.status,u.disabled_at,u.auth_revision,u.created_at,u.updated_at,COALESCE(c.registration_ip,'') registration_ip,COALESCE(c.last_login_ip,'') last_login_ip,c.last_login_at FROM users u LEFT JOIN user_connection c ON c.user_id=u.id WHERE u.email=?`, email)

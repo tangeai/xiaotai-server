@@ -14,6 +14,7 @@ import (
 	"thing-connect/internal/captcha"
 	"thing-connect/internal/deviceprofile"
 	"thing-connect/internal/service"
+	"thing-connect/internal/userauth"
 )
 
 type Server struct {
@@ -247,7 +248,7 @@ func (s *Server) postPasswordReset(c *gin.Context) {
 }
 
 func (s *Server) getQuota(c *gin.Context) {
-	q, err := s.userSvc.Quota(c.Request.Context(), currentUserID(c))
+	q, err := s.userSvc.Quota(c.Request.Context(), userauth.UserID(c))
 	if err != nil {
 		apiresp.FromError(c, err)
 		return
@@ -256,7 +257,7 @@ func (s *Server) getQuota(c *gin.Context) {
 }
 
 func (s *Server) getDeviceList(c *gin.Context) {
-	list, err := s.userSvc.DeviceList(c.Request.Context(), currentUserID(c), s.online)
+	list, err := s.userSvc.DeviceList(c.Request.Context(), userauth.UserID(c), s.online)
 	if err != nil {
 		apiresp.FromError(c, err)
 		return
@@ -286,7 +287,7 @@ func (s *Server) putDeviceName(c *gin.Context) {
 		return
 	}
 	if err := s.userSvc.UpdateDeviceName(
-		c.Request.Context(), currentUserID(c), req.DeviceID, req.DeviceName,
+		c.Request.Context(), userauth.UserID(c), req.DeviceID, req.DeviceName,
 	); err != nil {
 		apiresp.FromError(c, err)
 		return

@@ -11,6 +11,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/golang-jwt/jwt/v5"
+
 	roomapp "thing-connect/internal/room"
 )
 
@@ -78,6 +79,15 @@ func TestIntercomHTTPIdentityAndCredentialBoundary(t *testing.T) {
 		t.Fatal("public response exposed private fields or was cacheable")
 	}
 	prior := f.calls
+	for _, claims := range []jwt.MapClaims{
+		{"device_id": "tmp_12345678"},
+		{"device_id": "jwt-device", "user_id": nil},
+	} {
+		w = request("POST", "/v1/call/group/device/create", token(claims), `{}`)
+		if w.Code != 401 || f.calls != prior {
+			t.Fatal("invalid device reached group service")
+		}
+	}
 	w = request("POST", "/v1/call/group/device/connect-token", user, `{}`)
 	if w.Code != http.StatusUnauthorized || f.calls != prior {
 		t.Fatal("user token reached device credential service")

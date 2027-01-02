@@ -11,6 +11,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"thing-connect/call-server/apiresp"
+	"thing-connect/internal/userauth"
 	"thing-connect/internal/voip"
 )
 
@@ -81,7 +82,7 @@ func (s *Server) requireSharedContactDevice(c *gin.Context, device string, user 
 // GET /v1/call/user/contacts?device_id=xxx — full contact list for one of the
 // current user's devices, including display names for visible device contacts.
 func (s *Server) getUserContacts(c *gin.Context) {
-	userID := currentUserID(c)
+	userID := userauth.UserID(c)
 	deviceID := c.Query("device_id")
 	if deviceID == "" {
 		apiresp.Fail(c, apiresp.ErrBadParam, "缺少 device_id")
@@ -177,7 +178,7 @@ func (s *Server) getUserContacts(c *gin.Context) {
 // GET /v1/call/user/contacts/pending — requests awaiting approval on any of
 // this user's devices (i.e. this user's device is the non-initiating side).
 func (s *Server) getUserContactsPending(c *gin.Context) {
-	userID := currentUserID(c)
+	userID := userauth.UserID(c)
 	ctx := c.Request.Context()
 
 	ids, err := s.userDeviceIDs(ctx, userID)
@@ -220,7 +221,7 @@ type userContactRequestBody struct {
 
 // POST /v1/call/user/contacts/request
 func (s *Server) postUserContactRequest(c *gin.Context) {
-	userID := currentUserID(c)
+	userID := userauth.UserID(c)
 	var body userContactRequestBody
 	if err := c.ShouldBindJSON(&body); err != nil || body.DeviceID == "" || body.TargetDeviceID == "" {
 		apiresp.Fail(c, apiresp.ErrBadParam, "缺少 device_id 或 target_device_id")
@@ -291,7 +292,7 @@ type userContactRespondBody struct {
 
 // POST /v1/call/user/contacts/respond
 func (s *Server) postUserContactRespond(c *gin.Context) {
-	userID := currentUserID(c)
+	userID := userauth.UserID(c)
 	var body userContactRespondBody
 	if err := c.ShouldBindJSON(&body); err != nil || body.ID == 0 || (body.Action != "accept" && body.Action != "reject") {
 		apiresp.Fail(c, apiresp.ErrBadParam, "缺少 id，或 action 不是 accept/reject")
@@ -343,7 +344,7 @@ type userRemarkBody struct {
 
 // PUT /v1/call/user/contacts/remark
 func (s *Server) putUserContactRemark(c *gin.Context) {
-	userID := currentUserID(c)
+	userID := userauth.UserID(c)
 	var body userRemarkBody
 	if err := c.ShouldBindJSON(&body); err != nil || body.DeviceID == "" || body.PeerID == "" {
 		apiresp.Fail(c, apiresp.ErrBadParam, "缺少 device_id 或 peer_id")
@@ -385,7 +386,7 @@ func (s *Server) putUserContactRemark(c *gin.Context) {
 
 // DELETE /v1/call/user/contacts/:id
 func (s *Server) deleteUserContact(c *gin.Context) {
-	userID := currentUserID(c)
+	userID := userauth.UserID(c)
 	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
 	if err != nil || id <= 0 {
 		apiresp.Fail(c, apiresp.ErrBadParam, "id 格式错误")

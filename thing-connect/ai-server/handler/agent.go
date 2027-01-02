@@ -25,6 +25,7 @@ import (
 	"thing-connect/internal/model"
 	"thing-connect/internal/store"
 	"thing-connect/internal/tirtcapi"
+	"thing-connect/internal/userauth"
 )
 
 // AgentHandler handles role CRUD (proxied to tange cloud) and device-role binding.
@@ -154,7 +155,7 @@ func (h *AgentHandler) SetDeviceRoleSummary(summary *ai.DeviceRoleSummary) { h.r
 
 // Register mounts agent routes under the gin engine (authenticated group).
 func (h *AgentHandler) Register(r *gin.Engine, jwtSecret string) {
-	auth := r.Group("/v1/ai", JWTAuth(jwtSecret))
+	auth := r.Group("/v1/ai", userauth.Middleware(jwtSecret))
 
 	// Role CRUD (proxy to tange cloud)
 	auth.GET("/roles", h.listRoles)
@@ -253,7 +254,7 @@ func (h *AgentHandler) internalUnbind(c *gin.Context) {
 // ── Role CRUD ──
 
 func (h *AgentHandler) listRoles(c *gin.Context) {
-	userID := currentUserID(c)
+	userID := userauth.UserID(c)
 	runtime := h.active()
 
 	// Query local index for user's role IDs
@@ -269,7 +270,7 @@ func (h *AgentHandler) listRoles(c *gin.Context) {
 }
 
 func (h *AgentHandler) createRole(c *gin.Context) {
-	userID := currentUserID(c)
+	userID := userauth.UserID(c)
 
 	var input tirtcapi.RoleInput
 	if err := c.ShouldBindJSON(&input); err != nil {
@@ -334,7 +335,7 @@ func (h *AgentHandler) getRole(c *gin.Context) {
 	}
 	refs := []ai.PluginRef{}
 	if role.AgentConfig != nil && h.userResourceStore != nil {
-		refs = h.roleFileService(runtime).BoundPluginNames(c.Request.Context(), currentUserID(c), role.AgentConfig.DevicePlugins)
+		refs = h.roleFileService(runtime).BoundPluginNames(c.Request.Context(), userauth.UserID(c), role.AgentConfig.DevicePlugins)
 	}
 	apiresp.OK(c, roleWithPluginRefs{role, refs})
 }
@@ -405,7 +406,7 @@ func validateRoleInput(input tirtcapi.RoleInput) string {
 
 func (h *AgentHandler) deleteRole(c *gin.Context) {
 	roleID := c.Param("id")
-	userID := currentUserID(c)
+	userID := userauth.UserID(c)
 	if roleID == "" {
 		apiresp.BadParam(c, "缺少角色 ID")
 		return
@@ -464,7 +465,7 @@ func (h *AgentHandler) readDefaultRole(c *gin.Context, runtime agentRuntime) {
 		behavior.Voiceprint = rolefiles.PublicDefaultVoiceprint(agent.Voiceprint)
 		visible := func(kind rolefiles.Kind, id string) (bool, error) {
 			shared := slices.ContainsFunc(runtime.defaultResources[string(kind)], func(ref model.ResourceRef) bool { return ref.ID == id })
-			return rolefiles.CanExposeDefaultBinding(c.Request.Context(), h.userResourceStore, currentUserID(c), kind, id, shared)
+			return rolefiles.CanExposeDefaultBinding(c.Request.Context(), h.userResourceStore, userauth.UserID(c), kind, id, shared)
 		}
 		if agent.AliRAG != nil {
 			allowed, err := visible(rolefiles.Knowledge, agent.AliRAG.IndexID)
@@ -533,7 +534,7 @@ func (h *AgentHandler) getDeviceRoleSummary(c *gin.Context) {
 		return
 	}
 	runtime := h.active()
-	name, err := h.roleSummary.Name(c.Request.Context(), c.Param("device_id"), currentUserID(c), runtime.defaultRoleID, func(ctx context.Context, id string) (string, error) {
+	name, err := h.roleSummary.Name(c.Request.Context(), c.Param("device_id"), userauth.UserID(c), runtime.defaultRoleID, func(ctx context.Context, id string) (string, error) {
 		role, err := rolereads.Read(ctx, runtime.api, id)
 		if err != nil {
 			return "", fmt.Errorf("%w: %w", ai.ErrRoleUpstream, err)
@@ -556,7 +557,7 @@ type setRoleReq struct {
 
 func (h *AgentHandler) setDeviceRole(c *gin.Context) {
 	deviceID := c.Param("device_id")
-	userID := currentUserID(c)
+	userID := userauth.UserID(c)
 	if !h.requireOwnedDevice(c, deviceID) {
 		return
 	}
@@ -583,7 +584,7 @@ func (h *AgentHandler) deleteDeviceRole(c *gin.Context) {
 		return
 	}
 
-	if err := h.roles.SetLocal(c.Request.Context(), currentUserID(c), deviceID, ""); err != nil {
+	if err := h.roles.SetLocal(c.Request.Context(), userauth.UserID(c), deviceID, ""); err != nil {
 		roleMutationError(c, err)
 		return
 	}
@@ -609,7 +610,7 @@ func (h *AgentHandler) batchCreateDeviceRoles(c *gin.Context) {
 	if !h.requireOwnedRole(c, req.RoleID) || !h.requireOwnedDevices(c, req.DeviceIDs) {
 		return
 	}
-	if err := h.roles.SetCloud(c.Request.Context(), currentUserID(c), req.DeviceIDs, req.RoleID, false); err != nil {
+	if err := h.roles.SetCloud(c.Request.Context(), userauth.UserID(c), req.DeviceIDs, req.RoleID, false); err != nil {
 		roleMutationError(c, err)
 		return
 	}
@@ -650,7 +651,7 @@ func (h *AgentHandler) batchDeleteDeviceRoles(c *gin.Context) {
 	if !h.requireOwnedDevices(c, req.DeviceIDs) {
 		return
 	}
-	if err := h.roles.SetCloud(c.Request.Context(), currentUserID(c), req.DeviceIDs, req.RoleID, true); err != nil {
+	if err := h.roles.SetCloud(c.Request.Context(), userauth.UserID(c), req.DeviceIDs, req.RoleID, true); err != nil {
 		roleMutationError(c, err)
 		return
 	}
@@ -658,7 +659,7 @@ func (h *AgentHandler) batchDeleteDeviceRoles(c *gin.Context) {
 }
 
 func (h *AgentHandler) requireOwnedRole(c *gin.Context, roleID string) bool {
-	ok, err := h.userRoleStore.ExistsUserRole(c.Request.Context(), currentUserID(c), roleID)
+	ok, err := h.userRoleStore.ExistsUserRole(c.Request.Context(), userauth.UserID(c), roleID)
 	if err != nil {
 		apiresp.Internal(c, err.Error())
 		return false
@@ -671,7 +672,7 @@ func (h *AgentHandler) requireOwnedRole(c *gin.Context, roleID string) bool {
 }
 
 func (h *AgentHandler) requireOwnedDevice(c *gin.Context, deviceID string) bool {
-	ok, err := h.roleStore.UserOwnsDevice(c.Request.Context(), deviceID, currentUserID(c))
+	ok, err := h.roleStore.UserOwnsDevice(c.Request.Context(), deviceID, userauth.UserID(c))
 	if err != nil {
 		apiresp.Internal(c, err.Error())
 		return false
@@ -736,7 +737,7 @@ func (h *AgentHandler) getGlobalMCPTool(c *gin.Context) {
 // ── App MCP Tool Handlers ──
 
 func (h *AgentHandler) listAppMCPTools(c *gin.Context) {
-	userID := currentUserID(c)
+	userID := userauth.UserID(c)
 	items, err := h.listUserResources(c.Request.Context(), userID, model.ResourceTypeMCP)
 	if err != nil {
 		apiresp.Internal(c, err.Error())
@@ -823,7 +824,7 @@ func (h *AgentHandler) canAccess(ctx context.Context, userID int64, typ, id stri
 }
 
 func (h *AgentHandler) createAppMCPTool(c *gin.Context) {
-	userID := currentUserID(c)
+	userID := userauth.UserID(c)
 	var req tirtcapi.AppMCPToolCreateRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		apiresp.BadParamError(c, err)
@@ -860,7 +861,7 @@ func (h *AgentHandler) getAppMCPTool(c *gin.Context) {
 		apiresp.BadParam(c, "缺少 id")
 		return
 	}
-	userID := currentUserID(c)
+	userID := userauth.UserID(c)
 	owned, err := h.userResourceStore.Exists(c.Request.Context(), userID, model.ResourceTypeMCP, id)
 	if err != nil {
 		apiresp.Internal(c, err.Error())
@@ -895,7 +896,7 @@ func (h *AgentHandler) getAppMCPTool(c *gin.Context) {
 }
 
 func (h *AgentHandler) updateAppMCPTool(c *gin.Context) {
-	userID := currentUserID(c)
+	userID := userauth.UserID(c)
 	id := c.Param("id")
 	if id == "" {
 		apiresp.BadParam(c, "缺少 id")
@@ -922,7 +923,7 @@ func (h *AgentHandler) updateAppMCPTool(c *gin.Context) {
 }
 
 func (h *AgentHandler) deleteAppMCPTool(c *gin.Context) {
-	userID := currentUserID(c)
+	userID := userauth.UserID(c)
 	id := c.Param("id")
 	if id == "" {
 		apiresp.BadParam(c, "缺少 id")
@@ -942,7 +943,7 @@ func (h *AgentHandler) deleteAppMCPTool(c *gin.Context) {
 // ── Device Plugin Handlers ──
 
 func (h *AgentHandler) listPlugins(c *gin.Context) {
-	userID := currentUserID(c)
+	userID := userauth.UserID(c)
 	items, err := h.listUserResources(c.Request.Context(), userID, model.ResourceTypeDevicePlugin)
 	if err != nil {
 		apiresp.Internal(c, err.Error())
@@ -952,7 +953,7 @@ func (h *AgentHandler) listPlugins(c *gin.Context) {
 }
 
 func (h *AgentHandler) createPlugin(c *gin.Context) {
-	userID := currentUserID(c)
+	userID := userauth.UserID(c)
 	var req tirtcapi.DevicePluginCreateRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		apiresp.BadParamError(c, err)
@@ -989,7 +990,7 @@ func (h *AgentHandler) getPlugin(c *gin.Context) {
 		apiresp.BadParam(c, "缺少 id")
 		return
 	}
-	userID := currentUserID(c)
+	userID := userauth.UserID(c)
 	if ok, err := h.canAccess(c.Request.Context(), userID, model.ResourceTypeDevicePlugin, id); err != nil {
 		apiresp.Internal(c, err.Error())
 		return
@@ -1010,7 +1011,7 @@ func (h *AgentHandler) getPlugin(c *gin.Context) {
 }
 
 func (h *AgentHandler) updatePlugin(c *gin.Context) {
-	userID := currentUserID(c)
+	userID := userauth.UserID(c)
 	id := c.Param("id")
 	if id == "" {
 		apiresp.BadParam(c, "缺少 id")
@@ -1038,7 +1039,7 @@ func (h *AgentHandler) updatePlugin(c *gin.Context) {
 }
 
 func (h *AgentHandler) deletePlugin(c *gin.Context) {
-	userID := currentUserID(c)
+	userID := userauth.UserID(c)
 	id := c.Param("id")
 	if id == "" {
 		apiresp.BadParam(c, "缺少 id")
@@ -1061,7 +1062,7 @@ func (h *AgentHandler) deletePlugin(c *gin.Context) {
 // ── Knowledge Index Handlers ──
 
 func (h *AgentHandler) listKnowledgeIndexes(c *gin.Context) {
-	userID := currentUserID(c)
+	userID := userauth.UserID(c)
 	items, err := h.listUserResources(c.Request.Context(), userID, model.ResourceTypeKB)
 	if err != nil {
 		apiresp.Internal(c, err.Error())
@@ -1071,7 +1072,7 @@ func (h *AgentHandler) listKnowledgeIndexes(c *gin.Context) {
 }
 
 func (h *AgentHandler) createKnowledgeIndex(c *gin.Context) {
-	userID := currentUserID(c)
+	userID := userauth.UserID(c)
 	var req tirtcapi.CreateKnowledgeIndexRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		apiresp.BadParamError(c, err)
@@ -1108,7 +1109,7 @@ func (h *AgentHandler) getKnowledgeIndex(c *gin.Context) {
 		apiresp.BadParam(c, "缺少 id")
 		return
 	}
-	userID := currentUserID(c)
+	userID := userauth.UserID(c)
 	if ok, err := h.canAccess(c.Request.Context(), userID, model.ResourceTypeKB, id); err != nil {
 		apiresp.Internal(c, err.Error())
 		return
@@ -1129,7 +1130,7 @@ func (h *AgentHandler) getKnowledgeIndex(c *gin.Context) {
 }
 
 func (h *AgentHandler) updateKnowledgeIndex(c *gin.Context) {
-	userID := currentUserID(c)
+	userID := userauth.UserID(c)
 	id := c.Param("id")
 	if id == "" {
 		apiresp.BadParam(c, "缺少 id")
@@ -1155,7 +1156,7 @@ func (h *AgentHandler) updateKnowledgeIndex(c *gin.Context) {
 }
 
 func (h *AgentHandler) deleteKnowledgeIndex(c *gin.Context) {
-	userID := currentUserID(c)
+	userID := userauth.UserID(c)
 	id := c.Param("id")
 	if id == "" {
 		apiresp.BadParam(c, "缺少 id")
@@ -1180,7 +1181,7 @@ func (h *AgentHandler) listKnowledgeDocuments(c *gin.Context) {
 		apiresp.BadParam(c, "缺少知识库 ID")
 		return
 	}
-	userID := currentUserID(c)
+	userID := userauth.UserID(c)
 	if ok, err := h.canAccess(c.Request.Context(), userID, model.ResourceTypeKB, indexID); err != nil {
 		apiresp.Internal(c, err.Error())
 		return
@@ -1200,7 +1201,7 @@ func (h *AgentHandler) listKnowledgeDocuments(c *gin.Context) {
 // ── Knowledge File Handlers ──
 
 func (h *AgentHandler) listKnowledgeFiles(c *gin.Context) {
-	userID := currentUserID(c)
+	userID := userauth.UserID(c)
 	ownedRows, err := h.userResourceStore.List(
 		c.Request.Context(), userID, model.ResourceTypeKBFile)
 	if err != nil {
@@ -1233,7 +1234,7 @@ func (h *AgentHandler) listKnowledgeFiles(c *gin.Context) {
 }
 
 func (h *AgentHandler) uploadKnowledgeFile(c *gin.Context) {
-	userID := currentUserID(c)
+	userID := userauth.UserID(c)
 	file, header, err := c.Request.FormFile("file")
 	if err != nil {
 		apiresp.BadParam(c, "缺少上传文件")
@@ -1283,7 +1284,7 @@ func (h *AgentHandler) uploadKnowledgeFile(c *gin.Context) {
 }
 
 func (h *AgentHandler) deleteKnowledgeFile(c *gin.Context) {
-	userID := currentUserID(c)
+	userID := userauth.UserID(c)
 	id := c.Param("id")
 	if id == "" {
 		apiresp.BadParam(c, "缺少 id")
@@ -1367,7 +1368,7 @@ func (h *AgentHandler) getRoleCards(c *gin.Context) {
 	}
 	version := h.runtime.Load()
 	runtime := h.active()
-	cards, err := h.roleSummary.Cards(c.Request.Context(), currentUserID(c), devices, runtime.defaultRoleID, func(ctx context.Context, ids []string) map[string]string {
+	cards, err := h.roleSummary.Cards(c.Request.Context(), userauth.UserID(c), devices, runtime.defaultRoleID, func(ctx context.Context, ids []string) map[string]string {
 		return rolereads.Names(ctx, runtime.api, ids)
 	}, func() bool { return version == h.runtime.Load() })
 	if err != nil {

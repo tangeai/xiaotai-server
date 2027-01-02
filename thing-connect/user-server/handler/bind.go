@@ -10,6 +10,7 @@ import (
 	"thing-connect/internal/apiresp"
 	"thing-connect/internal/bindlimit"
 	"thing-connect/internal/model"
+	"thing-connect/internal/userauth"
 )
 
 type bindReq struct {
@@ -22,7 +23,7 @@ func (s *Server) postBind(c *gin.Context) {
 		apiresp.BadParamError(c, err)
 		return
 	}
-	deviceID, err := s.bindSvc.Bind(c.Request.Context(), currentUserID(c), req.Code)
+	deviceID, err := s.bindSvc.Bind(c.Request.Context(), userauth.UserID(c), req.Code)
 	if err != nil {
 		writeBindError(c, err)
 		return
@@ -44,7 +45,7 @@ func (s *Server) postBindByDeviceID(c *gin.Context) {
 		return
 	}
 	fp := model.Fingerprint{MAC: req.MAC, ChipUID: req.ChipUID, DeviceRand: req.DeviceRand}
-	if err := s.bindSvc.BindByDeviceID(c.Request.Context(), currentUserID(c), req.DeviceID, fp); err != nil {
+	if err := s.bindSvc.BindByDeviceID(c.Request.Context(), userauth.UserID(c), req.DeviceID, fp); err != nil {
 		writeBindError(c, err)
 		return
 	}
@@ -70,7 +71,7 @@ func (s *Server) deleteReset(c *gin.Context) {
 		return
 	}
 	deviceID := req.DeviceID
-	if err := s.bindSvc.ResetWithCleanup(c.Request.Context(), deviceID, currentUserID(c), s.cleanupTargets); err != nil {
+	if err := s.bindSvc.ResetWithCleanup(c.Request.Context(), deviceID, userauth.UserID(c), s.cleanupTargets); err != nil {
 		apiresp.FromError(c, err)
 		return
 	}

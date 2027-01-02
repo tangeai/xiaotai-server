@@ -6,14 +6,15 @@ import (
 	"net/http"
 	"sync"
 
+	"github.com/gin-gonic/gin"
+
 	"thing-connect/internal/apiresp"
 	"thing-connect/internal/deviceprofile"
 	"thing-connect/internal/devicewatch"
 	"thing-connect/internal/playercontrols"
 	"thing-connect/internal/service"
 	"thing-connect/internal/tirtcapi"
-
-	"github.com/gin-gonic/gin"
+	"thing-connect/internal/userauth"
 )
 
 var tirtcAppID string
@@ -39,7 +40,7 @@ func (s *Server) getRtcToken(c *gin.Context) {
 		return
 	}
 
-	userID := currentUserID(c)
+	userID := userauth.UserID(c)
 	tirtcMu.RLock()
 	appID, accessKeyID, secretKeyID, endpoint := tirtcAppID, tirtcAccessKeyID, tirtcSecretKeyID, tirtcEndpoint
 	tirtcMu.RUnlock()
@@ -109,7 +110,7 @@ func RegisterDeviceWatch(r *gin.Engine, auth gin.HandlerFunc, watch *devicewatch
 			return
 		}
 		ctx := c.Request.Context()
-		access, err := watch.Open(ctx, input.Device, currentUserID(c))
+		access, err := watch.Open(ctx, input.Device, userauth.UserID(c))
 		if errors.Is(err, devicewatch.ErrDenied) {
 			apiresp.Fail(c, http.StatusForbidden, 40300, "当前账号无权查看该设备")
 			return

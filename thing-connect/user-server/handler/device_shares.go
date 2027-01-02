@@ -11,6 +11,7 @@ import (
 
 	"thing-connect/internal/apiresp"
 	"thing-connect/internal/deviceshare"
+	"thing-connect/internal/userauth"
 )
 
 func RegisterDeviceShares(r *gin.Engine, auth gin.HandlerFunc, shares *deviceshare.Service) {
@@ -18,7 +19,7 @@ func RegisterDeviceShares(r *gin.Engine, auth gin.HandlerFunc, shares *devicesha
 		c.Header("Cache-Control", "no-store")
 	}, auth)
 	group.GET("", func(c *gin.Context) {
-		rows, err := shares.ReceivedDevices(c.Request.Context(), currentUserID(c))
+		rows, err := shares.ReceivedDevices(c.Request.Context(), userauth.UserID(c))
 		shareResult(c, rows, err)
 	})
 	group.GET("/manage", func(c *gin.Context) {
@@ -27,7 +28,7 @@ func RegisterDeviceShares(r *gin.Engine, auth gin.HandlerFunc, shares *devicesha
 			apiresp.BadParam(c, "设备 ID 无效")
 			return
 		}
-		rows, err := shares.ManageDevice(c.Request.Context(), currentUserID(c), device)
+		rows, err := shares.ManageDevice(c.Request.Context(), userauth.UserID(c), device)
 		shareResult(c, rows, err)
 	})
 	group.POST("/invites", func(c *gin.Context) {
@@ -37,7 +38,7 @@ func RegisterDeviceShares(r *gin.Engine, auth gin.HandlerFunc, shares *devicesha
 		if !shareBody(c, &request) {
 			return
 		}
-		invite, err := shares.CreateInvite(c.Request.Context(), currentUserID(c), request.DeviceID)
+		invite, err := shares.CreateInvite(c.Request.Context(), userauth.UserID(c), request.DeviceID)
 		shareResult(c, invite, err)
 	})
 	group.POST("/preview", func(c *gin.Context) {
@@ -47,7 +48,7 @@ func RegisterDeviceShares(r *gin.Engine, auth gin.HandlerFunc, shares *devicesha
 		if !shareBody(c, &request) {
 			return
 		}
-		preview, err := shares.PreviewInvite(c.Request.Context(), currentUserID(c), request.Token)
+		preview, err := shares.PreviewInvite(c.Request.Context(), userauth.UserID(c), request.Token)
 		shareResult(c, preview, err)
 	})
 	group.POST("/claim", func(c *gin.Context) {
@@ -57,22 +58,22 @@ func RegisterDeviceShares(r *gin.Engine, auth gin.HandlerFunc, shares *devicesha
 		if !shareBody(c, &request) {
 			return
 		}
-		id, err := shares.ClaimInvite(c.Request.Context(), currentUserID(c), request.Token)
+		id, err := shares.ClaimInvite(c.Request.Context(), userauth.UserID(c), request.Token)
 		shareResult(c, gin.H{"share_id": strconv.FormatInt(id, 10)}, err)
 	})
 	group.DELETE("/invites/:id", func(c *gin.Context) {
 		if id := shareID(c); id > 0 {
-			shareResult(c, nil, shares.CancelInvite(c.Request.Context(), currentUserID(c), id))
+			shareResult(c, nil, shares.CancelInvite(c.Request.Context(), userauth.UserID(c), id))
 		}
 	})
 	group.DELETE("/grants/:id", func(c *gin.Context) {
 		if id := shareID(c); id > 0 {
-			shareResult(c, nil, shares.RevokeShare(c.Request.Context(), currentUserID(c), id))
+			shareResult(c, nil, shares.RevokeShare(c.Request.Context(), userauth.UserID(c), id))
 		}
 	})
 	group.DELETE("/received/:id", func(c *gin.Context) {
 		if id := shareID(c); id > 0 {
-			shareResult(c, nil, shares.LeaveShare(c.Request.Context(), currentUserID(c), id))
+			shareResult(c, nil, shares.LeaveShare(c.Request.Context(), userauth.UserID(c), id))
 		}
 	})
 }

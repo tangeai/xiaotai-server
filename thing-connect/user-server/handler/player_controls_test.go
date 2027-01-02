@@ -19,6 +19,7 @@ import (
 	"thing-connect/internal/store/mysql"
 	"thing-connect/internal/store/mysql/migrate"
 	"thing-connect/internal/testenv"
+	"thing-connect/internal/userauth"
 )
 
 func TestControlsRequestDecode(t *testing.T) {
@@ -56,7 +57,7 @@ func TestControlsRequestDecode(t *testing.T) {
 
 func TestControlsRequireLogin(t *testing.T) {
 	r := gin.New()
-	RegisterPlayerControls(r, JWTAuth("fixture", nil, nil, nil), nil)
+	RegisterPlayerControls(r, userauth.Middleware("fixture"), nil)
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, httptest.NewRequest("PUT", "/v1/user/device/player-controls", nil))
 	if w.Code != 401 {
@@ -96,7 +97,7 @@ func TestPlayerControlsLifecycle(t *testing.T) {
 	controls := playercontrols.New(mysql.NewPlayerControls(db), profile)
 	r := gin.New()
 	user := owner
-	auth := func(c *gin.Context) { c.Set(ctxUserID, user) }
+	auth := func(c *gin.Context) { c.Set("user_id", user) }
 	RegisterPlayerControls(r, auth, controls)
 	defer SetTirtcCredentials(tirtcAppID, tirtcAccessKeyID, tirtcSecretKeyID, tirtcEndpoint)
 	SetTirtcCredentials("app", "fixture", "fixture", "fixture")

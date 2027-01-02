@@ -10,18 +10,18 @@ import (
 
 	"thing-connect/device-server/ttsdata"
 	"thing-connect/internal/apiresp"
+	"thing-connect/internal/bearer"
 	"thing-connect/internal/service"
 )
 
 func (s *Server) getTTS(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
 
-	auth := c.GetHeader("Authorization")
-	if !strings.HasPrefix(auth, "Bearer ") || strings.TrimPrefix(auth, "Bearer ") == "" {
+	token := bearer.Token(c)
+	if token == "" {
 		apiresp.Unauthorized(c)
 		return
 	}
-	token := strings.TrimPrefix(auth, "Bearer ")
 
 	code := strings.TrimSpace(c.Query("code"))
 	if code == "" {

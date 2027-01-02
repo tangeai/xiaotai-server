@@ -159,6 +159,7 @@ func TestSharedDeviceWeChatAuthorization(t *testing.T) {
 	s.Register(router)
 	jwtFor := func(claims jwt.MapClaims) string {
 		t.Helper()
+		claims["exp"] = time.Now().Add(time.Hour).Unix()
 		token, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString([]byte(cfg.JWTSecret))
 		if err != nil {
 			t.Fatal(err)

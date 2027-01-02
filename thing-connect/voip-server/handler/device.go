@@ -14,6 +14,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"thing-connect/internal/cache"
+	"thing-connect/internal/deviceauth"
 	"thing-connect/internal/deviceprofile"
 	"thing-connect/internal/voip"
 	"thing-connect/voip-server/apiresp"
@@ -23,7 +24,7 @@ import (
 
 // postDeviceProfile is the deprecated VoIP-only compatibility adapter.
 func (s *Server) postDeviceProfile(c *gin.Context) {
-	deviceID := currentDeviceID(c)
+	deviceID := deviceauth.DeviceID(c)
 
 	var body json.RawMessage
 	if err := c.ShouldBindJSON(&body); err != nil {
@@ -163,7 +164,7 @@ func (s *Server) listDeviceVoipContacts(ctx context.Context, deviceID string) ([
 // getDeviceVoipContacts returns only mini-program VoIP contacts for the
 // authenticated device. Device-to-device contacts remain in call-server.
 func (s *Server) getDeviceVoipContacts(c *gin.Context) {
-	list, err := s.listDeviceVoipContacts(c.Request.Context(), currentDeviceID(c))
+	list, err := s.listDeviceVoipContacts(c.Request.Context(), deviceauth.DeviceID(c))
 	if err != nil {
 		apiresp.Fail(c, apiresp.ErrInternal, "query contacts: "+err.Error())
 		return
@@ -173,7 +174,7 @@ func (s *Server) getDeviceVoipContacts(c *gin.Context) {
 
 // getDeviceCallers is the legacy response shape kept for deployed devices.
 func (s *Server) getDeviceCallers(c *gin.Context) {
-	list, err := s.listDeviceVoipContacts(c.Request.Context(), currentDeviceID(c))
+	list, err := s.listDeviceVoipContacts(c.Request.Context(), deviceauth.DeviceID(c))
 	if err != nil {
 		apiresp.Fail(c, apiresp.ErrInternal, "query auth: "+err.Error())
 		return
@@ -200,7 +201,7 @@ func (s *Server) postDeviceCall(c *gin.Context) {
 		apiresp.Fail(c, apiresp.ErrBadParam, "请求参数格式错误，请检查必填字段和字段类型")
 		return
 	}
-	if jwtDevID := currentDeviceID(c); jwtDevID != req.DeviceID {
+	if jwtDevID := deviceauth.DeviceID(c); jwtDevID != req.DeviceID {
 		apiresp.Fail(c, apiresp.ErrBadParam, "device_id 与设备登录凭证不一致")
 		return
 	}
@@ -384,7 +385,7 @@ func (s *Server) postDeviceCallEnded(c *gin.Context) {
 		apiresp.Fail(c, apiresp.ErrBadParam, "请提供通话的微信应用和房间编号")
 		return
 	}
-	err := s.sharedRooms.ConfirmEnded(c.Request.Context(), currentDeviceID(c), req.AppID, req.RoomID)
+	err := s.sharedRooms.ConfirmEnded(c.Request.Context(), deviceauth.DeviceID(c), req.AppID, req.RoomID)
 	if err != nil && !errors.Is(err, voip.ErrSharedCallUnavailable) {
 		apiresp.Fail(c, apiresp.ErrInternal, "暂时无法确认微信通话结束")
 		return

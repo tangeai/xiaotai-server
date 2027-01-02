@@ -76,6 +76,19 @@ func TestGetTTSRequiresMatchingTempToken(t *testing.T) {
 	if w := request(mintTempToken(t, secret, "tmp_other")); w.Code != http.StatusNotFound {
 		t.Fatalf("mismatched token status=%d, want 404", w.Code)
 	}
+	for _, claims := range []jwt.MapClaims{
+		{"device_id": clientID},
+		{"device_id": "formal", "exp": time.Now().Add(time.Minute).Unix()},
+		{"device_id": clientID, "user_id": nil, "exp": time.Now().Add(time.Minute).Unix()},
+	} {
+		raw, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString([]byte(secret))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if w := request(raw); w.Code != 401 {
+			t.Fatalf("invalid TTS token got HTTP %d", w.Code)
+		}
+	}
 	w := request(mintTempToken(t, secret, clientID))
 	if w.Code != http.StatusOK {
 		t.Fatalf("matching token status=%d body=%s", w.Code, w.Body.String())
@@ -88,5 +101,23 @@ func TestGetTTSRequiresMatchingTempToken(t *testing.T) {
 	}
 	if !bytes.HasPrefix(w.Body.Bytes(), []byte("RIFF")) {
 		t.Fatal("WAV response is missing RIFF header")
+	}
+}
+
+func TestTTSRequiresBearerBeforeCodeValidation(t *testing.T) {
+	r := gin.New()
+	NewServer(service.NewDeviceService(nil, &handlerTTSCache{}, "fixture", service.DefaultServiceConfig())).Register(r)
+	raw := mintTempToken(t, "fixture", "tmp_test")
+	for _, header := range []string{"", "Bearer ", raw, "Basic " + raw, "Token " + raw, "bearer " + raw} {
+		for _, query := range []string{"", "?code=bad", "?code=123456"} {
+			req := httptest.NewRequest(http.MethodGet, "/v1/device/tts"+query, nil)
+			req.Header.Set("Authorization", header)
+			w := httptest.NewRecorder()
+			r.ServeHTTP(w, req)
+			var body struct{ Code int }
+			if json.Unmarshal(w.Body.Bytes(), &body) != nil || w.Code != 401 || body.Code != 401 {
+				t.Errorf("invalid TTS credentials: HTTP %d code %d", w.Code, body.Code)
+			}
+		}
 	}
 }

@@ -6,12 +6,12 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/golang-jwt/jwt/v5"
+
 	"thing-connect/internal/apiresp"
+	"thing-connect/internal/deviceauth"
 	"thing-connect/internal/deviceprofile"
 )
 
@@ -67,24 +67,8 @@ func RegisterDeviceProfile(r *gin.Engine, reporter ProfileReporter, secret strin
 }
 
 func deviceIdentity(c *gin.Context, secret string) (string, bool) {
-	auth := c.GetHeader("Authorization")
-	if !strings.HasPrefix(auth, "Bearer ") {
-		apiresp.Unauthorized(c)
-		return "", false
-	}
-	token, err := jwt.Parse(strings.TrimPrefix(auth, "Bearer "), func(*jwt.Token) (any, error) { return []byte(secret), nil }, jwt.WithValidMethods([]string{"HS256"}), jwt.WithExpirationRequired())
-	if err != nil || !token.Valid {
-		apiresp.Unauthorized(c)
-		return "", false
-	}
-	claims, ok := token.Claims.(jwt.MapClaims)
-	if !ok {
-		apiresp.Unauthorized(c)
-		return "", false
-	}
-	_, hasUserClaim := claims["user_id"]
-	deviceID, _ := claims["device_id"].(string)
-	if deviceID == "" || len(deviceID) > 64 || strings.HasPrefix(deviceID, "tmp_") || hasUserClaim {
+	deviceID, err := deviceauth.FormalFromRequest(c, secret)
+	if err != nil {
 		apiresp.Unauthorized(c)
 		return "", false
 	}

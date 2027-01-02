@@ -10,6 +10,7 @@ import (
 	"thing-connect/internal/ai"
 	"thing-connect/internal/ai/rolereads"
 	"thing-connect/internal/apiresp"
+	"thing-connect/internal/userauth"
 )
 
 func (h *AgentHandler) getDeviceRoleChoices(c *gin.Context) {
@@ -19,7 +20,7 @@ func (h *AgentHandler) getDeviceRoleChoices(c *gin.Context) {
 		return
 	}
 	runtime := h.active()
-	choices, err := h.roleSummary.Choices(c.Request.Context(), c.Param("device_id"), currentUserID(c), runtime.defaultRoleID, func(ctx context.Context, id string) (string, error) {
+	choices, err := h.roleSummary.Choices(c.Request.Context(), c.Param("device_id"), userauth.UserID(c), runtime.defaultRoleID, func(ctx context.Context, id string) (string, error) {
 		role, err := rolereads.Read(ctx, runtime.api, id)
 		if err != nil {
 			return "", fmt.Errorf("%w: %w", ai.ErrRoleUpstream, err)

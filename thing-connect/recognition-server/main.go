@@ -156,7 +156,7 @@ func main() {
 	if e = router.SetTrustedProxies(cfg.Server.TrustedProxies); e != nil {
 		log.Fatal(e)
 	}
-	router.Use(gin.Recovery(), logging.RequestID("recognition"), gin.Logger(), userauth.EnforceState(sqlDB, cfg.JWTSecret))
+	router.Use(gin.Recovery(), logging.RequestID("recognition"), gin.Logger(), userauth.EnforceState(mysqlstore.NewUserStore(sqlDB), cfg.JWTSecret))
 	probes := map[string]servicestatus.DependencyProbe{
 		"database": servicestatus.SQLProbe(sqlDB),
 		"redis":    servicestatus.RedisProbe(rdb),

@@ -27,7 +27,7 @@ func TestCurrentAccountUsesAuthenticatedIdentity(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	reader := &accountReader{}
 	r := gin.New()
-	RegisterAccount(r, func(c *gin.Context) { c.Set(ctxUserID, int64(42)) }, service.NewAccountService(reader))
+	RegisterAccount(r, func(c *gin.Context) { c.Set("user_id", int64(42)) }, service.NewAccountService(reader))
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, httptest.NewRequest("GET", "/v1/user/me?user_id=99", nil))
 	if reader.id != 42 || w.Code != 200 || !strings.Contains(w.Body.String(), `"user_id":42`) || w.Header().Get("Cache-Control") != "no-store" {

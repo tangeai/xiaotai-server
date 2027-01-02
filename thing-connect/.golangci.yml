@@ -17,6 +17,16 @@ linters:
   settings:
     depguard:
       rules:
+        handler-jwt:
+          files:
+            - "**/handler/*.go"
+            - "**/handler/**/*.go"
+            - "**/internal/admin/http.go"
+            - "**/internal/admin/*_http.go"
+            - "!**/*_test.go"
+          deny:
+            - pkg: "github.com/golang-jwt/jwt"
+              desc: "请通过 deviceauth 或 userauth 鉴权"
         # 存量债务，禁止新增，逐步清理
         handler-sql:
           files:
@@ -29,7 +39,6 @@ linters:
             - "!${base-path}/call-server/handler/contact.go"
             - "!${base-path}/call-server/handler/server.go"
             - "!${base-path}/device-server/handler/device.go"
-            - "!${base-path}/user-server/handler/middleware.go"
             - "!${base-path}/voip-server/handler/server.go"
           deny:
             - pkg: "github.com/jmoiron/sqlx$"
@@ -44,7 +53,6 @@ linters:
             - "!${base-path}/internal/admin/recognition_http.go"
             - "!${base-path}/device-server/handler/device.go"
             - "!${base-path}/device-server/handler/device_report_test.go"
-            - "!${base-path}/user-server/handler/middleware.go"
             - "!${base-path}/voip-server/handler/notification_dedupe_test.go"
             - "!${base-path}/voip-server/handler/notify.go"
             - "!${base-path}/voip-server/handler/server.go"

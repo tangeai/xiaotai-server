@@ -12,6 +12,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/redis/go-redis/v9"
 
+	"thing-connect/internal/userauth"
 	"thing-connect/internal/voip"
 	"thing-connect/voip-server/apiresp"
 )
@@ -34,7 +35,7 @@ func (s *Server) userOwnsDevice(ctx context.Context, userID int64, deviceID stri
 }
 
 func (s *Server) requireOwnedDevice(c *gin.Context, deviceID string) bool {
-	owned, err := s.userOwnsDevice(c.Request.Context(), currentUserID(c), deviceID)
+	owned, err := s.userOwnsDevice(c.Request.Context(), userauth.UserID(c), deviceID)
 	if err != nil {
 		apiresp.Fail(c, apiresp.ErrInternal, "check device ownership: "+err.Error())
 		return false
@@ -89,7 +90,7 @@ func (s *Server) postSnTicket(c *gin.Context) {
 		apiresp.Fail(c, apiresp.ErrBadParam, "缺少 device_id")
 		return
 	}
-	userID := currentUserID(c)
+	userID := userauth.UserID(c)
 	grant, err := s.authorizations.GrantForUser(c.Request.Context(), req.DeviceID, userID)
 	if err != nil {
 		writeAuthorizationError(c, err)
@@ -162,7 +163,7 @@ func (s *Server) postWeChatMiniLogin(c *gin.Context) {
 		apiresp.Fail(c, apiresp.ErrWechatAPI, err.Error())
 		return
 	}
-	userID := currentUserID(c)
+	userID := userauth.UserID(c)
 	if err := s.rdb.Set(c.Request.Context(), wxLoginBindingKey(userID, wxAppID), openid, wxLoginBindingTTL).Err(); err != nil {
 		apiresp.Fail(c, apiresp.ErrInternal, "save wechat login: "+err.Error())
 		return
@@ -181,7 +182,7 @@ func (s *Server) postSharedCallTicket(c *gin.Context) {
 		apiresp.Fail(c, apiresp.ErrBadParam, "请填写设备 ID 和微信应用 ID")
 		return
 	}
-	user := currentUserID(c)
+	user := userauth.UserID(c)
 	openid, err := s.currentWeChatOpenID(c.Request.Context(), user, req.WxAppID)
 	if err != nil {
 		if errors.Is(err, redis.Nil) {
@@ -213,7 +214,7 @@ func (s *Server) postUserCancel(c *gin.Context) {
 		apiresp.Fail(c, apiresp.ErrBadParam, "缺少 device_id")
 		return
 	}
-	userID := currentUserID(c)
+	userID := userauth.UserID(c)
 	grant, err := s.authorizations.GrantForUser(c.Request.Context(), req.DeviceID, userID)
 	if err != nil {
 		writeAuthorizationError(c, err)
@@ -261,7 +262,7 @@ func (s *Server) postUserCancel(c *gin.Context) {
 // ── /v1/voip/user/auth-list ──────────────────────────────────────────────────
 
 func (s *Server) getUserAuthList(c *gin.Context) {
-	userID := currentUserID(c)
+	userID := userauth.UserID(c)
 	wxAppID := c.Query("wx_app_id")
 	if wxAppID == "" {
 		wxAppID = s.Config().DefaultVoipAppID()
@@ -290,7 +291,7 @@ func (s *Server) getUserAuthList(c *gin.Context) {
 }
 
 func (s *Server) getUserContactRemark(c *gin.Context) {
-	userID := currentUserID(c)
+	userID := userauth.UserID(c)
 	wxAppID := c.Query("wx_app_id")
 	if wxAppID == "" {
 		wxAppID = s.Config().DefaultVoipAppID()
@@ -360,7 +361,7 @@ func (s *Server) postReportAuth(c *gin.Context) {
 		// device SN before business device names were introduced.
 		deviceName = req.DeviceID
 	}
-	userID := currentUserID(c)
+	userID := userauth.UserID(c)
 	wxAppID := req.WxAppID
 	if wxAppID == "" {
 		wxAppID = s.Config().DefaultVoipAppID()
@@ -412,7 +413,7 @@ func (s *Server) postDeleteAuth(c *gin.Context) {
 		apiresp.Fail(c, apiresp.ErrBadParam, "缺少 device_id 或 wx_open_id")
 		return
 	}
-	userID := currentUserID(c)
+	userID := userauth.UserID(c)
 	wxAppID := req.WxAppID
 	if wxAppID == "" {
 		wxAppID = s.Config().DefaultVoipAppID()

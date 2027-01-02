@@ -15,12 +15,13 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
-	"github.com/golang-jwt/jwt/v5"
 
 	"thing-connect/internal/apiresp"
+	"thing-connect/internal/deviceauth"
 	"thing-connect/internal/devicecard"
 	"thing-connect/internal/objstore"
 	r "thing-connect/internal/recognition"
+	"thing-connect/internal/userauth"
 )
 
 type Service interface {
@@ -45,32 +46,17 @@ type Service interface {
 
 func Register(engine *gin.Engine, secret string, s Service) {
 	g := engine.Group("/v1/recognition", func(c *gin.Context) {
-		h := c.GetHeader("Authorization")
-		if !strings.HasPrefix(h, "Bearer ") {
+		var actor r.Actor
+		if claims, err := userauth.FromRequest(c, secret); err == nil {
+			actor.UserID = claims.UserID
+		} else if id, err := deviceauth.FormalFromRequest(c, secret); err == nil {
+			actor.DeviceID = id
+		} else {
 			apiresp.Unauthorized(c)
 			c.Abort()
 			return
 		}
-		t, e := jwt.Parse(strings.TrimPrefix(h, "Bearer "), func(*jwt.Token) (any, error) { return []byte(secret), nil }, jwt.WithValidMethods([]string{"HS256"}), jwt.WithExpirationRequired())
-		if e != nil || !t.Valid {
-			apiresp.Unauthorized(c)
-			c.Abort()
-			return
-		}
-		claims, ok := t.Claims.(jwt.MapClaims)
-		if !ok {
-			apiresp.Unauthorized(c)
-			c.Abort()
-			return
-		}
-		device, _ := claims["device_id"].(string)
-		uid, _ := claims["user_id"].(float64)
-		if strings.HasPrefix(device, "tmp_") || (device == "" && uid <= 0) || device != "" && uid > 0 {
-			apiresp.Unauthorized(c)
-			c.Abort()
-			return
-		}
-		c.Set("actor", r.Actor{DeviceID: device, UserID: int64(uid)})
+		c.Set("actor", actor)
 		c.Header("Cache-Control", "no-store")
 	})
 	actor := func(c *gin.Context) r.Actor { return c.MustGet("actor").(r.Actor) }

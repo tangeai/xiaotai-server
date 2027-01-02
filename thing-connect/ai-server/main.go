@@ -70,7 +70,7 @@ func main() {
 		log.Fatalf("trusted proxies: %v", err)
 	}
 	r.Use(gin.Recovery(), logging.RequestID("ai"), logging.BodyLog(), gin.Logger())
-	r.Use(userauth.EnforceState(sqlDB, cfg.JWTSecret))
+	r.Use(userauth.EnforceState(mysqlstore.NewUserStore(sqlDB), cfg.JWTSecret))
 	probes := map[string]servicestatus.DependencyProbe{"database": servicestatus.SQLProbe(sqlDB), "redis": servicestatus.RedisProbe(rdb)}
 	servicestatus.RegisterHealth(r, probes)
 	webui.RedirectPage(r, "/v1/ai/agent", "/agent")

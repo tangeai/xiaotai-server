@@ -8,8 +8,10 @@ import (
 	"strconv"
 
 	"github.com/gin-gonic/gin"
+
 	"thing-connect/internal/ai/conversations"
 	"thing-connect/internal/apiresp"
+	"thing-connect/internal/userauth"
 )
 
 type ConversationOperations interface {
@@ -19,7 +21,7 @@ type ConversationOperations interface {
 }
 
 func RegisterConversations(r *gin.Engine, secret string, history ConversationOperations) {
-	group := r.Group("/v1/ai/device/:device_id/conversations", JWTAuth(secret))
+	group := r.Group("/v1/ai/device/:device_id/conversations", userauth.Middleware(secret))
 	group.Use(func(c *gin.Context) { c.Header("Cache-Control", "no-store"); c.Next() })
 	group.GET("", func(c *gin.Context) {
 		page, e1 := strconv.Atoi(c.DefaultQuery("page", "1"))
@@ -28,7 +30,7 @@ func RegisterConversations(r *gin.Engine, secret string, history ConversationOpe
 			apiresp.BadParam(c, "分页参数不正确")
 			return
 		}
-		result, err := history.List(c.Request.Context(), currentUserID(c), c.Param("device_id"), page, size)
+		result, err := history.List(c.Request.Context(), userauth.UserID(c), c.Param("device_id"), page, size)
 		if err != nil {
 			failConversation(c, err)
 			return
@@ -36,7 +38,7 @@ func RegisterConversations(r *gin.Engine, secret string, history ConversationOpe
 		apiresp.OK(c, result)
 	})
 	group.GET("/:id", func(c *gin.Context) {
-		result, err := history.Detail(c.Request.Context(), currentUserID(c), c.Param("device_id"), c.Param("id"), c.GetHeader("X-Conversation-Reference"))
+		result, err := history.Detail(c.Request.Context(), userauth.UserID(c), c.Param("device_id"), c.Param("id"), c.GetHeader("X-Conversation-Reference"))
 		if err != nil {
 			failConversation(c, err)
 			return
@@ -44,7 +46,7 @@ func RegisterConversations(r *gin.Engine, secret string, history ConversationOpe
 		apiresp.OK(c, gin.H{"items": result})
 	})
 	group.DELETE("/:id", func(c *gin.Context) {
-		err := history.Delete(c.Request.Context(), currentUserID(c), c.Param("device_id"), c.Param("id"), c.GetHeader("X-Conversation-Reference"))
+		err := history.Delete(c.Request.Context(), userauth.UserID(c), c.Param("device_id"), c.Param("id"), c.GetHeader("X-Conversation-Reference"))
 		if err != nil {
 			failConversation(c, err)
 			return

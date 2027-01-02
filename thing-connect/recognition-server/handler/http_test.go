@@ -12,6 +12,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/golang-jwt/jwt/v5"
+
 	r "thing-connect/internal/recognition"
 )
 
@@ -46,7 +47,11 @@ func engine(s Service) *gin.Engine {
 func TestRejectInvalidIdentities(t *testing.T) {
 	s := &stubService{}
 	e := engine(s)
-	for _, auth := range []string{"", "Bearer bad", "Bearer " + token(t, jwt.MapClaims{"device_id": "tmp_device"}), "Bearer " + token(t, jwt.MapClaims{"device_id": "dev", "user_id": 1})} {
+	for _, auth := range []string{"", "Bearer bad", "Bearer " + token(t, jwt.MapClaims{"device_id": "tmp_device"}), "Bearer " + token(t, jwt.MapClaims{"device_id": "dev", "user_id": 1}),
+		"Bearer " + token(t, jwt.MapClaims{"user_id": 1, "device_id": nil}),
+		"Bearer " + token(t, jwt.MapClaims{"device_id": "dev", "user_id": nil}),
+		"Bearer " + token(t, jwt.MapClaims{"user_id": 1.25}),
+	} {
 		req := httptest.NewRequest(http.MethodPost, "/v1/recognition/requests", nil)
 		req.Header.Set("Authorization", auth)
 		w := httptest.NewRecorder()

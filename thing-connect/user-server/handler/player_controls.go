@@ -11,8 +11,10 @@ import (
 	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
+
 	"thing-connect/internal/apiresp"
 	"thing-connect/internal/playercontrols"
+	"thing-connect/internal/userauth"
 )
 
 type controlsRequest struct {
@@ -73,7 +75,7 @@ func RegisterPlayerControls(r *gin.Engine, userAuth gin.HandlerFunc, svc *player
 			apiresp.BadParam(c, "请提供有效的设备编号和控制配置")
 			return
 		}
-		view, err := svc.Save(c.Request.Context(), input.device, currentUserID(c), input.controls, input.reset)
+		view, err := svc.Save(c.Request.Context(), input.device, userauth.UserID(c), input.controls, input.reset)
 		switch {
 		case errors.Is(err, playercontrols.ErrDenied):
 			apiresp.Fail(c, http.StatusForbidden, 40300, playercontrols.ErrDenied.Error())

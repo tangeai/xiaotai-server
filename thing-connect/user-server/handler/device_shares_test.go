@@ -21,6 +21,7 @@ import (
 	"thing-connect/internal/store/mysql"
 	"thing-connect/internal/store/mysql/migrate"
 	"thing-connect/internal/testenv"
+	"thing-connect/internal/userauth"
 )
 
 func TestGuestForbiddenShareAndResetRoutes(t *testing.T) {
@@ -49,7 +50,7 @@ func TestGuestForbiddenShareAndResetRoutes(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := gin.New()
-	auth := JWTAuth(cfg.JWTSecret, rdb, db, nil)
+	auth := userauth.Session(cfg.JWTSecret, mysql.NewUserStore(db), cache.UserRevocations{Client: rdb}, nil)
 	NewServer(users, bind, nil, watchPresence{}, auth, []string{"ai", "voip", "call"}).Register(r)
 	RegisterDeviceShares(r, auth, shares)
 

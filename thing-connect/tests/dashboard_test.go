@@ -15,11 +15,13 @@ import (
 
 	agent "thing-connect/ai-server/handler"
 	"thing-connect/internal/ai"
+	"thing-connect/internal/cache"
 	"thing-connect/internal/deviceshare"
 	"thing-connect/internal/presence/redisview"
 	"thing-connect/internal/recognition"
 	"thing-connect/internal/store/mysql"
 	"thing-connect/internal/tirtcapi"
+	"thing-connect/internal/userauth"
 	rec "thing-connect/recognition-server/handler"
 	user "thing-connect/user-server/handler"
 )
@@ -50,7 +52,7 @@ func TestDashboardBrowser(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	user.RegisterDeviceShares(r, user.JWTAuth(cfg.JWTSecret, s.rdb, db, nil), shares)
+	user.RegisterDeviceShares(r, userauth.Session(cfg.JWTSecret, mysql.NewUserStore(db), cache.UserRevocations{Client: s.rdb}, nil), shares)
 	h := agent.NewAgentHandler(dashboardCloud{}, mysql.NewRoleBindingStore(db), mysql.NewUserRoleStore(db), mysql.NewUserResourceStore(db), "default", "", nil, nil)
 	h.SetDeviceRoleSummary(ai.NewDeviceRoleSummary(mysql.NewDeviceAccess(db)))
 	h.Register(r, cfg.JWTSecret)
