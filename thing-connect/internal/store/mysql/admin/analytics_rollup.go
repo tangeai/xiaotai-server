@@ -11,6 +11,7 @@ import (
 	driver "github.com/go-sql-driver/mysql"
 	"github.com/jmoiron/sqlx"
 	"thing-connect/internal/admin"
+	"thing-connect/internal/tz"
 )
 
 type Rollup struct{ *Overview }
@@ -30,6 +31,29 @@ func (s *Rollup) Finalized(ctx context.Context, from, to string) (map[string]boo
 		out[date] = true
 	}
 	return out, err
+}
+
+const todayBindingActions = `SELECT COUNT(IF(action=1,1,NULL)),COUNT(IF(action=2,1,NULL))
+ FROM device_bind_log WHERE created_at>=? AND created_at<?`
+
+func (s *Rollup) TodayBindings(ctx context.Context, today time.Time) (admin.BindingDay, error) {
+	var day admin.BindingDay
+	tx, err := s.db.BeginTxx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+	if err != nil {
+		return day, err
+	}
+	defer tx.Rollback()
+	clock, err := sessionClock(ctx, tx)
+	if err != nil {
+		return day, err
+	}
+	if err := tx.QueryRowContext(ctx, "SELECT COUNT(*),COUNT(DISTINCT user_id) FROM device_bind WHERE user_id>0").Scan(&day.BoundDevices, &day.Owners); err != nil {
+		return day, err
+	}
+	// created_at defaults to MySQL's wall clock, independent of the driver location.
+	start := tz.StartOfBeijingDay(today)
+	err = tx.QueryRowContext(ctx, todayBindingActions, clock.stamp(start), clock.stamp(start.AddDate(0, 0, 1))).Scan(&day.Binds, &day.Unbinds)
+	return day, err
 }
 
 func (s *Rollup) StreamBindings(ctx context.Context, end time.Time, visit func(admin.BindingEvent, int64)) error {

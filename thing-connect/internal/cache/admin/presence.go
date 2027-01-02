@@ -43,22 +43,29 @@ func (r *AdminPresenceReader) OnlineCount(ctx context.Context, ids []string) (in
 		return 0, false
 	}
 	count := 0
+	const keysPerCommand, commandsPerBatch = 1000, 10
 	for len(ids) > 0 {
-		n := min(1000, len(ids))
-		keys := make([]string, n)
-		for i, id := range ids[:n] {
-			keys[i] = "online:sn_" + id
+		pipe := r.view.Client.Pipeline()
+		commands := make([]*redis.SliceCmd, 0, commandsPerBatch)
+		for len(ids) > 0 && len(commands) < commandsPerBatch {
+			n := min(keysPerCommand, len(ids))
+			keys := make([]string, n)
+			for i, id := range ids[:n] {
+				keys[i] = "online:sn_" + id
+			}
+			commands = append(commands, pipe.MGet(ctx, keys...))
+			ids = ids[n:]
 		}
-		values, err := r.view.Client.MGet(ctx, keys...).Result()
-		if err != nil {
+		if _, err := pipe.Exec(ctx); err != nil {
 			return 0, false
 		}
-		for _, v := range values {
-			if raw, ok := v.(string); ok && raw != "" {
-				count++
+		for _, cmd := range commands {
+			for _, v := range cmd.Val() {
+				if raw, ok := v.(string); ok && raw != "" {
+					count++
+				}
 			}
 		}
-		ids = ids[n:]
 	}
 	return count, true
 }

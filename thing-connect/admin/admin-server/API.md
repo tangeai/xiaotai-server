@@ -172,7 +172,8 @@ User 的 `instances[].metrics` 还包含以下观看撤权指标。
 |---|---|
 | `watch_revoke_pending`、`watch_revoke_oldest_pending_age_ms`、`watch_revoke_backlog_measured_at_ms` | 待发设备数、最老记录自首次入队起的等待毫秒数、采样时间（Unix 毫秒） |
 | `watch_revoke_enqueued_total`、`watch_revoke_delivered_total`、`watch_revoke_expired_total` | Redis 共享累计入队、设备 ACK 确认、自然到期次数 |
-| `watch_revoke_retry_total`、`watch_revoke_enqueue_failed_total`、`watch_revoke_publish_failed_total` | 本实例累计重试、入队失败及 Broker 传输失败次数 |
+| `watch_revoke_retry_total` | 未确认后重新排队次数（最后一次排期可能直接过期） |
+| `watch_revoke_enqueue_failed_total`、`watch_revoke_publish_failed_total` | 本实例累计入队失败及 Broker 传输失败次数 |
 
 `watch_revoke` 依赖每 15 秒采样。待发记录滞留超过 240 秒、缺少采样、采样超过 60 秒，或 5 分钟内 Redis 或 Broker 连续 3 次传输失败时显示不健康。积压消退、采样恢复且对应传输恢复成功或故障移出窗口后恢复健康。该探针不影响 `/health/ready`。设备离线导致的 ACK 超时及 180 秒自然到期不触发故障，`mqtt_ack_timeout_total` 也包含这些设备的 ACK 超时。
 

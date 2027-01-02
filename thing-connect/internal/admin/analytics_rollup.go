@@ -57,6 +57,7 @@ type RollupDay struct {
 // conditional on the still-live lease generation.
 type RollupStore interface {
 	Finalized(context.Context, string, string) (map[string]bool, error)
+	TodayBindings(context.Context, time.Time) (BindingDay, error)
 	StreamBindings(context.Context, time.Time, func(BindingEvent, int64)) error
 	// ClaimDay returns false,nil for an already finalized date and ErrRollupBusy for a live lease.
 	ClaimDay(context.Context, string, string, string, bool) (RollupLease, bool, error)
@@ -187,7 +188,14 @@ func (r *AnalyticsRollup) runRange(ctx context.Context, from, to, today time.Tim
 		lease, claimed, err := r.store.ClaimDay(ctx, d.Format(time.DateOnly), r.worker, mode, force)
 		if err == nil && claimed {
 			err = r.withLease(ctx, lease, func(ctx context.Context) error {
-				if bindings == nil {
+				if from.Equal(today) && to.Equal(today) {
+					// CommitDay builds recent hardware dimensions from current devices.
+					current, err := r.store.TodayBindings(ctx, today)
+					if err != nil {
+						return err
+					}
+					bindings = []BindingDay{current}
+				} else if bindings == nil {
 					result, err := r.replay(ctx, days)
 					if err != nil {
 						return err

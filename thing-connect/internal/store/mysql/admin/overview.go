@@ -39,7 +39,7 @@ const hardwareQuery = `WITH hardware AS (
  FROM ota_firmware_releases WHERE publish_status='published')
  SELECT h.device_id,h.board,h.chip,h.firmware,h.state,
  COALESCE(h.firmware COLLATE utf8mb4_bin=COALESCE(r.version,g.version) COLLATE utf8mb4_bin
- AND h.build=COALESCE(r.build_number,g.build_number),0)
+ AND h.build=COALESCE(r.build_number,g.build_number),0) AS is_latest
  FROM hardware h
  LEFT JOIN releases_by_date r ON r.position_no=1 AND r.board_model=h.board COLLATE utf8mb4_0900_ai_ci
  AND r.chip_model=h.chip COLLATE utf8mb4_0900_ai_ci AND r.firmware_family=h.family COLLATE utf8mb4_bin
@@ -47,6 +47,12 @@ const hardwareQuery = `WITH hardware AS (
  LEFT JOIN releases_by_date g ON g.position_no=1 AND g.board_model=h.board COLLATE utf8mb4_0900_ai_ci
  AND g.chip_model=h.chip COLLATE utf8mb4_0900_ai_ci AND g.firmware_family=h.family COLLATE utf8mb4_bin
  AND g.hw_rev='' AND r.version IS NULL`
+
+// Group by exact bytes. Summary applies the same trimming, chip casing and
+// missing-value rules as before, even on case/accent-insensitive databases.
+const hardwareGroupsQuery = `SELECT CAST(board AS BINARY),CAST(chip AS BINARY),
+ CAST(firmware AS BINARY),CAST(state AS BINARY),COUNT(*),SUM(is_latest)
+ FROM (` + hardwareQuery + `) AS devices GROUP BY 1,2,3,4`
 
 // MySQL defaults and Go time.Time parameters use independent wall clocks.
 // Probe both on the connection that executes the report.
@@ -110,17 +116,20 @@ func (s *Overview) Snapshot(ctx context.Context, week, now time.Time) (admin.Ove
 	if err != nil {
 		return v, err
 	}
-	rows, err := tx.QueryContext(ctx, hardwareQuery)
+	if err := tx.SelectContext(ctx, &v.DeviceIDs, "SELECT device_id FROM device_bind WHERE user_id>0"); err != nil {
+		return v, err
+	}
+	rows, err := tx.QueryContext(ctx, hardwareGroupsQuery)
 	if err != nil {
 		return v, err
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var d admin.OverviewDevice
-		if err := rows.Scan(&d.ID, &d.Board, &d.Chip, &d.Firmware, &d.Status, &d.Latest); err != nil {
+		var d admin.OverviewHardwareGroup
+		if err := rows.Scan(&d.Board, &d.Chip, &d.Firmware, &d.Status, &d.Count, &d.Latest); err != nil {
 			return v, err
 		}
-		v.Devices = append(v.Devices, d)
+		v.Groups = append(v.Groups, d)
 	}
 	return v, rows.Err()
 }

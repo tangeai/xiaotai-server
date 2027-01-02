@@ -123,7 +123,12 @@ type OverviewSummary struct {
 type OverviewSnapshot struct {
 	OverviewSummary
 	PushOK, PushTotal, SMSOK, SMSTotal int
-	Devices                            []OverviewDevice
+	DeviceIDs                          []string
+	Groups                             []OverviewHardwareGroup
+}
+type OverviewHardwareGroup struct {
+	Board, Chip, Firmware, Status string
+	Count, Latest                 int
 }
 type OverviewDevice struct {
 	ID, Board, Chip, Firmware, Status string
@@ -149,29 +154,25 @@ func (s *OverviewService) Summary(ctx context.Context, refresh bool) (OverviewSu
 		if s.activity != nil {
 			v.Activity = s.activity.Activity(ctx, tz.StartOfBeijingDay(now), 0)
 		}
-		ids := make([]string, 0, len(raw.Devices))
 		boards, chips, firmware := map[string]int{}, map[string]int{}, map[string]int{}
-		for _, d := range raw.Devices {
-			ids = append(ids, d.ID)
-			boards[reported(d.Board)]++
-			chips[strings.ToUpper(reported(d.Chip))]++
-			firmware[reported(d.Firmware)]++
+		for _, d := range raw.Groups {
+			boards[reported(d.Board)] += d.Count
+			chips[strings.ToUpper(reported(d.Chip))] += d.Count
+			firmware[reported(d.Firmware)] += d.Count
 			switch d.Status {
 			case "failed", "rolled_back":
-				v.Hardware.OTA.Failed++
+				v.Hardware.OTA.Failed += d.Count
 			case "downloading", "verifying", "rebooting":
-				v.Hardware.OTA.Progress++
+				v.Hardware.OTA.Progress += d.Count
 			}
-			if d.Latest {
-				v.Hardware.OTA.Latest++
-			}
+			v.Hardware.OTA.Latest += d.Latest
 		}
-		v.Bound = len(ids)
+		v.Bound = len(raw.DeviceIDs)
 		v.Hardware.Boards = distribution(boards, v.Bound)
 		v.Hardware.Chips = distribution(chips, v.Bound)
 		v.Hardware.Firmware = distribution(firmware, v.Bound)
 		v.Hardware.OTA.Coverage = fraction(v.Hardware.OTA.Latest, v.Bound)
-		v.Online, v.Known = s.presence.OnlineCount(ctx, ids)
+		v.Online, v.Known = s.presence.OnlineCount(ctx, raw.DeviceIDs)
 		if v.Known {
 			v.OnlineRate = fraction(v.Online, v.Bound)
 		}
