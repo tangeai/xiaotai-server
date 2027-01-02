@@ -4,7 +4,10 @@ import (
 	"bytes"
 	"encoding/base64"
 	"fmt"
+	"net/url"
 	"os"
+	"strconv"
+	"strings"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -56,6 +59,7 @@ type AppConfig struct {
 	Geo                GeoConfig              `yaml:"geo"`
 	OTAStorage         OTAStorageConfig       `yaml:"ota_storage"`
 	RecognitionStorage objstore.Config        `yaml:"recognition_storage"`
+	UserInternalURL    string                 `yaml:"user_internal_url"`
 	DeviceInternalURL  string                 `yaml:"device_internal_url"`
 	IPLocation         IPLocationConfig       `yaml:"ip_location"`
 	Server             ServerConfig           `yaml:"server"`
@@ -68,17 +72,41 @@ type AppConfig struct {
 	Job                JobConfig              `yaml:"job"`
 }
 
+// ValidInternalURL checks bases to which Admin appends private API paths.
+func ValidInternalURL(base string) bool {
+	u, err := url.Parse(base)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" ||
+		u.User != nil || strings.ContainsAny(base, "?#") || strings.HasSuffix(u.Host, ":") {
+		return false
+	}
+	if port := u.Port(); port != "" {
+		n, err := strconv.ParseUint(port, 10, 16)
+		return err == nil && n > 0
+	}
+	return true
+}
+
 func LoadAppConfig(path string) (*AppConfig, error) {
 	path = baseconfig.ResolvePath(path)
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("read admin config %s: %w", path, err)
 	}
-	cfg := AppConfig{OTAStorage: defaultOTAConfig(), RecognitionStorage: objstore.DefaultConfig(), DeviceInternalURL: "http://127.0.0.1:9001"}
+	cfg := AppConfig{
+		OTAStorage: defaultOTAConfig(), RecognitionStorage: objstore.DefaultConfig(),
+		DeviceInternalURL: "http://127.0.0.1:9001",
+		UserInternalURL:   "http://127.0.0.1:9002",
+	}
 	decoder := yaml.NewDecoder(bytes.NewReader(raw))
 	decoder.KnownFields(true)
 	if err := decoder.Decode(&cfg); err != nil {
 		return nil, fmt.Errorf("parse admin config: %w", err)
+	}
+	if !ValidInternalURL(cfg.UserInternalURL) {
+		return nil, fmt.Errorf("user_internal_url 无效")
+	}
+	if !ValidInternalURL(cfg.DeviceInternalURL) {
+		return nil, fmt.Errorf("device_internal_url 无效")
 	}
 	if err := baseconfig.ValidateTrustedProxies(cfg.Server.TrustedProxies); err != nil {
 		return nil, err

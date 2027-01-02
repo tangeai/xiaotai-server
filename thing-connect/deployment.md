@@ -725,6 +725,10 @@ Device、User、VoIP、AI、Call、Recognition 和 Push 七个业务服务可以
 
 ### 4.6 版本更新与数据库升级
 
+**强制解绑升级顺序**。滚动升级时暂停 Admin 强制解绑操作，保留原 Admin 提供启动配置。先升级全部 `user-server`，确认各实例就绪且从内网不带密钥 POST `/v1/internal/devices/force-unbind` 返回 403，再升级 `admin-server`。旧 Admin 严格校验配置字段，请在切换到新版 Admin 时才设置 `user_internal_url`（默认 `http://127.0.0.1:9002`）。多实例使用内网负载均衡地址，所有 User 实例的清理目标应保持一致。
+
+整站停机更新时保持既定启动依赖，等所有 User 实例和 Admin 都完成切换再开放强制解绑。核对两端 `internal.key` 一致、公网同路径返回 404，并检查[存量解绑清理任务](#unbind-cleanup)。
+
 首次安装使用 `install.sh`；已有环境使用 `deploy-prod.sh update`。使用前先核对生产目录、已启用服务和进程托管方式符合脚本约定；自建目录或其他编排系统按下文的备份、迁移、启动及就绪检查顺序适配。
 
 > [!WARNING]
@@ -1423,6 +1427,8 @@ Device 实例共享同一个 Redis SET `rate_ip_fps:<IP>`。固定窗口实例�
 - 解绑清理、备注通知、AI 对账使用有上限的随机退避持续重试，不自动丢弃仍需完成的工作。
 - 识别通知排除旧绑定生命周期和已交付记录，最多投递 8 次；耗尽的记录不计入待处理数量和最老等待年龄。耗尽后通过设备查询补偿并排查 Broker 权限，不能用单次发布成功代替收包验收。
 
+<a id="unbind-cleanup"></a>
+
 **User 解绑清理（`cleanup_outbox`）**：
 
 | 指标 | 含义 |
@@ -1433,8 +1439,33 @@ Device 实例共享同一个 Redis SET `rate_ip_fps:<IP>`。固定窗口实例�
 | `cleanup_backlog_measured_at_ms` | 积压的采样时间 |
 
 - 降级不影响 `/health/ready`，因为摘除 User 实例无法恢复下游清理。排查对应目标服务的内部接口、`internal.key` 和 `last_error` 列。
-- 未知目标的任务在恢复对应地址后继续投递；确认无需投递时由运维从 `cleanup_outbox` 删除。
-- 设备的清理任务全部完成后才能重新绑定。持续返回 6016 时，按设备号检查队列及目标服务。
+- 未知目标也会阻止重绑。持续返回 6016 时，按设备号检查队列及目标服务。
+
+**人工处理存量孤儿任务**
+
+1. 核对每个 User 实例实际加载的 `ai.server_url`、`voip.server_url`、`call.server_url`，对照历史部署记录和目标服务数据。临时宕机、漏配、曾部署且有待清理数据或情况不明时保留任务，恢复地址及服务后等待自动投递。仅凭 `cleanup_unknown_target` 数值不能判定任务可删。
+2. 在维护窗口备份候选行，记录工单、目标、设备和任务 ID。下例仅适用于已确认从未部署 AI 且无关联数据的环境。其他目标须逐项核实，禁止清空队列。
+
+```sql
+SELECT target, COUNT(*) AS pending, MIN(created_at) AS oldest
+FROM cleanup_outbox GROUP BY target;
+
+SELECT id, device_id, target, attempts, created_at, next_attempt_at
+FROM cleanup_outbox WHERE target = 'ai' ORDER BY id;
+```
+
+3. 将示例 ID 和设备号替换为已核准的单条记录。在同一会话中逐句执行，锁定行与备份不符时执行 `ROLLBACK` 并停止。仅当删除行数为 1 且复核无误时执行 `COMMIT`，否则执行 `ROLLBACK`。
+
+```sql
+START TRANSACTION;
+SELECT * FROM cleanup_outbox
+WHERE id = 123 AND device_id = 'TIRZ00000001' AND target = 'ai' FOR UPDATE;
+DELETE FROM cleanup_outbox
+WHERE id = 123 AND device_id = 'TIRZ00000001' AND target = 'ai';
+SELECT ROW_COUNT() AS deleted;
+```
+
+4. 重查队列，等每个 User 实例的 `cleanup_backlog_measured_at_ms` 更新后核验 `cleanup_unknown_target` 归零。仍有未知目标时逐项排查。确认对应设备没有剩余任务后再重绑。
 
 ### 共享 VoIP 通话撤销调度
 

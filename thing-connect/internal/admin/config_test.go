@@ -2,6 +2,7 @@ package admin
 
 import (
 	"encoding/base64"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,6 +18,41 @@ func writeAdminConfig(t *testing.T, body string) string {
 		t.Fatal(err)
 	}
 	return path
+}
+
+func TestInternalURLValidation(t *testing.T) {
+	for _, field := range []string{"user_internal_url", "device_internal_url"} {
+		for _, bad := range []string{"", "relative", "https://", "ftp://host", "http://:9002", "http://host:", "http://host:65536", "http://host:0", "http://user:private@host", "https://host?q=private", "http://host?", "http://host/path#fragment", "http://host#"} {
+			_, err := LoadAppConfig(writeAdminConfig(t, fmt.Sprintf("%s: %q", field, bad)))
+			if err == nil || !strings.Contains(err.Error(), field) || strings.Contains(err.Error(), "private") {
+				t.Errorf("%s accepted invalid URL or did not identify the field safely: %q", field, bad)
+			}
+		}
+	}
+	const custom = "https://[::1]:9443/internal/"
+	cfg, err := LoadAppConfig(writeAdminConfig(t, "device_internal_url: "+custom+"\nuser_internal_url: "+custom))
+	if err != nil || cfg.UserInternalURL != custom || cfg.DeviceInternalURL != custom {
+		t.Fatalf("custom URLs not preserved: %v", err)
+	}
+}
+
+func TestUserInternalURL(t *testing.T) {
+	for body, want := range map[string]string{
+		"": "http://127.0.0.1:9002",
+		"user_internal_url: http://user-server:9002":     "http://user-server:9002",
+		"user_internal_url: https://custom.example.test": "https://custom.example.test",
+	} {
+		cfg, err := LoadAppConfig(writeAdminConfig(t, body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.UserInternalURL != want {
+			t.Errorf("user_internal_url = %q, want %q", cfg.UserInternalURL, want)
+		}
+	}
+	if _, err := LoadAppConfig(writeAdminConfig(t, "user_internal_urll: invalid")); err == nil {
+		t.Fatal("accepted unknown field")
+	}
 }
 
 func TestLoadAppConfigRejectsUnknownField(t *testing.T) {

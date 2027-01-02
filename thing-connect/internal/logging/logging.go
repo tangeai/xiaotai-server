@@ -255,7 +255,9 @@ func maskHeader(name, val string) string {
 			return "Bearer ***" + token[len(token)-8:]
 		}
 		return "Bearer ***"
-	case name == "X-Signature" || name == "X-Internal-Key" || name == "X-MAC":
+	case name == "X-Internal-Key":
+		return "***"
+	case name == "X-Signature" || name == "X-MAC":
 		if len(val) > 8 {
 			return "***" + val[len(val)-8:]
 		}

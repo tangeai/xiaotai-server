@@ -65,6 +65,12 @@ done
 for path in /v1/internal/test /v1/ai/internal/test /v1/push/internal/auth; do
     test "$(code nginx)" = 404
 done
+path=/v1/internal/devices/force-unbind
+post() { curl --max-time 3 -sS -X POST -o /dev/null -w '%{http_code}' "http://$1$path"; }
+direct=$(post user-server:9002)
+gateway=$(post nginx)
+echo "force-unbind direct=$direct gateway=$gateway"
+test "$direct" = 403 && test "$gateway" = 404 || exit 1
 # A missing slug is also 404. Compare the response type and body to distinguish
 # an Admin response from the gateway's HTML internal-route rejection.
 response() { curl --max-time 3 -sS -w '%{http_code} %{content_type}' "http://$1$path"; }

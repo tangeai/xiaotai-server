@@ -112,7 +112,7 @@ type ServiceCfg struct {
 
 // InternalCfg configures shared service-to-service credentials.
 type InternalCfg struct {
-	// Key guards ai/voip/call internal unbind endpoints via X-Internal-Key.
+	// Key guards internal service endpoints via X-Internal-Key.
 	// All services must use the same value.
 	Key string `yaml:"key"`
 }

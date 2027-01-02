@@ -30,6 +30,7 @@ type UserStore interface {
 // BindStore handles device-binding transactions.
 // All Commit* methods execute a single DB transaction covering quota + device_bind + log.
 type BindStore interface {
+	UnbindCleanupStore
 	// Read
 	// GetBindByFingerprint prioritizes rows owned by userID, then rows this user
 	// previously owned (last_user_id), then any unowned row — so a fingerprint

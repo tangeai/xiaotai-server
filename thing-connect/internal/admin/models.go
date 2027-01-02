@@ -1,6 +1,9 @@
 package admin
 
-import "time"
+import (
+	"context"
+	"time"
+)
 
 type AdminUser struct {
 	ID                 int64      `db:"id" json:"id"`
@@ -69,6 +72,10 @@ type Session struct {
 	RevokedReason string     `db:"revoked_reason" json:"revoked_reason"`
 	CreatedAt     time.Time  `db:"created_at" json:"created_at"`
 	UpdatedAt     time.Time  `db:"updated_at" json:"updated_at"`
+}
+
+type Auditor interface {
+	Audit(context.Context, AuditEvent) error
 }
 
 type AuditEvent struct {

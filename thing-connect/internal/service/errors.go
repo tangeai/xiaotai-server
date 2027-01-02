@@ -46,6 +46,7 @@ var (
 	ErrAccountNotRegistered       = errors.New("该帐号尚未注册，请先注册")
 	ErrAccountDisabled            = errors.New("帐号已停用，请联系管理员")
 	ErrInvalidCreds               = errors.New("账号或密码凭证无效")
+	ErrBindingChanged             = errors.New("设备归属已变化")
 	ErrDeviceNotFound             = errors.New("未查询到该设备")
 	ErrRateLimit                  = errors.New("请求过于频繁，请稍后再试")
 	ErrPasswordResetMailQueueFull = errors.New("找回密码邮件队列繁忙")

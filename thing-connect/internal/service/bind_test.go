@@ -47,7 +47,13 @@ func (f *fakeBindStore) CommitClaim(_ context.Context, _ string, fp model.Finger
 }
 func (f *fakeBindStore) TouchRebind(_ context.Context, _ string, _ int64) error  { return nil }
 func (f *fakeBindStore) CommitUnbind(_ context.Context, _ string, _ int64) error { return f.claimErr }
-func (f *fakeBindStore) CommitUnbindWithCleanup(_ context.Context, _ string, _ int64, targets []string) error {
+func (f *fakeBindStore) CommitUnbindWithCleanup(_ context.Context, _ string, userID int64, targets []string) error {
+	if f.bindByID == nil {
+		return store.ErrDeviceNotFound
+	}
+	if f.bindByID.UserID != userID {
+		return store.ErrSlotConflict
+	}
 	f.cleanupTargets = append([]string(nil), targets...)
 	return f.claimErr
 }
@@ -569,5 +575,28 @@ func TestBindDoesNotLogVerificationCode(t *testing.T) {
 	_, _ = svc.Bind(context.Background(), 2, "819273")
 	if strings.Contains(output.String(), "819273") {
 		t.Fatal("binding credential leaked to logs")
+	}
+}
+
+type failingUnbindMQTT struct{ fakeMQTT }
+
+func (failingUnbindMQTT) PublishContext(context.Context, string, byte, any) error {
+	return context.DeadlineExceeded
+}
+
+func TestUnbindPublishFailureWarnsAfterCommit(t *testing.T) {
+	var output bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&output, nil)))
+	defer slog.SetDefault(previous)
+	bs := &fakeBindStore{bindByID: &model.DeviceBind{UserID: 1}}
+	svc := NewBindService(bs, nil, &failingUnbindMQTT{}, unlimitedBindAttempts{}, DefaultServiceConfig())
+	if err := svc.ResetWithCleanup(context.Background(), "device", 1, nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, field := range []string{`"level":"WARN"`, `"device_id":"device"`, `"err":"context deadline exceeded"`} {
+		if !strings.Contains(output.String(), field) {
+			t.Errorf("missing %s in %s", field, output.String())
+		}
 	}
 }

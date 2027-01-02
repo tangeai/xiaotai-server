@@ -4,27 +4,17 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
+	"time"
+	"unicode/utf8"
 )
 
 var ErrInvalidDeviceCommand = errors.New("admin: invalid device command")
 
-var forceUnbindCleanupTargets = []string{"ai", "voip", "call"}
-
-// ForceUnbindMutation is the complete atomic persistence request owned by the
-// Admin device module. Its adapter must commit the device mutation, cleanup
-// outbox entries and audit event in one transaction.
-type ForceUnbindMutation struct {
-	DeviceID       string
-	ExpectedUserID int64
-	CleanupTargets []string
-	Audit          AuditEvent
-}
-
-// DeviceCommandStore is the persistence port used by administrative device
-// commands. The MySQL adapter owns SQL and transaction details.
-type DeviceCommandStore interface {
-	ForceUnbind(ctx context.Context, mutation ForceUnbindMutation) error
+// Unbinder delegates the ownership check and device mutation to user-server.
+type Unbinder interface {
+	ForceUnbind(ctx context.Context, deviceID string, expectedUserID int64) (ForceUnbindResult, error)
 }
 
 type ForceUnbindInput struct {
@@ -48,44 +38,62 @@ type ForceUnbindResult struct {
 // DeviceService centralizes the force-unbind invariant and audit payload so
 // the HTTP adapter only parses and renders the request.
 type DeviceService struct {
-	commands DeviceCommandStore
+	unbinder Unbinder
+	audit    Auditor
 }
 
-func NewDeviceService(commands DeviceCommandStore) *DeviceService {
-	return &DeviceService{commands: commands}
+func NewDeviceService(unbinder Unbinder, audit Auditor) *DeviceService {
+	if unbinder == nil || audit == nil {
+		panic("missing admin device dependency")
+	}
+	return &DeviceService{unbinder: unbinder, audit: audit}
 }
 
 func (s *DeviceService) ForceUnbind(ctx context.Context, input ForceUnbindInput) (ForceUnbindResult, error) {
 	deviceID := strings.TrimSpace(input.DeviceID)
 	reason := strings.TrimSpace(input.Reason)
-	if s == nil || s.commands == nil || deviceID == "" || input.ExpectedUserID <= 0 || input.Actor.UserID <= 0 || reason == "" {
+	if deviceID == "" || utf8.RuneCountInString(deviceID) > 64 || input.ExpectedUserID <= 0 || input.Actor.UserID <= 0 || reason == "" {
 		return ForceUnbindResult{}, ErrInvalidDeviceCommand
 	}
-	targets := append([]string(nil), forceUnbindCleanupTargets...)
-	mutation := ForceUnbindMutation{
-		DeviceID:       deviceID,
-		ExpectedUserID: input.ExpectedUserID,
-		CleanupTargets: targets,
-		Audit: AuditEvent{
-			AdminUserID: input.Actor.UserID,
-			RoleCodes:   strings.Join(input.Actor.Roles, ","),
-			RequestID:   input.RequestID,
-			Method:      input.Method,
-			Path:        input.Path,
-			HTTPStatus:  200,
-			Action:      "device.unbind",
-			Resource:    "device",
-			ResourceID:  deviceID,
-			Reason:      reason,
-			Before:      fmt.Sprintf(`{"user_id":%d}`, input.ExpectedUserID),
-			After:       `{"user_id":0}`,
-			ClientIP:    input.ClientIP,
-			UserAgent:   input.UserAgent,
-			Success:     true,
-		},
+	// Reject oversized audit fields before authorizing an irreversible remote change.
+	roles := strings.Join(input.Actor.Roles, ",")
+	if utf8.RuneCountInString(reason) > 512 || utf8.RuneCountInString(roles) > 1024 ||
+		utf8.RuneCountInString(input.RequestID) > 64 || utf8.RuneCountInString(input.UserAgent) > 512 ||
+		utf8.RuneCountInString(input.Path) > 255 {
+		return ForceUnbindResult{}, ErrInvalidDeviceCommand
 	}
-	if err := s.commands.ForceUnbind(ctx, mutation); err != nil {
+	result, err := s.unbinder.ForceUnbind(ctx, deviceID, input.ExpectedUserID)
+	if err != nil {
 		return ForceUnbindResult{}, err
 	}
-	return ForceUnbindResult{DeviceID: deviceID, Unbound: true, CleanupTargets: targets}, nil
+	if !result.Unbound || result.DeviceID != deviceID || result.CleanupTargets == nil {
+		return ForceUnbindResult{}, errors.New("user-server did not confirm the requested unbind")
+	}
+
+	// The remote transaction is committed. Finish the audit even if the
+	// administrator disconnects after user-server has replied.
+	auditCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+	defer cancel()
+	err = s.audit.Audit(auditCtx, AuditEvent{
+		AdminUserID: input.Actor.UserID,
+		RoleCodes:   roles,
+		RequestID:   input.RequestID,
+		Method:      input.Method,
+		Path:        input.Path,
+		HTTPStatus:  200,
+		Action:      "device.unbind",
+		Resource:    "device",
+		ResourceID:  deviceID,
+		Reason:      reason,
+		Before:      fmt.Sprintf(`{"user_id":%d}`, input.ExpectedUserID),
+		After:       `{"user_id":0}`,
+		ClientIP:    input.ClientIP,
+		UserAgent:   input.UserAgent,
+		Success:     true,
+	})
+	if err != nil {
+		slog.ErrorContext(auditCtx, "device unbound but audit failed", "device_id", deviceID, "request_id", input.RequestID, "err", err)
+		return ForceUnbindResult{}, fmt.Errorf("audit device unbind: %w", err)
+	}
+	return result, nil
 }

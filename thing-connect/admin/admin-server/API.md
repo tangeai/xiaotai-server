@@ -156,7 +156,7 @@ MFA 用于登录及首次绑定确认。登录后的管理写操作和恢复码�
 
 `GET /v1/admin/services/status` 返回 `services` 和最近五条 `recent_audits`。可选 `include_metrics=1`（默认）同时返回 `metrics`，复用概览汇总的 `user_count`、`bound_devices`、`available_pool`、`binds_24h`、`unbinds_24h`、`cleanup_pending`、`failed_admin_jobs` 七项指标。`include_metrics=0` 跳过汇总并省略 `metrics`。其他值或重复传参返回 HTTP 400、业务码 `40000`。
 
-服务状态的 `instances[]` 可包含 `metrics` 整数映射。Device 实例提供 `presence_queued`、`presence_rejected_total`、`presence_write_failures_total`、`connection_pending`、`connection_oldest_pending_age_ms`、`connection_backlog_measured_at_ms`，分别表示内存队列长度、累计拒收数、累计投影失败数、待补写设备数、最老待写年龄（毫秒）和指标采样时间（Unix 毫秒）。User 实例提供 `cleanup_pending`、`cleanup_oldest_pending_age_ms`、`cleanup_backlog_measured_at_ms`，分别表示解绑清理待处理任务数、最老任务等待时长（毫秒，自首次入队起）和采样时间（Unix 毫秒）；最老任务超过 15 分钟或采样过期时 `cleanup_outbox` 依赖不健康，但不影响 User 的 `/health/ready`。另一个运行中的进程使用同一 `SERVICE_INSTANCE_ID` 时，两个实例的 `instance_id` 依赖都不健康，不影响 `/health/ready`。旧实例或其他服务可以省略该字段。待写超过 150 秒会使 presence 依赖不健康，不能只凭数据库连接成功判定服务就绪。
+服务状态的 `instances[]` 可包含 `metrics` 整数映射。Device 实例提供 `presence_queued`、`presence_rejected_total`、`presence_write_failures_total`、`connection_pending`、`connection_oldest_pending_age_ms`、`connection_backlog_measured_at_ms`，分别表示内存队列长度、累计拒收数、累计投影失败数、待补写设备数、最老待写年龄（毫秒）和指标采样时间（Unix 毫秒）。User 实例提供 `cleanup_pending`、`cleanup_oldest_pending_age_ms`、`cleanup_unknown_target`、`cleanup_backlog_measured_at_ms`，分别表示解绑清理待处理任务数、最老任务等待时长（毫秒，自首次入队起）、未配置目标任务数和采样时间（Unix 毫秒）；最老任务超过 15 分钟或采样过期时 `cleanup_outbox` 依赖不健康，但不影响 User 的 `/health/ready`。另一个运行中的进程使用同一 `SERVICE_INSTANCE_ID` 时，两个实例的 `instance_id` 依赖都不健康，不影响 `/health/ready`。旧实例或其他服务可以省略该字段。待写超过 150 秒会使 presence 依赖不健康，不能只凭数据库连接成功判定服务就绪。
 
 `GET /v1/admin/services/:service/status` 在实例状态外返回 `configuration_ready`、`required_configurations[]`、`start_command` 和 `restart_command`。`required_configurations[]` 列出未发布或无效的启动阻断项。命令仅用于管理员复制到部署服务器执行，Admin 不执行主机进程控制。
 
@@ -205,6 +205,16 @@ Admin 按设备返回状态：
 用户列表和详情需要 `user.read`，响应带有 `Cache-Control: no-store`。用户对象包含 `email` 和可选的脱敏 `phone`。纯手机号账号的 `email` 是空字符串。`GET /v1/admin/users` 的 `keyword` 接受完整手机号。`POST /v1/admin/users/:id/password-reset-email` 对启用但没有邮箱的账号返回 HTTP 400、业务码 `40000`，用户可自行通过手机号找回密码。
 
 关联设备可通过 `GET /v1/admin/devices`、`GET /v1/admin/device-pool` 和 `GET /v1/admin/voip/apps/:app_id/devices` 按精确用户 ID 查询。设备的用户邮箱字段为空且绑定用户 ID 大于零时，Admin Web 显示用户 ID。
+
+强制解绑使用 `POST /v1/admin/devices/:device_id/force-unbind`，需要 `device.unbind` 权限。路径中的 `device_id` 为 1 至 64 个字符。请提交当前主人 ID、非空原因（最多 512 字符）和二次确认。
+
+```json
+{"expected_user_id":42,"reason":"主人申请解除绑定","confirm":true}
+```
+
+HTTP 200 的 `data` 包含 `device_id`、`unbound: true` 和 `cleanup_targets` 数组。目标由[用户服务](../../api-reference.md#post-v1internaldevicesforceunbind)决定，核心模式为 `[]`，全量模式为 `["ai","voip","call"]`。仅在用户服务明确确认成功后记录成功审计。
+
+设备不存在返回 HTTP 404（`404`），已解绑或归属变更返回 HTTP 409（`409`）。参数无效或未确认返回 HTTP 400（`40000`）。下游超时、响应无效（如网关返回 HTML 404）或审计失败返回 HTTP 500（`50000`），绑定可能已解除，请先刷新设备并核对绑定日志。
 
 页码分页使用 `OFFSET`。数据量较大时应限制深翻页，不要通过连续遍历高页码完成大批量导出或无限滚动。
 
