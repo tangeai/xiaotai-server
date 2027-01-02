@@ -98,6 +98,14 @@ git checkout v1.10.1
 >
 > 仅 Call 窗口不要执行下列整站命令。排空摘流后可在各项目执行 `docker compose --profile full stop call-server`，确认原组全部停止且不会重启，再以固定目标镜像执行 `docker compose --profile full up -d --no-deps call-server`。确认依赖已就绪，按手册逐实例核验。无法证明隔离时停止切换。
 
+强制解绑滚动升级时先升级 `user-server`，再升级 `admin-server`。仅在无需迁移且其他服务兼容时滚动切换。
+
+1. 备份配置，暂停强制解绑，保留旧 Admin 提供启动配置。将 `APP_IMAGE` 指向目标镜像，执行 `docker compose up -d --no-deps --wait user-server`。
+2. 确认用户服务就绪后，按当前模式执行 `./init-configs.sh` 或 `./init-configs.sh --full`。若初始化调整了 User 配置，用 `docker compose up -d --no-deps --force-recreate --wait user-server` 重新挂载。
+3. 执行 `docker compose up -d --no-deps --wait admin-server`。旧 Admin 不接受 `user_internal_url`，不要用新版配置重启旧 Admin。
+
+整站停机升级时 Compose 按依赖先启动 Admin 以提供启动配置，所有服务就绪并完成[解绑清理核验](../../thing-connect/deployment.md#unbind-cleanup)后再开放强制解绑。
+
 备份数据库、持久卷和配置，核对迁移与运行配置指向同一实例和库。更新仓库模板及 `APP_IMAGE` 后，在维护窗口执行以下步骤。核心模式升级也会运行完整 core 和 admin 迁移，不能按启用的服务裁剪 schema。
 
 ```sh
@@ -108,7 +116,7 @@ docker compose run --rm migrate
 docker compose up -d --wait   # 全量部署用 docker compose --profile full up -d --wait
 ```
 
-升级已有配置时保留原 `.env` 与 `configs/`，上述步骤会补齐缺失的 Recognition 推送地址，并按模式调整 User 的默认地址。已有自定义 `push`、`ai`、`voip`、`call` 段由部署者维护，请确认各段的 `server_url`。更新配置后需重建相关容器，先 `down` 后 `up` 可确保重新挂载。
+升级已有配置时保留原 `.env` 与 `configs/`，上述步骤会为 Admin 补齐缺失的 `user_internal_url: http://user-server:9002` 并保留自定义值，补齐缺失的 Recognition 推送地址，并按模式调整 User 的默认地址。已有自定义 `push`、`ai`、`voip`、`call` 段由部署者维护，请确认各段的 `server_url`。更新配置后需重建相关容器，先 `down` 后 `up` 可确保重新挂载。
 
 迁移失败时先停止升级并检查日志。出现 `migration_result=change_possible` 或 `changed` 时，禁止直接切回旧镜像。需要回退时同时恢复匹配的数据库、配置和卷。已有 MySQL 卷不会重新执行初始化 SQL，恢复外部数据库时须预先配置两个账号的权限。不要重复运行 `init-admin`。
 

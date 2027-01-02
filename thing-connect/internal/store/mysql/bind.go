@@ -308,38 +308,24 @@ func (s *bindStore) TouchRebind(ctx context.Context, deviceID string, userID int
 // so the log captures the fingerprint at time of unbind.
 // last_user_id is preserved — not updated during unbind.
 func (s *bindStore) CommitUnbind(ctx context.Context, deviceID string, userID int64) error {
-	return s.commitUnbind(ctx, deviceID, userID, nil)
+	return s.CommitUnbindWithCleanup(ctx, deviceID, userID, nil)
 }
 
 // CommitUnbindWithCleanup persists the unbind and its service-cleanup events in
 // one MySQL transaction. The outbox is owned by user-server; target services
 // remain isolated behind their internal HTTP APIs.
 func (s *bindStore) CommitUnbindWithCleanup(ctx context.Context, deviceID string, userID int64, targets []string) error {
-	return s.commitUnbind(ctx, deviceID, userID, targets)
-}
-
-func (s *bindStore) commitUnbind(ctx context.Context, deviceID string, userID int64, targets []string) error {
 	tx, err := s.db.BeginTxx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("bindStore.CommitUnbind begin: %w", err)
 	}
 	defer tx.Rollback()
 
-	if err := ApplyUnbindTx(ctx, tx, deviceID, userID, targets); err != nil {
-		return err
-	}
-	return tx.Commit()
-}
-
-// ApplyUnbindTx applies the canonical device-unbind mutation inside a caller-
-// owned transaction. It is shared by user-server and the Admin MySQL adapter
-// so quota, history, pool state and cleanup outbox semantics cannot diverge.
-func ApplyUnbindTx(ctx context.Context, tx *sqlx.Tx, deviceID string, userID int64, targets []string) error {
 	// Lock and read the row before mutation so concurrent ownership changes are
 	// detected and the history captures the original fingerprint.
 	var currentUserID int64
 	var mac, chipUID, devRand, oldAssign string
-	err := tx.QueryRowContext(ctx,
+	err = tx.QueryRowContext(ctx,
 		`SELECT user_id,mac,chip_uid,device_rand,assign FROM device_bind WHERE device_id=? FOR UPDATE`,
 		deviceID,
 	).Scan(&currentUserID, &mac, &chipUID, &devRand, &oldAssign)
@@ -349,7 +335,7 @@ func ApplyUnbindTx(ctx context.Context, tx *sqlx.Tx, deviceID string, userID int
 	if err != nil {
 		return fmt.Errorf("bindStore.CommitUnbind read binding: %w", err)
 	}
-	if currentUserID != userID {
+	if currentUserID <= 0 || currentUserID != userID {
 		return store.ErrSlotConflict
 	}
 
@@ -404,7 +390,7 @@ func ApplyUnbindTx(ctx context.Context, tx *sqlx.Tx, deviceID string, userID int
 			return fmt.Errorf("bindStore.CommitUnbind cleanup outbox %s: %w", target, err)
 		}
 	}
-	return nil
+	return tx.Commit()
 }
 
 func uniqueCleanupTargets(targets []string) []string {

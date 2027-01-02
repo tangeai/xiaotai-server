@@ -37,18 +37,14 @@ type OTANotifier interface {
 	Notify(context.Context, string) error
 }
 
-type OTAAuditor interface {
-	Audit(context.Context, AuditEvent) error
-}
-
 type OTAService struct {
 	fleet    OTAFleet
 	store    OTACommandStore
 	notifier OTANotifier
-	audit    OTAAuditor
+	audit    Auditor
 }
 
-func NewOTAService(store OTACommandStore, n OTANotifier, a OTAAuditor, fleet OTAFleet) *OTAService {
+func NewOTAService(store OTACommandStore, n OTANotifier, a Auditor, fleet OTAFleet) *OTAService {
 	if store == nil || n == nil || a == nil || fleet == nil {
 		panic("missing OTA admin dependency")
 	}

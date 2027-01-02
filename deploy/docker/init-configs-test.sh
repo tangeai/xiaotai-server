@@ -20,6 +20,25 @@ stable() {
 }
 core
 stable
+admin=configs/admin-server.yaml
+migrate=configs/admin-migrate.yaml
+for file in "$admin" "$migrate"; do
+    grep -Fxq 'user_internal_url: http://user-server:9002' "$file"
+    chmod u+w "$file"
+    sed -i '/^user_internal_url:/d' "$file"
+done
+./init-configs.sh
+for file in "$admin" "$migrate"; do
+    grep -Fxq 'user_internal_url: http://user-server:9002' "$file"
+    test "$(stat -c %a "$file")" = 444
+done
+chmod u+w "$admin"
+sed -i 's|^user_internal_url:.*|"user_internal_url" : http://custom:9102|' "$admin"
+./init-configs.sh --full
+stable --full
+./init-configs.sh
+stable
+grep -Fxq '"user_internal_url" : http://custom:9102' "$admin"
 grep -v '^USER_LINKS_MODE=' .env >original
 # Simulate an older generated bundle plus operator comments and whitespace.
 cp original .env

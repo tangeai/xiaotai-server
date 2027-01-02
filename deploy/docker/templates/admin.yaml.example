@@ -23,4 +23,5 @@ security:
 job: {storage_dir: /data/admin-jobs, max_bytes: 10485760}
 external_data: {directory: /data/external}
 device_internal_url: http://device-server:9001
+user_internal_url: http://user-server:9002
 ota_storage: {enabled: false, region: auto, key_prefix: ota, max_file_bytes: 16777216}

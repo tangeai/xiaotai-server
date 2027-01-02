@@ -49,6 +49,8 @@ external_data:
 
 # 设备服务内网地址，用于单台设备 OTA 检查通知。
 device_internal_url: http://127.0.0.1:9001
+# 用户服务内网地址，用于强制解绑设备。
+user_internal_url: http://127.0.0.1:9002
 ota_storage:
   enabled: false
   endpoint: ""

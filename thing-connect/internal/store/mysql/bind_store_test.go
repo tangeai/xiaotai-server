@@ -171,11 +171,7 @@ func TestCommitUnbind(t *testing.T) {
 	}
 	defer sqlDB.Exec(`DELETE FROM device_profile WHERE device_id=?`, gotID)
 
-	cleanupStore, ok := bindStore.(store.UnbindCleanupStore)
-	if !ok {
-		t.Fatal("bind store does not support transactional cleanup")
-	}
-	if err := cleanupStore.CommitUnbindWithCleanup(context.Background(), gotID, userID, []string{"ai", "voip", "call"}); err != nil {
+	if err := bindStore.CommitUnbindWithCleanup(context.Background(), gotID, userID, []string{"ai", "voip", "call"}); err != nil {
 		t.Fatalf("CommitUnbindWithCleanup: %v", err)
 	}
 
@@ -437,7 +433,7 @@ func TestRebindWaitsForEveryUnbindTarget(t *testing.T) {
 	if err := binds.CommitBindByDeviceID(ctx, id, fp, a); err != nil {
 		t.Fatal(err)
 	}
-	if err := binds.(store.UnbindCleanupStore).CommitUnbindWithCleanup(ctx, id, a, []string{"voip", "call"}); err != nil {
+	if err := binds.CommitUnbindWithCleanup(ctx, id, a, []string{"voip", "call"}); err != nil {
 		t.Fatal(err)
 	}
 	defer db.Exec(`DELETE FROM cleanup_outbox WHERE device_id=?`, id)

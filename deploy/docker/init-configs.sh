@@ -110,6 +110,14 @@ def links(name, targets, enabled):
         replace(path, text, 0o444)
 
 
+# Both Admin entry points use the same strict YAML decoder.
+for role in ("server", "migrate"):
+    path = directory / ("admin-" + role + ".yaml")
+    old = path.read_text()
+    if not re.search(r"""^['"]?user_internal_url['"]?[ \t]*:""", old, re.MULTILINE):
+        separator = "" if old.endswith("\n") else "\n"
+        replace(path, old + separator + "user_internal_url: http://user-server:9002\n", 0o444)
+
 links("user", {"voip": 9003, "ai": 9004, "call": 9005}, full)
 links("recognition", {"push": 9007}, True)
 

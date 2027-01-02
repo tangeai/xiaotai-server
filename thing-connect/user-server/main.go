@@ -274,7 +274,9 @@ func main() {
 		}(run)
 	}
 
-	usrhandler.NewServer(userSvc, bindSvc, profileSvc, presenceReader, userAuth, cleanupoutbox.TargetNames(targets)).Register(r)
+	cleanupTargets := cleanupoutbox.TargetNames(targets)
+	usrhandler.NewServer(userSvc, bindSvc, profileSvc, presenceReader, userAuth, cleanupTargets).Register(r)
+	usrhandler.RegisterForceUnbind(r, cfg.Internal.Key, bindSvc, cleanupTargets)
 	usrhandler.RegisterDeviceShares(r, userAuth, shareSvc)
 	controls := playercontrols.New(mysqlstore.NewPlayerControls(sqlDB), profileSvc)
 	usrhandler.RegisterPlayerControls(r, userAuth, controls)

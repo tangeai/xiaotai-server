@@ -425,29 +425,33 @@ func (s *BindService) Reset(ctx context.Context, deviceID string, userID int64) 
 // local transaction. Other services receive those events only through the
 // outbox dispatcher; their databases remain isolated.
 func (s *BindService) ResetWithCleanup(ctx context.Context, deviceID string, userID int64, cleanupTargets []string) error {
-	row, err := s.bind.GetBindByDeviceID(ctx, deviceID)
-	if err != nil {
-		return fmt.Errorf("service.Reset GetBindByDeviceID: %w", err)
-	}
-	if row == nil || row.UserID != userID {
+	// User requests must not reveal whether the device belongs to someone else.
+	err := s.ForceResetWithCleanup(ctx, deviceID, userID, cleanupTargets)
+	if errors.Is(err, ErrBindingChanged) {
 		return ErrDeviceNotFound
 	}
-	if len(cleanupTargets) > 0 {
-		atomicStore, ok := s.bind.(store.UnbindCleanupStore)
-		if !ok {
-			return fmt.Errorf("service.ResetWithCleanup: bind store does not support transactional cleanup outbox")
-		}
-		if err := atomicStore.CommitUnbindWithCleanup(ctx, deviceID, userID, cleanupTargets); err != nil {
-			return fmt.Errorf("service.ResetWithCleanup CommitUnbindWithCleanup: %w", err)
-		}
-	} else if err := s.bind.CommitUnbind(ctx, deviceID, userID); err != nil {
-		return fmt.Errorf("service.Reset CommitUnbind: %w", err)
+	return err
+}
+
+// ForceResetWithCleanup checks ownership under the same lock as the mutation.
+// Internal callers can distinguish an absent device from a stale owner.
+func (s *BindService) ForceResetWithCleanup(ctx context.Context, deviceID string, expectedUserID int64, cleanupTargets []string) error {
+	err := s.bind.CommitUnbindWithCleanup(ctx, deviceID, expectedUserID, cleanupTargets)
+	switch {
+	case errors.Is(err, store.ErrDeviceNotFound):
+		return ErrDeviceNotFound
+	case errors.Is(err, store.ErrSlotConflict):
+		return ErrBindingChanged
+	case err != nil:
+		return fmt.Errorf("commit device unbind: %w", err)
 	}
 	if s.mqtt != nil {
-		// 先通知设备已被解绑，让它清除本地凭证并主动断开。
-		// 不等 ACK（设备可能已离线），best-effort。
-		topic := "device/sn_" + deviceID + "/cmd"
-		s.mqtt.PublishContext(ctx, topic, 1, map[string]any{"type": "unbind"}) //nolint:errcheck
+		// A disconnected HTTP caller cannot cancel a committed notification.
+		publishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+		defer cancel()
+		if err := s.mqtt.PublishContext(publishCtx, "device/sn_"+deviceID+"/cmd", 1, map[string]any{"type": "unbind"}); err != nil {
+			slog.WarnContext(publishCtx, "unbind notification failed after commit", "device_id", deviceID, "err", err)
+		}
 	}
 	return nil
 }

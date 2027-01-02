@@ -43,6 +43,7 @@ import (
 	installermysql "thing-connect/internal/store/mysql/installer"
 	mysqlmigrate "thing-connect/internal/store/mysql/migrate"
 	"thing-connect/internal/tirtcapi"
+	"thing-connect/internal/userclient"
 )
 
 func main() {
@@ -296,7 +297,11 @@ func main() {
 		}
 		apiresp.OK(c, gin.H{"status": "ready"})
 	})
-	deviceService := adminapp.NewDeviceService(adminmysql.NewDeviceCommandStore(sqlDB))
+	unbinder, err := userclient.NewUnbinder(cfg.UserInternalURL, cfg.Internal.Key)
+	if err != nil {
+		log.Fatal(err)
+	}
+	deviceService := adminapp.NewDeviceService(unbinder, store)
 	refreshSite, err := registerWebsite(r, adminWebDirectory(cfg.Server.StaticDir), root, sqlDB, configService)
 	if err != nil {
 		log.Fatalf("official website: %v", err)

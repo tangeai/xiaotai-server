@@ -22,6 +22,11 @@ const server=http.createServer((req,res)=>{
   page.on('pageerror',e=>errors.push(e.message));
   page.on('response',r=>{if(r.url().includes('/v1/')&&r.status()>=400)bad.push(new URL(r.url()).pathname+':'+r.status());});
   const routes=await installFixture(page);
+  await page.route('**/v1/admin/devices/DEVICE-A/force-unbind',async route=>{
+   assert.equal(route.request().method(),'POST');
+   assert.deepEqual(route.request().postDataJSON(),{expected_user_id:1,reason:'后台强制解绑',confirm:true});
+   await route.fulfill({json:{code:200,msg:'ok',data:{device_id:'DEVICE-A',unbound:true,cleanup_targets:[]}}});
+  });
   for(const width of [1440,390])for(const [route,menuTitle] of routes){
    const title=route==='/configs/recognition-server'?'AI识别':menuTitle;
    await page.setViewportSize({width,height:900});
@@ -32,6 +37,16 @@ const server=http.createServer((req,res)=>{
    assert.equal(await page.getByText('无权访问',{exact:true}).count(),0,route);
    assert.deepEqual(errors,[],route+' browser errors');assert.deepEqual(bad,[],route+' failed API requests');
    await page.screenshot({path:path.join(output,route.replaceAll('/','_')+'-'+width+'.png'),fullPage:true});
+   if(route==='/devices'){
+    await page.getByRole('button',{name:'强制解绑'}).click();
+    await page.getByText('解绑会返还额度、取消设备分享，并按服务配置清理关联数据').waitFor();
+    const confirm=page.locator('.ant-popconfirm .ant-btn-primary');
+    await confirm.click({trial:true});
+    await page.screenshot({path:path.join(output,'force-unbind-'+width+'.png')});
+    await confirm.click();
+    await page.getByText('设备已解绑',{exact:true}).waitFor();
+    results.push({scenario:'force-unbind-core',width,result:'pass'});
+   }
    results.push({route,width,result:'pass'});console.log('PASS',route,width);
   }
   // Same query must refetch; a failed list must be recoverable without navigation.

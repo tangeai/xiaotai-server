@@ -705,6 +705,7 @@ int device_sign(const char *device_id, const char *device_key,
 | [通过验证码绑定设备](#post-v1userdevicebind) | Web、小程序 | POST | `/v1/user/device/bind` | 必需：用户 JWT（user_jwt） |
 | [通过设备 ID 绑定](#post-v1userdevicebind-by-id) | Web、小程序 | POST | `/v1/user/device/bind-by-id` | 必需：用户 JWT（user_jwt） |
 | [解绑设备](#delete-v1userdevicereset) | Web、小程序 | DELETE | `/v1/user/device/reset` | 必需：用户 JWT（user_jwt） |
+| [强制解绑设备（内部）](#post-v1internaldevicesforceunbind) | 内部服务 | POST | `/v1/internal/devices/force-unbind` | 必需：内部密钥（X-Internal-Key） |
 | [获取实时音视频凭证](#get-v1userdevicertc-token) | Web、小程序 | GET | `/v1/user/device/rtc-token` | 必需：用户 JWT（user_jwt） |
 | [保存播放页控制配置](#put-v1userdeviceplayer-controls) | Web、小程序 | PUT | `/v1/user/device/player-controls` | 必需：用户 JWT（user_jwt） |
 | [创建实时查看会话](#post-v1userdevicewatch) | Web、小程序 | POST | `/v1/user/device/watch` | 必需：用户 JWT（user_jwt） |
@@ -1868,6 +1869,43 @@ Authorization: Bearer <user_jwt>
 | 字段 | 类型 | 说明 |
 |---|---|---|
 | `data.msg` | string | 解绑结果说明，固定 reset success |
+
+---
+
+<a id="post-v1internaldevicesforceunbind"></a>
+
+### 强制解绑设备（内部）
+
+**接口**：`POST /v1/internal/devices/force-unbind`
+
+**调用方**：内部服务。
+
+Admin 经内网向 user-server 提交 JSON，请求头 `X-Internal-Key` 使用共享的 `internal.key`。禁止通过公网代理。
+
+| 必填字段 | 类型 | 说明 |
+|---|---|---|
+| `device_id` | string | 非空设备 ID |
+| `expected_user_id` | integer | 管理员确认的当前主人 ID，须为正整数 |
+
+```json
+{"device_id":"TIRZ00000001","expected_user_id":42}
+```
+
+user-server 在[解绑事务](#delete-v1userdevicereset)内核对归属并使分享失效。仅为配置了非空 `server_url` 的 `ai`、`voip`、`call` 写入清理任务。提交后向 `device/sn_<device_id>/cmd` 发布 QoS 1 消息 `{"type":"unbind"}`。成功表示事务已提交，设备可能离线，通知发布失败会记录告警。
+
+HTTP 200 返回本次入队的目标列表。核心模式不写清理任务，返回空数组。
+
+```json
+{"code":200,"msg":"ok","data":{"device_id":"TIRZ00000001","unbound":true,"cleanup_targets":[]}}
+```
+
+| HTTP | code | 处理 |
+|---|---|---|
+| 400 | 40000 | 检查 JSON 和两个必填字段 |
+| 403 | 40301 | 核对两端内部密钥及请求头 |
+| 404 | 404 | 核对设备 ID 和绑定记录 |
+| 409 | 409 | 设备已解绑或归属已变化，请刷新后重新确认 |
+| 500 | 50000 | 查询当前绑定状态并排查用户服务日志 |
 
 ---
 

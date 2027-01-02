@@ -10,7 +10,6 @@ import (
 	"github.com/jmoiron/sqlx"
 
 	"thing-connect/internal/cleanup"
-	"thing-connect/internal/store"
 	mysqlstore "thing-connect/internal/store/mysql"
 )
 
@@ -84,7 +83,7 @@ func unbindAgain(t *testing.T, db *sqlx.DB, device, target string) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { cleanBind(t, db, device) })
-	bindings := mysqlstore.NewBindStore(db).(store.UnbindCleanupStore)
+	bindings := mysqlstore.NewBindStore(db)
 	if err := bindings.CommitUnbindWithCleanup(context.Background(), device, user, []string{target}); err != nil {
 		t.Fatal(err)
 	}

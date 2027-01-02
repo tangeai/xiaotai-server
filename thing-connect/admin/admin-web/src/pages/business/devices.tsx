@@ -279,7 +279,7 @@ function UserDevicesPanel() {
           confirm: true,
         }),
       );
-      message.success('已解绑并创建清理任务');
+      message.success('设备已解绑');
       reload();
     } catch (error) {
       reportError(error);
@@ -449,7 +449,7 @@ function UserDevicesPanel() {
                 {row.user_id > 0 ? (
                   <Popconfirm
                     {...confirmationActions}
-                    title="解绑会返还额度，并创建 AI、VoIP 和呼叫数据清理任务"
+                    title="解绑会返还额度、取消设备分享，并按服务配置清理关联数据"
                     onConfirm={() => unbind(row)}
                   >
                     <Button icon={<DisconnectOutlined />} danger type="link">

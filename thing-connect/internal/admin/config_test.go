@@ -19,6 +19,25 @@ func writeAdminConfig(t *testing.T, body string) string {
 	return path
 }
 
+func TestUserInternalURL(t *testing.T) {
+	for body, want := range map[string]string{
+		"": "http://127.0.0.1:9002",
+		"user_internal_url: http://user-server:9002":     "http://user-server:9002",
+		"user_internal_url: https://custom.example.test": "https://custom.example.test",
+	} {
+		cfg, err := LoadAppConfig(writeAdminConfig(t, body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.UserInternalURL != want {
+			t.Errorf("user_internal_url = %q, want %q", cfg.UserInternalURL, want)
+		}
+	}
+	if _, err := LoadAppConfig(writeAdminConfig(t, "user_internal_urll: invalid")); err == nil {
+		t.Fatal("accepted unknown field")
+	}
+}
+
 func TestLoadAppConfigRejectsUnknownField(t *testing.T) {
 	_, err := LoadAppConfig(writeAdminConfig(t, "server:\n  http_prt: 9000\n"))
 	if err == nil || !strings.Contains(err.Error(), "http_prt") {

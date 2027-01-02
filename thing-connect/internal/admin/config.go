@@ -56,6 +56,7 @@ type AppConfig struct {
 	Geo                GeoConfig              `yaml:"geo"`
 	OTAStorage         OTAStorageConfig       `yaml:"ota_storage"`
 	RecognitionStorage objstore.Config        `yaml:"recognition_storage"`
+	UserInternalURL    string                 `yaml:"user_internal_url"`
 	DeviceInternalURL  string                 `yaml:"device_internal_url"`
 	IPLocation         IPLocationConfig       `yaml:"ip_location"`
 	Server             ServerConfig           `yaml:"server"`
@@ -74,7 +75,11 @@ func LoadAppConfig(path string) (*AppConfig, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read admin config %s: %w", path, err)
 	}
-	cfg := AppConfig{OTAStorage: defaultOTAConfig(), RecognitionStorage: objstore.DefaultConfig(), DeviceInternalURL: "http://127.0.0.1:9001"}
+	cfg := AppConfig{
+		OTAStorage: defaultOTAConfig(), RecognitionStorage: objstore.DefaultConfig(),
+		DeviceInternalURL: "http://127.0.0.1:9001",
+		UserInternalURL:   "http://127.0.0.1:9002",
+	}
 	decoder := yaml.NewDecoder(bytes.NewReader(raw))
 	decoder.KnownFields(true)
 	if err := decoder.Decode(&cfg); err != nil {
