@@ -5,16 +5,15 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/golang-jwt/jwt/v5"
 	gocache "github.com/patrickmn/go-cache"
 
 	aichatapi "thing-connect/ai-server/tirtcapi"
 	"thing-connect/internal/apiresp"
+	"thing-connect/internal/deviceauth"
 	"thing-connect/internal/store"
 )
 
@@ -72,28 +71,8 @@ func (s *Server) Register(r *gin.Engine) {
 }
 
 func (s *Server) getAIToken(c *gin.Context) {
-	authHeader := c.GetHeader("Authorization")
-	if authHeader == "" || !strings.HasPrefix(authHeader, "Bearer ") {
-		apiresp.Unauthorized(c)
-		return
-	}
-	tokenStr := strings.TrimPrefix(authHeader, "Bearer ")
-
-	tok, err := jwt.Parse(tokenStr, func(*jwt.Token) (interface{}, error) {
-		return []byte(s.jwtSecret), nil
-	}, jwt.WithValidMethods([]string{"HS256"}), jwt.WithExpirationRequired())
-	if err != nil || !tok.Valid {
-		apiresp.Unauthorized(c)
-		return
-	}
-
-	claims, ok := tok.Claims.(jwt.MapClaims)
-	if !ok {
-		apiresp.Unauthorized(c)
-		return
-	}
-	deviceID, _ := claims["device_id"].(string)
-	if deviceID == "" || len(deviceID) > 64 || strings.HasPrefix(deviceID, "tmp_") || claims["user_id"] != nil {
+	deviceID, err := deviceauth.FormalFromRequest(c, s.jwtSecret)
+	if err != nil {
 		apiresp.Unauthorized(c)
 		return
 	}

@@ -3,10 +3,14 @@ package handler
 import (
 	"context"
 	"errors"
-	"github.com/gin-gonic/gin"
 	"log/slog"
 	"net/http"
+
+	"github.com/gin-gonic/gin"
+
+	"thing-connect/internal/deviceauth"
 	intercom "thing-connect/internal/room"
+	"thing-connect/internal/userauth"
 	"thing-connect/internal/webui"
 )
 
@@ -19,9 +23,9 @@ type Intercom interface {
 
 func RegisterIntercom(r *gin.Engine, secret string, service Intercom) {
 	webui.RedirectPage(r, "/v1/call/group/page", "/room")
-	web := r.Group("/v1/call/group/web", UserJWTAuth(secret))
+	web := r.Group("/v1/call/group/web", userauth.CallMiddleware(secret))
 	web.GET("/device/:device_id", func(c *gin.Context) {
-		a, e := service.Current(c.Request.Context(), c.Param("device_id"), currentUserID(c))
+		a, e := service.Current(c.Request.Context(), c.Param("device_id"), userauth.UserID(c))
 		intercomResponse(c, a, e)
 	})
 	for _, kind := range []string{"create", "join", "leave"} {
@@ -32,16 +36,16 @@ func RegisterIntercom(r *gin.Engine, secret string, service Intercom) {
 				return
 			}
 			o.DeviceID = c.Param("device_id")
-			o.UserID = currentUserID(c)
+			o.UserID = userauth.UserID(c)
 			o.Kind = operation
 			o.IP = c.ClientIP()
 			a, e := service.Change(c.Request.Context(), o)
 			intercomResponse(c, a, e)
 		})
 	}
-	device := r.Group("/v1/call/group/device", JWTAuth(secret))
+	device := r.Group("/v1/call/group/device", deviceauth.Middleware(secret))
 	device.GET("/assignment", func(c *gin.Context) {
-		a, e := service.Current(c.Request.Context(), currentDeviceID(c), 0)
+		a, e := service.Current(c.Request.Context(), deviceauth.DeviceID(c), 0)
 		intercomResponse(c, a, e)
 	})
 	device.POST("/connect-token", func(c *gin.Context) {
@@ -49,7 +53,7 @@ func RegisterIntercom(r *gin.Engine, secret string, service Intercom) {
 		if !roomBody(c, &p) {
 			return
 		}
-		token, e := service.Connect(c.Request.Context(), currentDeviceID(c), p)
+		token, e := service.Connect(c.Request.Context(), deviceauth.DeviceID(c), p)
 		c.Header("Cache-Control", "no-store")
 		intercomResponse(c, token, e)
 	})
@@ -58,7 +62,7 @@ func RegisterIntercom(r *gin.Engine, secret string, service Intercom) {
 		if !roomBody(c, &p) {
 			return
 		}
-		intercomResponse(c, nil, service.Report(c.Request.Context(), currentDeviceID(c), p))
+		intercomResponse(c, nil, service.Report(c.Request.Context(), deviceauth.DeviceID(c), p))
 	})
 	for _, kind := range []string{"create", "join", "leave"} {
 		operation := kind
@@ -67,7 +71,7 @@ func RegisterIntercom(r *gin.Engine, secret string, service Intercom) {
 			if !roomBody(c, &o) {
 				return
 			}
-			o.DeviceID = currentDeviceID(c)
+			o.DeviceID = deviceauth.DeviceID(c)
 			o.Kind = operation
 			o.IP = c.ClientIP()
 			a, e := service.Change(c.Request.Context(), o)

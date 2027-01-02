@@ -7,6 +7,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"thing-connect/call-server/apiresp"
+	"thing-connect/internal/deviceauth"
 	"thing-connect/internal/voip"
 )
 
@@ -15,7 +16,7 @@ import (
 // (from voip_device_auth — WeChat mini-program authorized users).
 // Each contact has a "type" field: "device" or "voip".
 func (s *Server) getDeviceContacts(c *gin.Context) {
-	self := currentDeviceID(c)
+	self := deviceauth.DeviceID(c)
 	ctx := c.Request.Context()
 
 	rows, err := s.listContacts(ctx, self)
@@ -88,7 +89,7 @@ func (s *Server) getDeviceContacts(c *gin.Context) {
 
 // GET /v1/call/device/contacts/pending — requests this device may approve.
 func (s *Server) getDeviceContactsPending(c *gin.Context) {
-	self := currentDeviceID(c)
+	self := deviceauth.DeviceID(c)
 	rows, err := s.listPendingContacts(c.Request.Context(), []string{self})
 	if err != nil {
 		apiresp.Fail(c, apiresp.ErrInternal, err.Error())
@@ -111,7 +112,7 @@ type contactRequestBody struct {
 
 // POST /v1/call/device/contacts/request
 func (s *Server) postDeviceContactRequest(c *gin.Context) {
-	self := currentDeviceID(c)
+	self := deviceauth.DeviceID(c)
 	var body contactRequestBody
 	if err := c.ShouldBindJSON(&body); err != nil || body.TargetDeviceID == "" {
 		apiresp.Fail(c, apiresp.ErrBadParam, "缺少 target_device_id")
@@ -175,7 +176,7 @@ type contactRespondBody struct {
 
 // POST /v1/call/device/contacts/respond
 func (s *Server) postDeviceContactRespond(c *gin.Context) {
-	self := currentDeviceID(c)
+	self := deviceauth.DeviceID(c)
 	var body contactRespondBody
 	if err := c.ShouldBindJSON(&body); err != nil || body.PeerDeviceID == "" || (body.Action != "accept" && body.Action != "reject") {
 		apiresp.Fail(c, apiresp.ErrBadParam, "缺少 peer_device_id，或 action 不是 accept/reject")
@@ -202,7 +203,7 @@ type deviceRemarkBody struct {
 // VoIP (WeChat) contacts are out of scope: their lifecycle is driven by
 // authorization, not by device-side delete.
 func (s *Server) deleteDeviceContact(c *gin.Context) {
-	self := currentDeviceID(c)
+	self := deviceauth.DeviceID(c)
 	peerID := c.Query("peer_id")
 	if peerID == "" {
 		apiresp.Fail(c, apiresp.ErrBadParam, "缺少 peer_id")
@@ -218,7 +219,7 @@ func (s *Server) deleteDeviceContact(c *gin.Context) {
 
 // PUT /v1/call/device/contacts/remark — 统一修改设备联系人或 VoIP 联系人备注
 func (s *Server) putDeviceContactRemark(c *gin.Context) {
-	self := currentDeviceID(c)
+	self := deviceauth.DeviceID(c)
 	var body deviceRemarkBody
 	if err := c.ShouldBindJSON(&body); err != nil || body.PeerID == "" {
 		apiresp.Fail(c, apiresp.ErrBadParam, "缺少 peer_id")

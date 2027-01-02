@@ -16,6 +16,7 @@ import (
 
 	"github.com/golang-jwt/jwt/v5"
 
+	"thing-connect/internal/deviceauth"
 	"thing-connect/internal/physid"
 	"thing-connect/internal/store"
 )
@@ -59,18 +60,8 @@ func (s *DeviceService) AuthorizeTTS(ctx context.Context, code, token string) er
 		return ErrInvalidCode
 	}
 
-	tok, err := jwt.Parse(token, func(t *jwt.Token) (any, error) {
-		return []byte(s.jwtSecret), nil
-	}, jwt.WithValidMethods([]string{jwt.SigningMethodHS256.Alg()}))
-	if err != nil || !tok.Valid {
-		return ErrSigFail
-	}
-	claims, ok := tok.Claims.(jwt.MapClaims)
-	if !ok {
-		return ErrSigFail
-	}
-	tokenClientID, _ := claims["device_id"].(string)
-	if tokenClientID == "" {
+	tokenClientID, err := deviceauth.ParseTemp(token, s.jwtSecret)
+	if err != nil {
 		return ErrSigFail
 	}
 

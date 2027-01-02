@@ -3,19 +3,18 @@ package handler
 import (
 	"context"
 	"log/slog"
-	"net/http"
-	"strings"
 	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/golang-jwt/jwt/v5"
 	"github.com/jmoiron/sqlx"
 
 	"thing-connect/internal/call"
 	"thing-connect/internal/config"
+	"thing-connect/internal/deviceauth"
 	"thing-connect/internal/deviceprofile"
 	"thing-connect/internal/store"
+	"thing-connect/internal/userauth"
 	"thing-connect/internal/voip"
 )
 
@@ -106,7 +105,7 @@ func (s *Server) SetRemarks(remarks *voip.Remarks) { s.remarks = remarks }
 func (s *Server) Register(r *gin.Engine) {
 	v1 := r.Group("/v1")
 
-	callDev := v1.Group("/call", JWTAuth(s.Config().JWTSecret))
+	callDev := v1.Group("/call", deviceauth.Middleware(s.Config().JWTSecret))
 	callDev.POST("/device/info", s.postDeviceInfo)
 	callDev.POST("/device/connection/claim", s.claimConnectionProof)
 	callDev.POST("/request", s.postCallRequest)
@@ -121,7 +120,7 @@ func (s *Server) Register(r *gin.Engine) {
 	callDev.PUT("/device/contacts/remark", s.putDeviceContactRemark)
 	callDev.DELETE("/device/contacts", s.deleteDeviceContact)
 
-	callUser := v1.Group("/call/user", UserJWTAuth(s.Config().JWTSecret))
+	callUser := v1.Group("/call/user", userauth.CallMiddleware(s.Config().JWTSecret))
 	callUser.GET("/contacts", s.getUserContacts)
 	callUser.GET("/contacts/pending", s.getUserContactsPending)
 	callUser.POST("/contacts/request", s.postUserContactRequest)
@@ -130,89 +129,6 @@ func (s *Server) Register(r *gin.Engine) {
 	callUser.DELETE("/contacts/:id", s.deleteUserContact)
 
 	v1.POST("/call/internal/unbind", s.postInternalUnbind)
-}
-
-// JWTAuth validates Bearer JWT and sets device_id in context.
-func JWTAuth(secret string) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		auth := c.GetHeader("Authorization")
-		if !strings.HasPrefix(auth, "Bearer ") {
-			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"code": 401, "msg": "缺少设备登录凭证"})
-			return
-		}
-		tokenStr := strings.TrimPrefix(auth, "Bearer ")
-		tok, err := jwt.Parse(tokenStr, func(t *jwt.Token) (any, error) {
-			if _, ok := t.Method.(*jwt.SigningMethodHMAC); !ok {
-				return nil, jwt.ErrSignatureInvalid
-			}
-			return []byte(secret), nil
-		})
-		if err != nil || !tok.Valid {
-			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"code": 401, "msg": "设备登录凭证无效或已过期"})
-			return
-		}
-		claims, ok := tok.Claims.(jwt.MapClaims)
-		if !ok {
-			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"code": 401, "msg": "设备登录凭证内容无效"})
-			return
-		}
-		deviceID, _ := claims["device_id"].(string)
-		if deviceID == "" {
-			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"code": 401, "msg": "设备登录凭证缺少 device_id"})
-			return
-		}
-		expires, _ := claims.GetExpirationTime()
-		_, userClaim := claims["user_id"]
-		c.Set("formal_device_jwt", expires != nil && !userClaim && !strings.HasPrefix(deviceID, "tmp_"))
-		c.Set("device_id", deviceID)
-		c.Next()
-	}
-}
-
-func currentDeviceID(c *gin.Context) string {
-	v, _ := c.Get("device_id")
-	s, _ := v.(string)
-	return s
-}
-
-// UserJWTAuth validates Bearer JWT and sets user_id in context.
-func UserJWTAuth(secret string) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		auth := c.GetHeader("Authorization")
-		if !strings.HasPrefix(auth, "Bearer ") {
-			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"code": 401, "msg": "缺少用户登录凭证"})
-			return
-		}
-		tokenStr := strings.TrimPrefix(auth, "Bearer ")
-		tok, err := jwt.Parse(tokenStr, func(t *jwt.Token) (any, error) {
-			if _, ok := t.Method.(*jwt.SigningMethodHMAC); !ok {
-				return nil, jwt.ErrSignatureInvalid
-			}
-			return []byte(secret), nil
-		})
-		if err != nil || !tok.Valid {
-			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"code": 401, "msg": "用户登录凭证无效或已过期"})
-			return
-		}
-		claims, ok := tok.Claims.(jwt.MapClaims)
-		if !ok {
-			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"code": 401, "msg": "用户登录凭证内容无效"})
-			return
-		}
-		uid, ok := claims["user_id"].(float64)
-		if !ok {
-			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"code": 401, "msg": "用户登录凭证缺少 user_id"})
-			return
-		}
-		c.Set("user_id", int64(uid))
-		c.Next()
-	}
-}
-
-func currentUserID(c *gin.Context) int64 {
-	v, _ := c.Get("user_id")
-	id, _ := v.(int64)
-	return id
 }
 
 func (s *Server) SetIntercom(service interface {

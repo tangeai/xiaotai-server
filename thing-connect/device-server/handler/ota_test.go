@@ -61,6 +61,9 @@ func TestOTARoutes(t *testing.T) {
 	}
 	post(check, body, "", 401, 401)
 	post(check, body, "invalid", 401, 401)
+	temporary := mintTempToken(t, "test", "tmp_12345678")
+	post(check, body, temporary, 401, 401)
+	post("/v1/device/ota/status", body, temporary, 401, 401)
 	post(check, `{"unexpected":true}`, token, 400, 40000)
 	post(check, strings.Repeat(" ", 8192)+body, token, 400, 40000)
 	store.err = ota.ErrUnbound

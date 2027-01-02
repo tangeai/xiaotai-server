@@ -1,89 +1,69 @@
-// Package userauth contains cross-service checks for user JWT state. The
-// service-specific middleware still owns route authentication and context
-// values; this middleware invalidates tokens after account/password changes.
 package userauth
 
 import (
 	"context"
-	"math"
-	"strings"
 
 	"github.com/gin-gonic/gin"
-	"github.com/golang-jwt/jwt/v5"
-	"github.com/jmoiron/sqlx"
 
-	"thing-connect/internal/apiresp"
+	"thing-connect/internal/bearer"
 )
 
-type stateGetter interface {
-	GetContext(context.Context, any, string, ...any) error
+type StateChecker interface {
+	UserAuthState(context.Context, int64) (status int8, revision int64, err error)
 }
 
-type accountState struct {
-	Status       int8  `db:"status"`
-	AuthRevision int64 `db:"auth_revision"`
+type Revocations interface {
+	Revoked(ctx context.Context, userID, issuedAt int64) (bool, error)
 }
 
-func EnforceState(db *sqlx.DB, secret string) gin.HandlerFunc {
-	return enforceState(db, secret)
+func validState(ctx context.Context, db StateChecker, claims Claims) bool {
+	status, revision, err := db.UserAuthState(ctx, claims.UserID)
+	return err == nil && status == 1 && revision == claims.AuthRevision
 }
 
-func enforceState(db stateGetter, secret string) gin.HandlerFunc {
+// EnforceState checks only user credentials. Device and public routes retain
+// their own authentication and error handling.
+func EnforceState(db StateChecker, secret string) gin.HandlerFunc {
+	if db == nil {
+		panic("userauth requires account state")
+	}
 	return func(c *gin.Context) {
-		authorization := c.GetHeader("Authorization")
-		if !strings.HasPrefix(authorization, "Bearer ") {
+		values := bearer.Request(c, secret)
+		_, device := values["device_id"]
+		if _, user := values["user_id"]; device || !user {
 			c.Next()
 			return
 		}
-		token, err := jwt.Parse(strings.TrimPrefix(authorization, "Bearer "), func(token *jwt.Token) (any, error) {
-			if token.Method != jwt.SigningMethodHS256 {
-				return nil, jwt.ErrSignatureInvalid
-			}
-			return []byte(secret), nil
-		}, jwt.WithValidMethods([]string{jwt.SigningMethodHS256.Alg()}))
-		if err != nil || !token.Valid {
-			c.Next()
-			return
-		}
-		claims, ok := token.Claims.(jwt.MapClaims)
-		if !ok {
-			c.Next()
-			return
-		}
-		userID, isUserToken := claims["user_id"].(float64)
-		if !isUserToken {
-			c.Next()
-			return
-		}
-		revision, ok := ClaimRevision(claims)
-		if !ok {
-			apiresp.Unauthorized(c)
-			c.Abort()
-			return
-		}
-		var state accountState
-		if db.GetContext(c.Request.Context(), &state, `SELECT status,auth_revision FROM users WHERE id=?`, int64(userID)) != nil || state.Status != 1 || state.AuthRevision != revision {
-			apiresp.Unauthorized(c)
-			c.Abort()
+		claims, err := identity(values)
+		if err != nil || !validState(c.Request.Context(), db, claims) {
+			unauthorized(c)
 			return
 		}
 		c.Next()
 	}
 }
 
-// ClaimRevision returns the revision carried by a user JWT. Tokens issued
-// before account-state invalidation was introduced do not contain the claim;
-// they map to the initial database revision so a rolling upgrade does not sign
-// every existing user out. A later password or status change increments the
-// database revision and invalidates both legacy and current tokens.
-func ClaimRevision(claims jwt.MapClaims) (int64, bool) {
-	raw, exists := claims["auth_revision"]
-	if !exists {
-		return 1, true
+// Session authenticates user-server requests before recording activity.
+func Session(secret string, db StateChecker, revocations Revocations, active func(int64)) gin.HandlerFunc {
+	if db == nil || revocations == nil {
+		panic("userauth requires account state and revocations")
 	}
-	value, ok := raw.(float64)
-	if !ok || value < 1 || value != math.Trunc(value) {
-		return 0, false
+	return func(c *gin.Context) {
+		claims, err := FromRequest(c, secret)
+		ctx := c.Request.Context()
+		if err != nil || !validState(ctx, db, claims) {
+			unauthorized(c)
+			return
+		}
+		revoked, err := revocations.Revoked(ctx, claims.UserID, claims.IssuedAt)
+		if err != nil || revoked {
+			unauthorized(c)
+			return
+		}
+		if active != nil {
+			active(claims.UserID)
+		}
+		c.Set("user_id", claims.UserID)
+		c.Next()
 	}
-	return int64(value), true
 }

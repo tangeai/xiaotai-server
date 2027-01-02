@@ -446,7 +446,7 @@ func (a *AuthService) validateScopedTokenClaims(ctx context.Context, raw, expect
 			return nil, ErrInvalidToken
 		}
 		return []byte(a.cfg.JWTSecret), nil
-	}, jwt.WithIssuer(a.cfg.Issuer), jwt.WithValidMethods([]string{jwt.SigningMethodHS256.Alg()}))
+	}, jwt.WithIssuer(a.cfg.Issuer), jwt.WithExpirationRequired(), jwt.WithValidMethods([]string{jwt.SigningMethodHS256.Alg()}))
 	if err != nil || !parsed.Valid {
 		return AccessIdentity{}, nil, ErrInvalidToken
 	}

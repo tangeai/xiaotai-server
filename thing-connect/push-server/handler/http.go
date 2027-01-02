@@ -5,12 +5,12 @@ import (
 	"crypto/subtle"
 	"errors"
 	"net/http"
-	"strings"
 
 	"github.com/gin-gonic/gin"
-	"github.com/golang-jwt/jwt/v5"
+
 	"thing-connect/internal/apiresp"
 	"thing-connect/internal/push"
+	"thing-connect/internal/userauth"
 )
 
 func write(c *gin.Context, data any, err error) {
@@ -75,32 +75,11 @@ func Register(engine *gin.Engine, current func() *push.Service, key, secret stri
 		}
 		write(c, gin.H{"outcome": outcome}, err)
 	})
-	u := g.Group("/user", func(c *gin.Context) {
-		h, ok := strings.CutPrefix(c.GetHeader("Authorization"), "Bearer ")
-		if !ok {
-			apiresp.Unauthorized(c)
-			c.Abort()
-			return
-		}
-		token, err := jwt.Parse(h, func(*jwt.Token) (any, error) { return []byte(secret), nil }, jwt.WithValidMethods([]string{"HS256"}), jwt.WithExpirationRequired())
-		if err != nil || !token.Valid {
-			apiresp.Unauthorized(c)
-			c.Abort()
-			return
-		}
-		claims := token.Claims.(jwt.MapClaims)
-		id, _ := claims["user_id"].(float64)
-		if id <= 0 || claims["device_id"] != nil {
-			apiresp.Unauthorized(c)
-			c.Abort()
-			return
-		}
-		c.Set("user", int64(id))
-	})
+	u := g.Group("/user", userauth.Middleware(secret))
 	u.GET("/capabilities", func(c *gin.Context) {
 		s := current()
 		device := c.Query("device_id")
-		granted, err := s.AlarmGrant(c.Request.Context(), c.GetInt64("user"), device)
+		granted, err := s.AlarmGrant(c.Request.Context(), userauth.UserID(c), device)
 		write(c, gin.H{"device_id": device, "alarm": s.Enabled("alarm"), "alarm_subscribed": granted, "alarm_template_id": s.TemplateID("alarm"), "crying": s.Enabled("crying"), "quarrel": s.Enabled("quarrel")}, err)
 	})
 	preference := func(c *gin.Context) {
@@ -117,7 +96,7 @@ func Register(engine *gin.Engine, current func() *push.Service, key, secret stri
 			return
 		}
 		s := current()
-		val, err := s.Preference(c.Request.Context(), c.GetInt64("user"), c.Param("device"), kind, c.Request.Method != "GET", input.Seconds)
+		val, err := s.Preference(c.Request.Context(), userauth.UserID(c), c.Param("device"), kind, c.Request.Method != "GET", input.Seconds)
 		write(c, gin.H{"interval_seconds": val, "enabled": s.Enabled(kind), "suggested_seconds": s.SuggestedSeconds(), "template_id": s.TemplateID(kind)}, err)
 	}
 	u.GET("/preferences/:device/:kind", preference)
@@ -141,9 +120,9 @@ func Register(engine *gin.Engine, current func() *push.Service, key, secret stri
 			var replace bool
 			var err error
 			if deviceScoped {
-				id, replace, err = s.SubscribeDevice(c.Request.Context(), c.GetInt64("user"), b.App, b.Code, b.Kind, b.Device, b.Model)
+				id, replace, err = s.SubscribeDevice(c.Request.Context(), userauth.UserID(c), b.App, b.Code, b.Kind, b.Device, b.Model)
 			} else {
-				id, replace, err = s.Subscribe(c.Request.Context(), c.GetInt64("user"), b.App, b.Code, b.Kind)
+				id, replace, err = s.Subscribe(c.Request.Context(), userauth.UserID(c), b.App, b.Code, b.Kind)
 			}
 			write(c, gin.H{"session_id": id, "replace": replace, "template_id": s.TemplateID(b.Kind)}, err)
 		}
@@ -158,7 +137,7 @@ func Register(engine *gin.Engine, current func() *push.Service, key, secret stri
 			write(c, nil, push.ErrInvalid)
 			return
 		}
-		write(c, nil, current().Confirm(c.Request.Context(), c.GetInt64("user"), c.Param("id"), b.Replace))
+		write(c, nil, current().Confirm(c.Request.Context(), userauth.UserID(c), c.Param("id"), b.Replace))
 	})
 	u.POST("/subscriptions/:id/result", func(c *gin.Context) {
 		var b struct {
@@ -168,10 +147,10 @@ func Register(engine *gin.Engine, current func() *push.Service, key, secret stri
 			write(c, nil, push.ErrInvalid)
 			return
 		}
-		write(c, nil, current().Report(c.Request.Context(), c.GetInt64("user"), c.Param("id"), b.Decision))
+		write(c, nil, current().Report(c.Request.Context(), userauth.UserID(c), c.Param("id"), b.Decision))
 	})
 	u.GET("/references/:id", func(c *gin.Context) {
-		device, err := current().Reference(c.Request.Context(), c.GetInt64("user"), c.Param("id"))
+		device, err := current().Reference(c.Request.Context(), userauth.UserID(c), c.Param("id"))
 		write(c, device, err)
 	})
 }

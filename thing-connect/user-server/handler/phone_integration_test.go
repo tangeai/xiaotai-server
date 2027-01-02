@@ -26,6 +26,7 @@ import (
 	"thing-connect/internal/store/mysql"
 	"thing-connect/internal/store/mysql/migrate"
 	"thing-connect/internal/testenv"
+	"thing-connect/internal/userauth"
 	"thing-connect/user-server/handler"
 )
 
@@ -137,7 +138,7 @@ func TestPhoneAuthEndToEndWithFakeSMSAndCaptcha(t *testing.T) {
 	users.RecordActiveUser = func(id int64) { registered = append(registered, id) }
 	users.RecordUserLogin = func(id int64) { loggedIn = append(loggedIn, id) }
 	handler.RegisterPhone(r, phone)
-	handler.RegisterAccount(r, handler.JWTAuth(cfg.JWTSecret, rdb, db, func(id int64) { active = append(active, id) }), service.NewAccountService(mysql.NewAccountReader(db)))
+	handler.RegisterAccount(r, userauth.Session(cfg.JWTSecret, store, cache.UserRevocations{Client: rdb}, func(id int64) { active = append(active, id) }), service.NewAccountService(mysql.NewAccountReader(db)))
 	postWithLanguage := func(locale, path string, body gin.H, status, code int) map[string]any {
 		t.Helper()
 		raw, err := json.Marshal(body)

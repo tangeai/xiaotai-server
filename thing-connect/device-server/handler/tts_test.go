@@ -76,6 +76,19 @@ func TestGetTTSRequiresMatchingTempToken(t *testing.T) {
 	if w := request(mintTempToken(t, secret, "tmp_other")); w.Code != http.StatusNotFound {
 		t.Fatalf("mismatched token status=%d, want 404", w.Code)
 	}
+	for _, claims := range []jwt.MapClaims{
+		{"device_id": clientID},
+		{"device_id": "formal", "exp": time.Now().Add(time.Minute).Unix()},
+		{"device_id": clientID, "user_id": nil, "exp": time.Now().Add(time.Minute).Unix()},
+	} {
+		raw, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString([]byte(secret))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if w := request(raw); w.Code != 401 {
+			t.Fatalf("invalid TTS token got HTTP %d", w.Code)
+		}
+	}
 	w := request(mintTempToken(t, secret, clientID))
 	if w.Code != http.StatusOK {
 		t.Fatalf("matching token status=%d body=%s", w.Code, w.Body.String())

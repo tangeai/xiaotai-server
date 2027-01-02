@@ -12,6 +12,7 @@ import (
 	"thing-connect/internal/ai/rolefiles"
 	"thing-connect/internal/apiresp"
 	"thing-connect/internal/tirtcapi"
+	"thing-connect/internal/userauth"
 )
 
 func (h *AgentHandler) SetRoleFileStore(store rolefiles.Roles) {
@@ -50,7 +51,7 @@ func (h *AgentHandler) validateRoleBindings(c *gin.Context, runtime agentRuntime
 		apiresp.BadParam(c, "请提交有效的角色关联")
 		return false
 	}
-	if err := service.ValidateBindings(c.Request.Context(), currentUserID(c), data); err != nil {
+	if err := service.ValidateBindings(c.Request.Context(), userauth.UserID(c), data); err != nil {
 		roleFileError(c, err)
 		return false
 	}
@@ -63,7 +64,7 @@ func (h *AgentHandler) getRolePluginDocumentation(c *gin.Context) {
 	if service == nil {
 		return
 	}
-	config, err := service.PluginDocumentation(c.Request.Context(), currentUserID(c), c.Param("id"), c.Param("plugin_id"))
+	config, err := service.PluginDocumentation(c.Request.Context(), userauth.UserID(c), c.Param("id"), c.Param("plugin_id"))
 	if err != nil {
 		roleFileError(c, err)
 		return
@@ -77,7 +78,7 @@ func (h *AgentHandler) exportRoleFile(c *gin.Context) {
 	if service == nil {
 		return
 	}
-	doc, err := service.Export(c.Request.Context(), currentUserID(c), c.Param("id"))
+	doc, err := service.Export(c.Request.Context(), userauth.UserID(c), c.Param("id"))
 	if err != nil {
 		roleFileError(c, err)
 		return
@@ -100,7 +101,7 @@ func (h *AgentHandler) importRoleFile(c *gin.Context) {
 	if !ok {
 		return
 	}
-	role, err := service.Import(c.Request.Context(), currentUserID(c), []byte(input.Document), input.Credentials, input.Edits, input.RemoveResources)
+	role, err := service.Import(c.Request.Context(), userauth.UserID(c), []byte(input.Document), input.Credentials, input.Edits, input.RemoveResources)
 	if err != nil {
 		roleFileError(c, err)
 		return
@@ -118,7 +119,7 @@ func (h *AgentHandler) overwriteRoleFile(c *gin.Context) {
 	if !ok {
 		return
 	}
-	role, err := service.Overwrite(c.Request.Context(), currentUserID(c), c.Param("id"), []byte(input.Document), input.Credentials, input.Edits, input.RemoveResources)
+	role, err := service.Overwrite(c.Request.Context(), userauth.UserID(c), c.Param("id"), []byte(input.Document), input.Credentials, input.Edits, input.RemoveResources)
 	if err != nil {
 		roleFileError(c, err)
 		return
@@ -140,7 +141,7 @@ func (h *AgentHandler) previewRoleFile(c *gin.Context) {
 		apiresp.BadParam(c, "角色文件预览只接受文件原文、服务凭据和要移除的资源")
 		return
 	}
-	role, err := service.Preview(c.Request.Context(), currentUserID(c), c.Param("id"), []byte(input.Document), input.Credentials, input.RemoveResources)
+	role, err := service.Preview(c.Request.Context(), userauth.UserID(c), c.Param("id"), []byte(input.Document), input.Credentials, input.RemoveResources)
 	if err != nil {
 		roleFileError(c, err)
 		return

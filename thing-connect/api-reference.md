@@ -207,9 +207,11 @@ JWT 缺失、无效、过期或缺少必要 claim 时返回 HTTP 401 + `code=401
 | 内部服务 | `X-Internal-Key: <shared-key>` | 各服务共同配置的内部调用密钥 |
 | 公开接口 | 无 | — |
 
-**设备 JWT**: 正式 `mqtt_token` 的 `device_id` claim 是设备 ID；临时 `temp_token` 的 `device_id` claim 是 `temp_client_id`。两者都有 `exp`，由 device-server 签发；TTS 只接受与验证码记录匹配的临时 token。
+业务 JWT 使用 HS256，必须包含有效的 `exp`。`user_id` 和 `device_id` 只能出现一个，另一字段即使为 `null` 也会导致鉴权失败。
 
-**用户 JWT**: 包含 `user_id`、`auth_revision`、`iat` 和 `exp`。由 user-server 签发，user-server、
+**设备 JWT** 由 device-server 签发，`device_id` 为 1 至 64 字节的字符串。正式 `mqtt_token` 使用设备 ID，不能以 `tmp_` 开头。临时 `temp_token` 使用以 `tmp_` 开头的 `temp_client_id`，在 HTTP 接口中仅可用于同一次上报的配网 TTS。VoIP、设备互呼和多人对讲的设备接口均要求正式凭证。
+
+**用户 JWT** 包含正整数 `user_id`、`auth_revision`、`iat` 和 `exp`。由 user-server 签发，user-server、
 voip-server、ai-server、call-server、recognition-server 和 push-server 使用相同的 `jwt_secret` 验证。账号禁用、密码修改或认证版本递增后，只拒绝该用户的旧令牌；历史令牌缺少 `auth_revision` 时按版本 1 兼容。
 
 ### Content-Type

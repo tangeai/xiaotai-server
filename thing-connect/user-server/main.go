@@ -44,6 +44,7 @@ import (
 	"thing-connect/internal/sitebrand"
 	mysqlstore "thing-connect/internal/store/mysql"
 	mysqlmigrate "thing-connect/internal/store/mysql/migrate"
+	"thing-connect/internal/userauth"
 	"thing-connect/internal/weblanguage"
 	"thing-connect/internal/webnav"
 	"thing-connect/internal/webui"
@@ -206,7 +207,7 @@ func main() {
 	catalog := boardcatalog.New(mysqlstore.NewBoardCatalogStore(sqlDB))
 	cataloghttp.RegisterBoards(r, catalog)
 	cataloghttp.RegisterBoardImages(r, filepath.Join(filepath.Dir(filepath.Dir(staticDir)), "var", "board-images"))
-	userAuth := usrhandler.JWTAuth(cfg.JWTSecret, rdb, sqlDB, collector.RecordActiveUser)
+	userAuth := userauth.Session(cfg.JWTSecret, userStore, cache.UserRevocations{Client: rdb}, collector.RecordActiveUser)
 	usrhandler.RegisterAccount(r, userAuth, service.NewAccountService(mysqlstore.NewAccountReader(sqlDB)))
 	if err := registerServiceDiscovery(r, cfg.Discovery); err != nil {
 		log.Fatalf("service discovery: %v", err)

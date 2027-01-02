@@ -35,6 +35,7 @@ import (
 	mysqlstore "thing-connect/internal/store/mysql"
 	mysqlmigrate "thing-connect/internal/store/mysql/migrate"
 	"thing-connect/internal/testenv"
+	"thing-connect/internal/userauth"
 	usrhandler "thing-connect/user-server/handler"
 )
 
@@ -106,7 +107,7 @@ func newSuite(t *testing.T) *suite {
 		t.Fatal(err)
 	}
 	bindSvc := service.NewBindService(mysqlstore.NewBindStore(sqlDB), cacheStore, nil, limiter, serviceCfg)
-	usrhandler.NewServer(userSvc, bindSvc, nil, redisview.DeviceList{Client: rdb}, usrhandler.JWTAuth(cfg.JWTSecret, rdb, sqlDB, nil), suiteCleanupTargets).Register(usrR)
+	usrhandler.NewServer(userSvc, bindSvc, nil, redisview.DeviceList{Client: rdb}, userauth.Session(cfg.JWTSecret, mysqlstore.NewUserStore(sqlDB), cache.UserRevocations{Client: rdb}, nil), suiteCleanupTargets).Register(usrR)
 	ctx, stop := context.WithCancel(context.Background())
 	mailDone := make(chan struct{})
 	go func() { defer close(mailDone); mailQueue.Run(ctx) }()
@@ -220,10 +221,9 @@ func parseResp(t *testing.T, resp *http.Response) *apiResp {
 	if err != nil {
 		t.Fatalf("read body: %v", err)
 	}
-	t.Logf("HTTP %d  body: %s", resp.StatusCode, body)
 	var r apiResp
 	if err := json.Unmarshal(body, &r); err != nil {
-		t.Fatalf("parse json: %v  raw: %s", err, body)
+		t.Fatalf("parse json: %v", err)
 	}
 	r.HTTPStatus = resp.StatusCode
 	r.Header = resp.Header
@@ -359,7 +359,6 @@ func TestDeviceReport(t *testing.T) {
 
 	code := dataString(t, r, "code")
 	tempToken := dataString(t, r, "temp_token")
-	t.Logf("code=%s  temp_token=%s…", code, tempToken[:8])
 
 	if len(code) != 6 {
 		t.Errorf("code: want 6 digits, got %q", code)
@@ -370,22 +369,13 @@ func TestDeviceReport(t *testing.T) {
 
 	// ★ 关键：device_code_lookup:{code} 必须存在于 Redis
 	ctx := context.Background()
-	val, err := s.rdb.Get(ctx, "device_code_lookup:"+code).Result()
-	if err != nil {
-		t.Errorf("device_code_lookup:%s not found in Redis: %v", code, err)
-	} else {
-		t.Logf("device_code_lookup:%s = %s", code, val)
+	hash, err := s.rdb.Get(ctx, "device_code_lookup:"+code).Result()
+	if err != nil || hash == "" {
+		t.Fatalf("missing device code lookup: %v", err)
 	}
-
-	// verify:{hash} 也必须存在
-	hash, _ := s.rdb.Get(ctx, "device_code_lookup:"+code).Result()
-	if hash != "" {
-		raw, err := s.rdb.Get(ctx, "verify:"+hash).Result()
-		if err != nil {
-			t.Errorf("verify:%s not found: %v", hash, err)
-		} else {
-			t.Logf("verify record: %s", raw)
-		}
+	raw, err := s.rdb.Get(ctx, "verify:"+hash).Result()
+	if err != nil || raw == "" {
+		t.Fatalf("missing verification record: %v", err)
 	}
 
 	// TTS accepts only the temp_token issued with this Report record.
@@ -732,10 +722,10 @@ func sqlBind(t *testing.T, sqlDB *sqlx.DB, mac, chipUID string, userID int64) st
 	ctx := context.Background()
 
 	// Grab a free device from pool
-	var deviceID, deviceKey string
+	var deviceID string
 	if err := sqlDB.QueryRowContext(ctx,
-		`SELECT device_id, device_key FROM device_pool WHERE status=0 ORDER BY id LIMIT 1`,
-	).Scan(&deviceID, &deviceKey); err != nil {
+		`SELECT device_id FROM device_pool WHERE status=0 ORDER BY id LIMIT 1`,
+	).Scan(&deviceID); err != nil {
 		t.Fatalf("sqlBind: no free device in device_pool: %v", err)
 	}
 	now := time.Now()
@@ -746,8 +736,6 @@ func sqlBind(t *testing.T, sqlDB *sqlx.DB, mac, chipUID string, userID int64) st
 		deviceID, mac, chipUID, userID, userID, now,
 		userID, userID, mac, chipUID, now)
 	sqlDB.ExecContext(ctx, `UPDATE users SET bind_quota=bind_quota-1 WHERE id=?`, userID)
-
-	t.Logf("sqlBind: device_id=%s user=%d mac=%s key=%s…", deviceID, userID, mac, deviceKey[:4])
 
 	t.Cleanup(func() {
 		sqlDB.ExecContext(ctx, `UPDATE device_bind SET user_id=0, unbind_time=NOW() WHERE device_id=?`, deviceID)
@@ -996,7 +984,6 @@ func TestDeviceTokenSuccess(t *testing.T) {
 	if deviceKey == "" {
 		t.Fatalf("device_key not found for %s", deviceID)
 	}
-	t.Logf("device_id=%s  device_key=%s…", deviceID, deviceKey[:6])
 
 	r := signToken(t, s, deviceID, deviceKey)
 	if r.Code != 200 {
@@ -1004,9 +991,8 @@ func TestDeviceTokenSuccess(t *testing.T) {
 	}
 	mqttToken := dataString(t, r, "mqtt_token")
 	if len(mqttToken) < 20 {
-		t.Errorf("mqtt_token too short: %q", mqttToken)
+		t.Errorf("mqtt_token too short: %d bytes", len(mqttToken))
 	}
-	t.Logf("mqtt_token: %s…", mqttToken[:24])
 }
 
 // TC-BindByDeviceID-01: 工厂预烧录场景——用户已知 device_id，直接绑定，无需验证码或设备在线

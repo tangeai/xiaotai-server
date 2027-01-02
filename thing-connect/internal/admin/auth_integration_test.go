@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/golang-jwt/jwt/v5"
+
 	mysqlmigrate "thing-connect/internal/store/mysql/migrate"
 	"thing-connect/internal/testenv"
 )
@@ -68,6 +70,22 @@ func TestMFAChallengeSingleUseAndPendingFactorReenrollment(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Run("scoped tokens require expiration", func(t *testing.T) {
+		user, err := auth.store.AdminByID(ctx, userID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, scope := range []string{"access", "mfa_setup", "mfa_challenge"} {
+			claims := adminClaims{TokenType: scope, AuthRevision: user.AuthRevision, RegisteredClaims: jwt.RegisteredClaims{Issuer: auth.cfg.Issuer, Subject: fmt.Sprint(userID)}}
+			raw, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString([]byte(auth.cfg.JWTSecret))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := auth.validateScopedToken(ctx, raw, scope); !errors.Is(err, ErrInvalidToken) {
+				t.Fatalf("%s without expiry: %v", scope, err)
+			}
+		}
+	})
 	login, err := auth.Login(ctx, email, password, LoginMeta{IP: "127.0.0.1"})
 	if err != nil || login.Stage != "mfa_required" || login.Challenge == "" {
 		t.Fatalf("Login = %+v, %v", login, err)

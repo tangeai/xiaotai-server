@@ -2,58 +2,31 @@ package userauth
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/golang-jwt/jwt/v5"
+
+	"thing-connect/internal/deviceauth"
 )
 
 const testJWTSecret = "test-jwt-secret"
 
+type accountState struct {
+	Status       int8
+	AuthRevision int64
+}
 type fakeStateGetter struct {
 	state accountState
-	err   error
 	calls int
 }
 
-func (f *fakeStateGetter) GetContext(_ context.Context, destination any, _ string, _ ...any) error {
+func (f *fakeStateGetter) UserAuthState(context.Context, int64) (int8, int64, error) {
 	f.calls++
-	if f.err != nil {
-		return f.err
-	}
-	state, ok := destination.(*accountState)
-	if !ok {
-		return errors.New("unexpected destination")
-	}
-	*state = f.state
-	return nil
-}
-
-func TestClaimRevision(t *testing.T) {
-	tests := []struct {
-		name   string
-		claims jwt.MapClaims
-		want   int64
-		ok     bool
-	}{
-		{name: "legacy token", claims: jwt.MapClaims{"user_id": float64(7)}, want: 1, ok: true},
-		{name: "current token", claims: jwt.MapClaims{"user_id": float64(7), "auth_revision": float64(3)}, want: 3, ok: true},
-		{name: "zero revision", claims: jwt.MapClaims{"auth_revision": float64(0)}, ok: false},
-		{name: "fractional revision", claims: jwt.MapClaims{"auth_revision": 1.5}, ok: false},
-		{name: "wrong type", claims: jwt.MapClaims{"auth_revision": "1"}, ok: false},
-	}
-
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			got, ok := ClaimRevision(test.claims)
-			if ok != test.ok || got != test.want {
-				t.Fatalf("ClaimRevision() = (%d, %v), want (%d, %v)", got, ok, test.want, test.ok)
-			}
-		})
-	}
+	return f.state.Status, f.state.AuthRevision, nil
 }
 
 func TestEnforceStateLegacyTokenCompatibility(t *testing.T) {
@@ -81,6 +54,9 @@ func TestEnforceStateLegacyTokenCompatibility(t *testing.T) {
 			state: accountState{Status: 0, AuthRevision: 1}, wantStatus: http.StatusUnauthorized, wantCalls: 1,
 		},
 		{
+			name: "mixed identity is left to the route", claims: jwt.MapClaims{"user_id": 7, "device_id": nil}, wantStatus: http.StatusUnauthorized, wantCalls: 0,
+		},
+		{
 			name: "device token bypasses user state", claims: jwt.MapClaims{"device_id": "dev-1"},
 			state: accountState{Status: 1, AuthRevision: 1}, wantStatus: http.StatusOK, wantCalls: 0,
 		},
@@ -91,9 +67,14 @@ func TestEnforceStateLegacyTokenCompatibility(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			getter := &fakeStateGetter{state: test.state}
 			router := gin.New()
-			router.Use(enforceState(getter, testJWTSecret))
-			router.GET("/protected", func(c *gin.Context) { c.Status(http.StatusOK) })
+			router.Use(EnforceState(getter, testJWTSecret))
+			if _, device := test.claims["device_id"]; device {
+				router.GET("/protected", deviceauth.Middleware(testJWTSecret), func(c *gin.Context) { c.Status(http.StatusOK) })
+			} else {
+				router.GET("/protected", Middleware(testJWTSecret), func(c *gin.Context) { c.Status(http.StatusOK) })
+			}
 
+			test.claims["exp"] = time.Now().Add(time.Hour).Unix()
 			token := jwt.NewWithClaims(jwt.SigningMethodHS256, test.claims)
 			signed, err := token.SignedString([]byte(testJWTSecret))
 			if err != nil {

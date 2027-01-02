@@ -219,7 +219,7 @@ func TestAITokenOldFetchCannotPopulateNewRuntimeCache(t *testing.T) {
 }
 
 func TestAITokenRejectsInvalidDeviceClaims(t *testing.T) {
-	for _, name := range []string{"missing-expiry", "user-token", "mixed-identity", "wrong-method"} {
+	for _, name := range []string{"missing-expiry", "user-token", "mixed-identity", "null-user", "wrong-method"} {
 		t.Run(name, func(t *testing.T) {
 			srv := newTestServer(func(context.Context, string, string) (string, string, int32, string, error) {
 				t.Error("invalid identity reached upstream")
@@ -233,6 +233,8 @@ func TestAITokenRejectsInvalidDeviceClaims(t *testing.T) {
 			case "user-token":
 				delete(claims, "device_id")
 				claims["user_id"] = 1
+			case "null-user":
+				claims["user_id"] = nil
 			case "mixed-identity":
 				claims["user_id"] = 1
 			case "wrong-method":

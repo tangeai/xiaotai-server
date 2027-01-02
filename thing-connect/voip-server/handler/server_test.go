@@ -14,6 +14,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 
 	"thing-connect/internal/config"
+	"thing-connect/internal/deviceauth"
 	"thing-connect/internal/testenv"
 	"thing-connect/voip-server/apiresp"
 )
@@ -59,14 +60,14 @@ func makeToken(secret string, deviceID string, expiry time.Time) string {
 
 func jwtTestRouter() *gin.Engine {
 	r := gin.New()
-	r.GET("/protected", JWTAuth(testSecret), func(c *gin.Context) {
-		c.JSON(200, gin.H{"device_id": currentDeviceID(c)})
+	r.GET("/protected", deviceauth.Middleware(testSecret), func(c *gin.Context) {
+		c.JSON(200, gin.H{"device_id": deviceauth.DeviceID(c)})
 	})
 	return r
 }
 
 func TestJWTAuth_ValidToken(t *testing.T) {
-	tok := makeToken(testSecret, "device-abc", time.Time{})
+	tok := makeToken(testSecret, "device-abc", time.Now().Add(time.Hour))
 	w := httptest.NewRecorder()
 	req, _ := http.NewRequest(http.MethodGet, "/protected", nil)
 	req.Header.Set("Authorization", "Bearer "+tok)
@@ -93,7 +94,7 @@ func TestJWTAuth_MissingAuthHeader(t *testing.T) {
 }
 
 func TestJWTAuth_WrongPrefix(t *testing.T) {
-	tok := makeToken(testSecret, "device-abc", time.Time{})
+	tok := makeToken(testSecret, "device-abc", time.Now().Add(time.Hour))
 	w := httptest.NewRecorder()
 	req, _ := http.NewRequest(http.MethodGet, "/protected", nil)
 	req.Header.Set("Authorization", "Token "+tok) // wrong prefix
@@ -119,7 +120,7 @@ func TestJWTAuth_ExpiredToken(t *testing.T) {
 }
 
 func TestJWTAuth_WrongSecret(t *testing.T) {
-	tok := makeToken("other-secret", "device-abc", time.Time{})
+	tok := makeToken("other-secret", "device-abc", time.Now().Add(time.Hour))
 	w := httptest.NewRecorder()
 	req, _ := http.NewRequest(http.MethodGet, "/protected", nil)
 	req.Header.Set("Authorization", "Bearer "+tok)
@@ -133,7 +134,7 @@ func TestJWTAuth_WrongSecret(t *testing.T) {
 
 func TestJWTAuth_MissingDeviceID(t *testing.T) {
 	// token without device_id claim
-	claims := jwt.MapClaims{"sub": "noid"}
+	claims := jwt.MapClaims{"sub": "noid", "exp": time.Now().Add(time.Hour).Unix()}
 	tok, _ := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString([]byte(testSecret))
 	w := httptest.NewRecorder()
 	req, _ := http.NewRequest(http.MethodGet, "/protected", nil)

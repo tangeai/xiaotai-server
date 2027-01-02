@@ -11,13 +11,13 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"thing-connect/internal/ai/rolefiles"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/golang-jwt/jwt/v5"
 
 	"thing-connect/internal/ai"
+	"thing-connect/internal/ai/rolefiles"
 	"thing-connect/internal/apiresp"
 	"thing-connect/internal/model"
 	"thing-connect/internal/tirtcapi"
@@ -416,10 +416,27 @@ func setupTestRouter(h *AgentHandler) *gin.Engine {
 	return r
 }
 
+func TestAgentRejectsInvalidUserJWT(t *testing.T) {
+	r := setupTestRouter(&AgentHandler{})
+	for _, values := range []jwt.MapClaims{
+		{"user_id": 1},
+		{"user_id": 1, "device_id": "dev", "exp": time.Now().Add(time.Hour).Unix()},
+		{"user_id": 0, "exp": time.Now().Add(time.Hour).Unix()},
+	} {
+		raw, err := jwt.NewWithClaims(jwt.SigningMethodHS256, values).SignedString([]byte("test-secret"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if w := doRequest(r, http.MethodGet, "/v1/ai/roles", "", raw); w.Code != 401 {
+			t.Errorf("HTTP %d want 401", w.Code)
+		}
+	}
+}
+
 // makeToken creates a valid JWT for testing with the given userID.
 func makeToken(userID int64) string {
 	tok := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
-		"user_id": float64(userID),
+		"user_id": userID,
 		"exp":     time.Now().Add(time.Hour).Unix(),
 	})
 	s, err := tok.SignedString([]byte("test-secret"))

@@ -2,14 +2,14 @@ package handler
 
 import (
 	"errors"
-	"net/http"
 	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"thing-connect/internal/call"
 
 	"thing-connect/call-server/apiresp"
+	"thing-connect/internal/call"
+	"thing-connect/internal/deviceauth"
 )
 
 type callRequestBody struct {
@@ -19,7 +19,7 @@ type callRequestBody struct {
 
 // POST /v1/call/request
 func (s *Server) postCallRequest(c *gin.Context) {
-	caller := currentDeviceID(c)
+	caller := deviceauth.DeviceID(c)
 	var body callRequestBody
 	if err := c.ShouldBindJSON(&body); err != nil || len(body.Targets) == 0 {
 		apiresp.Fail(c, apiresp.ErrBadParam, "缺少 targets")
@@ -142,7 +142,7 @@ type deviceInfoBody struct {
 
 // POST /v1/call/device/info — this server only implements purpose=call.
 func (s *Server) postDeviceInfo(c *gin.Context) {
-	self := currentDeviceID(c)
+	self := deviceauth.DeviceID(c)
 	var body deviceInfoBody
 	if err := c.ShouldBindJSON(&body); err != nil || body.DeviceID == "" || body.RoomID == "" {
 		apiresp.Fail(c, apiresp.ErrBadParam, "缺少 device_id 或 room_id")
@@ -177,10 +177,6 @@ func (s *Server) postDeviceInfo(c *gin.Context) {
 		}
 		if err != nil {
 			apiresp.Fail(c, apiresp.ErrInternal, "读取对端设备通话能力失败")
-			return
-		}
-		if proofRequired && !c.GetBool("formal_device_jwt") {
-			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"code": 401, "msg": "需要正式设备登录凭证"})
 			return
 		}
 	}
@@ -227,7 +223,7 @@ type roomIDBody struct {
 
 // POST /v1/call/cancel — caller only.
 func (s *Server) postCallCancel(c *gin.Context) {
-	self := currentDeviceID(c)
+	self := deviceauth.DeviceID(c)
 	var body roomIDBody
 	if err := c.ShouldBindJSON(&body); err != nil || body.RoomID == "" {
 		apiresp.Fail(c, apiresp.ErrBadParam, "缺少 room_id")
@@ -243,7 +239,7 @@ func (s *Server) postCallCancel(c *gin.Context) {
 
 // POST /v1/call/hangup — caller or answered_by.
 func (s *Server) postCallHangup(c *gin.Context) {
-	self := currentDeviceID(c)
+	self := deviceauth.DeviceID(c)
 	var body roomIDBody
 	if err := c.ShouldBindJSON(&body); err != nil || body.RoomID == "" {
 		apiresp.Fail(c, apiresp.ErrBadParam, "缺少 room_id")
@@ -263,7 +259,7 @@ func (s *Server) postCallHangup(c *gin.Context) {
 
 // POST /v1/call/reject — must be one of room.targets.
 func (s *Server) postCallReject(c *gin.Context) {
-	self := currentDeviceID(c)
+	self := deviceauth.DeviceID(c)
 	var body roomIDBody
 	if err := c.ShouldBindJSON(&body); err != nil || body.RoomID == "" {
 		apiresp.Fail(c, apiresp.ErrBadParam, "缺少 room_id")
@@ -284,7 +280,7 @@ func (s *Server) postCallReject(c *gin.Context) {
 
 // GET /v1/call/room — 查询当前设备所在房间（崩溃恢复用）。
 func (s *Server) getDeviceRoom(c *gin.Context) {
-	self := currentDeviceID(c)
+	self := deviceauth.DeviceID(c)
 	rm, err := s.rooms.Current(c.Request.Context(), self)
 	if err != nil {
 		s.callError(c, err)
