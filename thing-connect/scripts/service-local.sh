@@ -15,7 +15,7 @@ LOG_DIR="$DEPLOY_ROOT/logs"
 SETUP_PORT=9000
 # Nginx internal entry for ai/voip/call internal APIs (deploy/nginx template).
 INTERNAL_GATEWAY_PORT=9100
-SETUP_BIND="${SETUP_BIND:-0.0.0.0}"
+SETUP_BIND="${SETUP_BIND:-127.0.0.1}"
 
 if [ "$(basename "$SCRIPT_DIR")" = "scripts" ]; then
     CATALOG_LOADER="$SCRIPT_DIR/service-catalog.sh"
@@ -211,9 +211,19 @@ stop_wait_seconds() {
     esac
 }
 
+probe_host() {
+    if [ "$1" = "$ADMIN_SERVICE" ] && [ "$SETUP_BIND" != 0.0.0.0 ] &&
+        [ -f "$DEPLOY_ROOT/var/installer/first-run.allowed" ]; then
+        printf '%s\n' "$SETUP_BIND"
+    else
+        printf '%s\n' 127.0.0.1
+    fi
+}
+
 port_in_use() {
-    local port="$1"
-    (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null
+    local port="$1" host
+    host="$(probe_host "$2")"
+    (exec 3<>"/dev/tcp/$host/$port") 2>/dev/null
 }
 
 run_service() {
@@ -264,9 +274,10 @@ run_service() {
 }
 
 service_live() {
-    local service="$1" port
+    local service="$1" port host
     port="$(service_port "$service")" || return 1
-    curl -fsS --max-time 1 "http://127.0.0.1:$port/health/live" >/dev/null 2>&1
+    host="$(probe_host "$service")"
+    curl -fsS --max-time 1 "http://$host:$port/health/live" >/dev/null 2>&1
 }
 
 print_status() {
@@ -306,7 +317,7 @@ start_one() (
         [ "$prechecked" = "1" ] || preflight_service "$service" || return $?
     fi
     port="$(service_port "$service")" || return 1
-    if port_in_use "$port"; then
+    if port_in_use "$port" "$service"; then
         err "$service 无法启动：端口 $port 已被占用"
         err "处理建议：执行 ss -ltnp | grep ':$port' 确认占用进程；停止旧实例或重复的进程管理器后重试"
         return 1

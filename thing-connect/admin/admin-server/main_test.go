@@ -413,3 +413,21 @@ func TestExternalDataFallback(t *testing.T) {
 		t.Fatal(code)
 	}
 }
+
+func TestWebsitePublishRoot(t *testing.T) {
+	for _, target := range []string{"", ".website-123", "public-site/www", "../unrelated"} {
+		root := t.TempDir()
+		if target != "" {
+			if err := os.Symlink(target, filepath.Join(root, "www")); err != nil {
+				t.Fatal(err)
+			}
+		}
+		want := root
+		if target == "public-site/www" {
+			want = filepath.Join(root, "public-site")
+		}
+		if got := websitePublishRoot(root); got != want {
+			t.Errorf("target %q: got %q want %q", target, got, want)
+		}
+	}
+}

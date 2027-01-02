@@ -77,7 +77,7 @@ Admin 初装需要 Linux 应用服务器、MySQL 8.0+、Redis 7+，以及首个�
 |---|---|---|
 | 1 | 按[安装前准备](#2-安装前准备)准备工具链、MySQL、Redis 和数据库账号 | 依赖版本符合要求，数据库与 Redis 连接检查通过 |
 | 2 | 按 [3.1](#31-下载并运行安装脚本) 运行 `install.sh`；Ubuntu 可加 `--install-deps` 准备工具链 | 终端输出安装地址和一次性令牌 |
-| 3 | 打开 `http://服务器IP:9000/admin/`，按 [3.2](#32-完成-web-安装) 检查连接并确认安装 | 安装成功，可以进入 Admin 登录页 |
+| 3 | 通过本机或 SSH 隧道打开 `http://127.0.0.1:9000/admin/`，按 [3.2](#32-完成-web-安装) 检查连接并确认安装 | 安装成功，可以进入 Admin 登录页 |
 | 4 | 登录 Admin、绑定 TOTP，按 [4.1](#41-在-admin-发布启动必需配置) 发布 `common/tirtc` 及 Device、User 的 MQTT 配置 | 基础用户服务的必填配置已发布 |
 | 5 | 按 [4.2](#42-在服务器预检并启动业务服务) 启用需要的可选服务，再执行 `service-local.sh start-all` | Admin、Device、User 及选中的可选服务启动成功 |
 | 6 | 检查已启用服务的 `/health/ready`，再完成进程托管、HTTPS 和公网代理 | 健康接口成功，对外入口可访问 |
@@ -193,7 +193,7 @@ MySQL 和 Redis 可以与应用同机或独立部署。上述工具命令和 `--
 
 | 端口或入口 | 开放范围 |
 |---|---|
-| TCP 9000 | 首次安装期间只允许管理员来源 |
+| TCP 9000 | 安装页默认只监听回环地址，使用 SSH 隧道无需开放此端口 |
 | TCP 9000～9007 | 安装完成后按已启用服务允许受信网络访问。直连端口会暴露该进程的全部路由，只适合可信网络或验收 |
 | 公网入口 | 使用 [Nginx 单一入口](#44-可选配置-nginx-单一入口)，禁止代理 `/v1/internal/*` 及各业务服务的 `/internal/*` |
 | MySQL、Redis | 不对公网开放 |
@@ -415,14 +415,14 @@ sudo env \
 
 ### 3.2 完成 Web 安装
 
-在安装服务器本机的浏览器打开（从其他电脑访问时替换为服务器实际可达的局域网或公网 IP）：
+安装脚本和本地控制脚本默认使用 `SETUP_BIND=127.0.0.1`。在服务器本机打开下方地址。远程安装时，先在自己的电脑运行 `ssh -N -L 9000:127.0.0.1:9000 用户@服务器` 并保持连接，再用本机浏览器访问同一地址。
 
 ```text
 http://127.0.0.1:9000/admin/
 ```
 
 > [!CAUTION]
-> 安装端口默认监听所有网卡，所有写操作都要求终端输出的一次性令牌。安装完成前仍应通过安全组或防火墙把 9000 限制到管理员来源。不要把令牌发送到聊天、工单或监控系统。
+> 仅在受信网络中需要直接访问时，先通过安全组或防火墙限制 TCP 9000 的管理员来源，再在安装及恢复命令的 `sudo env` 后加入 `SETUP_BIND=0.0.0.0` 或指定服务器内网 IPv4，浏览器使用服务器实际地址。安装页使用 HTTP，写操作需要终端输出的一次性令牌。该变量只控制安装页，正式 Admin 端口另行限制。不要把令牌发送到聊天、工单或监控系统。
 
 安装页面依次填写：
 
@@ -599,7 +599,16 @@ sudo /opt/thing-connect/service-local.sh start thing-connect:call-server
   - [service-local.sh](scripts/service-local.sh) 对 User 和 Recognition 分别等待 50 秒和 100 秒。`push-server` 及其多实例（如 `push-server-2`）使用默认的 15 秒，超时后脚本向仍在运行的进程或进程组发送 `SIGKILL`。
 - **健康检查**：对全部业务服务执行 readiness 检查；`/health/live` 不能替代 `/health/ready`。
 - **运维职责**：部署环境负责异常重启、开机自启、日志收集和日志轮转。
-- **运行账号**：安装产物默认归 `root` 所有。改用非 `root` 账号时，只调整该账号必需的配置读取、日志和任务目录权限，并继续保护 `0600` 配置中的数据库与服务密钥。
+- **运行账号**：首次 Web 安装沿用本地进程管理，需要写入安装状态和激活配置。Supervisor 模板中的服务使用独立账号 `thingconnect`，切换步骤如下。
+
+#### Supervisor 账号与权限
+
+1. 安装主机需有 `python3`、`passwd` 和 `util-linux`。首次安装脚本创建无登录 shell、无家目录的系统账号及同名专用组。已有同名账号须为非特权系统账号，不能共享主组或加入附加组。
+2. 完成 Web 安装。已有 root 托管的部署先保留原 Supervisor 配置并按[生产更新流程](#production-update)升级到包含权限工具和官网目录支持的版本。备份原配置和目录权限，记录原 `www` 链接目标。停止原进程管理器中的所有实例，在磁盘上将 Supervisor 模板配置为 `user=thingconnect`，暂不加载。保持 supervisord 可查询，避免两个管理器并行启动。
+3. 执行 `sudo /opt/thing-connect/deploy-prod.sh prepare-supervisor`。脚本通过 `supervisorctl status`、`pid` 和 `/proc` 核对同组实例，仍有 root 进程或身份不明时停止。仅该命令移交写目录，普通 Supervisor 更新、启动和重启要求已完成切换。脚本使用匹配版本源码中的 `scripts/supervisor-access.py`，可重复执行。若发现 root 遗留的 `public-site/.www.lock`，先停用全部实例并确认无进程持锁，再备份移走该文件并复查任务目录。部署根目录和日志目录由 root 持有，其他账号不可写。确认账号能遍历部署路径，定制的任务目录下 `imports`、`results` 可读写，外部数据目录可读。遇到同名账号冲突、异常链接或非标准路径时，先核对属主和权限再重试，切勿递归更改整个部署目录属主。
+4. 按已启用服务裁剪 [Supervisor 模板](deploy/supervisor/thing-connect.supervisor.conf) 和组成员，所有实例保留 `user=thingconnect`。发布脚本不替换系统中的 Supervisor 配置。由 root 运行的 Supervisor 打开和轮转 `logs/` 下的输出日志。执行 `sudo supervisorctl reread` 和 `sudo supervisorctl update`，按上方启动顺序核对进程用户、就绪探针、官网、图片和导入导出。
+5. 发布或自动回滚时，脚本为该组恢复程序、静态文件及默认 IP 库的读取权限。直接配置及激活 revision 中的配置由 root 持有，权限为 `0640`。默认写入范围为 `admin-server/var/admin-jobs/{imports,results}`、`var/board-images` 和 `public-site`。安装状态和外部地图只读。自定义目录及非标准授权由运维维护。
+6. 如需退回旧版 root 托管，先停止所有实例。仅在数据库兼容时恢复匹配的程序、运维脚本、原目录权限与 Supervisor 配置。恢复备份中的 `www` 链接或原先无链接的状态，保留 `public-site` 和任务数据。仅当 `www` 的链接文本为 `public-site/www` 时使用专用官网目录。按上方顺序启动并复查就绪状态。数据库已变化时遵循[生产更新流程](#production-update)的回滚限制。
 
 <a id="multi-instance"></a>
 
@@ -988,7 +997,7 @@ flowchart TD
 Nginx 从部署根目录的 `www` 提供官网。安装包中的 `admin-server/static/website` 包含生成页面所需的模板和资源。未安装官网时，根路径进入用户登录页。
 
 1. 在 Admin 的用户服务配置中把 `web.site.public_url` 设为正式 HTTPS 根地址，并填写站点名称。
-2. 使用仓库的 Nginx 模板。自定义部署目录时同步修改 `root /opt/thing-connect/www`。Admin 运行账号需要能在部署根目录创建目录和切换 `www` 符号链接，Nginx 账号需要能遍历该目录。分机部署时让网关只读挂载生成目录及其链接目标。
+2. 使用仓库的 Nginx 模板。自定义部署目录时同步修改 `root /opt/thing-connect/www`。本地模式由 Admin 在部署根目录切换 `www` 符号链接。Supervisor 模式使用 root 持有的固定链接 `www → public-site/www`，Admin 只在 `public-site` 内切换版本。Nginx 账号需要能遍历对应目录。分机部署时让网关只读挂载生成目录及其链接目标。
 
    自行维护 Nginx 配置时，参考模板中的 `frame-src`。哔哩哔哩嵌入播放器在手机浏览器上会跳转到 `https://www.bilibili.com/blackboard/webplayer/mbplayer.html`，官网页面的 CSP 需要允许该地址。
 

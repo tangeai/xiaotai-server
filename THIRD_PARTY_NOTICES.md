@@ -4,6 +4,16 @@
 
 Go 与 npm 依赖的具体版本记录在 `go.mod`、`go.sum` 和各 `package-lock.json` 中。发行方应在发布流程中生成依赖许可证清单，并按对应许可证保留必要声明。
 
+## TiRTC Web SDK
+
+[`thing-connect-client/player/sdk/`](thing-connect-client/player/sdk/) 随附的 `tirtc.es.min.js`、`librender.wasm` 和 `plugin.wasm` 是第三方专有预编译产物，不在本仓库 MIT 源码许可范围内。参见探鸽智能的 [TiRTC Web SDK 接入文档](https://docs.tange.ai/products/tirtc/guides/sdk-integration/web.html) 和仓库的 [文件摘要](thing-connect-client/player/sdk.sha256)。公开接入文档未逐项列明这三个文件的再分发许可。使用、商用或随镜像和客户端分发前，请通过探鸽智能（`openapi@tange.ai`）取得对应版本的许可并核对适用范围，以提供方授权条款为准。
+
+SDK 内嵌 `openapi-pre.tange365.com`、`openapi-test.tange365.com`、`ep-pre-tirtc.tange365.com`、`ep-test-tirtc.tange365.com`。页面参数 `tgsdk-env=pre` 或 `tgsdk-env=test` 可选择对应环境。生产入口应检查参数及出站访问策略。请勿直接修改压缩脚本或 WASM 文件。
+
+## 容器字体
+
+[Dockerfile](Dockerfile) 从 Debian Bookworm 安装 [fonts-wqy-zenhei](https://packages.debian.org/bookworm/fonts-wqy-zenhei)（文泉驿正黑），不适用本仓库 MIT 许可。[Debian 原始版权及许可声明](https://metadata.ftp-master.debian.org/changelogs/main/f/fonts-wqy-zenhei/fonts-wqy-zenhei_0.9.45-8_copyright) 将字体列为 GPL-2（含字体嵌入例外）及 M+ FONTS License，Debian 打包文件适用 GPL-2（含字体嵌入例外）。文档嵌入例外不涵盖字体文件本身的再分发。发布镜像时请核对实际安装版本，保留 `/usr/share/doc/fonts-wqy-zenhei/copyright` 和适用许可文本，并按对应条款提供源码。
+
 ## Admin 数据概览
 
 - [Apache ECharts 5.6.0](https://github.com/apache/echarts/tree/5.6.0) 使用 Apache-2.0。Copyright 2017-2024 The Apache Software Foundation. This product includes software developed at The Apache Software Foundation (https://www.apache.org/). 随附 [ECharts、d3 和 zrender 的许可及声明](thing-connect/admin/admin-web/public/assets/overview-licenses.txt)。

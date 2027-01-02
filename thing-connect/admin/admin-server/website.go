@@ -74,11 +74,19 @@ func registerWebsite(r *gin.Engine, webDir, root string, db *sqlx.DB, configs *a
 	publicsite.ServePublished(r, filepath.Join(root, "www"))
 	cataloghttp.RegisterSite(r, site)
 	webui.Register(r, "/v1", language, "{}")
-	publisher := &publicsite.Publisher{Root: root, Source: dir, Site: site, Snapshot: store.Snapshot}
+	publisher := &publicsite.Publisher{Root: websitePublishRoot(root), Source: dir, Site: site, Snapshot: store.Snapshot}
 	return func(ctx context.Context) error {
 		refreshConfig(ctx)
 		ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 		defer cancel()
 		return publisher.Publish(ctx)
 	}, nil
+}
+
+// Supervisor limits publication to a writable subtree behind a root-owned link.
+func websitePublishRoot(root string) string {
+	if target, err := os.Readlink(filepath.Join(root, "www")); err == nil && target == "public-site/www" {
+		return filepath.Join(root, "public-site")
+	}
+	return root
 }

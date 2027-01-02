@@ -418,10 +418,96 @@ validate_service_manager() {
     select_service_manager
 }
 
+supervisor_layout_active() {
+    [ -L "$DEPLOY_ROOT/www" ] && [ "$(readlink "$DEPLOY_ROOT/www")" = public-site/www ]
+}
+
+check_supervisor_processes() {
+    local inventory rc=0 program state rest pid owner cmd
+    for cmd in python3 useradd runuser "$SUPERVISORCTL"; do
+        command -v "$cmd" >/dev/null || { err "Supervisor 权限检查缺少命令 $cmd"; return 1; }
+    done
+    inventory="$("$SUPERVISORCTL" status)" || rc=$?
+    if [ "$rc" != 0 ] && [ "$rc" != 3 ]; then
+        err "无法核对 Supervisor 进程清单，请确认 supervisord 正在运行"
+        return 1
+    fi
+    while read -r program state rest; do
+        if [[ "$program" != "$SUPERVISOR_GROUP:"* ]]; then
+            # Some installations report ungrouped programs by service name.
+            [[ "$program" =~ ^([a-z0-9-]+-server)(-[0-9]+)?$ ]] || continue
+            [ -n "${SERVICE_PORT[${BASH_REMATCH[1]}]+present}" ] || continue
+        fi
+        pid="$("$SUPERVISORCTL" pid "$program")" || { err "无法查询 $program PID"; return 1; }
+        if [ "$pid" = 0 ] && [[ "$state" =~ ^(STOPPED|EXITED|FATAL)$ ]]; then continue; fi
+        if [[ ! "$pid" =~ ^[1-9][0-9]*$ ]] || ! owner="$(stat -c %u "/proc/$pid")"; then
+            err "无法确认 $program 运行账号，请等待进程稳定或先停止实例"
+            return 1
+        fi
+        [[ "$owner" =~ ^[0-9]+$ ]] || { err "$program 进程属主无效"; return 1; }
+        if [ "$owner" = 0 ]; then
+            err "$program 仍以 root 运行，请先停止旧实例并将 Supervisor 配置切换为 user=thingconnect，再执行 prepare-supervisor"
+            return 1
+        fi
+    done <<<"$inventory"
+}
+
+check_supervisor_release() {
+    supervisor_layout_active || {
+        err "尚未切换 Supervisor 布局，请先停止旧实例、配置 user=thingconnect 并显式执行 prepare-supervisor"
+        return 1
+    }
+    check_supervisor_processes || return 1
+    supervisor_access release "${ACTIVE_SERVICES[@]}" || return 1
+    check_supervisor_data
+}
+
+supervisor_access() {
+    local helper="$BUILD_DIR/scripts/supervisor-access.py"
+    if [ ! -f "$helper" ]; then
+        err "缺少 $helper，请使用匹配的源码和发布脚本，在启动前完成 prepare-supervisor"
+        return 1
+    fi
+    python3 -I "$helper" "$1" "$DEPLOY_ROOT" "${@:2}"
+}
+
+prepare_supervisor() {
+    resolve_active_services || return 1
+    check_supervisor_processes || return 1
+    supervisor_access prepare "${ALL_SERVICES[@]}" || return 1
+    check_supervisor_data
+}
+
+check_supervisor_data() {
+    local cfg jobs path section directory
+    cfg="$(service_config_path admin-server)" || return 1
+    jobs="$(yaml_section_value "$cfg" job storage_dir)" || return 1
+    jobs="${jobs:-var/admin-jobs}"
+    [[ "$jobs" = /* ]] || jobs="$DEPLOY_ROOT/admin-server/$jobs"
+    for path in "$jobs/imports" "$jobs/results"; do
+        runuser -u thingconnect -- test -w "$path" && runuser -u thingconnect -- test -x "$path" || {
+            err "请为 thingconnect 准备可写的任务目录 $path，再重试"
+            return 1
+        }
+    done
+    for section in external_data ip_location geo; do
+        directory="$(yaml_section_value "$cfg" "$section" directory)" || return 1
+        [ -n "$directory" ] || continue
+        [[ "$directory" = /* ]] || directory="$DEPLOY_ROOT/$directory"
+        if [ -d "$directory" ] && ! runuser -u thingconnect -- test -x "$directory"; then
+            err "请为 thingconnect 授予外部数据目录遍历权限 $directory 并检查数据文件可读性"
+            return 1
+        fi
+    done
+    warn "请核对 Supervisor 所有实例均为 user=thingconnect；发布脚本不会替换系统中的旧 root 配置"
+}
+
 prepare_update_service_control() {
     resolve_active_services || return 1
     validate_service_manager || return 1
-    if [ "$ACTIVE_SERVICE_MANAGER" = "manual" ]; then
+    if [ "$ACTIVE_SERVICE_MANAGER" = supervisor ]; then
+        check_supervisor_release || return 1
+    elif [ "$ACTIVE_SERVICE_MANAGER" = "manual" ]; then
         validate_manual_services_stopped || return 1
     fi
 }
@@ -656,7 +742,11 @@ validate_configs() {
             err "$svc: config.yaml 和已激活配置包均不存在"
             return 1
         }
-        chmod 600 "$cfg" || return 1
+        if [ "$(stat -c %G "$cfg")" = thingconnect ]; then
+            chmod 640 "$cfg" || return 1
+        else
+            chmod 600 "$cfg" || return 1
+        fi
 
         database_dsn="$(yaml_section_value "$cfg" database dsn)"
         [ -n "$database_dsn" ] || { err "$svc: database.dsn 未配置"; return 1; }
@@ -1470,6 +1560,9 @@ deploy_one() {
         fi
         [ -z "$ipdb" ] || publish_ip_databases "$BUILD_DIR/resources/ipdb" "$ipdb" || return 1
     fi
+    if [ "$ACTIVE_SERVICE_MANAGER" = supervisor ] || supervisor_layout_active; then
+        supervisor_access release "$svc" || return 1
+    fi
     log "发布完成 $svc"
 }
 
@@ -1579,6 +1672,9 @@ run_batch() {
     case "$action" in
         start|stop|restart|status)
             validate_service_manager || return 1
+            if [ "$ACTIVE_SERVICE_MANAGER" = supervisor ] && [ "$action" != stop ] && [ "$action" != status ]; then
+                check_supervisor_release || return 1
+            fi
             if [ "$ACTIVE_SERVICE_MANAGER" = "manual" ]; then
                 manual_service_control_hint "$action"
                 return 1
@@ -1670,8 +1766,7 @@ rollback_release() {
         fi
         if [ -f "$backup/$svc" ]; then
             if ! cp -a "$backup/$svc" "$target/$svc.rollback" ||
-               ! mv -f "$target/$svc.rollback" "$target/$svc" ||
-               ! chmod +x "$target/$svc"; then
+               ! mv -f "$target/$svc.rollback" "$target/$svc"; then
                 err "$svc 二进制回滚失败"
                 rollback_failed=1
                 continue
@@ -1712,6 +1807,11 @@ rollback_release() {
             fi
         fi
         if [ -f "$backup/$svc" ] && [ "$ACTIVE_SERVICE_MANAGER" != "manual" ] && service_is_enabled "$svc"; then
+            if [ "$ACTIVE_SERVICE_MANAGER" = supervisor ] && ! supervisor_access release "$svc"; then
+                err "$svc 回滚文件权限检查失败，请执行 prepare-supervisor 后再启动"
+                rollback_failed=1
+                continue
+            fi
             if ! start_one "$svc" 1; then
                 err "$svc 回滚后启动失败，请人工处理"
                 rollback_failed=1
@@ -1955,6 +2055,9 @@ deploy_files_action() {
     validate_paths || return 1
     validate_build_release "${ALL_SERVICES[@]}" || return 1
     validate_configs || return 1
+    if [ "$SERVICE_MANAGER" = supervisor ] || supervisor_layout_active; then
+        check_supervisor_release || return 1
+    fi
     run_batch deploy "${ACTIVE_SERVICES[@]}" || return 1
     publish_service_catalog || return 1
     publish_local_service_script || return 1
@@ -2023,6 +2126,7 @@ usage() {
   restart        重启并检查已安装服务
 
 高级命令：
+  prepare-supervisor  准备 thingconnect 账号和运行权限，切换前先停本地进程
   init-admin     仅手工配置部署时初始化首个管理员
   pull           仅拉取代码：快进 main，或切换到 RELEASE_TAG
   build          仅编译全部服务
@@ -2048,6 +2152,7 @@ run_named_command() {
     case "$command_name" in
         update) with_deploy_lock full_deploy ;;
         migrate) with_deploy_lock migrate_action ;;
+        prepare-supervisor) with_deploy_lock prepare_supervisor ;;
         init-admin) with_deploy_lock initialize_first_admin ;;
         validate) validate_configs ;;
         pull) with_deploy_lock pull_action ;;

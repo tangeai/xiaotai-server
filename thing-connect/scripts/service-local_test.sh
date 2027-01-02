@@ -171,6 +171,24 @@ test_start_rejects_failed_config_preflight() (
     [[ "$output" == *"登录 Admin"*"service-local.sh start thing-connect:call-server"* ]] || fail "preflight guidance is missing: $output"
 )
 
+test_setup_probe_host() (
+    unset SETUP_BIND
+    DEPLOY_ROOT="$TEST_ROOT/probe"
+    source "$SOURCE_SCRIPT"
+    mkdir -p "$DEPLOY_ROOT/var/installer"
+    touch "$DEPLOY_ROOT/var/installer/first-run.allowed"
+    [ "$SETUP_BIND" = 127.0.0.1 ]
+    [ "$(probe_host admin-server)" = 127.0.0.1 ]
+    SETUP_BIND=192.0.2.5
+    [ "$(probe_host admin-server)" = 192.0.2.5 ]
+    [ "$(probe_host device-server)" = 127.0.0.1 ]
+    SETUP_BIND=0.0.0.0
+    [ "$(probe_host admin-server)" = 127.0.0.1 ]
+    SETUP_BIND=192.0.2.5
+    rm "$DEPLOY_ROOT/var/installer/first-run.allowed"
+    [ "$(probe_host admin-server)" = 127.0.0.1 ]
+)
+
 test_admin_receives_setup_listener() {
     local elapsed=0 args=""
     rm -rf -- "$DEPLOY_ROOT/var/local-services"
@@ -281,6 +299,7 @@ test_optional_service_enable_disable() (
     [ "$(<"$calls")" = $'admin-server\ndevice-server\nuser-server' ] || fail "start-all ignored enabled-services: $(<"$calls")"
 )
 
+test_setup_probe_host
 prepare_controller
 test_status_protocol_and_lifecycle
 test_runner_restarts_failed_child
