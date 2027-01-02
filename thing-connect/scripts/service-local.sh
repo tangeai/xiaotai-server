@@ -15,7 +15,7 @@ LOG_DIR="$DEPLOY_ROOT/logs"
 SETUP_PORT=9000
 # Nginx internal entry for ai/voip/call internal APIs (deploy/nginx template).
 INTERNAL_GATEWAY_PORT=9100
-SETUP_BIND="${SETUP_BIND:-0.0.0.0}"
+SETUP_BIND="${SETUP_BIND:-127.0.0.1}"
 
 if [ "$(basename "$SCRIPT_DIR")" = "scripts" ]; then
     CATALOG_LOADER="$SCRIPT_DIR/service-catalog.sh"
@@ -264,9 +264,13 @@ run_service() {
 }
 
 service_live() {
-    local service="$1" port
+    local service="$1" port host=127.0.0.1
     port="$(service_port "$service")" || return 1
-    curl -fsS --max-time 1 "http://127.0.0.1:$port/health/live" >/dev/null 2>&1
+    if [ "$service" = "$ADMIN_SERVICE" ] && [ "$SETUP_BIND" != 0.0.0.0 ] &&
+        [ -f "$DEPLOY_ROOT/var/installer/first-run.allowed" ]; then
+        host="$SETUP_BIND"
+    fi
+    curl -fsS --max-time 1 "http://$host:$port/health/live" >/dev/null 2>&1
 }
 
 print_status() {

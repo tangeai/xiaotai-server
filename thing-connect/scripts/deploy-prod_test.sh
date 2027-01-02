@@ -1257,6 +1257,7 @@ test_multi_instance_restart_preserves_configuration_pause() (
     chmod +x "$DEPLOY_ROOT/admin-server/admin-server"
     validate_services() { :; }
     validate_service_manager() { :; }
+    prepare_supervisor() { :; }
     run_batch restart device-server >/dev/null 2>&1 || result=$?
     assert_eq "78" "$result" "configuration pause must stay distinguishable from a failure"
     assert_eq "" "$(cat "$capture")" "no instance may restart while configuration is pending"
@@ -1640,6 +1641,31 @@ test_ip_database_only_update_is_not_skipped() (
     release_state_is_current
 )
 
+test_supervisor_rollback_access() (
+    DEPLOY_ROOT="$TEST_ROOT/access-rollback"
+    BACKUP_DIR="$DEPLOY_ROOT/backup"
+    ACTIVE_SERVICE_MANAGER=supervisor
+    DEPLOYED_SERVICES=(device-server)
+    mkdir -p "$BACKUP_DIR/device-server" "$DEPLOY_ROOT/device-server"
+    echo previous >"$BACKUP_DIR/device-server/device-server"
+    stop_one() { :; }
+    supervisor_access() {
+        [ "$*" = "release device-server" ] || return 1
+        grep -qx previous "$DEPLOY_ROOT/device-server/device-server" || return 1
+        [ "$allow" = yes ] || return 1
+        touch "$DEPLOY_ROOT/prepared"
+    }
+    start_one() { [ -f "$DEPLOY_ROOT/prepared" ] && touch "$DEPLOY_ROOT/started"; }
+    allow=no
+    if rollback_release >/dev/null 2>&1; then return 1; fi
+    [ ! -e "$DEPLOY_ROOT/started" ]
+    allow=yes
+    rollback_release >/dev/null 2>&1
+    [ -e "$DEPLOY_ROOT/started" ]
+)
+
+python3 -I "$DEPLOY_SCRIPT_DIR/supervisor-access_test.py" AccessTest.test_upgrade
+test_supervisor_rollback_access
 test_release_root_permissions
 test_http_admin_cookie_is_allowed_by_default
 test_migration_refuses_missing_or_unverified_database_backup

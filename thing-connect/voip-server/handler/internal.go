@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"crypto/subtle"
 	"github.com/gin-gonic/gin"
 
 	"thing-connect/voip-server/apiresp"
@@ -12,7 +13,7 @@ type internalUnbindBody struct {
 
 // POST /v1/voip/internal/unbind — service-to-service only, guarded by X-Internal-Key.
 func (s *Server) postInternalUnbind(c *gin.Context) {
-	if s.Config().Internal.Key == "" || c.GetHeader("X-Internal-Key") != s.Config().Internal.Key {
+	if key := s.Config().Internal.Key; key == "" || subtle.ConstantTimeCompare([]byte(c.GetHeader("X-Internal-Key")), []byte(key)) != 1 {
 		apiresp.Fail(c, apiresp.ErrInternalCredential, "内部服务凭证无效")
 		return
 	}

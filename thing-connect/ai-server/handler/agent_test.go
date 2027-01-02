@@ -496,26 +496,39 @@ func parseJSON(t *testing.T, w *httptest.ResponseRecorder) apiresp.JSON {
 
 // ── Tests ──
 
-func TestInternalUnbind_InvalidKeyUsesInternalCredentialCode(t *testing.T) {
-	h := &AgentHandler{internalKey: "expected-key"}
-	router := setupTestRouter(h)
-	req := httptest.NewRequest(
-		http.MethodPost,
-		"/v1/ai/internal/unbind",
-		strings.NewReader(`{"device_id":"dev-1"}`),
-	)
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-Internal-Key", "wrong-key")
-	w := httptest.NewRecorder()
+func TestInternalUnbind_Credential(t *testing.T) {
+	for _, tc := range []struct {
+		name, key, header string
+		status, code      int
+	}{
+		{"disabled", "", "", http.StatusForbidden, 40301},
+		{"missing", "expected-key", "", http.StatusForbidden, 40301},
+		{"short", "expected-key", "wrong", http.StatusForbidden, 40301},
+		{"same length", "expected-key", "expected-kex", http.StatusForbidden, 40301},
+		{"valid reaches body validation", "expected-key", "expected-key", http.StatusBadRequest, 40000},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := &AgentHandler{internalKey: tc.key}
+			router := setupTestRouter(h)
+			req := httptest.NewRequest(
+				http.MethodPost,
+				"/v1/ai/internal/unbind",
+				nil,
+			)
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("X-Internal-Key", tc.header)
+			w := httptest.NewRecorder()
 
-	router.ServeHTTP(w, req)
+			router.ServeHTTP(w, req)
 
-	if w.Code != http.StatusForbidden {
-		t.Fatalf("HTTP status = %d, want %d", w.Code, http.StatusForbidden)
-	}
-	resp := parseJSON(t, w)
-	if resp.Code != 40301 {
-		t.Fatalf("code = %d, want 40301", resp.Code)
+			if w.Code != tc.status {
+				t.Fatalf("HTTP status = %d, want %d", w.Code, tc.status)
+			}
+			resp := parseJSON(t, w)
+			if resp.Code != tc.code {
+				t.Fatalf("code = %d, want %d", resp.Code, tc.code)
+			}
+		})
 	}
 }
 

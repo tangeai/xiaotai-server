@@ -87,7 +87,7 @@ curl -fL "https://github.com/tangeai/xiaotai-sim/releases/latest/download/XiaoTa
 ## 自建部署
 
 - **[Docker Compose 部署指南](deploy/docker/README.md)**：推荐用于快速体验和容器自建，包含 MySQL、Redis 和 EMQX。
-- [宿主机部署](thing-connect/deployment.md)：适用于 Ubuntu 22.04/24.04，涵盖安装、升级、中断恢复和 OTA 配置。
+- [宿主机部署](thing-connect/deployment.md)：适用于 Ubuntu 22.04/24.04，首次安装只监听 `127.0.0.1:9000`。远程访问请先运行 `ssh -N -L 9000:127.0.0.1:9000 用户@服务器`，再打开 `http://127.0.0.1:9000/admin/`。显式远程监听与 Supervisor 账号准备见部署指南。
 - [本地开发联调](thing-connect/deployment-local.md)：适用于 Linux 和 WSL。
 
 首次容器部署请先取得与镜像版本匹配的完整仓库，准备 Docker Engine、Compose v2 和 Python 3。从仓库根目录开始，在同一终端依次执行以下四步。镜像支持 `linux/amd64` 和 `linux/arm64`，生产环境请固定已验证的版本，例如 `v1.10.1`。

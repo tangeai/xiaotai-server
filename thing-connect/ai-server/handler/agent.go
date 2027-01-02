@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"crypto/subtle"
 	"errors"
 	"fmt"
 	"io"
@@ -227,7 +228,7 @@ func (h *AgentHandler) Register(r *gin.Engine, jwtSecret string) {
 // ── Internal handlers ──
 
 func (h *AgentHandler) internalUnbind(c *gin.Context) {
-	if h.internalKey == "" || c.GetHeader("X-Internal-Key") != h.internalKey {
+	if key := h.internalKey; key == "" || subtle.ConstantTimeCompare([]byte(c.GetHeader("X-Internal-Key")), []byte(key)) != 1 {
 		apiresp.Fail(c, http.StatusForbidden, 40301, "内部服务凭证无效")
 		return
 	}

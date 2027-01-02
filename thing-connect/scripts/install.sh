@@ -19,8 +19,9 @@ BUILD_DIR="${BUILD_DIR:-$REPO_PATH/thing-connect}"
 SERVICE_GROUP="${SERVICE_GROUP:-$DEFAULT_SERVICE_GROUP}"
 LOCAL_CONTROLLER="$DEPLOY_ROOT/service-local.sh"
 SETUP_PORT=9000
-SETUP_BIND="${SETUP_BIND:-0.0.0.0}"
-HEALTH_HOST="127.0.0.1"
+SETUP_BIND="${SETUP_BIND:-127.0.0.1}"
+HEALTH_HOST="$SETUP_BIND"
+[ "$SETUP_BIND" != 0.0.0.0 ] || HEALTH_HOST=127.0.0.1
 HEALTH_WAIT_SECONDS="${HEALTH_WAIT_SECONDS:-30}"
 HEALTH_REQUEST_TIMEOUT_SECONDS="${HEALTH_REQUEST_TIMEOUT_SECONDS:-3}"
 LOCAL_SERVICE_WAIT_SECONDS="${LOCAL_SERVICE_WAIT_SECONDS:-15}"
@@ -41,6 +42,7 @@ usage() {
 用于首次安装及未完成安装的恢复：拉取源码、构建并发布服务，通过本地启动
 脚本在 9000 端口启动一次性 Web 安装页。重复执行恢复安装，不覆盖现有配置。
 --install-deps 在 Ubuntu 上准备构建工具；MySQL/Redis 账号及第三方配置仍需提供。
+默认仅监听 127.0.0.1；远程请用 SSH 隧道，受信网络可显式设置 SETUP_BIND=0.0.0.0。
 默认安装 main 分支；设置 RELEASE_TAG=<tag> 时安装该 tag 对应的提交。
 
 安装完成后可用 /opt/thing-connect/service-local.sh 管理本地进程；配置
@@ -115,7 +117,7 @@ prepare_deploy_root() {
 
 require_commands() {
     local command_name failures=0 version major minor
-    for command_name in cp curl flock git go mv node npm setsid; do
+    for command_name in cp curl flock git go mv node npm python3 setsid; do
         command -v "$command_name" >/dev/null 2>&1 || {
             err "缺少首次安装命令: $command_name"; failures=1;
         }
@@ -154,11 +156,29 @@ install_dependencies() {
     [ "$ID" = ubuntu ] || { err '--install-deps 仅支持 Ubuntu；其他系统请按部署指南准备工具链'; return 1; }
     command -v systemctl >/dev/null || { err '自动准备依赖需要 systemd'; return 1; }
     apt-get update || return 1
-    apt-get install -y ca-certificates curl git util-linux snapd default-mysql-client redis-tools || return 1
+    apt-get install -y ca-certificates curl git util-linux python3 passwd snapd default-mysql-client redis-tools || return 1
     systemctl enable --now snapd.socket || return 1
     if ! snap list go >/dev/null 2>&1; then snap install go --classic || return 1; fi
     if ! snap list node >/dev/null 2>&1; then snap install node --classic --channel=24/stable || return 1; fi
     export PATH="/snap/bin:$PATH"
+}
+
+setup_hint() {
+    if [ "$SETUP_BIND" = 127.0.0.1 ] || [ "$SETUP_BIND" = localhost ]; then
+        log "首次安装入口：http://127.0.0.1:$SETUP_PORT/admin/"
+        log "远程访问请在本机运行 ssh -N -L $SETUP_PORT:127.0.0.1:$SETUP_PORT 用户@服务器"
+    else
+        warn "安装页监听 $SETUP_BIND:$SETUP_PORT；请仅允许受信来源访问 http://<服务器IP>:$SETUP_PORT/admin/"
+    fi
+}
+
+prepare_runtime_account() {
+    local helper="$BUILD_DIR/scripts/supervisor-access.py"
+    if [ ! -f "$helper" ] && [ -n "$RELEASE_TAG" ]; then
+        warn "该旧版本缺少 Supervisor 权限工具；请勿直接使用新版 Supervisor 模板"
+        return 0
+    fi
+    python3 -I "$helper"
 }
 
 resume_install() {
@@ -174,7 +194,7 @@ resume_install() {
     if [ -e "$DEPLOY_ROOT/config-current" ] || [ -L "$DEPLOY_ROOT/config-current" ] ||
        [ -e "$DEPLOY_ROOT/admin-server/config.yaml" ]; then
         "$LOCAL_CONTROLLER" start "$SERVICE_GROUP:$ADMIN_SERVICE" || return 1
-        log '已有配置保持不变；Admin 启动后核对并恢复安装状态，请访问 /admin/'
+        log '已有配置保持不变；Admin 启动后核对并恢复安装状态，请通过 SSH 隧道访问 http://127.0.0.1:9000/admin/'
         return 0
     fi
     [ -f "$DEPLOY_ROOT/var/installer/first-run.allowed" ] || {
@@ -184,7 +204,7 @@ resume_install() {
     "$LOCAL_CONTROLLER" stop "$SERVICE_GROUP:$ADMIN_SERVICE" || return 1
     prepare_setup || return 1
     start_setup_server || return 1
-    log "已恢复首次安装入口：http://<服务器IP>:$SETUP_PORT/admin/；使用上方新的安装令牌"
+    setup_hint
 }
 
 pull_source() {
@@ -502,13 +522,14 @@ run_install() {
         return $?
     fi
     require_commands || return 1
-    if (exec 3<>"/dev/tcp/127.0.0.1/$SETUP_PORT") 2>/dev/null; then
+    if (exec 3<>"/dev/tcp/$HEALTH_HOST/$SETUP_PORT") 2>/dev/null; then
         err "安装端口 $SETUP_PORT 已被占用；请确认占用进程，不会自动终止其他实例"; return 1
     fi
     validate_empty_deployment || return 1
     pull_source || return 1
     load_install_catalog || return 1
     validate_empty_deployment || return 1
+    prepare_runtime_account || return 1
     build_release || return 1
     publish_release || return 1
     publish_deploy_script || return 1
@@ -520,8 +541,8 @@ run_install() {
     printf '%s\n' "$setup_output"
     warn "安装令牌只显示这一次；不要发送到聊天、工单或监控系统"
     start_setup_server || return 1
-    log "首次安装页面已启动：http://<服务器IP>:${SETUP_PORT}/admin/"
-    warn "安装完成前只向受信来源开放 TCP ${SETUP_PORT}；安装令牌提供第二层保护"
+    setup_hint
+    log "切换 Supervisor 前请完成安装并停用本地进程，再执行 $DEPLOY_ROOT/deploy-prod.sh prepare-supervisor"
     log "本地服务管理入口：$LOCAL_CONTROLLER"
     log "安装完成后的运维入口：$DEPLOY_ROOT/deploy-prod.sh"
 }

@@ -3,6 +3,7 @@ version: "2"
 linters:
   default: none
   enable:
+    - depguard
     - govet
     - staticcheck
     - errcheck
@@ -14,6 +15,63 @@ linters:
     - errorlint
 
   settings:
+    depguard:
+      rules:
+        # 存量债务，禁止新增，逐步清理
+        handler-sql:
+          files:
+            - "**/handler/*.go"
+            - "**/handler/**/*.go"
+            - "!${base-path}/call-server/handler/contact.go"
+            - "!${base-path}/call-server/handler/server.go"
+            - "!${base-path}/device-server/handler/device.go"
+            - "!${base-path}/user-server/handler/middleware.go"
+            - "!${base-path}/voip-server/handler/server.go"
+          deny:
+            - pkg: "github.com/jmoiron/sqlx$"
+              desc: "请通过业务模块的接口访问依赖"
+        handler-redis:
+          files:
+            - "**/handler/*.go"
+            - "**/handler/**/*.go"
+            - "!${base-path}/device-server/handler/device.go"
+            - "!${base-path}/device-server/handler/device_report_test.go"
+            - "!${base-path}/user-server/handler/middleware.go"
+            - "!${base-path}/voip-server/handler/notification_dedupe_test.go"
+            - "!${base-path}/voip-server/handler/notify.go"
+            - "!${base-path}/voip-server/handler/server.go"
+            - "!${base-path}/voip-server/handler/user.go"
+          deny:
+            - pkg: "github.com/redis/go-redis/v9$"
+              desc: "请通过业务模块的接口访问依赖"
+        handler-mysql:
+          files:
+            - "**/handler/*.go"
+            - "**/handler/**/*.go"
+            - "!${base-path}/ai-server/handler/role_files_integration_test.go"
+            - "!${base-path}/device-server/handler/device.go"
+            - "!${base-path}/device-server/handler/device_report_test.go"
+            - "!${base-path}/user-server/handler/device_shares_test.go"
+            - "!${base-path}/user-server/handler/email_login_integration_test.go"
+            - "!${base-path}/user-server/handler/phone_integration_test.go"
+            - "!${base-path}/user-server/handler/player_controls_test.go"
+            - "!${base-path}/user-server/handler/send_code_integration_test.go"
+            - "!${base-path}/voip-server/handler/shared_authorization_integration_test.go"
+          deny:
+            - pkg: "thing-connect/internal/store/mysql$"
+              desc: "请通过业务模块的接口访问依赖"
+        mysql-redis:
+          files:
+            - "**/internal/store/mysql/*.go"
+            - "**/internal/store/mysql/**/*.go"
+            - "!${base-path}/internal/store/mysql/bind.go"
+            - "!${base-path}/internal/store/mysql/device_verification.go"
+            - "!${base-path}/internal/store/mysql/device_verification_test.go"
+            - "!${base-path}/internal/store/mysql/email_login_limit.go"
+            - "!${base-path}/internal/store/mysql/ip_fingerprint_test.go"
+          deny:
+            - pkg: "github.com/redis/go-redis/v9$"
+              desc: "请通过业务模块的接口访问依赖"
     errcheck:
       exclude-functions:
         - (*database/sql.Tx).Rollback

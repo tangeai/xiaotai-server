@@ -9,6 +9,7 @@ DEPLOY_ROOT="$TEST_ROOT/deploy"
 REPO_PATH="$TEST_ROOT/repository"
 BUILD_DIR="$REPO_PATH/thing-connect"
 SOURCE_SCRIPTS="$(cd "$(dirname "$0")" && pwd)"
+unset SETUP_BIND
 source "$SOURCE_SCRIPTS/install.sh"
 source "$SOURCE_SCRIPTS/service-catalog.sh"
 load_service_catalog "$SOURCE_SCRIPTS/../internal/installer/service_catalog.tsv"
@@ -302,6 +303,7 @@ test_install_flow_stays_short_and_publishes_daily_entry() (
     validate_empty_deployment() { printf 'empty\n' >>"$capture"; }
     pull_source() { printf 'pull\n' >>"$capture"; }
     load_install_catalog() { printf 'catalog\n' >>"$capture"; }
+    prepare_runtime_account() { printf 'account\n' >>"$capture"; }
     build_release() { printf 'build\n' >>"$capture"; }
     publish_release() { printf 'publish\n' >>"$capture"; }
     publish_deploy_script() { printf 'deploy-entry\n' >>"$capture"; }
@@ -313,7 +315,7 @@ test_install_flow_stays_short_and_publishes_daily_entry() (
 
     run_install >/dev/null
 
-    assert_eq $'commands\nempty\npull\ncatalog\nempty\nbuild\npublish\ndeploy-entry\ninstall-entry\ncatalog-entry\nlocal-entry\nprepare\nstart-setup' \
+    assert_eq $'commands\nempty\npull\ncatalog\nempty\naccount\nbuild\npublish\ndeploy-entry\ninstall-entry\ncatalog-entry\nlocal-entry\nprepare\nstart-setup' \
         "$(<"$capture")" "first install flow"
 )
 
@@ -349,6 +351,21 @@ test_resume_does_not_pull_build_or_overwrite() (
     assert_eq saved-state "$(<"$DEPLOY_ROOT/var/installer/state.json")" "resume must keep installer state"
 )
 
+test_setup_bind() (
+    assert_eq 127.0.0.1 "$SETUP_BIND" "default setup bind"
+    [[ "$(setup_hint)" == *"ssh -N -L 9000:127.0.0.1:9000"* ]]
+    SETUP_BIND=0.0.0.0
+    source "$SOURCE_SCRIPTS/install.sh"
+    [[ "$(setup_hint)" == *"0.0.0.0:9000"* ]]
+    assert_eq 127.0.0.1 "$HEALTH_HOST" "wildcard health probe"
+    SETUP_BIND=192.0.2.1
+    source "$SOURCE_SCRIPTS/install.sh"
+    assert_eq "$SETUP_BIND" "$HEALTH_HOST" "specific bind health probe"
+    assert_eq 8 "$(grep -c '^user=thingconnect$' "$SOURCE_SCRIPTS/../deploy/supervisor/thing-connect.supervisor.conf")" "Supervisor runtime users"
+)
+
+test_setup_bind
+python3 -I "$SOURCE_SCRIPTS/supervisor-access_test.py" AccessTest.test_account
 test_install_root_permissions
 test_install_help_is_single_purpose
 test_service_catalog_addition_updates_install_inventory
