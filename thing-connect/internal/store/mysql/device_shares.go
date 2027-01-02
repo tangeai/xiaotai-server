@@ -302,12 +302,16 @@ func lockDeviceShare(ctx context.Context, tx *sqlx.Tx, device string, user int64
 }
 
 func lockingDeviceShareID(ctx context.Context, tx *sqlx.Tx, device string, user int64) (int64, error) {
+	return deviceShareID(ctx, tx, device, user, "FOR SHARE OF s")
+}
+
+func deviceShareID(ctx context.Context, tx *sqlx.Tx, device string, user int64, lock string) (int64, error) {
 	var id int64
 	err := tx.GetContext(ctx, &id, `SELECT s.id FROM device_shares s
 		JOIN device_bind d ON `+currentShareBinding+`
 		JOIN users owner ON owner.id=s.owner_id AND owner.status=1
 		JOIN users recipient ON recipient.id=s.claimed_by AND recipient.status=1
-		WHERE s.device_id=? AND s.claimed_by=? FOR SHARE OF s`, device, user)
+		WHERE s.device_id=? AND s.claimed_by=? `+lock, device, user)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, nil
 	}

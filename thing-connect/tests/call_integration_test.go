@@ -2494,7 +2494,11 @@ func TestCall_RoomLockRecovery(t *testing.T) {
 			online(b, true)
 			for _, pair := range [][2]string{{a, b}, {b, a}} {
 				next := request(pair[0], pair[1])
-				if _, err := cache.NewCallRooms(cs.rdb).ReapRoom(ctx, id, p); err != nil || cs.roomIDForLock(t, pair[0]) != next {
+				// Simulate an orphaned index entry for the previous room.
+				if err := cs.rdb.ZAdd(ctx, "call:rooms:active", redis.Z{Member: id, Score: -1}).Err(); err != nil {
+					t.Fatal(err)
+				}
+				if batch, err := cache.NewCallRooms(cs.rdb).ReapDue(ctx, 64, p); err != nil || len(batch.Reclaimed) != 0 || cs.roomIDForLock(t, pair[0]) != next {
 					t.Fatal("stale reap affected new room", err)
 				}
 				post(pair[0], "cancel", map[string]any{"room_id": next})

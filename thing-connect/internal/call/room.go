@@ -52,8 +52,8 @@ type RejectResult struct {
 // Keys and TTL remain compatible with the existing device-call protocol.
 type Rooms interface {
 	NotificationQueue
-	DueRooms(context.Context, int) ([]string, error)
-	ReapRoom(context.Context, string, RoomPolicy) (ReapResult, error)
+	// ReapDue claims and reschedules or releases each due room atomically.
+	ReapDue(context.Context, int, RoomPolicy) (ReapBatchResult, error)
 	// Create returns the caller's existing room ID on contention.
 	Create(context.Context, Room, []string, RoomPolicy) (string, error)
 	Get(context.Context, string) (*Room, error)

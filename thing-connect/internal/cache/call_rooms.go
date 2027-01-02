@@ -24,12 +24,7 @@ var _ call.Rooms = (*CallRooms)(nil)
 // These scripts target the project's standalone Redis deployment. Existing
 // room/lock keys are preserved; they are not Redis Cluster hash-tagged keys.
 const callRoomPrelude = callNotificationIndex + `
-local function room(id)
- local key='room:'..id
- if redis.call('EXISTS',key)==0 then return nil end
- local fields=redis.call('HGETALL',key)
- local r={room_id=id}
- for i=1,#fields,2 do r[fields[i]]=fields[i+1] end
+local function observe_proof(key,id,r)
  -- A legacy grant can expire before its room. Preserve positive evidence
  -- when first observed, even if this request is a rejected weak retry.
  if not r.proof_required and r.status=='answered' and redis.call('EXISTS','call:connection-proof:'..id)==1 then
@@ -37,6 +32,14 @@ local function room(id)
   r.proof_required='1'
  end
  if r.proof_required then r.proof_required=true end
+end
+local function room(id)
+ local key='room:'..id
+ if redis.call('EXISTS',key)==0 then return nil end
+ local fields=redis.call('HGETALL',key)
+ local r={room_id=id}
+ for i=1,#fields,2 do r[fields[i]]=fields[i+1] end
+ observe_proof(key,id,r)
  r.targets=cjson.decode(r.targets or '[]')
  local rejected=redis.call('SMEMBERS',key..':rejected_by')
  if #rejected>0 then r.rejected_targets=rejected end
@@ -57,24 +60,32 @@ end
 local function unschedule(id)
  redis.call('ZREM',active,id)
 end
-local function due(id,now)
- local score=redis.call('ZSCORE',active,id)
- return score and tonumber(score)<=now
+local function due_rooms(now,limit)
+ return redis.call('ZRANGEBYSCORE',active,'-inf',now,'LIMIT',0,limit)
+end
+-- Reaping needs neither the target list nor individual rejection records.
+local function reap_state(id)
+ local key='room:'..id
+ local f=redis.call('HMGET',key,'status','caller','answered_by','caller_offline_since','callee_offline_since','proof_required')
+ if not f[1] then return nil end
+ local r={room_id=id,status=f[1],caller=f[2],answered_by=f[3],caller_offline_since=f[4],callee_offline_since=f[5],proof_required=f[6]}
+ observe_proof(key,id,r)
+ return r
 end
 local function online(device)
  return (redis.call('GET','online:sn_'..device) or '')~=''
 end
-local function offline_since(id,field,is_online,now)
- local key='room:'..id
+local function offline_since(id,field,previous,is_online,now)
  if is_online then
-  redis.call('HDEL',key,field)
+  if previous then redis.call('HDEL','room:'..id,field) end
   return nil
  end
- redis.call('HSETNX',key,field,now)
- return tonumber(redis.call('HGET',key,field))
+ if previous then return tonumber(previous) end
+ redis.call('HSET','room:'..id,field,now)
+ return now
 end
-local function enqueue(r,target,kind,from,payload)
- local at=now_ms()
+local function enqueue(r,target,kind,from,payload,at)
+ at=at or now_ms()
  local id=r.room_id..':'..redis.call('INCR','call:outbox:sequence')
  local e={id=id,room_id=r.room_id,target=target,kind=kind,from=from or '',payload=payload,created_at=at}
  local length=redis.call('RPUSH','call:outbox:room:'..r.room_id,cjson.encode(e))
@@ -88,7 +99,7 @@ local function release(r)
  unlock(r.caller,r.room_id)
  unlock(r.answered_by,r.room_id)
  local winner=redis.call('GET','room:'..r.room_id..':answered')
- unlock(winner,r.room_id)
+ if winner~=r.answered_by then unlock(winner,r.room_id) end
  redis.call('DEL','room:'..r.room_id,'room:'..r.room_id..':answered','room:'..r.room_id..':rejected_by')
 end
 local function owned_room(device)
@@ -250,18 +261,18 @@ func (s *CallRooms) Reject(ctx context.Context, id, self, reason string) (call.R
 	return out, err
 }
 
-var dueCallRooms = redis.NewScript(callRoomPrelude + `
-return redis.call('ZRANGEBYSCORE',active,'-inf',now_ms(),'LIMIT',0,ARGV[1])
-`)
-var reapCallRoom = redis.NewScript(callRoomPrelude + call.RoomTransitions + `
-return reap_room(ARGV[1],tonumber(ARGV[2]),tonumber(ARGV[3]))
+var reapDueCallRooms = redis.NewScript(callRoomPrelude + call.RoomTransitions + `
+local limit, interval = tonumber(ARGV[1]), tonumber(ARGV[3])
+if not limit or limit < 1 or limit > 64 or interval < 1 then
+ return redis.error_reply('invalid reap batch')
+end
+local processed, reclaimed = reap_due_rooms(limit,tonumber(ARGV[2]),interval)
+-- cjson encodes empty Lua tables as objects. Omit the list in that case.
+return cjson.encode({processed=processed,reclaimed=#reclaimed>0 and reclaimed or nil})
 `)
 
-func (s *CallRooms) DueRooms(ctx context.Context, limit int) ([]string, error) {
-	return dueCallRooms.Run(ctx, s.client, nil, limit).StringSlice()
-}
-func (s *CallRooms) ReapRoom(ctx context.Context, id string, p call.RoomPolicy) (call.ReapResult, error) {
-	var out call.ReapResult
-	err := s.transition(ctx, reapCallRoom, []any{id, p.OfflineGrace.Milliseconds(), p.ReapInterval.Milliseconds()}, &out)
+func (s *CallRooms) ReapDue(ctx context.Context, limit int, p call.RoomPolicy) (call.ReapBatchResult, error) {
+	var out call.ReapBatchResult
+	err := s.transition(ctx, reapDueCallRooms, []any{limit, p.OfflineGrace.Milliseconds(), p.ReapInterval.Milliseconds()}, &out)
 	return out, err
 }

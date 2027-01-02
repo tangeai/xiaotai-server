@@ -107,10 +107,24 @@ type Event struct {
 	Attempts     int
 }
 
-// Tx runs with device ownership/assignment and selected room rows locked. No
+// Snapshot provides a single read view with no writes or locking reads.
+type Snapshot interface {
+	OwnerReadOnly(string) (int64, error)
+	HasDeviceShareReadOnly(string, int64) (bool, error)
+	AssignmentSnapshot(string) (Assignment, error)
+	RoomSnapshot(string) (Room, error)
+	Lease(string) (Lease, error)
+	Leases(string) ([]Lease, error)
+}
+
+// Tx locks ownership, assignment and selected rooms for transitions. Joined
+// heartbeats lock only the existing assignment before nonlocking reads. No
 // method may perform network I/O. Business errors roll back unless returned by
 // the outer callback after committing a password failure counter.
 type Tx interface {
+	LockAssignment(string) (Assignment, error)
+	OwnerReadOnly(string) (int64, error)
+	RoomSnapshot(string) (Room, error)
 	Owner(string) (int64, error)
 	HasDeviceShare(string, int64) (bool, error)
 	Assignment(string) (Assignment, error)
@@ -127,6 +141,7 @@ type Tx interface {
 	CloseAssignments(string) error
 }
 type Repository interface {
+	Snapshot(context.Context, func(Snapshot) error) error
 	Transaction(context.Context, func(Tx) error) error
 	DueRooms(context.Context, int) ([]string, error)
 	Events(context.Context, int) ([]Event, error)
@@ -199,11 +214,14 @@ func authorize(tx Tx, device string, user int64) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
+	return checkAccess(device, user, owner, tx.HasDeviceShare)
+}
+func checkAccess(device string, user, owner int64, share func(string, int64) (bool, error)) (int64, error) {
 	if owner == 0 {
 		return 0, ErrForbidden
 	}
 	if user != 0 && owner != user {
-		allowed, err := tx.HasDeviceShare(device, user)
+		allowed, err := share(device, user)
 		if err != nil {
 			return 0, err
 		}
@@ -396,9 +414,57 @@ func (s *Service) Change(ctx context.Context, o Operation) (Assignment, error) {
 	return Assignment{}, ErrUnavailable
 }
 
-// refresh computes empty time from the last lease end, including after restart.
-// Current supplies its assignment to count joined leases from this same locked
-// snapshot. Writers always persist the room, even when its status is unchanged.
+// project derives both the lifecycle and the current device view from the
+// same lease scan. It returns whether a locked transition is required.
+func (s *Service) project(r *Room, leases []Lease, now time.Time, current *Assignment) bool {
+	if r.Status == "closed" {
+		return false
+	}
+	latest := r.CreatedAt
+	active, live := false, false
+	for _, l := range leases {
+		if l.Expires.After(latest) {
+			latest = l.Expires
+		}
+		if l.State == "ended" || !l.Expires.After(now) {
+			continue
+		}
+		active = true
+		if current != nil {
+			if l.DeviceID == current.DeviceID {
+				live = true
+			}
+			if l.State == "joined" {
+				current.OnlineCount++
+			}
+		}
+	}
+	if current != nil && current.State == "joined" && !live {
+		current.State = "connect_failed"
+	}
+	if active {
+		changed := r.Status != "active" || r.EmptyDeadline != nil
+		r.Status = "active"
+		r.EmptyDeadline = nil
+		return changed
+	}
+	policy := s.policy.Load()
+	changed := r.EmptyDeadline == nil
+	if changed {
+		deadline := latest.Add(policy.EmptyTTL)
+		r.EmptyDeadline = &deadline
+		r.Status = "empty_grace"
+	}
+	if r.EmptyDeadline.After(now) {
+		return changed
+	}
+	r.Status = "closed"
+	r.ClosedAt = &now
+	reuse := now.Add(policy.CodeCooldown)
+	r.ReusableAt = &reuse
+	return true
+}
+
 func (s *Service) refresh(tx Tx, r *Room, now time.Time, current *Assignment) error {
 	if r.Status == "closed" {
 		return nil
@@ -407,57 +473,41 @@ func (s *Service) refresh(tx Tx, r *Room, now time.Time, current *Assignment) er
 	if err != nil {
 		return err
 	}
-	status, deadline := r.Status, r.EmptyDeadline
-	latest := r.CreatedAt
-	active := false
-	for _, l := range leases {
-		if l.Expires.After(latest) {
-			latest = l.Expires
-		}
-		if l.State != "ended" && l.Expires.After(now) {
-			active = true
-		}
-	}
-	if active {
-		r.Status = "active"
-		r.EmptyDeadline = nil
-	} else if r.EmptyDeadline == nil {
-		deadline := latest.Add(s.policy.Load().EmptyTTL)
-		r.EmptyDeadline = &deadline
-		r.Status = "empty_grace"
-	}
-	if !active && r.EmptyDeadline != nil && !r.EmptyDeadline.After(now) {
-		r.Status = "closed"
-		r.ClosedAt = &now
-		reuse := now.Add(s.policy.Load().CodeCooldown)
-		r.ReusableAt = &reuse
+	changed := s.project(r, leases, now, current)
+	if r.Status == "closed" {
 		if err = tx.CloseAssignments(r.ID); err != nil {
 			return err
 		}
 	}
-	if current == nil || r.Status != status || r.EmptyDeadline != deadline || r.ClosedAt != nil {
-		if err := tx.SaveRoom(*r); err != nil {
-			return err
-		}
-	}
-	if current != nil && r.Status != "closed" {
-		for _, l := range leases {
-			if l.State == "joined" && l.Expires.After(s.now()) {
-				current.OnlineCount++
-			}
-		}
+	if current == nil || changed {
+		return tx.SaveRoom(*r)
 	}
 	return nil
 }
 
+func (a *Assignment) describe(r Room) {
+	if r.Status == "closed" {
+		a.Desired = "left"
+		a.State = "room_closed"
+		a.Version++
+		return
+	}
+	a.RoomCode = r.Code
+	a.PasswordSet = len(r.Verifier) > 0
+}
+
 func (s *Service) Current(ctx context.Context, device string, user int64) (Assignment, error) {
 	var a Assignment
-	err := s.repo.Transaction(ctx, func(tx Tx) error {
-		owner, e := authorize(tx, device, user)
+	var transition bool
+	err := s.repo.Snapshot(ctx, func(view Snapshot) error {
+		owner, e := view.OwnerReadOnly(device)
 		if e != nil {
 			return e
 		}
-		a, e = tx.Assignment(device)
+		if _, e = checkAccess(device, user, owner, view.HasDeviceShareReadOnly); e != nil {
+			return e
+		}
+		a, e = view.AssignmentSnapshot(device)
 		if e != nil {
 			return e
 		}
@@ -467,30 +517,49 @@ func (s *Service) Current(ctx context.Context, device string, user int64) (Assig
 		if a.Desired != "joined" {
 			return nil
 		}
-		r, e := tx.Room(a.RoomID, false)
+		r, e := view.RoomSnapshot(a.RoomID)
 		if e != nil {
 			return e
 		}
-		if e = s.refresh(tx, &r, s.now(), &a); e != nil {
-			return e
+		if r.Status != "closed" {
+			leases, e := view.Leases(r.ID)
+			if e != nil {
+				return e
+			}
+			transition = s.project(&r, leases, s.now(), &a)
 		}
-		if r.Status == "closed" {
-			a.Desired = "left"
-			a.State = "room_closed"
-			a.Version++
-			return nil
-		}
-		a.RoomCode = r.Code
-		a.PasswordSet = len(r.Verifier) > 0
-		l, e := tx.Lease(device)
-		if e != nil {
-			return e
-		}
-		if a.State == "joined" && (!l.Expires.After(s.now()) || l.State == "ended") {
-			a.State = "connect_failed"
-		}
+		a.describe(r)
 		return nil
 	})
+	if err == nil && transition {
+		// Drop the read view before acquiring locks. Re-authorize and recompute
+		// from scratch; a renewal or leave may have committed in between.
+		err = s.repo.Transaction(ctx, func(tx Tx) error {
+			owner, e := authorize(tx, device, user)
+			if e != nil {
+				return e
+			}
+			a, e = tx.LockAssignment(device)
+			if e != nil {
+				return e
+			}
+			if a.Owner != 0 && a.Owner != owner {
+				return ErrForbidden
+			}
+			if a.Desired != "joined" {
+				return nil
+			}
+			r, e := tx.Room(a.RoomID, false)
+			if e != nil {
+				return e
+			}
+			if e = s.refresh(tx, &r, s.now(), &a); e != nil {
+				return e
+			}
+			a.describe(r)
+			return nil
+		})
+	}
 	if err == nil {
 		a.Online = s.signals.Online(ctx, device)
 		if a.Desired == "joined" && !a.Online {
@@ -501,6 +570,9 @@ func (s *Service) Current(ctx context.Context, device string, user int64) (Assig
 }
 func matches(a Assignment, p Presence) bool {
 	return a.Desired == "joined" && a.RoomID == p.RoomID && a.Version == p.Version
+}
+func (l Lease) validFor(p Presence, now time.Time) bool {
+	return l.RoomID == p.RoomID && l.SessionID == p.SessionID && l.Version == p.Version && l.State != "ended" && l.Expires.After(now)
 }
 func validSession(p Presence) bool {
 	return p.RoomID != "" && len(p.RoomID) <= 64 && len(p.SessionID) >= 8 && len(p.SessionID) <= 64 && p.Version > 0
@@ -584,20 +656,23 @@ func (s *Service) Connect(ctx context.Context, device string, p Presence) (Crede
 		return Credential{}, ErrUnavailable
 	}
 	// Revalidate after the remote call: a concurrent leave invalidates delivery.
-	err = s.repo.Transaction(ctx, func(tx Tx) error {
-		owner, e := authorize(tx, device, 0)
+	err = s.repo.Snapshot(ctx, func(view Snapshot) error {
+		owner, e := view.OwnerReadOnly(device)
 		if e != nil {
 			return e
 		}
-		a, e := tx.Assignment(device)
+		if owner == 0 {
+			return ErrForbidden
+		}
+		a, e := view.AssignmentSnapshot(device)
 		if e != nil {
 			return e
 		}
-		l, e := tx.Lease(device)
+		l, e := view.Lease(device)
 		if e != nil {
 			return e
 		}
-		if !matches(a, p) || a.Owner != owner || l.SessionID != p.SessionID || l.State == "ended" || !l.Expires.After(s.now()) {
+		if !matches(a, p) || a.Owner != owner || a.SessionID != p.SessionID || !l.validFor(p, s.now()) {
 			return ErrStale
 		}
 		return nil
@@ -612,6 +687,53 @@ func (s *Service) Connect(ctx context.Context, device string, p Presence) (Crede
 	}
 	return credential, nil
 }
+
+var errNeedRefresh = errors.New("room transition requires locked refresh")
+
+// renew never upgrades an assignment lock to an ownership lock. Roll back
+// first on a miss so Change and Unbind retain their normal lock order.
+func (s *Service) renew(tx Tx, device string, p Presence) error {
+	a, err := tx.LockAssignment(device)
+	if err != nil {
+		return err
+	}
+	owner, err := tx.OwnerReadOnly(device)
+	if err != nil {
+		return err
+	}
+	if owner == 0 {
+		return ErrForbidden
+	}
+	if !matches(a, p) || a.Owner != owner {
+		return ErrStale
+	}
+	r, err := tx.RoomSnapshot(p.RoomID)
+	if err != nil {
+		return err
+	}
+	if r.Status != "active" || r.EmptyDeadline != nil {
+		return errNeedRefresh
+	}
+	l, err := tx.Lease(device)
+	if err != nil {
+		return err
+	}
+	now := s.now()
+	if !l.validFor(p, now) {
+		return errNeedRefresh
+	}
+	l.State = "joined"
+	l.Expires = now.Add(s.policy.Load().Lease)
+	if err = tx.SaveLease(l); err != nil {
+		return err
+	}
+	if a.State == "joined" {
+		return nil
+	}
+	a.State = "joined"
+	return tx.SaveAssignment(a)
+}
+
 func (s *Service) Report(ctx context.Context, device string, p Presence) error {
 	if !validSession(p) {
 		return ErrInvalid
@@ -620,6 +742,12 @@ func (s *Service) Report(ctx context.Context, device string, p Presence) error {
 	case "joined", "connecting", "suspended", "left", "connect_failed":
 	default:
 		return ErrInvalid
+	}
+	if p.State == "joined" {
+		err := s.repo.Transaction(ctx, func(tx Tx) error { return s.renew(tx, device, p) })
+		if !errors.Is(err, errNeedRefresh) {
+			return err
+		}
 	}
 	return s.repo.Transaction(ctx, func(tx Tx) error {
 		owner, e := authorize(tx, device, 0)

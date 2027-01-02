@@ -10,8 +10,8 @@
 --   release(r)                       unlock(device, id)
 --   add_rejection(id, device) -> bool  rejected_by(id, device) -> bool
 --   enqueue(r, target, kind, from, payload)  require_proof(id)
---   now_ms()  due(id, now)  schedule(id, at)  unschedule(id)
---   online(device)  offline_since(id, field, is_online, now)
+--   now_ms()  due_rooms(now, limit)  reap_state(id)  schedule(id, at)  unschedule(id)
+--   online(device)  offline_since(id, field, previous, is_online, now)
 local function contains(values, candidate)
     for _, value in ipairs(values) do
         if value == candidate then return true end
@@ -148,46 +148,45 @@ local function reject_room(id, actor, reason)
     return cjson.encode({room=r, applied=applied, all_rejected=all})
 end
 
--- Recheck the score inside the transition. A stale batch may race an answer,
--- another worker, or a hangup. Only the current due generation may act.
-local function reap_room(id, grace, interval)
-    local now = now_ms()
-    local r = room(id)
+-- The due scan and all score changes share a single Redis execution and clock.
+local function reap_room(id, grace, interval, now)
+    local r = reap_state(id)
     if not r then
         unschedule(id)
-        return cjson.encode({action='cleaned_expired'})
+        return false
     end
-    if not due(id, now) then return cjson.encode({action='stale'}) end
     local next_check = now + interval
-    if r.status ~= 'answered' then
-        schedule(id, next_check)
-        return cjson.encode({action='ringing'})
-    end
-    if grace <= 0 then
-        offline_since(id, 'caller_offline_since', true, now)
-        offline_since(id, 'callee_offline_since', true, now)
-        schedule(id, next_check)
-        return cjson.encode({action='disabled'})
-    end
-    local caller_on, callee_on = online(r.caller), online(r.answered_by)
-    local caller = offline_since(id, 'caller_offline_since', caller_on, now)
-    local callee = offline_since(id, 'callee_offline_since', callee_on, now)
-    if caller or callee then
-        local deadline = math.min(caller or now, callee or now) + grace
-        if now >= deadline then
-            release(r)
-            local count = 0
-            local function cancel(target)
-                enqueue(r, target, 'room_cancel', '', {room_id=id, reason='peer_offline'})
-                count = count + 1
+    if r.status == 'answered' then
+        local caller_on = grace <= 0 or online(r.caller)
+        local callee_on = grace <= 0 or online(r.answered_by)
+        local caller = offline_since(id, 'caller_offline_since', r.caller_offline_since, caller_on, now)
+        local callee = offline_since(id, 'callee_offline_since', r.callee_offline_since, callee_on, now)
+        if caller or callee then
+            local deadline = math.min(caller or now, callee or now) + grace
+            if now >= deadline then
+                release(r)
+                local function cancel(target)
+                    enqueue(r, target, 'room_cancel', '', {room_id=id, reason='peer_offline'}, now)
+                end
+                if caller_on then cancel(r.caller) end
+                if callee_on then cancel(r.answered_by) end
+                return true
             end
-            if caller_on then cancel(r.caller) end
-            if callee_on then cancel(r.answered_by) end
-            return cjson.encode({action='reclaimed', room_id=id, notified_count=count})
+            next_check = math.min(next_check, deadline)
         end
-        schedule(id, math.min(next_check, deadline))
-        return cjson.encode({action='grace_waiting'})
     end
     schedule(id, next_check)
-    return cjson.encode({action='alive'})
+    return false
+end
+
+local function reap_due_rooms(limit, grace, interval)
+    local now = now_ms()
+    local ids = due_rooms(now, limit)
+    local reclaimed = {}
+    for _, id in ipairs(ids) do
+        if reap_room(id, grace, interval, now) then
+            reclaimed[#reclaimed + 1] = id
+        end
+    end
+    return #ids, reclaimed
 end
