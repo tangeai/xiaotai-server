@@ -34,6 +34,7 @@ func TestMissingProjectionRequiresConsumerCoverage(t *testing.T) {
 		{"stale sample", []any{sample(now.Add(-time.Hour), now.Add(-time.Minute), 0, "healthy")}, false},
 		{"disconnected consumer", []any{sample(now.Add(-time.Hour), now, 0, "unhealthy")}, false},
 		{"rolling restart", []any{established, fresh, nil}, true},
+		{"same millisecond startup", []any{sample(now, now, now.UnixMilli(), "healthy")}, true},
 		{"broker reconciliation", []any{sample(now.Add(-time.Second), now, now.UnixMilli(), "healthy")}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

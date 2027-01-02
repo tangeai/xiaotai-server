@@ -91,6 +91,8 @@ func coversMissingDevices(samples []any, now time.Time) bool {
 		if !ok || json.Unmarshal([]byte(raw), &inst) != nil || inst.Service != "device-server" || !inst.CurrentAt(now) {
 			return false
 		}
+		// Only live projection inputs govern missing records. The independent
+		// presence_connections dependency reports MySQL IP propagation.
 		if inst.Dependencies["mqtt"] != "healthy" || inst.Dependencies["presence"] != "healthy" || inst.Dependencies["redis"] != "healthy" {
 			return false
 		}
@@ -100,7 +102,7 @@ func coversMissingDevices(samples []any, now time.Time) bool {
 		// One established consumer can cover a rolling restart. A freshly
 		// started fleet needs a complete broker listing or one heartbeat TTL.
 		reconciled := time.UnixMilli(inst.Metrics["presence_reconcile_last_ms"])
-		listedSinceStart := !reconciled.Before(inst.StartedAt) && !reconciled.After(inst.LastHeartbeat)
+		listedSinceStart := !reconciled.Before(inst.StartedAt.Truncate(time.Millisecond)) && !reconciled.After(inst.LastHeartbeat)
 		if listedSinceStart || inst.LastHeartbeat.Sub(inst.StartedAt) >= presence.TTL {
 			covered = true
 		}

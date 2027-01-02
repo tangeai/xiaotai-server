@@ -9106,7 +9106,7 @@ call-server 提供多人对讲页面的语言配置和字典，响应约定见[�
 
 | 服务 | 默认端口 | 必需依赖（MySQL 对应 `database`） |
 |---|---|---|
-| device-server | 9001 | MySQL、Redis、MQTT、在线状态投影（`presence`） |
+| device-server | 9001 | MySQL、Redis、MQTT、在线状态投影（`presence`）、上线 IP 补写（`presence_connections`） |
 | user-server | 9002 | MySQL、Redis、MQTT |
 | voip-server | 9003 | MySQL、Redis、MQTT |
 | ai-server | 9004 | MySQL、Redis |
@@ -9114,7 +9114,7 @@ call-server 提供多人对讲页面的语言配置和字典，响应约定见[�
 | recognition-server | 9006 | MySQL、Redis、MQTT |
 | push-server | 9007 | MySQL、Redis |
 
-队列积压通过 Redis 心跳上报给 Admin，不参与就绪判断。
+队列积压通过 Redis 心跳上报给 Admin。除 [Device 上线 IP 补写](deployment.md#写入缓冲与-readiness)外，队列积压不参与就绪判断。
 
 ## 废弃兼容接口
 

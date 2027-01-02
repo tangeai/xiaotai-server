@@ -13,12 +13,17 @@ import (
 // connection. Gap markers survive restarts until a broker listing that started
 // after the latest loss clears them.
 type ConnectionQueue interface {
-	Pending(context.Context) ([]Observation, error)
-	Ack(context.Context, []Observation) error
+	ClaimPending(context.Context) (ConnectionClaim, error)
+	Ack(context.Context, ConnectionClaim) error
 	MarkGap(ctx context.Context, lostAt time.Time) error
-	ClearGap(ctx context.Context, listedFrom time.Time) error
 	HasGap(context.Context) (bool, error)
 	Backlog(context.Context) (ConnectionBacklog, error)
+}
+
+// ConnectionClaim binds an immutable batch to the lease that read it.
+type ConnectionClaim struct {
+	Lease string
+	Batch []Observation
 }
 
 type ConnectionBacklog struct {
@@ -46,6 +51,9 @@ func (r *connectionRecorder) Ping(context.Context) error {
 	if !r.healthy.Load() {
 		return errors.New("presence: connection persistence not ready")
 	}
+	if measured := r.measuredMS.Load(); measured == 0 || time.Since(time.UnixMilli(measured)) > time.Minute {
+		return errors.New("presence: connection backlog sample stale")
+	}
 	if oldest := r.oldestMS.Load(); oldest > 0 && time.Since(time.UnixMilli(oldest)) > ConnectionMaxPendingAge {
 		return errors.New("presence: connection backlog exceeds propagation deadline")
 	}
@@ -62,9 +70,7 @@ func (r *connectionRecorder) Run(ctx context.Context) {
 			return
 		case <-timer.C:
 		}
-		callCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-		err := r.flush(callCtx)
-		cancel()
+		full, err := r.flush(ctx)
 		r.healthy.Store(err == nil)
 		if err != nil {
 			slog.Warn("presence connection persistence retry", "err", err)
@@ -76,21 +82,25 @@ func (r *connectionRecorder) Run(ctx context.Context) {
 					delay = 30 * time.Second
 				}
 			}
+		} else if full {
+			delay = 0
 		} else {
 			delay = 100 * time.Millisecond
 		}
 	}
 }
 
-func (r *connectionRecorder) flush(ctx context.Context) error {
+func (r *connectionRecorder) flush(parent context.Context) (bool, error) {
+	ctx, cancel := context.WithTimeout(parent, 2*time.Second)
+	defer cancel()
 	gap, err := r.queue.HasGap(ctx)
 	if err != nil {
-		return err
+		return false, err
 	}
 	r.gap.Store(gap)
 	backlog, err := r.queue.Backlog(ctx)
 	if err != nil {
-		return err
+		return false, err
 	}
 	r.pending.Store(backlog.Pending)
 	oldest := int64(0)
@@ -99,12 +109,16 @@ func (r *connectionRecorder) flush(ctx context.Context) error {
 	}
 	r.oldestMS.Store(oldest)
 	r.measuredMS.Store(time.Now().UnixMilli())
-	batch, err := r.queue.Pending(ctx)
-	if err != nil || len(batch) == 0 {
-		return err
+	claim, err := r.queue.ClaimPending(ctx)
+	if err != nil || len(claim.Batch) == 0 {
+		return false, err
 	}
-	if err := r.store.SaveConnections(ctx, batch); err != nil {
-		return err
+	saveCtx, stop := context.WithTimeout(parent, 5*time.Second)
+	defer stop()
+	if err := r.store.SaveConnections(saveCtx, claim.Batch); err != nil {
+		return false, err
 	}
-	return r.queue.Ack(ctx, batch)
+	ackCtx, finish := context.WithTimeout(parent, 2*time.Second)
+	defer finish()
+	return len(claim.Batch) == BatchSize, r.queue.Ack(ackCtx, claim)
 }

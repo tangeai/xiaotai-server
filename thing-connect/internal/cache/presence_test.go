@@ -2,10 +2,13 @@ package cache_test
 
 import (
 	"context"
+	"fmt"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/redis/go-redis/v9"
 	"thing-connect/internal/cache"
 	"thing-connect/internal/presence"
 	"thing-connect/internal/testenv"
@@ -101,6 +104,7 @@ func TestPendingConnectionsSurviveRestartAndCompareAck(t *testing.T) {
 		rdb.Del(ctx, "online:"+id)
 		rdb.HDel(ctx, "presence:connections:pending", id)
 		rdb.ZRem(ctx, "presence:connections:pending_since", id)
+		rdb.ZRem(ctx, "presence:connections:inflight", id)
 	})
 	first := &cache.PresenceStore{Client: rdb}
 	now := time.Now().UTC().Truncate(time.Millisecond)
@@ -113,12 +117,12 @@ func TestPendingConnectionsSurviveRestartAndCompareAck(t *testing.T) {
 		t.Fatal(err)
 	}
 	restarted := &cache.PresenceStore{Client: rdb}
-	batch, err := restarted.Pending(ctx)
+	batch, err := restarted.ClaimPending(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var saved presence.Observation
-	for _, o := range batch {
+	for _, o := range batch.Batch {
 		if o.ClientID == id {
 			saved = o
 		}
@@ -135,25 +139,25 @@ func TestPendingConnectionsSurviveRestartAndCompareAck(t *testing.T) {
 	if err := restarted.Project(ctx, []presence.Observation{newer}); err != nil {
 		t.Fatal(err)
 	}
-	if err := restarted.Ack(ctx, []presence.Observation{saved}); err != nil {
+	if err := restarted.Ack(ctx, batch); err != nil {
 		t.Fatal(err)
 	}
 	// An old broker event cannot replace a newer pending snapshot.
 	if err := restarted.Project(ctx, []presence.Observation{old}); err != nil {
 		t.Fatal(err)
 	}
-	batch, err = restarted.Pending(ctx)
+	batch, err = restarted.ClaimPending(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 	found := false
-	for _, o := range batch {
+	for _, o := range batch.Batch {
 		if o.ClientID == id {
 			found = true
 			if o.IP != newer.IP {
 				t.Fatal("old event overwrote new IP")
 			}
-			if err := restarted.Ack(ctx, []presence.Observation{o}); err != nil {
+			if err := restarted.Ack(ctx, batch); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -167,6 +171,10 @@ func TestPendingConnectionsSurviveRestartAndCompareAck(t *testing.T) {
 }
 
 type stalledConnectionWriter struct{ calls atomic.Int64 }
+
+func (s *stalledConnectionWriter) LatestConnectedAt(context.Context, []string) (map[string]time.Time, error) {
+	return map[string]time.Time{}, nil
+}
 
 func (s *stalledConnectionWriter) SaveConnections(ctx context.Context, batch []presence.Observation) error {
 	s.calls.Add(1)
@@ -185,6 +193,7 @@ func TestRedisProjectionProgressesWhileSQLIsBlocked(t *testing.T) {
 		rdb.Del(context.Background(), "online:"+id, "online:"+second)
 		rdb.HDel(context.Background(), "presence:connections:pending", id)
 		rdb.ZRem(context.Background(), "presence:connections:pending_since", id)
+		rdb.ZRem(context.Background(), "presence:connections:inflight", id)
 	})
 	adapter := &cache.PresenceStore{Client: rdb}
 	writer := &stalledConnectionWriter{}
@@ -233,12 +242,17 @@ func TestConnectionBacklogAgeAndConditionalAcknowledgement(t *testing.T) {
 		rdb.Del(ctx, "online:"+id)
 		rdb.HDel(ctx, "presence:connections:pending", id)
 		rdb.ZRem(ctx, "presence:connections:pending_since", id)
+		rdb.ZRem(ctx, "presence:connections:inflight", id)
 	})
 	s := &cache.PresenceStore{Client: rdb}
 	now := time.Now().UTC().Truncate(time.Millisecond)
 	old := presence.Observation{ClientID: id, IP: "192.0.2.1", At: now, ExpiresAt: now.Add(presence.TTL), ConnectedAt: now}
 	if err := s.Project(ctx, []presence.Observation{old}); err != nil {
 		t.Fatal(err)
+	}
+	first, err := s.ClaimPending(ctx)
+	if err != nil || len(first.Batch) == 0 {
+		t.Fatal("missing first claim", err)
 	}
 	score, err := rdb.ZScore(ctx, "presence:connections:pending_since", id).Result()
 	if err != nil {
@@ -250,7 +264,7 @@ func TestConnectionBacklogAgeAndConditionalAcknowledgement(t *testing.T) {
 	if err := s.Project(ctx, []presence.Observation{newer}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Ack(ctx, []presence.Observation{old}); err != nil {
+	if err := s.Ack(ctx, first); err != nil {
 		t.Fatal(err)
 	}
 	if got := rdb.ZScore(ctx, "presence:connections:pending_since", id).Val(); got != score {
@@ -260,7 +274,17 @@ func TestConnectionBacklogAgeAndConditionalAcknowledgement(t *testing.T) {
 	if err != nil || metrics.Pending < 1 || metrics.OldestAt.IsZero() {
 		t.Fatalf("backlog=%+v err=%v", metrics, err)
 	}
-	if err := s.Ack(ctx, []presence.Observation{newer}); err != nil {
+	second, err := s.ClaimPending(ctx)
+	if err != nil || len(second.Batch) == 0 {
+		t.Fatal("updated snapshot not released", err)
+	}
+	if err := s.Ack(ctx, first); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rdb.ZScore(ctx, "presence:connections:inflight", id).Result(); err != nil {
+		t.Fatal("duplicate old Ack released a newer claim", err)
+	}
+	if err := s.Ack(ctx, second); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := rdb.ZScore(ctx, "presence:connections:pending_since", id).Result(); err == nil {
@@ -287,10 +311,15 @@ func TestGapMarkerClearsOnlyLossesBeforeListing(t *testing.T) {
 	}
 	rdb.Del(ctx, clearedKey)
 	s := &cache.PresenceStore{Client: rdb}
+	const owner = "gap-test"
+	if ok, err := s.TryAcquireReconcileLock(ctx, owner, 30*time.Second); !ok || err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.ReleaseReconcileLock(ctx, owner) }()
 	listedFrom := time.Now()
 
 	rdb.Set(ctx, key, "1", 0)
-	if err := s.ClearGap(ctx, listedFrom); err != nil {
+	if err := s.ClearGap(ctx, owner, listedFrom); err != nil {
 		t.Fatal(err)
 	}
 	if gap, _ := s.HasGap(ctx); gap {
@@ -303,13 +332,13 @@ func TestGapMarkerClearsOnlyLossesBeforeListing(t *testing.T) {
 	if err := s.MarkGap(ctx, listedFrom.Add(-time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.ClearGap(ctx, listedFrom); err != nil {
+	if err := s.ClearGap(ctx, owner, listedFrom); err != nil {
 		t.Fatal(err)
 	}
 	if gap, _ := s.HasGap(ctx); !gap {
 		t.Fatal("loss during listing was cleared")
 	}
-	if err := s.ClearGap(ctx, listedFrom.Add(2*time.Second)); err != nil {
+	if err := s.ClearGap(ctx, owner, listedFrom.Add(2*time.Second)); err != nil {
 		t.Fatal(err)
 	}
 	if gap, _ := s.HasGap(ctx); gap {
@@ -324,7 +353,7 @@ func TestGapMarkerClearsOnlyLossesBeforeListing(t *testing.T) {
 	if gap, _ := s.HasGap(ctx); gap {
 		t.Fatal("late write of a resolved loss resurrected the marker")
 	}
-	if err := s.ClearGap(ctx, listedFrom); err != nil {
+	if err := s.ClearGap(ctx, owner, listedFrom); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.MarkGap(ctx, listedFrom.Add(time.Second)); err != nil {
@@ -338,5 +367,143 @@ func TestGapMarkerClearsOnlyLossesBeforeListing(t *testing.T) {
 	}
 	if gap, _ := s.HasGap(ctx); !gap {
 		t.Fatal("loss after the latest listing was ignored")
+	}
+}
+
+func TestConnectionClaimsFIFOConcurrentWorkersAndTakeover(t *testing.T) {
+	cfg := testenv.LoadConfigOrSkip(t, "../../tests/testdata/config.yaml")
+	rdb := testenv.OpenRedisOrSkip(t, cfg)
+	defer rdb.Close()
+	ctx := context.Background()
+	const pending = "presence:connections:pending"
+	const since = "presence:connections:pending_since"
+	const inflight = "presence:connections:inflight"
+	const total = 3 * presence.BatchSize
+	items := make([]presence.Observation, total)
+	members := make([]string, total)
+	ages := make([]redis.Z, total)
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	for i := range items {
+		id := fmt.Sprintf("sn_fifo_%04d", total-i)
+		items[i] = presence.Observation{ClientID: id, IP: "192.0.2.1", ConnectedAt: now}
+		members[i] = id
+		ages[i] = redis.Z{Member: id, Score: float64(now.UnixMilli() - total + int64(i))}
+	}
+	defer func() {
+		rdb.HDel(ctx, pending, members...)
+		rdb.ZRem(ctx, since, members)
+		rdb.ZRem(ctx, inflight, members)
+	}()
+	s := &cache.PresenceStore{Client: rdb}
+	if err := s.Project(ctx, items); err != nil {
+		t.Fatal(err)
+	}
+	if err := rdb.ZAdd(ctx, since, ages...).Err(); err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	var claims [3]presence.ConnectionClaim
+	start := make(chan struct{})
+	for i := range claims {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			<-start
+			var err error
+			claims[i], err = (&cache.PresenceStore{Client: rdb}).ClaimPending(ctx)
+			if err != nil {
+				t.Error(err)
+			}
+		}(i)
+	}
+	close(start)
+	wg.Wait()
+	seen := map[string]bool{}
+	var abandoned presence.ConnectionClaim
+	for _, claim := range claims {
+		if len(claim.Batch) != presence.BatchSize {
+			t.Fatalf("batch size %d", len(claim.Batch))
+		}
+		offset := -1
+		for start := 0; start < total; start += presence.BatchSize {
+			if claim.Batch[0].ClientID == items[start].ClientID {
+				offset = start
+			}
+		}
+		for i, o := range claim.Batch {
+			if offset < 0 || seen[o.ClientID] || o.ClientID != items[offset+i].ClientID {
+				t.Fatalf("overlap or non-FIFO claim at %s", o.ClientID)
+			}
+			seen[o.ClientID] = true
+		}
+		if offset == 0 {
+			abandoned = claim
+		} else if err := s.Ack(ctx, claim); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if other, err := s.ClaimPending(ctx); err != nil || len(other.Batch) != 0 {
+		t.Fatalf("leased items reclaimed: %d %v", len(other.Batch), err)
+	}
+	until := int64(rdb.ZScore(ctx, inflight, items[0].ClientID).Val())
+	serverNow, err := rdb.Time(ctx).Result()
+	if err != nil {
+		t.Fatal(err)
+	}
+	wait := time.UnixMilli(until).Sub(serverNow)
+	if wait <= 0 || wait > 5*time.Second {
+		t.Fatalf("invalid lease remaining %v", wait)
+	}
+	time.Sleep(wait + 20*time.Millisecond)
+	successor, err := s.ClaimPending(ctx)
+	if err != nil || len(successor.Batch) != presence.BatchSize || successor.Lease == abandoned.Lease {
+		t.Fatalf("takeover failed: %v", err)
+	}
+	if err := s.Ack(ctx, abandoned); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{since, inflight} {
+		if n := rdb.ZCard(ctx, key).Val(); n != presence.BatchSize {
+			t.Fatalf("late Ack left %d in %s", n, key)
+		}
+	}
+	if n := rdb.HLen(ctx, pending).Val(); n != presence.BatchSize {
+		t.Fatalf("late Ack left %d snapshots", n)
+	}
+	if err := s.Ack(ctx, successor); err != nil {
+		t.Fatal(err)
+	}
+	if n := rdb.Exists(ctx, pending, since, inflight).Val(); n != 0 {
+		t.Fatalf("successful Ack retained %d keys", n)
+	}
+}
+
+func TestReconcileLockOwnerFencesRenewReleaseAndCompletion(t *testing.T) {
+	cfg := testenv.LoadConfigOrSkip(t, "../../tests/testdata/config.yaml")
+	rdb := testenv.OpenRedisOrSkip(t, cfg)
+	defer rdb.Close()
+	ctx := context.Background()
+	s := &cache.PresenceStore{Client: rdb}
+	if ok, err := s.TryAcquireReconcileLock(ctx, "new", 30*time.Second); !ok || err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.ReleaseReconcileLock(ctx, "new") }()
+	if err := s.RenewReconcileLock(ctx, "old", time.Minute); err == nil {
+		t.Fatal("old owner renewed")
+	}
+	if err := s.ClearGap(ctx, "old", time.Now()); err == nil {
+		t.Fatal("old owner published completion")
+	}
+	if err := s.ReleaseReconcileLock(ctx, "old"); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := s.TryAcquireReconcileLock(ctx, "old", time.Minute); ok || err != nil {
+		t.Fatal("old owner released successor", err)
+	}
+	if err := s.RenewReconcileLock(ctx, "new", 30*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if ttl := rdb.PTTL(ctx, "presence:reconcile:lock").Val(); ttl < 29*time.Second || ttl > 30*time.Second {
+		t.Fatal(ttl)
 	}
 }

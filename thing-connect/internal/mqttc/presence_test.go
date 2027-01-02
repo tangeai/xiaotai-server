@@ -3,6 +3,7 @@ package mqttc
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -53,15 +54,21 @@ func TestPresenceSubscriptionOwnership(t *testing.T) {
 		if err := b.configureSubscriptions(client); err != nil {
 			t.Fatal(err)
 		}
-		if source && (len(client.subscribed) != 3 || len(client.unsubscribed) != 3) {
+		if source && (len(client.subscribed) != 2) {
 			t.Fatal("source must join the shared group and drop legacy subscriptions")
 		}
+		if len(client.unsubscribed) != 4 || !slices.Contains(client.unsubscribed, "$share/thing-connect-presence/$SYS/brokers/+/clients/+/disconnected") || !slices.Contains(client.unsubscribed, "$SYS/brokers/+/clients/+/disconnected") {
+			t.Fatalf("legacy subscriptions retained: %v", client.unsubscribed)
+		}
 		for _, topic := range client.subscribed {
+			if strings.HasSuffix(topic, "/disconnected") {
+				t.Fatal(topic)
+			}
 			if !strings.HasPrefix(topic, "$share/"+presenceGroup+"/") {
 				t.Fatalf("plain presence subscription %s", topic)
 			}
 		}
-		if !source && (len(client.unsubscribed) != 3 || len(client.subscribed) != 0) {
+		if !source && (len(client.subscribed) != 0) {
 			t.Fatal("publisher retained legacy subscriptions")
 		}
 	}
@@ -82,7 +89,7 @@ func TestPresenceParsing(t *testing.T) {
 		{"device/sn_a/up", `broken`, false, false, false},
 		{"device/sn_a/ack", `{"ack":true}`, false, false, false},
 		{"$SYS/brokers/node/clients/tmp_a/connected", `{}`, false, true, false},
-		{"$SYS/brokers/node/clients/sn_a/disconnected", `{}`, false, true, true},
+		{"$SYS/brokers/node/clients/sn_a/disconnected", `{}`, false, false, false},
 		{"$SYS/brokers/node/clients/service/connected", `{}`, false, false, false},
 	} {
 		got, ok := presenceObservation(tc.topic, []byte(tc.payload), tc.retained, now)

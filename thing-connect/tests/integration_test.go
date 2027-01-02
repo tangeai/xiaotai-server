@@ -32,6 +32,7 @@ import (
 	"thing-connect/internal/deviceprofile"
 	"thing-connect/internal/presence/redisview"
 	"thing-connect/internal/service"
+	"thing-connect/internal/servicestatus"
 	mysqlstore "thing-connect/internal/store/mysql"
 	mysqlmigrate "thing-connect/internal/store/mysql/migrate"
 	"thing-connect/internal/testenv"
@@ -1060,6 +1061,36 @@ func TestBindByDeviceID_Success(t *testing.T) {
 		unavailable.Msg != "设备在线状态暂不可用，请稍后刷新" {
 		t.Fatalf("device list without coverage: HTTP %d, code %d, msg %q",
 			unavailable.HTTPStatus, unavailable.Code, unavailable.Msg)
+	}
+	// An absent record needs live coverage. IP persistence can degrade
+	// independently, even when Device readiness reports that degradation.
+	ctx := context.Background()
+	const index = "thingconnect:services:instances"
+	const heartbeat = "thingconnect:service:instance:device-server:list-coverage"
+	defer func() { s.rdb.Del(ctx, heartbeat); s.rdb.SRem(ctx, index, heartbeat) }()
+	if err := s.rdb.SAdd(ctx, index, heartbeat).Err(); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		live string
+		want int
+	}{{"healthy", 200}, {"unhealthy", 503}} {
+		now := time.Now().UTC()
+		data, err := json.Marshal(servicestatus.Instance{
+			Service: "device-server", StartedAt: now.Add(-time.Hour), LastHeartbeat: now,
+			Dependencies: map[string]string{"presence": tc.live, "mqtt": "healthy", "redis": "healthy", "presence_connections": "unhealthy"},
+			Metrics:      map[string]int64{"connection_pending": 1, "connection_oldest_pending_age_ms": 150001, "connection_backlog_measured_at_ms": now.UnixMilli()},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.rdb.Set(ctx, heartbeat, data, time.Minute).Err(); err != nil {
+			t.Fatal(err)
+		}
+		got := s.usrGET(t, "/v1/user/device/list", tok)
+		if got.HTTPStatus != tc.want || got.Code != tc.want {
+			t.Fatalf("presence=%s HTTP %d code %d", tc.live, got.HTTPStatus, got.Code)
+		}
 	}
 }
 

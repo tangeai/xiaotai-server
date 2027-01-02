@@ -41,12 +41,14 @@ type Observation struct {
 // methods operate on that same durable projection.
 type ProjectionStore interface {
 	ConnectionQueue
+	ReconcileStore
 	Project(context.Context, []Observation) error
 }
 
 // ConnectionStore persists newer connection metadata idempotently.
 type ConnectionStore interface {
 	SaveConnections(context.Context, []Observation) error
+	LatestConnectedAt(ctx context.Context, deviceIDs []string) (map[string]time.Time, error)
 }
 
 // BrokerClients lists the device connections the broker currently holds.
@@ -129,6 +131,9 @@ func Connected(clientID, ip string, connectedAt, now time.Time) (Observation, bo
 
 // Observe never blocks the MQTT callback or creates an unbounded goroutine.
 func (p *Projector) Observe(o Observation) {
+	if o.Offline {
+		return
+	}
 	o.ExpiresAt = o.At.Add(p.ttl(o.ClientID))
 	select {
 	case p.queue <- o:
@@ -176,11 +181,17 @@ func (p *Projector) NeedsReconcile() bool {
 	return p.unresolved(p.lostAt.Load()) || (p.connections != nil && p.connections.gap.Load())
 }
 
-func (p *Projector) Ping(ctx context.Context) error {
-	if p.connections != nil {
-		if err := p.connections.Ping(ctx); err != nil {
-			return err
-		}
+// PingConnections reports asynchronous persistence separately from live coverage.
+func (p *Projector) PingConnections(ctx context.Context) error {
+	if p.connections == nil {
+		return errors.New("presence: connection recorder disabled")
+	}
+	return p.connections.Ping(ctx)
+}
+
+func (p *Projector) Ping(context.Context) error {
+	if p.connections != nil && p.connections.gap.Load() {
+		return errors.New("presence: unresolved loss of connection observations")
 	}
 	if p.unresolved(p.lostIPAt.Load()) {
 		return errors.New("presence: connection event lost; reconciliation required")
@@ -367,79 +378,6 @@ func (p *Projector) apply(ctx context.Context, batch []Observation) error {
 		p.gapPersisted.Store(lost)
 	}
 	return p.store.Project(ctx, batch)
-}
-
-// Reconcile writes every connection the broker currently holds and resolves
-// losses that happened before the listing started. It writes the store
-// directly; monotonic projection makes this safe beside the Run writer.
-func (p *Projector) Reconcile(ctx context.Context, clients BrokerClients) error {
-	listedFrom := time.Now()
-	var count int64
-	err := clients.ListConnected(ctx, func(batch []Observation) error {
-		now := time.Now()
-		for i := range batch {
-			batch[i].At = now
-			batch[i].ExpiresAt = now.Add(p.ttl(batch[i].ClientID))
-			batch[i].Offline = false
-		}
-		for start := 0; start < len(batch); start += BatchSize {
-			chunk := batch[start:min(start+BatchSize, len(batch))]
-			if err := p.store.Project(ctx, chunk); err != nil {
-				return err
-			}
-			for _, o := range chunk {
-				p.recordActive(o)
-			}
-		}
-		count += int64(len(batch))
-		return nil
-	})
-	if err == nil && p.connections != nil {
-		err = p.connections.queue.ClearGap(ctx, listedFrom)
-	}
-	if err != nil {
-		p.reconcileFailures.Add(1)
-		return err
-	}
-	recordLatest(&p.reconciledFrom, listedFrom.UnixMilli())
-	p.reconcileClients.Store(count)
-	p.reconcileLast.Store(time.Now().UnixMilli())
-	return nil
-}
-
-// RunReconciler lists broker connections once at startup and again whenever
-// observations are lost. clients returns nil while no broker API is
-// configured; lost connection metadata then still requires manual handling.
-func (p *Projector) RunReconciler(ctx context.Context, clients func() BrokerClients) {
-	const interval = 5 * time.Second
-	delay := time.Duration(0)
-	startup := true
-	consecutive := time.Duration(0)
-	for {
-		timer := time.NewTimer(delay)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return
-		case <-timer.C:
-		}
-		delay = interval
-		source := clients()
-		if source == nil || (!startup && !p.NeedsReconcile()) {
-			continue
-		}
-		callCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-		err := p.Reconcile(callCtx, source)
-		cancel()
-		if err != nil {
-			slog.Warn("presence broker reconciliation failed", "err", err)
-			consecutive++
-			delay = min(consecutive*interval, time.Minute)
-			continue
-		}
-		startup, consecutive = false, 0
-		slog.Info("presence broker reconciliation completed", "clients", p.reconcileClients.Load())
-	}
 }
 
 // Stats supports operational diagnosis without logging individual heartbeats.

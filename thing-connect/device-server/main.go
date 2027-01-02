@@ -142,7 +142,6 @@ func main() {
 	}
 	reconcileCtx, reconcileCancel := context.WithCancel(context.Background())
 	reconcileDone := make(chan struct{})
-	go func() { defer close(reconcileDone); projector.RunReconciler(reconcileCtx, brokerClients.Current) }()
 	revisions := func() map[string]int64 {
 		values := dynamicClient.Revisions()
 		values["device-server/mqtt.connection"] = mqttRevision
@@ -162,7 +161,13 @@ func main() {
 		log.Fatalf("trusted proxies: %v", err)
 	}
 	r.Use(gin.Recovery(), logging.RequestID("device"), logging.BodyLog(), gin.Logger())
-	probes := map[string]servicestatus.DependencyProbe{"database": servicestatus.SQLProbe(sqlDB), "redis": servicestatus.RedisProbe(rdb), "mqtt": presenceBroker.Ping, "presence": projector.Ping}
+	probes := map[string]servicestatus.DependencyProbe{
+		"database":             servicestatus.SQLProbe(sqlDB),
+		"redis":                servicestatus.RedisProbe(rdb),
+		"mqtt":                 presenceBroker.Ping,
+		"presence":             projector.Ping,
+		"presence_connections": projector.PingConnections,
+	}
 	servicestatus.RegisterHealth(r, probes)
 	devhandler.NewServer(devSvc).Register(r)
 	devhandler.RegisterOTA(r, ota.New(mysqlstore.NewOTAStore(sqlDB), presenceBroker), cfg.JWTSecret, cfg.Internal.Key)
@@ -182,6 +187,8 @@ func main() {
 	}
 	reporter.SetCapabilities(servicestatus.OTAFirmwareFamily)
 	reporter.SetMetrics(deviceStatusMetrics(presenceBroker, projector.Metrics, presenceStore.Metrics, cacheStore.DeviceVerificationReviewMetrics, guard.Metrics, collector.Metrics, servicestatus.PoolMetrics(sqlDB, rdb)))
+	// Establish the heartbeat start time before a fast startup reconciliation.
+	go func() { defer close(reconcileDone); projector.RunReconciler(reconcileCtx, brokerClients.Current) }()
 	go reporter.Run(statusCtx)
 
 	addr := fmt.Sprintf(":%d", cfg.Server.HTTPPort)

@@ -186,7 +186,6 @@ func probe(ctx context.Context, cfg config.MQTTCfg, presence bool) error {
 
 var presenceTopics = []string{
 	"$SYS/brokers/+/clients/+/connected",
-	"$SYS/brokers/+/clients/+/disconnected",
 	"device/+/up",
 }
 
@@ -213,10 +212,11 @@ func (b *Broker) configureSubscriptionsContext(ctx context.Context, client mqtt.
 			return err
 		}
 	}
-	// CleanSession=false retains the plain subscriptions of earlier versions.
-	// Removing them after the shared subscription is granted avoids a gap; a
-	// Device instance would otherwise receive every event twice.
-	return waitToken(ctx, client.Unsubscribe(presenceTopics...), errSetupTimeout)
+	// Persistent sessions may retain both plain topics and the retired
+	// shared disconnect subscription. Remove them only after SUBACK.
+	const disconnected = "$SYS/brokers/+/clients/+/disconnected"
+	legacy := append([]string{disconnected, sharedPresenceTopic(presenceGroup, disconnected)}, presenceTopics...)
+	return waitToken(ctx, client.Unsubscribe(legacy...), errSetupTimeout)
 }
 
 func subscribePresence(ctx context.Context, client mqtt.Client, group string, handler mqtt.MessageHandler) error {

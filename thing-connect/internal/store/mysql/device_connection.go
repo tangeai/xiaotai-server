@@ -4,6 +4,7 @@ import (
 	"context"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/jmoiron/sqlx"
 	"thing-connect/internal/presence"
@@ -13,6 +14,32 @@ type deviceConnectionStore struct{ db *sqlx.DB }
 
 func NewDeviceConnectionStore(db *sqlx.DB) presence.ConnectionStore {
 	return &deviceConnectionStore{db: db}
+}
+
+// LatestConnectedAt reads a broker page by device_connection primary key.
+func (s *deviceConnectionStore) LatestConnectedAt(ctx context.Context, ids []string) (map[string]time.Time, error) {
+	result := make(map[string]time.Time, len(ids))
+	if len(ids) == 0 {
+		return result, nil
+	}
+	query, args, err := sqlx.In("SELECT device_id,last_online_at FROM device_connection WHERE device_id IN (?)", ids)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		var at time.Time
+		if err := rows.Scan(&id, &at); err != nil {
+			return nil, err
+		}
+		result[id] = at.UTC()
+	}
+	return result, rows.Err()
 }
 
 // SaveConnections persists only connection metadata, in a separate worker from heartbeat

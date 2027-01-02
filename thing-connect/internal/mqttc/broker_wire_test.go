@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -90,7 +91,7 @@ func TestPublisherClearsPersistentSubscriptionsAndStillReceivesACK(t *testing.T)
 	defer broker.Close()
 	select {
 	case topics := <-unsubscribed:
-		if len(topics) != 3 {
+		if len(topics) != 4 {
 			t.Fatalf("legacy topics=%v", topics)
 		}
 	case <-time.After(time.Second):
@@ -136,7 +137,7 @@ func TestPresencePreflightRejectsMissingSubscriptionPermission(t *testing.T) {
 						}
 						reply = packets.NewControlPacket(packets.Connack)
 					case *packets.SubscribePacket:
-						if len(msg.Topics) != 3 {
+						if len(msg.Topics) != 2 {
 							done <- fmt.Errorf("required topics missing")
 							return
 						}
@@ -245,7 +246,7 @@ func TestPresenceUsesSharedSubscriptionBeforeRemovingLegacy(t *testing.T) {
 						order <- "subscribe"
 						ack := packets.NewControlPacket(packets.Suback).(*packets.SubackPacket)
 						ack.MessageID = msg.MessageID
-						ack.ReturnCodes = []byte{1, 0, 1}
+						ack.ReturnCodes = []byte{1, 0}
 						replies = append(replies, ack)
 						heartbeat := packets.NewControlPacket(packets.Publish).(*packets.PublishPacket)
 						heartbeat.TopicName = "device/sn_wire/up"
@@ -254,7 +255,7 @@ func TestPresenceUsesSharedSubscriptionBeforeRemovingLegacy(t *testing.T) {
 						heartbeat.Payload = []byte(`{"type":"heartbeat"}`)
 						replies = append(replies, heartbeat)
 					case *packets.UnsubscribePacket:
-						if len(msg.Topics) != 3 || strings.HasPrefix(msg.Topics[0], "$share/") {
+						if len(msg.Topics) != 4 || !slices.Contains(msg.Topics, "$share/thing-connect-presence/$SYS/brokers/+/clients/+/disconnected") {
 							serverErr <- fmt.Errorf("unexpected unsubscribe %v", msg.Topics)
 							return
 						}
