@@ -44,8 +44,8 @@ func TestGuestForbiddenShareAndResetRoutes(t *testing.T) {
 	}
 	store := mysql.NewCacheStore(rdb)
 	users := service.NewUserService(mysql.NewUserStore(db), store, nil, nil, cfg.JWTSecret, service.DefaultServiceConfig())
-	bind := service.NewBindService(mysql.NewBindStore(db), store, nil, limiter, service.DefaultServiceConfig())
-	shares, err := deviceshare.New(mysql.NewDeviceShares(db), watchPresence{}, deviceshare.Policy{InviteTTLMinutes: 15})
+	bind := service.NewBindService(mysql.NewBindStore(db), store, nil, limiter, service.DefaultServiceConfig(), testenv.DiscardWatchRevokes{})
+	shares, err := deviceshare.New(mysql.NewDeviceShares(db), watchPresence{}, deviceshare.Policy{InviteTTLMinutes: 15}, testenv.DiscardWatchRevokes{})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -96,8 +96,13 @@ func checkWatchResponse(t *testing.T, body []byte) {
 	if data["watch_grant"] != nil || data["profiles"] == nil || string(data["device_name"]) != `"fixture"` || data["player_controls"] == nil {
 		t.Fatal("unexpected watch response fields")
 	}
+	checkConnectToken(t, data["token"])
+}
+
+func checkConnectToken(t *testing.T, raw json.RawMessage) {
+	t.Helper()
 	var token string
-	if err := json.Unmarshal(data["token"], &token); err != nil {
+	if err := json.Unmarshal(raw, &token); err != nil {
 		t.Fatal(err)
 	}
 	parts := strings.Split(token, ".")
@@ -109,7 +114,7 @@ func checkWatchResponse(t *testing.T, body []byte) {
 		Iat, Exp int64
 		Scope    string
 	}
-	if err != nil || json.Unmarshal(payload, &claims) != nil || claims.Exp-claims.Iat != 3600 || claims.Scope != "connect:device://controls125" {
+	if err != nil || json.Unmarshal(payload, &claims) != nil || claims.Exp-claims.Iat != 120 || claims.Scope != "connect:device://controls125" {
 		t.Fatal("wrong device token lifetime or scope")
 	}
 }

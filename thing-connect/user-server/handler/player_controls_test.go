@@ -101,10 +101,10 @@ func TestPlayerControlsLifecycle(t *testing.T) {
 	RegisterPlayerControls(r, auth, controls)
 	defer SetTirtcCredentials(tirtcAppID, tirtcAccessKeyID, tirtcSecretKeyID, tirtcEndpoint)
 	SetTirtcCredentials("app", "fixture", "fixture", "fixture")
-	bind := service.NewBindService(mysql.NewBindStore(db), mysql.NewCacheStore(rdb), nil, struct{ service.BindAttempts }{}, service.ServiceConfig{})
+	bind := service.NewBindService(mysql.NewBindStore(db), mysql.NewCacheStore(rdb), nil, struct{ service.BindAttempts }{}, service.ServiceConfig{}, testenv.DiscardWatchRevokes{})
 	RegisterDeviceWatch(r, auth, devicewatch.New(mysql.NewDeviceWatch(db)), bind, profile, controls)
 	r.GET("/v1/user/device/rtc-token", auth, (&Server{bindSvc: bind}).getRtcToken)
-	shares, err := deviceshare.New(mysql.NewDeviceShares(db), watchPresence{}, deviceshare.Policy{InviteTTLMinutes: 15})
+	shares, err := deviceshare.New(mysql.NewDeviceShares(db), watchPresence{}, deviceshare.Policy{InviteTTLMinutes: 15}, testenv.DiscardWatchRevokes{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -207,6 +207,15 @@ func TestPlayerControlsLifecycle(t *testing.T) {
 		t.Fatal(v)
 	}
 	request(save, 200, 200)
+	ownerToken := httptest.NewRecorder()
+	r.ServeHTTP(ownerToken, httptest.NewRequest("GET", "/v1/user/device/rtc-token?device_id=controls125", nil))
+	var tokenResponse struct {
+		Data struct{ Token json.RawMessage }
+	}
+	if ownerToken.Code != 200 || json.Unmarshal(ownerToken.Body.Bytes(), &tokenResponse) != nil {
+		t.Fatal("missing owner rtc-token")
+	}
+	checkConnectToken(t, tokenResponse.Data.Token)
 	user = guest
 	request("", 403, 40300)
 	db.MustExec(`INSERT INTO device_shares(token_digest,binding_id,binding_revision,device_id,owner_id,expires_at,claimed_by) SELECT RANDOM_BYTES(32),id,binding_revision,device_id,user_id,UNIX_TIMESTAMP()+60,? FROM device_bind WHERE device_id="controls125"`, guest)

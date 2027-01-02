@@ -4,7 +4,10 @@ package devicewatch
 import (
 	"context"
 	"errors"
+	"time"
 )
+
+const ConnectTokenTTL = 2 * time.Minute
 
 var (
 	ErrDenied  = errors.New("device watch access denied")

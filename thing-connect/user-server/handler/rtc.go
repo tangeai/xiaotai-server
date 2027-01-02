@@ -61,7 +61,7 @@ func (s *Server) getRtcToken(c *gin.Context) {
 		return
 	}
 
-	token, err := tirtcapi.BuildDeviceToken(accessKeyID, secretKeyID, gpool.DeviceKey, deviceID)
+	token, err := tirtcapi.BuildDeviceTokenFor(accessKeyID, secretKeyID, gpool.DeviceKey, deviceID, devicewatch.ConnectTokenTTL)
 	if err != nil {
 		apiresp.Internal(c, "failed to build token")
 		return
@@ -123,7 +123,7 @@ func RegisterDeviceWatch(r *gin.Engine, auth gin.HandlerFunc, watch *devicewatch
 		appID, accessKeyID, secretKeyID, endpoint := tirtcAppID, tirtcAccessKeyID, tirtcSecretKeyID, tirtcEndpoint
 		tirtcMu.RUnlock()
 
-		token, err := tirtcapi.BuildDeviceToken(accessKeyID, secretKeyID, access.DeviceKey, input.Device)
+		token, err := tirtcapi.BuildDeviceTokenFor(accessKeyID, secretKeyID, access.DeviceKey, input.Device, devicewatch.ConnectTokenTTL)
 		if err != nil {
 			apiresp.Internal(c, "暂时无法生成实时查看票据")
 			return

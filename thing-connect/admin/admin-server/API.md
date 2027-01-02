@@ -154,9 +154,23 @@ MFA 用于登录及首次绑定确认。登录后的管理写操作和恢复码�
 | `GET /v1/admin/jobs/:id/result` | `job.read` |
 | `POST /v1/admin/jobs/:id/retry` | `job.retry` |
 
+`PUT /v1/admin/users/:id/status` 在 `status=0` 时禁用账号并使相关分享失效。事务提交后，Admin 将名下设备和已领取分享的设备去重，按每批最多 200 台写入共享 Redis 队列，由 User 下发 [`watch_revoke`](../../device-h5-live.md#权限撤销与实时中断)（`account_disabled`）。接口成功表示状态变更已提交，设备可能尚未断流。
+
 `GET /v1/admin/services/status` 返回 `services` 和最近五条 `recent_audits`。可选 `include_metrics=1`（默认）同时返回 `metrics`，复用概览汇总的 `user_count`、`bound_devices`、`available_pool`、`binds_24h`、`unbinds_24h`、`cleanup_pending`、`failed_admin_jobs` 七项指标。`include_metrics=0` 跳过汇总并省略 `metrics`。其他值或重复传参返回 HTTP 400、业务码 `40000`。
 
 服务状态的 `instances[]` 可包含 `metrics` 整数映射。Device 实例提供 `presence_queued`、`presence_rejected_total`、`presence_write_failures_total`、`connection_pending`、`connection_oldest_pending_age_ms`、`connection_backlog_measured_at_ms`，分别表示内存队列长度、累计拒收数、累计投影失败数、待补写设备数、最老待写年龄（毫秒）和指标采样时间（Unix 毫秒）。User 实例提供 `cleanup_pending`、`cleanup_oldest_pending_age_ms`、`cleanup_unknown_target`、`cleanup_backlog_measured_at_ms`，分别表示解绑清理待处理任务数、最老任务等待时长（毫秒，自首次入队起）、未配置目标任务数和采样时间（Unix 毫秒）；最老任务超过 15 分钟或采样过期时 `cleanup_outbox` 依赖不健康，但不影响 User 的 `/health/ready`。另一个运行中的进程使用同一 `SERVICE_INSTANCE_ID` 时，两个实例的 `instance_id` 依赖都不健康，不影响 `/health/ready`。旧实例或其他服务可以省略该字段。待写超过 150 秒会使 presence 依赖不健康，不能只凭数据库连接成功判定服务就绪。
+
+User 的 `instances[].metrics` 还包含以下观看撤权指标。
+
+| 指标 | 含义 |
+|---|---|
+| `watch_revoke_pending`、`watch_revoke_oldest_pending_age_ms`、`watch_revoke_backlog_measured_at_ms` | 待发设备数、最老记录自首次入队起的等待毫秒数、采样时间（Unix 毫秒） |
+| `watch_revoke_enqueued_total`、`watch_revoke_delivered_total`、`watch_revoke_expired_total` | Redis 共享累计入队、设备 ACK 确认、自然到期次数 |
+| `watch_revoke_retry_total`、`watch_revoke_enqueue_failed_total`、`watch_revoke_publish_failed_total` | 本实例累计重试、入队失败及 Broker 传输失败次数 |
+
+`watch_revoke` 依赖每 15 秒采样。待发记录滞留超过 240 秒、缺少采样、采样超过 60 秒，或 5 分钟内 Redis 或 Broker 连续 3 次传输失败时显示不健康。积压消退、采样恢复且对应传输恢复成功或故障移出窗口后恢复健康。该探针不影响 `/health/ready`。设备离线导致的 ACK 超时及 180 秒自然到期不触发故障，`mqtt_ack_timeout_total` 也包含这些设备的 ACK 超时。
+
+排查离线补发时，可对照 Redis 的 `watch_revoke:items`（按设备 ID 索引）、`watch_revoke:stats`（累计计数）和 `watch_revoke:delivered`（按送达毫秒时间排序，保留 1 小时，最多 10000 条）。送达记录包含 `device_id`、`reason`、`revoked_at`（Unix 秒）、`first_enqueued_ms`、`delivered_ms`、`attempts`（含成功当次）。
 
 `GET /v1/admin/services/:service/status` 在实例状态外返回 `configuration_ready`、`required_configurations[]`、`start_command` 和 `restart_command`。`required_configurations[]` 列出未发布或无效的启动阻断项。命令仅用于管理员复制到部署服务器执行，Admin 不执行主机进程控制。
 
@@ -449,7 +463,7 @@ Content-Type: multipart/form-data; boundary=...
 
 ### 配置读写与在线测试
 
-指定 `voip-server` 命名空间读取时需要 `voip.app.read`，其他读取（包括未指定命名空间的全量列表）使用 `config.read`。验证、测试和发布 `voip-server/wechat.apps` 需要 `voip.app.write`，其余写入使用 `config.write`。提交 `secrets` 还需 `config.secret.write`，但 `voip-server/wechat.apps` 使用 `voip.app.write`。发布 `system/mfa.policy` 还需 `security.mfa.write` 和当前密码 `current_password`。
+指定 `voip-server` 命名空间读取时需要 `voip.app.read`，其他读取（包括未指定命名空间的全量列表）使用 `config.read`。验证、测试和发布 `voip-server/wechat.apps` 需要 `voip.app.write`，其余写入使用 `config.write`。纯校验仅需对应的配置写权限。在线测试或发布时提交 `secrets` 还需 `config.secret.write`，其中 `voip-server/wechat.apps` 仅需 `voip.app.write`。发布 `system/mfa.policy` 还需 `security.mfa.write` 和当前密码 `current_password`。
 
 | 方法 | 路径 | 权限码 | 说明 |
 |---|---|---|---|

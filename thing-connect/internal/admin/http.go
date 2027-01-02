@@ -38,6 +38,7 @@ type HTTPServer struct {
 	redis             *redis.Client
 	jobs              *JobService
 	devices           *DeviceService
+	userStatus        *UserStatusService
 	resources         ResourceQueries
 	voipCancellations VoipCancellationQueries
 	smsLogs           SMSLogs
@@ -69,8 +70,11 @@ func (s *HTTPServer) SetServiceCommandRoot(root string) {
 	}
 }
 
-func NewHTTPServer(store *Store, auth *AuthService, access *AccessController, configs *ConfigService, configTester *ConfigTester, statuses *servicestatus.Aggregator, redisClient *redis.Client, jobs *JobService, devices *DeviceService, cookieSecure bool) *HTTPServer {
-	return &HTTPServer{store: store, auth: auth, access: access, configs: configs, configTester: configTester, statuses: statuses, redis: redisClient, jobs: jobs, devices: devices, cookieSecure: cookieSecure, loginWindow: 15 * time.Minute, loginMaxAttempts: 5, mfaWindow: 5 * time.Minute, mfaMaxAttempts: 5}
+func NewHTTPServer(store *Store, auth *AuthService, access *AccessController, configs *ConfigService, configTester *ConfigTester, statuses *servicestatus.Aggregator, redisClient *redis.Client, jobs *JobService, devices *DeviceService, userStatus *UserStatusService, cookieSecure bool) *HTTPServer {
+	if userStatus == nil {
+		panic("admin requires user status service")
+	}
+	return &HTTPServer{userStatus: userStatus, store: store, auth: auth, access: access, configs: configs, configTester: configTester, statuses: statuses, redis: redisClient, jobs: jobs, devices: devices, cookieSecure: cookieSecure, loginWindow: 15 * time.Minute, loginMaxAttempts: 5, mfaWindow: 5 * time.Minute, mfaMaxAttempts: 5}
 }
 
 func (s *HTTPServer) SetBoardService(service *BoardService)           { s.boards = service }

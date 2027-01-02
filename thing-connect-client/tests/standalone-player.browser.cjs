@@ -10,7 +10,7 @@ const sdk = `
     listeners=new Map();
     on(name, listener){ this.listeners.set(name, listener); }
     off(name, listener){ if (this.listeners.get(name) === listener) this.listeners.delete(name); }
-    async connect(options){window.connectedWith=options}
+    async connect(options){window.connectedWith=options; (window.tokens??=[]).push(options.token)}
     disconnect(){window.released=true}
     subscribeVideo(){
       window.sendVideo = () => this.listeners.get('videoChannelMessage-11')?.({data:new ArrayBuffer(24)});
@@ -19,11 +19,11 @@ const sdk = `
     subscribeAudio(){} unsubscribeAudio(){} unsubscribeVideo(){}
     async sendCommand(){window.sentCommand=true}
   }
-  export const TiRtcVideoOutput=()=>({attach(){},detach(){}});
+  export const TiRtcVideoOutput=()=>({attach(){},detach(){},async takeSnapshot(){return {blob:new Blob(['frame'])}}});
   export const TiRtcAudioOutput=TiRtcVideoOutput;
   export class TiRtcAudioInput{setOptions(){} start(){window.capture=true} stop(){window.capture=false} attach(){window.mic=true} detach(){window.mic=false}}
 `;
-async function check(browser, embedded, expiry, revokeOnRetry = false, name = '客厅', allow = true) {
+async function check(browser, embedded, expiry, revokeOnRetry = false, name = '客厅', allow = true, afterFrame = false) {
   const narrow = name.length > 20;
   const page = await browser.newPage({viewport:narrow ? {width:320,height:568} : {width:embedded?390:1440,height:840}});
   try {
@@ -50,7 +50,7 @@ async function check(browser, embedded, expiry, revokeOnRetry = false, name = '�
         assert.equal(route.request().method(),'POST');
         assert.deepEqual(route.request().postDataJSON(),{device_id:'one'});
         if (revokeOnRetry && requests.length > 1) return route.fulfill({status:403,json:{code:40300,msg:"fixture"}});
-        const data={token:'rtc',app_id:'app',device_name:name,profiles:{voip:{up_video_mt:'none',up_video_streamid:4}}};
+        const data={token:requests.length === 1 ? 'rtc' : 'renewed',app_id:'app',device_name:name,profiles:{voip:{up_video_mt:'none',up_video_streamid:4}}};
         return route.fulfill({json:{code:200,data}});
       }
       if(url.pathname==='/static/js/tirtc.es.min.js')return route.fulfill({contentType:'text/javascript',body:sdk});
@@ -75,7 +75,7 @@ async function check(browser, embedded, expiry, revokeOnRetry = false, name = '�
       assert.doesNotMatch(await page.getByRole('status').textContent(),/^已连接/);
       assert.equal(requests.length,1);
       assert.equal(await page.evaluate(()=>window.mic),undefined);
-      if (revokeOnRetry) {
+      if (revokeOnRetry && !afterFrame) {
         await page.evaluate(()=>window.disconnectDevice());
         await page.evaluate(()=>{window.connectedWith=undefined});
         await page.getByRole('button',{name:'重新连接'}).waitFor();
@@ -92,6 +92,44 @@ async function check(browser, embedded, expiry, revokeOnRetry = false, name = '�
       await page.waitForFunction(()=>document.querySelector('.talk')?.disabled===false);
       const status = page.getByRole('status');
       assert.equal(await status.textContent(), '已连接');
+      if (afterFrame) {
+        await page.locator('.fold').click();
+        const center = page.locator('.center').first();
+        assert.equal(await center.isEnabled(), true);
+        await page.clock.install();
+        await page.clock.pauseAt(new Date(Date.now()+1000));
+        await page.evaluate(() => window.disconnectDevice());
+        const frozen = page.locator('.frozen img');
+        await frozen.waitFor({state:'attached'});
+        const blob = await frozen.getAttribute('src');
+        assert.match(blob, /^blob:/);
+        assert.equal(await talk.isDisabled(), true);
+        assert.equal(await center.isDisabled(), true);
+        await page.clock.fastForward(999);
+        assert.equal(requests.length, 1);
+        await page.clock.fastForward(1);
+        if (revokeOnRetry) {
+          await page.getByText('当前账号无权查看该设备',{exact:true}).waitFor();
+          await page.clock.fastForward(10000);
+          assert.deepEqual(await page.evaluate(()=>window.tokens), ['rtc']);
+          assert.equal(await talk.isDisabled(), true);
+          assert.equal(await center.isDisabled(), true);
+        } else {
+          await page.clock.resume();
+          await page.waitForFunction(()=>window.tokens.length===2);
+          assert.deepEqual(await page.evaluate(()=>window.tokens), ['rtc','renewed']);
+          assert.equal(await frozen.count(), 1);
+          await page.evaluate(()=>window.sendVideo());
+          await page.getByRole('status').filter({hasText:'已连接'}).waitFor();
+          assert.equal(await talk.isEnabled(), true);
+          assert.equal(await center.isEnabled(), true);
+        }
+        assert.equal(requests.length, 2);
+        await frozen.waitFor({state:'detached'});
+        assert.equal(await page.evaluate(url=>fetch(url).then(()=>false,()=>true),blob),true);
+        assert.deepEqual(errors, []);
+        return;
+      }
       assert.equal(await page.locator('h1').count(), embedded ? 0 : 1);
       assert.equal(await page.locator('.player-stage .language').count(), 0);
       assert.equal(await page.locator('header .language').count(), !embedded && allow ? 1 : 0);
@@ -177,6 +215,7 @@ async function check(browser, embedded, expiry, revokeOnRetry = false, name = '�
 (async()=>{
  const browser=await chromium.launch({executablePath:process.env.PLAYWRIGHT_CHROMIUM || undefined,args:['--no-sandbox','--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream']});
  try {
+   for (const revoked of [false,true]) await check(browser,false,false,revoked,'客厅',true,true);
    for (const embedded of [false, true]) {
      await check(browser, embedded, false, false, '   ');
      await check(browser, embedded, false, false, '客厅'.repeat(15));

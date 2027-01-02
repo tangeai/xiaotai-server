@@ -20,6 +20,7 @@ import (
 	"thing-connect/internal/presence/redisview"
 	"thing-connect/internal/recognition"
 	"thing-connect/internal/store/mysql"
+	"thing-connect/internal/testenv"
 	"thing-connect/internal/tirtcapi"
 	"thing-connect/internal/userauth"
 	rec "thing-connect/recognition-server/handler"
@@ -48,7 +49,7 @@ func TestDashboardBrowser(t *testing.T) {
 	cfg := loadConfig(t)
 	db := s.sqlDB
 	r := gin.New()
-	shares, err := deviceshare.New(mysql.NewDeviceShares(db), redisview.DeviceList{Client: s.rdb}, deviceshare.Policy{InviteTTLMinutes: deviceshare.DefaultMinutes})
+	shares, err := deviceshare.New(mysql.NewDeviceShares(db), redisview.DeviceList{Client: s.rdb}, deviceshare.Policy{InviteTTLMinutes: deviceshare.DefaultMinutes}, testenv.DiscardWatchRevokes{})
 	if err != nil {
 		t.Fatal(err)
 	}

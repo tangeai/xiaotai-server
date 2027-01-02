@@ -216,6 +216,7 @@ Report 成功后，设备从 HTTP 响应中取得 `temp_client_id`（格式为 `
 | type | topic | channel | payload | 触发时机 |
 |---|---|---|---|---|
 | `auth_grant` | `{temp_client_id}/cmd` | — | `{"device_id":"...","device_key":"..."}` 或空 payload | 绑定成功，处理见 [临时 MQTT 连接](#临时-mqtt-连接) |
+| `watch_revoke` | `sn_{device_id}/cmd` | — | `{"reason":"share_revoked","revoked_at":1735800000}` | [断开全部实时查看连接](device-h5-live.md#权限撤销与实时中断)，向 `device/sn_{device_id}/ack` 回复 `{"ack":true}` |
 | `unbind` | `sn_{device_id}/cmd` | — | — | 用户解绑设备时，通知设备清除本地状态 |
 
 正式连接（topic: `device/sn_{device_id}/cmd`、`device/sn_{device_id}/notify`）的常见下行消息如下（前三项为 `channel=wx` 的微信通话消息）：

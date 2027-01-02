@@ -47,7 +47,7 @@ func TestDeviceWatchChecksCurrentAccessOnEveryOpen(t *testing.T) {
 		exec(`DELETE FROM device_pool WHERE device_id=?`, deviceID)
 		exec(`DELETE FROM users WHERE id IN (?,?)`, owner, guest)
 	}()
-	sharing, err := deviceshare.New(mysqlstore.NewDeviceShares(db), redisview.DeviceList{Client: rdb}, deviceshare.Policy{InviteTTLMinutes: 15})
+	sharing, err := deviceshare.New(mysqlstore.NewDeviceShares(db), redisview.DeviceList{Client: rdb}, deviceshare.Policy{InviteTTLMinutes: 15}, testenv.DiscardWatchRevokes{})
 	if err != nil {
 		t.Fatal(err)
 	}

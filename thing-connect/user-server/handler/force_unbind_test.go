@@ -15,6 +15,7 @@ import (
 	"thing-connect/internal/logging"
 	"thing-connect/internal/service"
 	"thing-connect/internal/store"
+	"thing-connect/internal/testenv"
 )
 
 func TestForceUnbindRejectsInvalidRequestsBeforeMutation(t *testing.T) {
@@ -69,7 +70,7 @@ func TestForceUnbindMaxDeviceIDAndPrivateError(t *testing.T) {
 	defer slog.SetDefault(old)
 	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
 	const key = "internal-private-12345678"
-	bind := service.NewBindService(unbindFailureStore{}, nil, nil, struct{ service.BindAttempts }{}, service.DefaultServiceConfig())
+	bind := service.NewBindService(unbindFailureStore{}, nil, nil, struct{ service.BindAttempts }{}, service.DefaultServiceConfig(), testenv.DiscardWatchRevokes{})
 	r := gin.New()
 	r.Use(logging.BodyLog())
 	RegisterForceUnbind(r, key, bind, nil)

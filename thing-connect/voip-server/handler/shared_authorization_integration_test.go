@@ -86,7 +86,7 @@ func TestSharedDeviceWeChatAuthorization(t *testing.T) {
 		exec(`DELETE FROM device_bind WHERE device_id=?`, device)
 		exec(`DELETE FROM device_pool WHERE device_id=?`, device)
 	})
-	shareService, err := deviceshare.New(mysqlstore.NewDeviceShares(db), redisview.DeviceList{Client: rdb}, deviceshare.Policy{InviteTTLMinutes: 15})
+	shareService, err := deviceshare.New(mysqlstore.NewDeviceShares(db), redisview.DeviceList{Client: rdb}, deviceshare.Policy{InviteTTLMinutes: 15}, testenv.DiscardWatchRevokes{})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -18,12 +18,13 @@ const ackFixtureTopic = "device/sn_ack/ack"
 // subscription changes and command publishes, and sends a device ACK only
 // when the test calls sendACK.
 type ackFixture struct {
-	t        *testing.T
-	listener net.Listener
-	writeMu  sync.Mutex
-	conn     net.Conn
-	connOnce chan struct{}
-	events   chan string
+	t         *testing.T
+	listener  net.Listener
+	writeMu   sync.Mutex
+	conn      net.Conn
+	connOnce  chan struct{}
+	events    chan string
+	published chan *packets.PublishPacket
 }
 
 func newACKFixture(t *testing.T) *ackFixture {
@@ -32,7 +33,7 @@ func newACKFixture(t *testing.T) *ackFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := &ackFixture{t: t, listener: listener, connOnce: make(chan struct{}), events: make(chan string, 64)}
+	f := &ackFixture{t: t, listener: listener, connOnce: make(chan struct{}), events: make(chan string, 64), published: make(chan *packets.PublishPacket, 64)}
 	t.Cleanup(func() { _ = listener.Close() })
 	go f.serve()
 	return f
@@ -88,6 +89,7 @@ func (f *ackFixture) serve() {
 				ack.MessageID = msg.MessageID
 				f.write(ack)
 			}
+			f.published <- msg
 			f.events <- "publish"
 		case *packets.PingreqPacket:
 			f.write(packets.NewControlPacket(packets.Pingresp))

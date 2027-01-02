@@ -106,7 +106,7 @@ func newSuite(t *testing.T) *suite {
 	if err != nil {
 		t.Fatal(err)
 	}
-	bindSvc := service.NewBindService(mysqlstore.NewBindStore(sqlDB), cacheStore, nil, limiter, serviceCfg)
+	bindSvc := service.NewBindService(mysqlstore.NewBindStore(sqlDB), cacheStore, nil, limiter, serviceCfg, testenv.DiscardWatchRevokes{})
 	usrhandler.NewServer(userSvc, bindSvc, nil, redisview.DeviceList{Client: rdb}, userauth.Session(cfg.JWTSecret, mysqlstore.NewUserStore(sqlDB), cache.UserRevocations{Client: rdb}, nil), suiteCleanupTargets).Register(usrR)
 	ctx, stop := context.WithCancel(context.Background())
 	mailDone := make(chan struct{})

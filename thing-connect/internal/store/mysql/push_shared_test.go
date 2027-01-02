@@ -129,7 +129,8 @@ func TestSharedAlarmLifecycle(t *testing.T) {
 	must(s.FinishPush(ctx, *own, push.Accepted))
 	leased := claim()
 	pending := prepare(guest)
-	must(shares.RevokeShare(ctx, owner, first))
+	_, err = shares.RevokeShare(ctx, owner, first)
+	must(err)
 	second := join(2)
 	if err := s.Confirm(ctx, guest, pending, false); !errors.Is(err, push.ErrBinding) {
 		t.Fatal("old session", err)
@@ -147,7 +148,8 @@ func TestSharedAlarmLifecycle(t *testing.T) {
 	if d, err := s.ClaimPush(ctx); err != nil || d != nil {
 		t.Fatal("stale claim", err)
 	}
-	must(shares.LeaveShare(ctx, guest, second))
+	_, err = shares.LeaveShare(ctx, guest, second)
+	must(err)
 	if _, err := s.Preference(ctx, guest, device, "alarm", false, nil); !errors.Is(err, push.ErrForbidden) {
 		t.Fatal("left share", err)
 	}

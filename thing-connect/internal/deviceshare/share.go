@@ -10,8 +10,10 @@ import (
 	"errors"
 	"fmt"
 	"sync/atomic"
+	"time"
 
 	"thing-connect/internal/deviceprofile"
+	"thing-connect/internal/devicewatch"
 )
 
 var (
@@ -28,8 +30,8 @@ type Repository interface {
 	ClaimInvite(ctx context.Context, user int64, digest Digest) (id int64, device string, claimed bool, err error)
 	ManageDevice(ctx context.Context, owner int64, device string) ([]ManagedShare, error)
 	CancelInvite(ctx context.Context, owner, id int64) error
-	RevokeShare(ctx context.Context, owner, id int64) error
-	LeaveShare(ctx context.Context, recipient, id int64) error
+	RevokeShare(ctx context.Context, owner, id int64) (string, error)
+	LeaveShare(ctx context.Context, recipient, id int64) (string, error)
 	ReceivedDevices(ctx context.Context, recipient int64) ([]Device, error)
 }
 
@@ -76,15 +78,16 @@ type Device struct {
 type Service struct {
 	RecordClaim func(string)
 	repository  Repository
+	revoker     devicewatch.RevokeEnqueuer
 	presence    Presence
 	ttlSeconds  atomic.Int64
 }
 
-func New(repository Repository, presence Presence, policy Policy) (*Service, error) {
-	if repository == nil || presence == nil {
-		return nil, errors.New("device sharing requires a repository and presence reader")
+func New(repository Repository, presence Presence, policy Policy, revoker devicewatch.RevokeEnqueuer) (*Service, error) {
+	if repository == nil || presence == nil || revoker == nil {
+		return nil, errors.New("device sharing requires a repository, presence reader and watch revoker")
 	}
-	s := &Service{repository: repository, presence: presence}
+	s := &Service{revoker: revoker, repository: repository, presence: presence}
 	if err := s.UpdatePolicy(policy); err != nil {
 		return nil, err
 	}
@@ -152,11 +155,19 @@ func (s *Service) CancelInvite(ctx context.Context, owner, id int64) error {
 }
 
 func (s *Service) RevokeShare(ctx context.Context, owner, id int64) error {
-	return s.repository.RevokeShare(ctx, owner, id)
+	device, err := s.repository.RevokeShare(ctx, owner, id)
+	if err == nil {
+		devicewatch.RevokeAfterCommit(ctx, s.revoker, devicewatch.ShareRevoked, time.Now(), device)
+	}
+	return err
 }
 
 func (s *Service) LeaveShare(ctx context.Context, recipient, id int64) error {
-	return s.repository.LeaveShare(ctx, recipient, id)
+	device, err := s.repository.LeaveShare(ctx, recipient, id)
+	if err == nil {
+		devicewatch.RevokeAfterCommit(ctx, s.revoker, devicewatch.ShareLeft, time.Now(), device)
+	}
+	return err
 }
 
 func (s *Service) ReceivedDevices(ctx context.Context, user int64) ([]Device, error) {
