@@ -210,13 +210,11 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	var wg sync.WaitGroup
-	// Isolated worker pools: 2 fast stage workers, 2 async ASR workers,
-	// 2 vision workers (slow multimodal calls never block sound detection),
-	// 1 maintenance/retention worker, 1 MQTT outbox worker.
+	workers := cfg.RecognitionWorkers
 	runners := []func(context.Context){
-		service.RunFast,
-		service.RunAsync,
-		service.RunVision,
+		func(ctx context.Context) { service.RunFast(ctx, int(workers.Fast)) },
+		func(ctx context.Context) { service.RunAsync(ctx, int(workers.Async)) },
+		func(ctx context.Context) { service.RunVision(ctx, int(workers.Vision)) },
 		service.RunMaintenance,
 		service.RunOutbox,
 		reporter.Run,

@@ -171,7 +171,8 @@ services:
     command: [recognition-server, -c, /etc/thing-connect/recognition-server.yaml]
     volumes:
       - ./configs/recognition-server.yaml:/etc/thing-connect/recognition-server.yaml:ro
-    stop_grace_period: 100s
+    # 为最长 240 秒的摘要调用和结果写回留出时间。
+    stop_grace_period: 260s
     healthcheck:
       <<: *probe
       test:

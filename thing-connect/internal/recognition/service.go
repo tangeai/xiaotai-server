@@ -707,23 +707,23 @@ func (s *Service) Run(ctx context.Context) {
 var ErrClaimCancelled = errors.New("识别任务领取时已撤销")
 
 // RunFast executes fast stages (audio_direct analysis/tts and audio_asr_llm summary).
-func (s *Service) RunFast(ctx context.Context) {
-	s.runPool(ctx, PoolFast)
+func (s *Service) RunFast(ctx context.Context, workers int) {
+	s.runPool(ctx, PoolFast, workers)
 }
 
 // RunAsync executes long-running async stages (audio_asr_llm asr_submit and asr_poll).
-func (s *Service) RunAsync(ctx context.Context) {
-	s.runPool(ctx, PoolAsync)
+func (s *Service) RunAsync(ctx context.Context, workers int) {
+	s.runPool(ctx, PoolAsync, workers)
 }
 
 // RunVision executes image_batch_llm multimodal stages in their own pool so slow
 // image analysis can never delay realtime sound detection.
-func (s *Service) RunVision(ctx context.Context) {
-	s.runPool(ctx, PoolVision)
+func (s *Service) RunVision(ctx context.Context, workers int) {
+	s.runPool(ctx, PoolVision, workers)
 }
 
-func (s *Service) runPool(ctx context.Context, pool string) {
-	workpoll.Run(ctx, 2, 500*time.Millisecond, nil, func(wake func()) (bool, error) {
+func (s *Service) runPool(ctx context.Context, pool string, workers int) {
+	workpoll.Run(ctx, workers, 500*time.Millisecond, nil, func(wake func()) (bool, error) {
 		worked, err := s.stepPool(ctx, pool, wake)
 		if err != nil && !errors.Is(err, context.Canceled) {
 			slog.Error("recognition worker pool failed", "pool", pool)

@@ -15,6 +15,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	aihandler "thing-connect/ai-server/handler"
+	aichatapi "thing-connect/ai-server/tirtcapi"
 	"thing-connect/internal/adminclient"
 	"thing-connect/internal/ai"
 	"thing-connect/internal/ai/conversations"
@@ -37,6 +38,13 @@ import (
 
 //go:embed ai-i18n.json
 var languageMessages string
+
+func tokenFetcher(baseURL, accessKeyID, appID, secretKeyID string) ai.TokenFetcher {
+	client := &http.Client{Timeout: 10 * time.Second}
+	return func(ctx context.Context, deviceID, roleID string) (string, string, int32, string, error) {
+		return aichatapi.PostTokenAichat(ctx, client, baseURL, accessKeyID, appID, secretKeyID, deviceID, roleID)
+	}
+}
 
 func main() {
 	cfgPath := config.ParseFlags()
@@ -76,20 +84,15 @@ func main() {
 	servicestatus.RegisterHealth(r, probes)
 	webui.RedirectPage(r, "/v1/ai/agent", "/agent")
 
-	// AI token endpoint (legacy, device-facing)
-	legacyAI := aihandler.NewServer(
-		cfg.JWTSecret,
-		cfg.TirtcAichat.DefaultRoleID,
-		cfg.TirtcAichat.BaseURL,
-		cfg.Tirtc.AccessKeyID,
-		cfg.Tirtc.AppID,
-		cfg.Tirtc.SecretKeyID,
-		roleStore,
-		deviceAccess,
-	)
+	// Device-facing AI chat credentials.
 	collector := analytics.New("ai-server", mysqlstore.NewAnalytics(sqlDB), cache.NewAnalyticsHLL(rdb))
-	legacyAI.RecordUsage = func(id string) { collector.Record(analytics.AITalk, id) }
-	legacyAI.Register(r)
+	tokens, err := ai.NewTokens(deviceAccess, roleStore, cache.NewAITokenCounter(rdb), cfg.TirtcAichat.DefaultRoleID,
+		tokenFetcher(cfg.TirtcAichat.BaseURL, cfg.Tirtc.AccessKeyID, cfg.Tirtc.AppID, cfg.Tirtc.SecretKeyID),
+		func(id string) { collector.Record(analytics.AITalk, id) })
+	if err != nil {
+		log.Fatal(err)
+	}
+	aihandler.NewServer(cfg.JWTSecret, tokens).Register(r)
 
 	// Agent management (user-facing)
 	rolesBaseURL := cfg.TirtcAichat.RolesBaseURL
@@ -117,7 +120,7 @@ func main() {
 	agentHTTP.SetRoleTypes(roleTypes)
 	agentHTTP.Register(r, cfg.JWTSecret)
 	aihandler.RegisterConversations(r, cfg.JWTSecret, conversations.New(deviceAccess, roleCloud.ConversationSnapshot, cfg.JWTSecret))
-	dynamicClient, dynamicRefs, err := aiDynamicConfig(cfg, rdb, legacyAI, agentHTTP, roleCloud)
+	dynamicClient, dynamicRefs, err := aiDynamicConfig(cfg, rdb, tokens, agentHTTP, roleCloud)
 	if err != nil {
 		log.Fatalf("dynamic config: %v", err)
 	}

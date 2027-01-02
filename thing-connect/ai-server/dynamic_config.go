@@ -9,6 +9,7 @@ import (
 	"github.com/redis/go-redis/v9"
 
 	aihandler "thing-connect/ai-server/handler"
+	"thing-connect/internal/ai"
 	"thing-connect/internal/config"
 	"thing-connect/internal/dynamicconfig"
 	"thing-connect/internal/model"
@@ -25,17 +26,17 @@ type aiDynamicState struct {
 	secretKeyID   string
 	quota         map[string]int
 	resources     map[string][]model.ResourceRef
-	legacy        *aihandler.Server
+	tokens        *ai.Tokens
 	agents        *aihandler.AgentHandler
 	cloud         *tirtcapi.RoleCloudProvider
 }
 
-func aiDynamicConfig(cfg *config.Config, redisClient *redis.Client, legacy *aihandler.Server, agents *aihandler.AgentHandler, clouds ...*tirtcapi.RoleCloudProvider) (*dynamicconfig.Client, []dynamicconfig.Ref, error) {
+func aiDynamicConfig(cfg *config.Config, redisClient *redis.Client, tokens *ai.Tokens, agents *aihandler.AgentHandler, clouds ...*tirtcapi.RoleCloudProvider) (*dynamicconfig.Client, []dynamicconfig.Ref, error) {
 	client, err := dynamicconfig.New(cfg.Admin.ServerURL, cfg.Internal.Key, redisClient)
 	if err != nil {
 		return nil, nil, err
 	}
-	state := &aiDynamicState{defaultRoleID: cfg.TirtcAichat.DefaultRoleID, baseURL: cfg.TirtcAichat.BaseURL, rolesBaseURL: cfg.TirtcAichat.RolesBaseURL, appID: cfg.Tirtc.AppID, accessKeyID: cfg.Tirtc.AccessKeyID, secretKeyID: cfg.Tirtc.SecretKeyID, quota: cfg.TirtcAichat.ResourceQuota, resources: cfg.TirtcAichat.DefaultResources, legacy: legacy, agents: agents}
+	state := &aiDynamicState{defaultRoleID: cfg.TirtcAichat.DefaultRoleID, baseURL: cfg.TirtcAichat.BaseURL, rolesBaseURL: cfg.TirtcAichat.RolesBaseURL, appID: cfg.Tirtc.AppID, accessKeyID: cfg.Tirtc.AccessKeyID, secretKeyID: cfg.Tirtc.SecretKeyID, quota: cfg.TirtcAichat.ResourceQuota, resources: cfg.TirtcAichat.DefaultResources, tokens: tokens, agents: agents}
 	if len(clouds) > 0 {
 		state.cloud = clouds[0]
 	}
@@ -85,7 +86,7 @@ func aiDynamicConfig(cfg *config.Config, redisClient *redis.Client, legacy *aiha
 }
 
 func (s *aiDynamicState) apply() {
-	s.legacy.UpdateRuntime(s.defaultRoleID, s.baseURL, s.accessKeyID, s.appID, s.secretKeyID)
+	s.tokens.UpdateRuntime(s.defaultRoleID, tokenFetcher(s.baseURL, s.accessKeyID, s.appID, s.secretKeyID))
 	if s.agents == nil {
 		return
 	}

@@ -11,8 +11,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/golang-jwt/jwt/v5"
-	gocache "github.com/patrickmn/go-cache"
 
+	"thing-connect/internal/ai"
 	"thing-connect/internal/apiresp"
 )
 
@@ -42,14 +42,26 @@ func (b *bindingStub) IsDeviceBound(_ context.Context, device string) (bool, err
 	return b.bound, b.err
 }
 
-func newTestServer(fn fetchFn) *Server {
-	return &Server{
-		jwtSecret:     "test-secret",
-		defaultRoleID: "fin63bby1og0",
-		cache:         gocache.New(60*time.Second, 120*time.Second),
-		fetch:         fn,
-		bindings:      &bindingStub{bound: true},
+type tokenDefaults struct{}
+
+func (tokenDefaults) GetDeviceRole(context.Context, string) (string, error) { return "", nil }
+func (tokenDefaults) CountTokenAttempt(context.Context, string) (int64, int64, error) {
+	return 1, 60, nil
+}
+
+func newTestServer(t *testing.T, checker *bindingStub, fn ai.TokenFetcher, usage func(string)) *Server {
+	t.Helper()
+	if fn == nil {
+		fn = func(context.Context, string, string) (string, string, int32, string, error) {
+			t.Error("unexpected upstream request")
+			return "", "", 0, "", errors.New("unexpected upstream request")
+		}
 	}
+	tokens, err := ai.NewTokens(checker, tokenDefaults{}, tokenDefaults{}, "fin63bby1og0", fn, usage)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return NewServer("test-secret", tokens)
 }
 
 func TestAITokenBindingBeforeCache(t *testing.T) {
@@ -57,20 +69,20 @@ func TestAITokenBindingBeforeCache(t *testing.T) {
 	const unbound = "设备已解绑，请重新绑定"
 	for _, tc := range []struct {
 		name         string
-		checker      DeviceBindingChecker
+		checker      *bindingStub
 		status, code int
 		msg          string
 	}{
 		{"unbound", &bindingStub{}, 410, 6006, unbound},
-		{"missing checker", nil, 500, 50000, internal},
 		{"lookup failed", &bindingStub{bound: true, err: errors.New("private database detail")}, 500, 50000, internal},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			calls := 0
-			srv := newTestServer(func(context.Context, string, string) (string, string, int32, string, error) {
+			checker := &bindingStub{}
+			srv := newTestServer(t, checker, func(context.Context, string, string) (string, string, int32, string, error) {
 				calls++
 				return "peer", "token", 0, "", nil
-			})
+			}, nil)
 			r := gin.New()
 			srv.Register(r)
 			token := makeJWT(t, "dev1", "test-secret", time.Hour)
@@ -85,16 +97,15 @@ func TestAITokenBindingBeforeCache(t *testing.T) {
 			}
 			denied := func(wantCalls int) {
 				t.Helper()
-				srv.bindings = tc.checker
+				*checker = *tc.checker
 				status, resp := request()
 				if status != tc.status || resp.Code != tc.code || resp.Msg != tc.msg || resp.Data != nil || calls != wantCalls {
 					t.Fatalf("status=%d response=%+v upstream=%d", status, resp, calls)
 				}
 			}
 			denied(0)
-			checker := &bindingStub{bound: true}
-			srv.bindings = checker
-			if status, resp := request(); status != 200 || resp.Code != 200 || resp.Data == nil || srv.cache.ItemCount() != 1 {
+			*checker = bindingStub{bound: true}
+			if status, resp := request(); status != 200 || resp.Code != 200 || resp.Data == nil {
 				t.Fatalf("cache not primed: %d %+v", status, resp)
 			}
 			if len(checker.checked) != 1 || checker.checked[0] != "dev1" {
@@ -107,7 +118,7 @@ func TestAITokenBindingBeforeCache(t *testing.T) {
 
 func TestGetAIToken_MissingAuth(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	srv := newTestServer(nil)
+	srv := newTestServer(t, &bindingStub{bound: true}, nil, nil)
 	r := gin.New()
 	srv.Register(r)
 
@@ -122,7 +133,7 @@ func TestGetAIToken_MissingAuth(t *testing.T) {
 
 func TestGetAIToken_InvalidJWT(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	srv := newTestServer(nil)
+	srv := newTestServer(t, &bindingStub{bound: true}, nil, nil)
 	r := gin.New()
 	srv.Register(r)
 
@@ -138,7 +149,7 @@ func TestGetAIToken_InvalidJWT(t *testing.T) {
 
 func TestGetAIToken_ExpiredJWT(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	srv := newTestServer(nil)
+	srv := newTestServer(t, &bindingStub{bound: true}, nil, nil)
 	r := gin.New()
 	srv.Register(r)
 
@@ -155,10 +166,9 @@ func TestGetAIToken_ExpiredJWT(t *testing.T) {
 
 func TestGetAIToken_UpstreamBusinessError(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	srv := newTestServer(func(_ context.Context, _, _ string) (string, string, int32, string, error) {
+	srv := newTestServer(t, &bindingStub{bound: true}, func(_ context.Context, _, _ string) (string, string, int32, string, error) {
 		return "", "", 10023, "device not found", nil
-	})
-	srv.RecordUsage = func(string) { t.Error("rejected issuance counted") }
+	}, func(string) { t.Error("rejected issuance counted") })
 	r := gin.New()
 	srv.Register(r)
 
@@ -184,17 +194,16 @@ func TestGetAIToken_UpstreamBusinessError(t *testing.T) {
 func TestGetAIToken_Success(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	calls := 0
-	srv := newTestServer(func(_ context.Context, _, _ string) (string, string, int32, string, error) {
+	count := 0
+	srv := newTestServer(t, &bindingStub{bound: true}, func(_ context.Context, _, _ string) (string, string, int32, string, error) {
 		calls++
 		return "peer1", "tok1", 0, "", nil
-	})
-	count := 0
-	srv.RecordUsage = func(id string) {
+	}, func(id string) {
 		if id != "dev1" {
 			t.Error("wrong AI device")
 		}
 		count++
-	}
+	})
 	r := gin.New()
 	srv.Register(r)
 
@@ -233,10 +242,10 @@ func TestGetAIToken_Success(t *testing.T) {
 
 func TestAITokenRejectsTemporaryCredential(t *testing.T) {
 	calls := 0
-	srv := newTestServer(func(context.Context, string, string) (string, string, int32, string, error) {
+	srv := newTestServer(t, &bindingStub{bound: true}, func(context.Context, string, string) (string, string, int32, string, error) {
 		calls++
 		return "peer", "token", 0, "", nil
-	})
+	}, nil)
 	r := gin.New()
 	srv.Register(r)
 	tok := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{"device_id": "tmp_a1b2c3d4", "clientid": "tmp_a1b2c3d4", "exp": time.Now().Add(time.Minute).Unix()})
@@ -249,52 +258,12 @@ func TestAITokenRejectsTemporaryCredential(t *testing.T) {
 		t.Fatalf("temporary device JWT was not rejected; status=%d body=%s", w.Code, w.Body.String())
 	}
 }
-func TestAITokenOldFetchCannotPopulateNewRuntimeCache(t *testing.T) {
-	started, release, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
-	srv := newTestServer(func(context.Context, string, string) (string, string, int32, string, error) {
-		close(started)
-		<-release
-		return "old-peer", "old-token", 0, "", nil
-	})
-	r := gin.New()
-	srv.Register(r)
-	signed := makeJWT(t, "dev1", "test-secret", time.Hour)
-	request := func() {
-		req := httptest.NewRequest("GET", "/v1/ai/token", nil)
-		req.Header.Set("Authorization", "Bearer "+signed)
-		r.ServeHTTP(httptest.NewRecorder(), req)
-	}
-	go func() { defer close(done); request() }()
-	<-started
-	srv.UpdateRuntime("fin63bby1og0", "http://127.0.0.1:1", "new-access", "new-app", "new-secret")
-	newCalls := 0
-	srv.mu.Lock()
-	srv.fetch = func(context.Context, string, string) (string, string, int32, string, error) {
-		newCalls++
-		return "new-peer", "new-token", 0, "", nil
-	}
-	srv.mu.Unlock()
-	close(release)
-	<-done
-	if srv.cache.ItemCount() != 0 {
-		t.Fatal("old runtime repopulated flushed cache")
-	}
-	request()
-	request()
-	if newCalls != 1 {
-		t.Fatalf("new runtime calls=%d, want one fetch and one cache hit", newCalls)
-	}
-}
 
 func TestAITokenRejectsInvalidDeviceClaims(t *testing.T) {
 	for _, name := range []string{"missing-expiry", "user-token", "mixed-identity", "null-user", "wrong-method"} {
 		t.Run(name, func(t *testing.T) {
-			srv := newTestServer(func(context.Context, string, string) (string, string, int32, string, error) {
-				t.Error("invalid identity reached upstream")
-				return "", "", 0, "", nil
-			})
 			checker := &bindingStub{}
-			srv.bindings = checker
+			srv := newTestServer(t, checker, nil, nil)
 			claims := jwt.MapClaims{"device_id": "dev1", "exp": time.Now().Add(time.Hour).Unix()}
 			method := jwt.SigningMethodHS256
 			switch name {

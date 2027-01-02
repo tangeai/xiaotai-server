@@ -616,7 +616,7 @@ sudo /opt/thing-connect/service-local.sh start thing-connect:call-server
 - **实例 ID**：每个进程设置稳定且唯一的 `SERVICE_INSTANCE_ID`；Username MQTT 模式依赖它生成不冲突的 ClientID。
 - **多实例**：除 Admin 外的业务服务可以运行多个实例，见[业务服务多实例](#multi-instance)。
 - **停止**：发送 `SIGTERM` 并留出后台投递的收尾时间。等待超时后强制终止进程可能中断投递。
-  - [Supervisor 模板](deploy/supervisor/thing-connect.supervisor.conf) 的 `stopwaitsecs` 和 [Docker Compose](../deploy/docker/docker-compose.yml) 的 `stop_grace_period` 均为 User 留出 50 秒、Recognition 100 秒、Push 30 秒。自定义部署时请核对这些等待时间。
+  - [Supervisor 模板](deploy/supervisor/thing-connect.supervisor.conf) 的 `stopwaitsecs` 和 [Docker Compose](../deploy/docker/docker-compose.yml) 的 `stop_grace_period` 均为 User 留出 50 秒、Recognition 260 秒（覆盖最长 240 秒的摘要调用及结果写回）、Push 30 秒。自定义部署时请核对这些等待时间。
   - [service-local.sh](scripts/service-local.sh) 对 User 和 Recognition 分别等待 50 秒和 100 秒。`push-server` 及其多实例（如 `push-server-2`）使用默认的 15 秒，超时后脚本向仍在运行的进程或进程组发送 `SIGKILL`。
 - **健康检查**：对全部业务服务执行 readiness 检查；`/health/live` 不能替代 `/health/ready`。
 - **运维职责**：部署环境负责异常重启、开机自启、日志收集和日志轮转。
@@ -1133,9 +1133,10 @@ curl -i 'https://xiaotai.chat/bind/qr/open?device_id=TIRZ00000001'
 |---|---|
 | 部署 | 配置模板为 `recognition-server/config.yaml.example`，按 [4.6](#production-update) 补齐配置后发布 |
 | 共享依赖 | 与其他业务服务使用相同 MySQL/Redis、共享 `jwt_secret` 和 `internal.key`，使用独立 MQTT 连接身份。Admin 不与业务服务共用管理员 JWT |
+| 工作协程 | 在启动 YAML 顶层设置 `recognition_workers`，重启生效。`fast`（声音分析、语音合成和摘要）、`async`（异步转写提交与轮询）、`vision`（识图）按实例独立配置，各取整数 1–64，省略或填 0 时为 4。按实例数核对数据库连接池和模型并发配额 |
 | Admin 配置 | 在「服务配置 → AI 识别 → 服务配置」配置 `mqtt.connection`、`recognition.models`（千问兼容接口、异步转写 `asr_base_url`、TTS 接口、主 `api_key` 及可选 AI 识图 `vision_base_url`/`vision_api_key`）及 `recognition.storage`（私有读 OSS）。只用声音检测且 `media_days=0` 时可暂不启用 OSS；启用 AI 会议纪要、AI 识图或原声留存时必须启用 `recognition.storage` |
 | 运行时外部资源 | PDF 导出依赖中文字体文件（可通过环境变量 `RECOGNITION_FONT_TTF` 指定，或安装系统常用开源中文字体）。缺失时仅影响会议纪要 PDF 导出，不阻断声音检测、会议纪要与 AI 识图上传 |
-| 工作池与内存 | 进程内置 2 个快速音频池、2 个异步转写池与 2 个独立识图池（`PoolVision`），图片方向旋正/缩放最多 2 并发以控制内存峰值。AI 识图通过私有 OSS 短期签名 URL（默认 300 秒，方案可配 60–600 秒）供多模态视觉模型拉图，要求视觉模型服务可访问 OSS 签名域名 |
+| 识图与内存 | 图片方向旋正和缩放最多 2 并发以控制内存峰值。AI 识图通过私有 OSS 短期签名 URL（默认 300 秒，方案可配 60–600 秒）供多模态视觉模型拉图，要求视觉模型服务可访问 OSS 签名域名 |
 | MQTT 授权 | 发布 `device/+/notify`，单独合并时参考 `deploy/emqx/recognition-acl.conf` |
 | 代理 | Nginx 模板将 `/v1/recognition/` 转发到 9006 并拒绝内部路径；对精确路径 `/v1/recognition/requests` 设置 `client_max_body_size 25m`、`proxy_request_buffering off` 与 `proxy_read_timeout 310s` / `proxy_send_timeout 310s` 以支持大音频与多图批次流式上传。`user-server` 同步放行 `/recognition`、`/recognition-records`、`/recognition-record` H5 路由 |
 | 服务发现 | `user-server` 的 `discovery.recognition_server_url` 使 `/services` 返回 `recognition-srv`；省略时不影响原服务发现 |
