@@ -604,11 +604,11 @@ sudo /opt/thing-connect/service-local.sh start thing-connect:call-server
 #### Supervisor 账号与权限
 
 1. 安装主机需有 `python3`、`passwd` 和 `util-linux`。首次安装脚本创建无登录 shell、无家目录的系统账号及同名专用组。已有同名账号须为非特权系统账号，不能共享主组或加入附加组。
-2. 完成 Web 安装。已有 root 托管的部署先保留原 Supervisor 配置并按[生产更新流程](#production-update)升级到包含权限工具和官网目录支持的版本。备份原配置和目录权限，记录原 `www` 链接目标。停止原进程管理器中的所有实例，避免两个管理器并行启动。
-3. 执行 `sudo /opt/thing-connect/deploy-prod.sh prepare-supervisor`。脚本使用匹配版本源码中的 `scripts/supervisor-access.py`，可重复执行。部署根目录和日志目录由 root 持有，其他账号不可写。确认账号能遍历部署路径，定制的任务目录下 `imports`、`results` 可读写，外部数据目录可读。遇到同名账号冲突、异常链接或非标准路径时，先核对属主和权限再重试，切勿递归更改整个部署目录属主。
+2. 完成 Web 安装。已有 root 托管的部署先保留原 Supervisor 配置并按[生产更新流程](#production-update)升级到包含权限工具和官网目录支持的版本。备份原配置和目录权限，记录原 `www` 链接目标。停止原进程管理器中的所有实例，在磁盘上将 Supervisor 模板配置为 `user=thingconnect`，暂不加载。保持 supervisord 可查询，避免两个管理器并行启动。
+3. 执行 `sudo /opt/thing-connect/deploy-prod.sh prepare-supervisor`。脚本通过 `supervisorctl status`、`pid` 和 `/proc` 核对同组实例，仍有 root 进程或身份不明时停止。仅该命令移交写目录，普通 Supervisor 更新、启动和重启要求已完成切换。脚本使用匹配版本源码中的 `scripts/supervisor-access.py`，可重复执行。若发现 root 遗留的 `public-site/.www.lock`，先停用全部实例并确认无进程持锁，再备份移走该文件并复查任务目录。部署根目录和日志目录由 root 持有，其他账号不可写。确认账号能遍历部署路径，定制的任务目录下 `imports`、`results` 可读写，外部数据目录可读。遇到同名账号冲突、异常链接或非标准路径时，先核对属主和权限再重试，切勿递归更改整个部署目录属主。
 4. 按已启用服务裁剪 [Supervisor 模板](deploy/supervisor/thing-connect.supervisor.conf) 和组成员，所有实例保留 `user=thingconnect`。发布脚本不替换系统中的 Supervisor 配置。由 root 运行的 Supervisor 打开和轮转 `logs/` 下的输出日志。执行 `sudo supervisorctl reread` 和 `sudo supervisorctl update`，按上方启动顺序核对进程用户、就绪探针、官网、图片和导入导出。
 5. 发布或自动回滚时，脚本为该组恢复程序、静态文件及默认 IP 库的读取权限。直接配置及激活 revision 中的配置由 root 持有，权限为 `0640`。默认写入范围为 `admin-server/var/admin-jobs/{imports,results}`、`var/board-images` 和 `public-site`。安装状态和外部地图只读。自定义目录及非标准授权由运维维护。
-6. 如需退回旧版 root 托管，先停止所有实例。仅在数据库兼容时恢复匹配的程序、运维脚本、原目录权限与 Supervisor 配置。若旧版 Admin 直接在部署根目录生成官网，先核对并恢复备份中的 `www` 链接，保留 `public-site` 和任务数据。按上方顺序启动并复查就绪状态。数据库已变化时遵循[生产更新流程](#production-update)的回滚限制。
+6. 如需退回旧版 root 托管，先停止所有实例。仅在数据库兼容时恢复匹配的程序、运维脚本、原目录权限与 Supervisor 配置。恢复备份中的 `www` 链接或原先无链接的状态，保留 `public-site` 和任务数据。仅当 `www` 的链接文本为 `public-site/www` 时使用专用官网目录。按上方顺序启动并复查就绪状态。数据库已变化时遵循[生产更新流程](#production-update)的回滚限制。
 
 <a id="multi-instance"></a>
 

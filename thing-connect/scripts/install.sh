@@ -117,7 +117,7 @@ prepare_deploy_root() {
 
 require_commands() {
     local command_name failures=0 version major minor
-    for command_name in cp curl flock git go mv node npm python3 setsid; do
+    for command_name in cp curl flock git go mv node npm python3 useradd runuser setsid; do
         command -v "$command_name" >/dev/null 2>&1 || {
             err "缺少首次安装命令: $command_name"; failures=1;
         }

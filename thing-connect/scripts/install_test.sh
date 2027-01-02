@@ -364,8 +364,19 @@ test_setup_bind() (
     assert_eq 8 "$(grep -c '^user=thingconnect$' "$SOURCE_SCRIPTS/../deploy/supervisor/thing-connect.supervisor.conf")" "Supervisor runtime users"
 )
 
+test_account_tool_preflight() (
+    command() {
+        case "$2" in python3|useradd|runuser) return 1 ;; esac
+        builtin command "$@"
+    }
+    if require_commands >"$TEST_ROOT/missing-tools" 2>&1; then return 1; fi
+    for tool in python3 useradd runuser; do
+        grep -q "缺少首次安装命令: $tool" "$TEST_ROOT/missing-tools"
+    done
+)
+
+test_account_tool_preflight
 test_setup_bind
-python3 -I "$SOURCE_SCRIPTS/supervisor-access_test.py" AccessTest.test_account
 test_install_root_permissions
 test_install_help_is_single_purpose
 test_service_catalog_addition_updates_install_inventory

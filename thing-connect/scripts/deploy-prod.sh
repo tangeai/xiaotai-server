@@ -418,6 +418,50 @@ validate_service_manager() {
     select_service_manager
 }
 
+supervisor_layout_active() {
+    [ -L "$DEPLOY_ROOT/www" ] && [ "$(readlink "$DEPLOY_ROOT/www")" = public-site/www ]
+}
+
+check_supervisor_processes() {
+    local inventory rc=0 program state rest pid owner cmd
+    for cmd in python3 useradd runuser "$SUPERVISORCTL"; do
+        command -v "$cmd" >/dev/null || { err "Supervisor 权限检查缺少命令 $cmd"; return 1; }
+    done
+    inventory="$("$SUPERVISORCTL" status)" || rc=$?
+    if [ "$rc" != 0 ] && [ "$rc" != 3 ]; then
+        err "无法核对 Supervisor 进程清单，请确认 supervisord 正在运行"
+        return 1
+    fi
+    while read -r program state rest; do
+        if [[ "$program" != "$SUPERVISOR_GROUP:"* ]]; then
+            # Some installations report ungrouped programs by service name.
+            [[ "$program" =~ ^([a-z0-9-]+-server)(-[0-9]+)?$ ]] || continue
+            [ -n "${SERVICE_PORT[${BASH_REMATCH[1]}]+present}" ] || continue
+        fi
+        pid="$("$SUPERVISORCTL" pid "$program")" || { err "无法查询 $program PID"; return 1; }
+        if [ "$pid" = 0 ] && [[ "$state" =~ ^(STOPPED|EXITED|FATAL)$ ]]; then continue; fi
+        if [[ ! "$pid" =~ ^[1-9][0-9]*$ ]] || ! owner="$(stat -c %u "/proc/$pid")"; then
+            err "无法确认 $program 运行账号，请等待进程稳定或先停止实例"
+            return 1
+        fi
+        [[ "$owner" =~ ^[0-9]+$ ]] || { err "$program 进程属主无效"; return 1; }
+        if [ "$owner" = 0 ]; then
+            err "$program 仍以 root 运行，请先停止旧实例并将 Supervisor 配置切换为 user=thingconnect，再执行 prepare-supervisor"
+            return 1
+        fi
+    done <<<"$inventory"
+}
+
+check_supervisor_release() {
+    supervisor_layout_active || {
+        err "尚未切换 Supervisor 布局，请先停止旧实例、配置 user=thingconnect 并显式执行 prepare-supervisor"
+        return 1
+    }
+    check_supervisor_processes || return 1
+    supervisor_access release "${ACTIVE_SERVICES[@]}" || return 1
+    check_supervisor_data
+}
+
 supervisor_access() {
     local helper="$BUILD_DIR/scripts/supervisor-access.py"
     if [ ! -f "$helper" ]; then
@@ -428,9 +472,14 @@ supervisor_access() {
 }
 
 prepare_supervisor() {
-    local cfg jobs path section directory
     resolve_active_services || return 1
+    check_supervisor_processes || return 1
     supervisor_access prepare "${ALL_SERVICES[@]}" || return 1
+    check_supervisor_data
+}
+
+check_supervisor_data() {
+    local cfg jobs path section directory
     cfg="$(service_config_path admin-server)" || return 1
     jobs="$(yaml_section_value "$cfg" job storage_dir)" || return 1
     jobs="${jobs:-var/admin-jobs}"
@@ -457,7 +506,7 @@ prepare_update_service_control() {
     resolve_active_services || return 1
     validate_service_manager || return 1
     if [ "$ACTIVE_SERVICE_MANAGER" = supervisor ]; then
-        prepare_supervisor || return 1
+        check_supervisor_release || return 1
     elif [ "$ACTIVE_SERVICE_MANAGER" = "manual" ]; then
         validate_manual_services_stopped || return 1
     fi
@@ -1511,7 +1560,7 @@ deploy_one() {
         fi
         [ -z "$ipdb" ] || publish_ip_databases "$BUILD_DIR/resources/ipdb" "$ipdb" || return 1
     fi
-    if [ "$ACTIVE_SERVICE_MANAGER" = supervisor ] || [ -d "$DEPLOY_ROOT/public-site" ]; then
+    if [ "$ACTIVE_SERVICE_MANAGER" = supervisor ] || supervisor_layout_active; then
         supervisor_access release "$svc" || return 1
     fi
     log "发布完成 $svc"
@@ -1624,7 +1673,7 @@ run_batch() {
         start|stop|restart|status)
             validate_service_manager || return 1
             if [ "$ACTIVE_SERVICE_MANAGER" = supervisor ] && [ "$action" != stop ] && [ "$action" != status ]; then
-                prepare_supervisor || return 1
+                check_supervisor_release || return 1
             fi
             if [ "$ACTIVE_SERVICE_MANAGER" = "manual" ]; then
                 manual_service_control_hint "$action"
@@ -1717,8 +1766,7 @@ rollback_release() {
         fi
         if [ -f "$backup/$svc" ]; then
             if ! cp -a "$backup/$svc" "$target/$svc.rollback" ||
-               ! mv -f "$target/$svc.rollback" "$target/$svc" ||
-               ! chmod +x "$target/$svc"; then
+               ! mv -f "$target/$svc.rollback" "$target/$svc"; then
                 err "$svc 二进制回滚失败"
                 rollback_failed=1
                 continue
@@ -2007,8 +2055,8 @@ deploy_files_action() {
     validate_paths || return 1
     validate_build_release "${ALL_SERVICES[@]}" || return 1
     validate_configs || return 1
-    if [ "$SERVICE_MANAGER" = supervisor ] || [ -d "$DEPLOY_ROOT/public-site" ]; then
-        prepare_supervisor || return 1
+    if [ "$SERVICE_MANAGER" = supervisor ] || supervisor_layout_active; then
+        check_supervisor_release || return 1
     fi
     run_batch deploy "${ACTIVE_SERVICES[@]}" || return 1
     publish_service_catalog || return 1

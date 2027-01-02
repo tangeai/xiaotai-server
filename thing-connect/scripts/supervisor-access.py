@@ -77,6 +77,9 @@ class Access:
     def release(self, service):
         base = self.root / service
         self.read(base, True)
+        config = base / "config.yaml"
+        if config.exists() or config.is_symlink():
+            self.read(config)
         if (base / service).exists() or (base / service).is_symlink():
             self.read(base / service, executable=True)
         static = base / "static"
@@ -99,10 +102,28 @@ class Access:
                         if (folder / name).exists():
                             self.read(folder / name)
 
+    def check_site(self):
+        site = self.root / "public-site"
+        link = self.root / "www"
+        require(link.is_symlink() and os.readlink(link) == "public-site/www"
+                and link.lstat().st_uid == 0 and check(site, True).st_uid == self.uid,
+                "请检查 www 链接和 public-site 属主")
+        lock = site / ".www.lock"
+        try:
+            info = check(lock)
+        except FileNotFoundError:
+            return
+        require(info.st_uid == self.uid, "请停用旧实例并核对 public-site/.www.lock，清理遗留的 root 锁文件后重试")
+
     def prepare(self, services):
         root = self.root
         require(check(root, True).st_uid == 0 and not root.stat().st_mode & 0o022,
                 "部署根目录必须由 root 持有且其他账号不可写")
+        site = root / "public-site"
+        link = root / "www"
+        active = link.is_symlink() and os.readlink(link) == "public-site/www"
+        if active:
+            self.check_site()
         # Supervisor itself opens the stdout/stderr logs before dropping privileges.
         logs = root / "logs"
         logs.mkdir(exist_ok=True)
@@ -131,13 +152,12 @@ class Access:
         elif current.exists():
             self.read(current, True)
         for service in services:
-            for base in (root, current):
-                directory = base / service
-                if directory.exists():
-                    self.read(directory, True)
-                    config = directory / "config.yaml"
-                    if config.exists() or config.is_symlink():
-                        self.read(config)
+            directory = current / service
+            if directory.exists():
+                self.read(directory, True)
+                config = directory / "config.yaml"
+                if config.exists() or config.is_symlink():
+                    self.read(config)
             if (root / service).exists():
                 self.release(service)
         jobs = root / "admin-server" / "var" / "admin-jobs"
@@ -146,11 +166,7 @@ class Access:
         for kind in ("imports", "results"):
             self.writable(jobs / kind)
         self.writable(state / "board-images")
-        site = root / "public-site"
-        link = root / "www"
-        if link.is_symlink() and os.readlink(link) == "public-site/www":
-            require(link.lstat().st_uid == 0 and check(site, True).st_uid == self.uid,
-                    "请检查 www 链接和 public-site 属主")
+        if active:
             return
         require(not site.exists() and not site.is_symlink(), "请先核对已有 public-site 目录")
         old = os.readlink(link) if link.is_symlink() else None
@@ -164,19 +180,30 @@ class Access:
         self.writable(site, public=True)
 
 
+def deployment_root(directory):
+    root = Path(directory)
+    require(root.is_absolute() and root.parent != root and root.resolve(strict=True) == root
+            and root.is_dir(), "部署根目录必须是非根、无符号链接的绝对目录")
+    return root
+
+
 if __name__ == "__main__":
     try:
         require(os.geteuid() == 0, "请使用 sudo 准备 Supervisor 运行权限")
-        user = account()
-        if len(sys.argv) > 1:
+        if len(sys.argv) == 1:
+            account()
+        else:
             action, directory, *names = sys.argv[1:]
-            access = Access(Path(directory), user)
+            root = deployment_root(directory)
+            require(action in ("prepare", "release"), "无效的发布操作")
             require(names and all(re.fullmatch(r"[a-z0-9-]+", name) for name in names),
                     "无效服务名")
+            access = Access(root, account())
             if action == "prepare":
                 access.prepare(names)
             else:
-                require(action == "release" and len(names) == 1, "无效的发布操作")
-                access.release(*names)
+                access.check_site()
+                for service in names:
+                    access.release(service)
     except (KeyError, ValueError, OSError, subprocess.CalledProcessError) as error:
         sys.exit(f"Supervisor 运行权限准备失败，请检查账号和路径权限后重试：{error}")

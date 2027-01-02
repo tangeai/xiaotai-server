@@ -1257,7 +1257,7 @@ test_multi_instance_restart_preserves_configuration_pause() (
     chmod +x "$DEPLOY_ROOT/admin-server/admin-server"
     validate_services() { :; }
     validate_service_manager() { :; }
-    prepare_supervisor() { :; }
+    check_supervisor_release() { :; }
     run_batch restart device-server >/dev/null 2>&1 || result=$?
     assert_eq "78" "$result" "configuration pause must stay distinguishable from a failure"
     assert_eq "" "$(cat "$capture")" "no instance may restart while configuration is pending"
@@ -1648,6 +1648,7 @@ test_supervisor_rollback_access() (
     DEPLOYED_SERVICES=(device-server)
     mkdir -p "$BACKUP_DIR/device-server" "$DEPLOY_ROOT/device-server"
     echo previous >"$BACKUP_DIR/device-server/device-server"
+    chmod 0750 "$BACKUP_DIR/device-server/device-server"
     stop_one() { :; }
     supervisor_access() {
         [ "$*" = "release device-server" ] || return 1
@@ -1662,9 +1663,80 @@ test_supervisor_rollback_access() (
     allow=yes
     rollback_release >/dev/null 2>&1
     [ -e "$DEPLOY_ROOT/started" ]
+    assert_eq 750 "$(stat -c %a "$DEPLOY_ROOT/device-server/device-server")" "rollback preserves binary permissions"
 )
 
-python3 -I "$DEPLOY_SCRIPT_DIR/supervisor-access_test.py" AccessTest.test_upgrade
+test_supervisor_handover() (
+    DEPLOY_ROOT="$TEST_ROOT/handover"
+    mkdir -p "$DEPLOY_ROOT/public-site"
+    local capture="$DEPLOY_ROOT/actions" uid=0
+    SUPERVISORCTL=fake_ctl
+    useradd() { return 99; }
+    runuser() { return 99; }
+    fake_ctl() {
+        case "$*" in
+            status) printf '%s\n' 'thing-connect:admin-server STOPPED' 'thing-connect:device-server RUNNING' 'thing-connect:device-server-2 RUNNING' 'other:device-server RUNNING'; return 3 ;;
+            'pid thing-connect:admin-server') echo 0 ;;
+            'pid thing-connect:device-server') echo 22 ;;
+            'pid thing-connect:device-server-2') echo 33 ;;
+            *) return 1 ;;
+        esac
+    }
+    stat() {
+        case "$3" in
+            /proc/22) echo 850 ;;
+            /proc/33) echo "$uid" ;;
+            *) return 1 ;;
+        esac
+    }
+    resolve_active_services() { ACTIVE_SERVICES=(admin-server device-server); }
+    supervisor_access() { echo "$1" >>"$capture"; }
+    check_supervisor_data() { :; }
+    validate_service_manager() { ACTIVE_SERVICE_MANAGER=supervisor; }
+    validate_configs() { resolve_active_services; }
+    if prepare_supervisor >"$DEPLOY_ROOT/error" 2>&1; then return 1; fi
+    grep -q 'device-server-2.*root' "$DEPLOY_ROOT/error"
+    [ ! -e "$capture" ]
+    uid=invalid
+    if prepare_supervisor >/dev/null 2>&1; then return 1; fi
+    [ ! -e "$capture" ]
+    uid=850
+    for action in prepare_update_service_control start_action restart_action; do
+        if "$action" >/dev/null 2>&1; then return 1; fi
+    done
+    [ ! -e "$capture" ]
+    prepare_supervisor
+    assert_eq prepare "$(<"$capture")" "explicit migration only"
+    ln -s public-site/www "$DEPLOY_ROOT/www"
+    prepare_update_service_control
+    assert_eq $'prepare\nrelease' "$(<"$capture")" "ordinary update only refreshes release permissions"
+    uid=0
+    if check_supervisor_release >/dev/null 2>&1; then return 1; fi
+)
+
+test_retained_public_site_is_local() (
+    DEPLOY_ROOT="$TEST_ROOT/returned-local"
+    BUILD_DIR="$TEST_ROOT/returned-build"
+    mkdir -p "$DEPLOY_ROOT/public-site" "$BUILD_DIR/bin"
+    ln -s .website-123 "$DEPLOY_ROOT/www"
+    printf bin >"$BUILD_DIR/bin/device-server"
+    ACTIVE_SERVICE_MANAGER=local
+    SERVICE_MANAGER=auto
+    supervisor_access() { return 88; }
+    check_supervisor_release() { return 89; }
+    prepare_release_source() { :; }
+    validate_paths() { :; }
+    validate_build_release() { :; }
+    validate_configs() { ACTIVE_SERVICES=(device-server); }
+    publish_service_catalog() { :; }
+    publish_local_service_script() { :; }
+    publish_deploy_script() { :; }
+    deploy_files_action
+    [ -x "$DEPLOY_ROOT/device-server/device-server" ]
+)
+
+test_supervisor_handover
+test_retained_public_site_is_local
 test_supervisor_rollback_access
 test_release_root_permissions
 test_http_admin_cookie_is_allowed_by_default

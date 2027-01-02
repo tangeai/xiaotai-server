@@ -22,6 +22,10 @@ linters:
           files:
             - "**/handler/*.go"
             - "**/handler/**/*.go"
+            - "**/internal/admin/http.go"
+            - "**/internal/admin/*_http.go"
+            - "!${base-path}/internal/admin/rbac_http.go"
+            - "!${base-path}/internal/admin/resources_http.go"
             - "!${base-path}/call-server/handler/contact.go"
             - "!${base-path}/call-server/handler/server.go"
             - "!${base-path}/device-server/handler/device.go"
@@ -34,6 +38,10 @@ linters:
           files:
             - "**/handler/*.go"
             - "**/handler/**/*.go"
+            - "**/internal/admin/http.go"
+            - "**/internal/admin/*_http.go"
+            - "!${base-path}/internal/admin/http.go"
+            - "!${base-path}/internal/admin/recognition_http.go"
             - "!${base-path}/device-server/handler/device.go"
             - "!${base-path}/device-server/handler/device_report_test.go"
             - "!${base-path}/user-server/handler/middleware.go"
@@ -48,6 +56,9 @@ linters:
           files:
             - "**/handler/*.go"
             - "**/handler/**/*.go"
+            - "**/internal/admin/http.go"
+            - "**/internal/admin/*_http.go"
+            - "!${base-path}/internal/admin/resources_http.go"
             - "!${base-path}/ai-server/handler/role_files_integration_test.go"
             - "!${base-path}/device-server/handler/device.go"
             - "!${base-path}/device-server/handler/device_report_test.go"
@@ -59,6 +70,16 @@ linters:
             - "!${base-path}/voip-server/handler/shared_authorization_integration_test.go"
           deny:
             - pkg: "thing-connect/internal/store/mysql$"
+              desc: "请通过业务模块的接口访问依赖"
+        # 根包的历史豁免不得覆盖其子包。
+        handler-mysql-subpackages:
+          files:
+            - "**/handler/*.go"
+            - "**/handler/**/*.go"
+            - "**/internal/admin/http.go"
+            - "**/internal/admin/*_http.go"
+          deny:
+            - pkg: "thing-connect/internal/store/mysql/"
               desc: "请通过业务模块的接口访问依赖"
         mysql-redis:
           files:
@@ -86,6 +107,28 @@ linters:
       - node_modules
       - vendor
     rules:
+      # 存量债务，禁止新增，逐步清理。只允许这些测试导入 migrate。
+      - linters: [depguard]
+        path: ^ai-server/handler/role_files_integration_test\.go$
+        text: &mysql-migrate "import 'thing-connect/internal/store/mysql/migrate' is not allowed from list 'handler-mysql-subpackages'"
+      - linters: [depguard]
+        path: ^user-server/handler/device_shares_test\.go$
+        text: *mysql-migrate
+      - linters: [depguard]
+        path: ^user-server/handler/email_login_integration_test\.go$
+        text: *mysql-migrate
+      - linters: [depguard]
+        path: ^user-server/handler/phone_integration_test\.go$
+        text: *mysql-migrate
+      - linters: [depguard]
+        path: ^user-server/handler/player_controls_test\.go$
+        text: *mysql-migrate
+      - linters: [depguard]
+        path: ^user-server/handler/send_code_integration_test\.go$
+        text: *mysql-migrate
+      - linters: [depguard]
+        path: ^voip-server/handler/shared_authorization_integration_test\.go$
+        text: *mysql-migrate
       - linters: [unused]
         path: _test\.go$
       - linters: [errcheck]
