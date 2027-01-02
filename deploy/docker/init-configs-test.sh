@@ -20,6 +20,16 @@ stable() {
 }
 core
 stable
+for name in device user call ai voip recognition push admin admin-migrate; do
+    file=configs/$name-server.yaml
+    case "$name" in
+        device|user|call) opened=25; idle=8 ;;
+        *) opened=15; idle=5 ;;
+    esac
+    if [[ $name == admin-migrate ]]; then file=configs/admin-migrate.yaml; fi
+    grep -Fxq "  max_open_conns: $opened" "$file"
+    grep -Fxq "  max_idle_conns: $idle" "$file"
+done
 admin=configs/admin-server.yaml
 migrate=configs/admin-migrate.yaml
 for file in "$admin" "$migrate"; do

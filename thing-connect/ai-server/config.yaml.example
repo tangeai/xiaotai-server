@@ -2,6 +2,7 @@ server:
   # Per-instance request budgets; restart after changing. Omitted classes use these defaults.
   request_limits:
     token: {concurrency: 128, timeout: 10s}
+    write: {concurrency: 128, timeout: 10s}
     query: {concurrency: 64, timeout: 10s}
     upload: {concurrency: 8, timeout: 25s}
     upstream: {concurrency: 32, timeout: 25s}
@@ -14,11 +15,18 @@ log:
 
 database:
   # Per-process pool limits; changes require a restart. Budget across all instances.
-  max_open_conns: 50
-  max_idle_conns: 10
+  max_open_conns: 15
+  max_idle_conns: 5
   dsn: "root:password@tcp(127.0.0.1:3306)/thing_connect?parseTime=true&charset=utf8mb4&loc=Local"
 
 redis:
+  # 池大小默认 max(64, 10 × GOMAXPROCS)，最小空闲默认 min(8, 池大小)。
+  # pool_size: 64
+  # min_idle_conns: 8
+  # 使用 Sentinel 时删除 addr 并填写以下配置。多键 Lua 要求同一主库，不支持 Redis Cluster 分片。
+  # master_name: "mymaster"
+  # sentinel_addrs: ["sentinel-1:26379", "sentinel-2:26379", "sentinel-3:26379"]
+  # sentinel_password: ""  # 仅用于 Sentinel，password 用于 Redis 数据节点
   addr: "127.0.0.1:6379"
   password: ""
   db: 0

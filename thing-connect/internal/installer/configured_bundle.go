@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/go-sql-driver/mysql"
@@ -15,14 +16,36 @@ import (
 type configuredService struct {
 	name        string
 	databaseDSN string
+	redis       baseconfig.RedisCfg
 }
 
 // ValidateConfiguredServiceBundle strictly validates every service represented
 // by the active config revision. Catalog and compatibility selection rules stay
 // inside the installer module.
 func ValidateConfiguredServiceBundle(root string) error {
-	_, err := inspectConfiguredServiceBundle(root)
-	return err
+	services, err := inspectConfiguredServiceBundle(root)
+	if err != nil {
+		return err
+	}
+	// Compare decoded values instead of extracting scalars in deploy-prod.sh.
+	// Sentinel seed order and per-process pool sizes may differ.
+	for i, service := range services {
+		cfg := service.redis
+		if cfg.DB < 0 {
+			return fmt.Errorf("%s: redis.db 必须是非负整数", service.name)
+		}
+		slices.Sort(cfg.SentinelAddrs)
+		if i == 0 {
+			continue
+		}
+		first := services[0].redis
+		if cfg.Addr != first.Addr || cfg.DB != first.DB || cfg.Password != first.Password ||
+			cfg.MasterName != first.MasterName || cfg.SentinelPassword != first.SentinelPassword ||
+			!slices.Equal(cfg.SentinelAddrs, first.SentinelAddrs) {
+			return fmt.Errorf("%s: Redis 配置与其他服务不一致", service.name)
+		}
+	}
+	return nil
 }
 
 // ValidateConfiguredBusinessService validates exactly one catalog-owned
@@ -90,14 +113,14 @@ func inspectConfiguredServiceBundle(root string) ([]configuredService, error) {
 			if err != nil {
 				return nil, fmt.Errorf("admin-server: %w", err)
 			}
-			result = append(result, configuredService{name: service.Name, databaseDSN: cfg.Database.DSN})
+			result = append(result, configuredService{name: service.Name, databaseDSN: cfg.Database.DSN, redis: cfg.Redis})
 			continue
 		}
 		cfg, err := baseconfig.LoadFile(configuredPath)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", service.Name, err)
 		}
-		result = append(result, configuredService{name: service.Name, databaseDSN: cfg.Database.DSN})
+		result = append(result, configuredService{name: service.Name, databaseDSN: cfg.Database.DSN, redis: cfg.Redis})
 	}
 	return result, nil
 }

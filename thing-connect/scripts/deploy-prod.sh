@@ -732,8 +732,6 @@ strict_validate_config_syntax() {
 validate_configs() {
     local svc cfg jwt expected_jwt="" internal expected_internal="" url port
     local database_dsn decoded_key_bytes
-    local redis_addr redis_password redis_db
-    local expected_redis_addr="" expected_redis_password="" expected_redis_db=""
     local -A configured_ports=()
 
 	resolve_active_services || return 1
@@ -765,23 +763,6 @@ validate_configs() {
             return 1
         fi
         configured_ports[$port]="$svc"
-
-        redis_addr="$(yaml_section_value "$cfg" redis addr)"
-        redis_password="$(yaml_section_value "$cfg" redis password)"
-        redis_db="$(yaml_section_value "$cfg" redis db)"
-        [ -n "$redis_addr" ] || { err "$svc: redis.addr 未配置"; return 1; }
-        [[ "$redis_db" =~ ^[0-9]+$ ]] || { err "$svc: redis.db 必须是非负整数"; return 1; }
-        if [ -z "$expected_redis_addr" ]; then
-            expected_redis_addr="$redis_addr"
-            expected_redis_password="$redis_password"
-            expected_redis_db="$redis_db"
-        elif [ "$redis_addr" != "$expected_redis_addr" ] ||
-             [ "$redis_password" != "$expected_redis_password" ] ||
-             [ "$redis_db" != "$expected_redis_db" ]; then
-            err "$svc: Redis 配置与其他服务不一致"
-            return 1
-        fi
-
     done
 
     for svc in "${ACTIVE_BUSINESS_SERVICES[@]}"; do
@@ -854,6 +835,7 @@ validate_configs() {
         err "user-server: 请将旧配置 call.call_server_url 迁移为 call.server_url"
         return 1
     fi
+    # The strict decoder also compares Redis endpoints, DB and credentials across services.
     strict_validate_config_syntax || return 1
     log "基础生产配置校验通过；Admin 动态配置和依赖连接由业务服务启动预检确认"
     if has_missing_service_configs; then

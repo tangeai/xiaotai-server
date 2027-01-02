@@ -83,6 +83,8 @@ jobs:
         image: redis:7-alpine
         ports:
           - 6379:6379
+          - 16380:16380
+          - 26380:26380
         options: >-
           --health-cmd="redis-cli ping"
           --health-interval=5s
@@ -131,16 +133,27 @@ jobs:
           done
           docker logs ci-mqtt
           exit 1
+      - name: Start isolated Redis and Sentinel with distinct test passwords
+        run: |
+          docker exec -i ${{ job.services.redis.id }} sh -es <<'SH'
+          redis-server --port 16380 --requirepass fixture-data --save "" --daemonize yes
+          printf '%s\n' 'port 26380' 'requirepass fixture-sentinel' \
+            'sentinel monitor fixture 127.0.0.1 16380 1' \
+            'sentinel auth-pass fixture fixture-data' > /tmp/sentinel.conf
+          redis-server /tmp/sentinel.conf --sentinel --daemonize yes
+          SH
       - name: Go tests with race detector
         working-directory: thing-connect
         env:
           THING_CONNECT_TEST_CONFIG: tests/testdata/config.yaml
+          THING_CONNECT_TEST_SENTINEL: '127.0.0.1:26380'
+          THING_CONNECT_TEST_REDIS_PRIMARY: '127.0.0.1:16380'
           THING_CONNECT_VOIP_TEST_MQTT: tcp://127.0.0.1:1883
         shell: bash
         run: |
           go version
           go test -race ./... -p 1 -count=1 -v | tee "$RUNNER_TEMP/race.log"
-          for name in TestUnifiedAIRecognitionEndToEndIntegration TestMeasureAudioCrossCheckRealFFmpegSamples TestVoipCancellationBrokerChannels TestGuestForbiddenShareAndResetRoutes; do
+          for name in TestRedisClientModes TestUnifiedAIRecognitionEndToEndIntegration TestMeasureAudioCrossCheckRealFFmpegSamples TestVoipCancellationBrokerChannels TestGuestForbiddenShareAndResetRoutes; do
             grep -E "^--- PASS: $name " "$RUNNER_TEMP/race.log"
           done
       - name: Remove test broker

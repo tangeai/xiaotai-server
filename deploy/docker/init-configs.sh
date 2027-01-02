@@ -75,7 +75,8 @@ write("users.csv", "user_id,password,is_superuser\n" +
       "".join(f"{a},{values[a]},false\n" for a in accounts.values()))
 write("api-keys", "{API_KEY}:{API_SECRET}\n".format(**values))
 for port, name in enumerate("device user voip ai call recognition push".split(), 9001):
-    config = render("templates/business.yaml", PORT=port)
+    opened, idle = (25, 8) if name in ("device", "user", "call") else (15, 5)
+    config = render("templates/business.yaml", PORT=port, MAX_OPEN_CONNS=opened, MAX_IDLE_CONNS=idle)
     if name in accounts:
         account = accounts[name]
         config += f'mqtt: {{broker: "mqtt://emqx:1883", username: "{account}", password: "{values[account]}"}}\n'

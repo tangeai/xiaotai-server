@@ -123,9 +123,10 @@ func LoadAppConfig(path string) (*AppConfig, error) {
 	if cfg.Log.Format == "" {
 		cfg.Log.Format = "text"
 	}
-	if cfg.Redis.Addr == "" {
-		cfg.Redis.Addr = "127.0.0.1:6379"
+	if err := cfg.Redis.Validate(); err != nil {
+		return nil, err
 	}
+	cfg.Redis = cfg.Redis.WithDefaults()
 	if cfg.Job.StorageDir == "" {
 		cfg.Job.StorageDir = "var/admin-jobs"
 	}

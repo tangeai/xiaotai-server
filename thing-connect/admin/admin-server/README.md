@@ -10,7 +10,7 @@
 
 - HTTP 端口和可信代理。
 - MySQL 运行账号 DSN，以及可选的 `database.max_open_conns` / `database.max_idle_conns` 连接池限制；修改后重启，容量预算见部署指南。
-- Redis 地址、密码和 DB。
+- Redis 使用单节点 `addr`，或删除 `addr` 并同时配置 `master_name`、`sentinel_addrs` 和按需填写的 `sentinel_password`。数据节点使用 `password` 和 `db`，与业务服务保持一致。Sentinel 支持同一主库的多键 Lua，不支持 Redis Cluster 分片。池参数 `pool_size`、`min_idle_conns` 和切换检查见[验证 Redis](../../deployment.md#24-验证-redis)。
 - 所有已安装服务共享的 `internal.key`。
 - 独立的 `admin.jwt_secret`。
 - 保护管理员 TOTP 和部分动态凭据的 `security.config_encryption_key` 及其标识 `security.config_encryption_key_id`。

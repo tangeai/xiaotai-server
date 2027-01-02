@@ -15,6 +15,7 @@ x-business: &business
 services:
   mysql:
     image: mysql:8.0
+    command: ["--max-connections=500"]
     restart: unless-stopped
     environment:
       MYSQL_DATABASE: thing_connect

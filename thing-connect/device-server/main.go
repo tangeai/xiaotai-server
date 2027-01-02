@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/redis/go-redis/v9"
 	"thing-connect/internal/brokerapi"
 	"thing-connect/internal/dynamicconfig"
 	"thing-connect/internal/mqttc"
@@ -121,11 +120,7 @@ func main() {
 	}
 	// A separate bounded Redis client keeps a stalled projection from occupying
 	// the request pool. ContextTimeoutEnabled makes the batch deadline effective.
-	presenceRedis := redis.NewClient(&redis.Options{
-		Addr: cfg.Redis.Addr, Password: cfg.Redis.Password, DB: cfg.Redis.DB,
-		PoolSize: 2, MaxRetries: -1, ContextTimeoutEnabled: true,
-		DialTimeout: 2 * time.Second, ReadTimeout: 2 * time.Second, WriteTimeout: 2 * time.Second,
-	})
+	presenceRedis := cache.NewPresenceClient(cfg.Redis)
 	presenceStore := &cache.PresenceStore{Client: presenceRedis}
 	projector := presence.New(presenceStore, mysqlstore.NewDeviceConnectionStore(sqlDB), devSvc.CodeTTL)
 	collector := analytics.New("device-server", mysqlstore.NewAnalytics(sqlDB), cache.NewAnalyticsHLL(rdb))
