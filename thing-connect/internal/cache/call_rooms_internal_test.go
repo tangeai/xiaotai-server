@@ -37,7 +37,7 @@ func TestCallRoomTransitionsUseOnlyPreludePrimitives(t *testing.T) {
 	if len(missing) > 0 {
 		t.Fatalf("room transitions call primitives missing from prelude: %v", missing)
 	}
-	for _, entry := range []string{"create_room", "answer_room", "end_room", "end_owned_room", "reject_room", "reap_room"} {
+	for _, entry := range []string{"create_room", "answer_room", "end_room", "end_owned_room", "reject_room", "reap_room", "reap_due_rooms"} {
 		if !slices.Contains(local, entry) {
 			t.Fatalf("transition %s is not defined", entry)
 		}

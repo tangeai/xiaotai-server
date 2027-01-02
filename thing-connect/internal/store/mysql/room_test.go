@@ -37,8 +37,11 @@ func TestIntercomTransactions(t *testing.T) {
 			t.Fatal(e)
 		}
 	}
-	for i := 0; i < 102; i++ {
-		if _, e := db.Exec("INSERT INTO device_bind(device_id,user_id) VALUES(?,1)", fmt.Sprintf("intercom-%d", i)); e != nil {
+	devices := make([]string, 102)
+	prefix := uniqueDevID()
+	for i := range devices {
+		devices[i] = fmt.Sprintf("%s-%d", prefix, i)
+		if _, e := db.Exec("INSERT INTO device_bind(device_id,user_id) VALUES(?,1)", devices[i]); e != nil {
 			t.Fatal(e)
 		}
 	}
@@ -47,7 +50,7 @@ func TestIntercomTransactions(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	op := room.Operation{DeviceID: "intercom-0", UserID: 1, Kind: "create", Password: "0573"}
+	op := room.Operation{DeviceID: devices[0], UserID: 1, Kind: "create", Password: "0573"}
 	a, e := service.Change(ctx, op)
 	if e != nil {
 		t.Fatal(e)
@@ -58,11 +61,11 @@ func TestIntercomTransactions(t *testing.T) {
 	if _, e = service.Change(ctx, op); !errors.Is(e, room.ErrAssigned) {
 		t.Fatalf("duplicate create=%v", e)
 	}
-	if _, e = service.Current(ctx, "intercom-0", 2); !errors.Is(e, room.ErrForbidden) {
+	if _, e = service.Current(ctx, devices[0], 2); !errors.Is(e, room.ErrForbidden) {
 		t.Fatalf("ownership=%v", e)
 	}
 	for i := 0; i < 5; i++ {
-		_, e = service.Change(ctx, room.Operation{DeviceID: "intercom-101", UserID: 1, Kind: "join", Code: a.RoomCode, Password: "9999"})
+		_, e = service.Change(ctx, room.Operation{DeviceID: devices[101], UserID: 1, Kind: "join", Code: a.RoomCode, Password: "9999"})
 		want := room.ErrPassword
 		if i == 4 {
 			want = room.ErrLocked
@@ -71,10 +74,10 @@ func TestIntercomTransactions(t *testing.T) {
 			t.Fatalf("failure %d=%v", i, e)
 		}
 	}
-	if _, e = service.Change(ctx, room.Operation{DeviceID: "intercom-101", UserID: 1, Kind: "join", Code: a.RoomCode, Password: "0573"}); !errors.Is(e, room.ErrLocked) {
+	if _, e = service.Change(ctx, room.Operation{DeviceID: devices[101], UserID: 1, Kind: "join", Code: a.RoomCode, Password: "0573"}); !errors.Is(e, room.ErrLocked) {
 		t.Fatalf("locked correct password=%v", e)
 	}
-	if _, e = service.Connect(ctx, "intercom-0", room.Presence{RoomID: a.RoomID, Version: 1, SessionID: "session-0"}); e != nil {
+	if _, e = service.Connect(ctx, devices[0], room.Presence{RoomID: a.RoomID, Version: 1, SessionID: "session-0"}); e != nil {
 		t.Fatal(e)
 	}
 	var wg sync.WaitGroup
@@ -83,7 +86,7 @@ func TestIntercomTransactions(t *testing.T) {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			device := fmt.Sprintf("intercom-%d", i)
+			device := devices[i]
 			if i != 0 {
 				_, e := service.Change(ctx, room.Operation{DeviceID: device, UserID: 1, Kind: "join", Code: a.RoomCode, Password: "0573"})
 				if e != nil {
@@ -111,11 +114,11 @@ func TestIntercomTransactions(t *testing.T) {
 		t.Fatalf("capacity: success=%d full=%d", success, full)
 	}
 	p := room.Presence{RoomID: a.RoomID, Version: 1, SessionID: "session-0", State: "joined"}
-	if e = service.Report(ctx, "intercom-0", p); e != nil {
+	if e = service.Report(ctx, devices[0], p); e != nil {
 		t.Fatal(e)
 	}
 	p.SessionID = "late-session"
-	if e = service.Report(ctx, "intercom-0", p); !errors.Is(e, room.ErrStale) {
+	if e = service.Report(ctx, devices[0], p); !errors.Is(e, room.ErrStale) {
 		t.Fatalf("late callback=%v", e)
 	}
 	// Lease expiry, not worker restart time, establishes the empty deadline.
@@ -132,7 +135,7 @@ func TestIntercomTransactions(t *testing.T) {
 	if e = restarted.Tick(ctx); e != nil {
 		t.Fatal(e)
 	}
-	status, e := restarted.Current(ctx, "intercom-0", 1)
+	status, e := restarted.Current(ctx, devices[0], 1)
 	if e != nil || status.Desired != "left" || status.State != "room_closed" {
 		t.Fatalf("closed=%+v %v", status, e)
 	}

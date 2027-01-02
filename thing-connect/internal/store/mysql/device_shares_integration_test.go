@@ -355,6 +355,9 @@ func TestDeviceShareLifecycle(t *testing.T) {
 		exec(`DELETE FROM call_room_codes WHERE room_id=?`, assignment.RoomID)
 		exec(`DELETE FROM call_rooms WHERE room_id=?`, assignment.RoomID)
 	})
+	if current, err := rooms.Current(ctx, device, winner); err != nil || current.RoomID != assignment.RoomID {
+		t.Fatalf("shared room not readable: %+v %v", current, err)
+	}
 	if err := service.RevokeShare(ctx, loser, first.ID); !errors.Is(err, deviceshare.ErrUnavailable) {
 		t.Fatalf("unrelated revoke: %v", err)
 	}
@@ -387,6 +390,9 @@ func TestDeviceShareLifecycle(t *testing.T) {
 	}
 	if _, err := history.Detail(ctx, winner, device, entry.ID, entry.Reference); !errors.Is(err, conversations.ErrForbidden) {
 		t.Fatalf("previously issued conversation reference after revocation: %v", err)
+	}
+	if _, err := rooms.Current(ctx, device, winner); !errors.Is(err, room.ErrForbidden) {
+		t.Fatalf("revoked room read: %v", err)
 	}
 	if _, err := rooms.Change(ctx, room.Operation{DeviceID: device, UserID: winner, Kind: "leave", RoomID: assignment.RoomID, Version: assignment.Version}); !errors.Is(err, room.ErrForbidden) {
 		t.Fatalf("revoked room management: %v", err)

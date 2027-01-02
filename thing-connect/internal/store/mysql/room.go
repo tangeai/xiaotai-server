@@ -20,6 +20,21 @@ type roomTx struct {
 	ctx context.Context
 }
 
+// Snapshot pins all ordinary SELECTs to the same InnoDB read view. In
+// particular a leave between reading the assignment and its lease cannot
+// splice two different generations together.
+func (s *RoomStore) Snapshot(ctx context.Context, fn func(room.Snapshot) error) error {
+	tx, err := s.db.BeginTxx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err = fn(&roomTx{tx: tx, ctx: ctx}); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 func (s *RoomStore) Transaction(ctx context.Context, fn func(room.Tx) error) error {
 	// Deadlocks from opposing device/room transitions are retried as whole local
 	// transactions. The callback must not perform remote effects.
@@ -47,8 +62,14 @@ func (s *RoomStore) Transaction(ctx context.Context, fn func(room.Tx) error) err
 	return errors.New("room transaction retry exhausted")
 }
 func (t *roomTx) Owner(device string) (int64, error) {
+	return t.owner(" FOR UPDATE", device)
+}
+func (t *roomTx) OwnerReadOnly(device string) (int64, error) {
+	return t.owner("", device)
+}
+func (t *roomTx) owner(lock, device string) (int64, error) {
 	var owner int64
-	err := t.tx.GetContext(t.ctx, &owner, "SELECT user_id FROM device_bind WHERE device_id=? FOR UPDATE", device)
+	err := t.tx.GetContext(t.ctx, &owner, "SELECT user_id FROM device_bind WHERE device_id=?"+lock, device)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, nil
 	}
@@ -57,13 +78,30 @@ func (t *roomTx) Owner(device string) (int64, error) {
 func (t *roomTx) HasDeviceShare(device string, user int64) (bool, error) {
 	return lockDeviceShare(t.ctx, t.tx, device, user)
 }
+func (t *roomTx) HasDeviceShareReadOnly(device string, user int64) (bool, error) {
+	id, err := deviceShareID(t.ctx, t.tx, device, user, "")
+	return id > 0, err
+}
 func (t *roomTx) Assignment(device string) (room.Assignment, error) {
 	_, err := t.tx.ExecContext(t.ctx, "INSERT INTO call_assignments(device_id) VALUES(?) ON DUPLICATE KEY UPDATE device_id=VALUES(device_id)", device)
 	if err != nil {
 		return room.Assignment{}, err
 	}
+	return t.LockAssignment(device)
+}
+func (t *roomTx) LockAssignment(device string) (room.Assignment, error) {
+	return t.assignment(device, " FOR UPDATE")
+}
+func (t *roomTx) AssignmentSnapshot(device string) (room.Assignment, error) {
+	return t.assignment(device, "")
+}
+func (t *roomTx) assignment(device, lock string) (room.Assignment, error) {
 	var a room.Assignment
-	err = t.tx.QueryRowContext(t.ctx, "SELECT device_id,owner_user_id,room_id,desired_state,assignment_version,state,session_id FROM call_assignments WHERE device_id=? FOR UPDATE", device).Scan(&a.DeviceID, &a.Owner, &a.RoomID, &a.Desired, &a.Version, &a.State, &a.SessionID)
+	err := t.tx.QueryRowContext(t.ctx, "SELECT device_id,owner_user_id,room_id,desired_state,assignment_version,state,session_id FROM call_assignments WHERE device_id=?"+lock, device).Scan(&a.DeviceID, &a.Owner, &a.RoomID, &a.Desired, &a.Version, &a.State, &a.SessionID)
+	if errors.Is(err, sql.ErrNoRows) {
+		// Match the public defaults of an uninitialized assignment without inserting it.
+		return room.Assignment{DeviceID: device, Desired: "left", State: "left"}, nil
+	}
 	return a, err
 }
 func (t *roomTx) SaveAssignment(a room.Assignment) error {
@@ -82,8 +120,14 @@ func (t *roomTx) Room(id string, code bool) (room.Room, error) {
 		}
 		id = resolved
 	}
+	return t.room(id, " FOR UPDATE")
+}
+func (t *roomTx) RoomSnapshot(id string) (room.Room, error) {
+	return t.room(id, "")
+}
+func (t *roomTx) room(id, lock string) (room.Room, error) {
 	var r room.Room
-	err := t.tx.QueryRowContext(t.ctx, "SELECT room_id,room_code,owner_user_id,password_verifier,status,empty_deadline,closed_at,created_at,participant_limit FROM call_rooms WHERE room_id=? FOR UPDATE", id).Scan(&r.ID, &r.Code, &r.Owner, &r.Verifier, &r.Status, &r.EmptyDeadline, &r.ClosedAt, &r.CreatedAt, &r.Limit)
+	err := t.tx.QueryRowContext(t.ctx, "SELECT room_id,room_code,owner_user_id,password_verifier,status,empty_deadline,closed_at,created_at,participant_limit FROM call_rooms WHERE room_id=?"+lock, id).Scan(&r.ID, &r.Code, &r.Owner, &r.Verifier, &r.Status, &r.EmptyDeadline, &r.ClosedAt, &r.CreatedAt, &r.Limit)
 	if errors.Is(err, sql.ErrNoRows) {
 		err = room.ErrNotFound
 	}

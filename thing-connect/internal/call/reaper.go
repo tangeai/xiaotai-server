@@ -6,10 +6,16 @@ import (
 	"time"
 )
 
-type ReapResult struct {
-	Action        string `json:"action"`
-	RoomID        string `json:"room_id"`
-	NotifiedCount int    `json:"notified_count"`
+const (
+	reapBatchSize    = 64
+	maxReapBatches   = 32
+	reapBudget       = 3 * time.Second
+	reapBacklogDelay = 200 * time.Millisecond
+)
+
+type ReapBatchResult struct {
+	Processed int      `json:"processed"`
+	Reclaimed []string `json:"reclaimed"`
 }
 
 type PresenceProbe func(context.Context) (bool, error)
@@ -42,34 +48,39 @@ func (s *Service) Metrics() map[string]int64 {
 	return map[string]int64{"call_rooms_reclaimed_total": s.reclaimed.Load(), "call_reap_skipped_total": s.skipped.Load()}
 }
 
-func (s *Service) ReapOnce(ctx context.Context) {
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+// ReapOnce returns the delay before the next presence check. A full final
+// batch may have left more due rooms, so probe again soon without spinning.
+func (s *Service) ReapOnce(ctx context.Context) time.Duration {
+	ctx, cancel := context.WithTimeout(ctx, reapBudget)
 	defer cancel()
+	policy := s.RoomPolicy()
 	ok, err := s.probe(ctx)
 	if err != nil || !ok {
 		s.skipped.Add(1)
-		return
+		return policy.ReapInterval
 	}
-	ids, err := s.store.DueRooms(ctx, 64)
-	if err != nil {
-		s.skipped.Add(1)
-		return
-	}
-	for _, id := range ids {
+	for i := 0; i < maxReapBatches; i++ {
 		if ctx.Err() != nil {
 			s.skipped.Add(1)
-			return
+			return reapBacklogDelay
 		}
-		result, err := s.store.ReapRoom(ctx, id, s.RoomPolicy())
+		batch, err := s.store.ReapDue(ctx, reapBatchSize, policy)
 		if err != nil {
 			s.skipped.Add(1)
-			return
+			if ctx.Err() != nil {
+				return reapBacklogDelay
+			}
+			return policy.ReapInterval
 		}
-		if result.Action == "reclaimed" {
-			s.reclaimed.Add(1)
+		s.reclaimed.Add(int64(len(batch.Reclaimed)))
+		for _, id := range batch.Reclaimed {
 			s.flush(ctx, id)
 		}
+		if batch.Processed < reapBatchSize {
+			return policy.ReapInterval
+		}
 	}
+	return reapBacklogDelay
 }
 
 func (s *Service) runReaper(ctx context.Context) {
@@ -80,8 +91,7 @@ func (s *Service) runReaper(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-timer.C:
-			s.ReapOnce(ctx)
-			timer.Reset(s.RoomPolicy().ReapInterval)
+			timer.Reset(s.ReapOnce(ctx))
 		}
 	}
 }
