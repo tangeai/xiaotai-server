@@ -3,6 +3,7 @@ package cache
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strconv"
 	"sync/atomic"
@@ -14,6 +15,9 @@ import (
 
 const connectionPendingKey = "presence:connections:pending"
 const connectionPendingSinceKey = "presence:connections:pending_since"
+
+const connectionInflightKey = "presence:connections:inflight"
+const reconcileLockKey = "presence:reconcile:lock"
 
 const connectionGapKey = "presence:connections:gap"
 
@@ -27,7 +31,7 @@ const connectionGapClearedKey = "presence:connections:gap_cleared"
 type PresenceStore struct {
 	onlineUpdates, onlineIgnored, connectionUpdates, connectionIgnored atomic.Int64
 	Client                                                             *redis.Client
-	cursor                                                             uint64 // owned exclusively by the connection persistence worker
+	legacyCursor                                                       atomic.Uint64 // only used to repair pre-index snapshots
 }
 
 type connectionSnapshot struct {
@@ -128,44 +132,92 @@ func (s *PresenceStore) project(ctx context.Context, batch []presence.Observatio
 	}
 	return err
 }
-func (s *PresenceStore) Pending(ctx context.Context) ([]presence.Observation, error) {
-	rows, next, err := s.Client.HScan(ctx, connectionPendingKey, s.cursor, "", presence.BatchSize).Result()
+
+// Repair at most one scan page per claim on upgrades from pre-index writers.
+// Claiming itself always starts from the oldest indexed snapshot. The active
+// lease count bounds the number of occupied positions we may need to skip.
+var claimConnections = redis.NewScript(`
+local limit = tonumber(ARGV[1])
+local cursor = '0'
+if redis.call('HLEN',KEYS[1]) > redis.call('ZCARD',KEYS[2]) then
+ local page = redis.call('HSCAN',KEYS[1],ARGV[2],'COUNT',limit)
+ cursor = page[1]
+ for i=1,#page[2],2 do
+  redis.call('ZADD',KEYS[2],'NX',cjson.decode(page[2][i+1]).at_ms,page[2][i])
+ end
+end
+local clock = redis.call('TIME')
+-- Keep sub-millisecond precision so a released, updated snapshot can
+-- receive a distinct lease even when reclaimed in the same millisecond.
+local now = clock[1]*1000 + clock[2]/1000
+redis.call('ZREMRANGEBYSCORE',KEYS[3],'-inf',string.format("%.3f",now))
+local deadline = string.format("%.3f",now + tonumber(ARGV[3]))
+local rows = {cursor,''}
+local last = redis.call('ZCARD',KEYS[3]) + limit - 1
+for _,id in ipairs(redis.call('ZRANGE',KEYS[2],0,last)) do
+ if not redis.call('ZSCORE',KEYS[3],id) then
+  local snapshot = redis.call('HGET',KEYS[1],id)
+  if snapshot then
+   redis.call('ZADD',KEYS[3],deadline,id)
+   if #rows == 2 then rows[2] = redis.call('ZSCORE',KEYS[3],id) end
+   table.insert(rows,id)
+   table.insert(rows,snapshot)
+   if #rows == 2+2*limit then break end
+  else
+   redis.call('ZREM',KEYS[2],id)
+  end
+ end
+end
+return rows`)
+
+var connectionKeys = []string{connectionPendingKey, connectionPendingSinceKey, connectionInflightKey}
+
+func (s *PresenceStore) ClaimPending(ctx context.Context) (presence.ConnectionClaim, error) {
+	rows, err := claimConnections.Run(ctx, s.Client, connectionKeys, presence.BatchSize, s.legacyCursor.Load(), presence.ConnectionClaimLease.Milliseconds()).StringSlice()
 	if err != nil {
-		return nil, err
+		return presence.ConnectionClaim{}, err
 	}
-	s.cursor = next
-	result := make([]presence.Observation, 0, len(rows)/2)
-	ages := make([]redis.Z, 0, len(rows)/2)
-	for i := 0; i < len(rows); i += 2 {
+	cursor, err := strconv.ParseUint(rows[0], 10, 64)
+	if err != nil {
+		return presence.ConnectionClaim{}, err
+	}
+	s.legacyCursor.Store(cursor)
+	claim := presence.ConnectionClaim{Lease: rows[1], Batch: make([]presence.Observation, 0, (len(rows)-2)/2)}
+	for i := 2; i < len(rows); i += 2 {
 		var v connectionSnapshot
 		if err := json.Unmarshal([]byte(rows[i+1]), &v); err != nil {
-			return nil, fmt.Errorf("presence: invalid pending snapshot: %w", err)
+			return presence.ConnectionClaim{}, fmt.Errorf("presence: invalid pending snapshot: %w", err)
 		}
 		if v.ClientID != rows[i] || v.IP == "" || v.AtMS <= 0 {
-			return nil, fmt.Errorf("presence: invalid pending snapshot fields")
+			return presence.ConnectionClaim{}, fmt.Errorf("presence: invalid pending snapshot fields")
 		}
-		// Backfill the age index for snapshots created by the previous version.
-		ages = append(ages, redis.Z{Score: float64(v.AtMS), Member: v.ClientID})
-		result = append(result, presence.Observation{ClientID: v.ClientID, IP: v.IP, ConnectedAt: time.UnixMilli(v.AtMS).UTC()})
-		if len(result) == presence.BatchSize {
-			s.cursor = 0
-			break
-		}
+		claim.Batch = append(claim.Batch, presence.Observation{ClientID: v.ClientID, IP: v.IP, ConnectedAt: time.UnixMilli(v.AtMS).UTC()})
 	}
-	if len(ages) > 0 {
-		if err := s.Client.ZAddNX(ctx, connectionPendingSinceKey, ages...).Err(); err != nil {
-			return nil, err
-		}
-	}
-	return result, nil
+	return claim, nil
 }
-func (s *PresenceStore) Ack(ctx context.Context, batch []presence.Observation) error {
-	pipe := s.Client.Pipeline()
-	for _, o := range batch {
-		pipe.Eval(ctx, `if redis.call('HGET',KEYS[1],ARGV[1]) == ARGV[2] then redis.call('ZREM',KEYS[2],ARGV[1]);return redis.call('HDEL',KEYS[1],ARGV[1]) end;return 0`, []string{connectionPendingKey, connectionPendingSinceKey}, o.ClientID, connectionJSON(o))
+
+// A takeover necessarily has a later deadline, even when the snapshot is
+// identical. An expired worker must not release its successor's lease.
+var ackConnections = redis.NewScript(`
+for i=2,#ARGV,2 do
+ local id = ARGV[i]
+ if redis.call('ZSCORE',KEYS[3],id) == ARGV[1] then
+  redis.call('ZREM',KEYS[3],id)
+  if redis.call('HGET',KEYS[1],id) == ARGV[i+1] then
+   redis.call('HDEL',KEYS[1],id)
+   redis.call('ZREM',KEYS[2],id)
+  end
+ end
+end
+return 1`)
+
+func (s *PresenceStore) Ack(ctx context.Context, claim presence.ConnectionClaim) error {
+	args := make([]any, 1, 1+2*len(claim.Batch))
+	args[0] = claim.Lease
+	for _, o := range claim.Batch {
+		args = append(args, o.ClientID, connectionJSON(o))
 	}
-	_, err := pipe.Exec(ctx)
-	return err
+	return ackConnections.Run(ctx, s.Client, connectionKeys, args...).Err()
 }
 
 // MarkGap records the latest loss time. Legacy markers hold "1", which
@@ -182,16 +234,41 @@ if previous < lost then redis.call('SET', KEYS[1], ARGV[1]) end
 return 1`, []string{connectionGapKey, connectionGapClearedKey}, lostAt.UnixMilli()).Err()
 }
 
+func (s *PresenceStore) TryAcquireReconcileLock(ctx context.Context, owner string, ttl time.Duration) (bool, error) {
+	return s.Client.SetNX(ctx, reconcileLockKey, owner, ttl).Result()
+}
+
+func (s *PresenceStore) RenewReconcileLock(ctx context.Context, owner string, ttl time.Duration) error {
+	return s.Client.Eval(ctx, `
+if redis.call('GET',KEYS[1])~=ARGV[1] then return redis.error_reply('reconcile lease lost') end
+return redis.call('PEXPIRE',KEYS[1],ARGV[2])`, []string{reconcileLockKey}, owner, ttl.Milliseconds()).Err()
+}
+
+func (s *PresenceStore) ReleaseReconcileLock(ctx context.Context, owner string) error {
+	return s.Client.Eval(ctx, `
+if redis.call('GET',KEYS[1])==ARGV[1] then return redis.call('DEL',KEYS[1]) end
+return 0`, []string{reconcileLockKey}, owner).Err()
+}
+
+func (s *PresenceStore) ReconcileBoundary(ctx context.Context) (time.Time, error) {
+	ms, err := s.Client.Get(ctx, connectionGapClearedKey).Int64()
+	if errors.Is(err, redis.Nil) {
+		return time.Time{}, nil
+	}
+	return time.UnixMilli(ms), err
+}
+
 // ClearGap removes the marker only when the loss happened before a completed
 // broker listing started; a loss during reconciliation keeps the marker.
-func (s *PresenceStore) ClearGap(ctx context.Context, listedFrom time.Time) error {
+func (s *PresenceStore) ClearGap(ctx context.Context, owner string, listedFrom time.Time) error {
 	return s.Client.Eval(ctx, `
+if redis.call('GET',KEYS[3])~=ARGV[2] then return redis.error_reply('reconcile lease lost') end
 local started = tonumber(ARGV[1])
 local covered = tonumber(redis.call('GET', KEYS[2])) or 0
 if covered < started then redis.call('SET', KEYS[2], ARGV[1]) end
 local gap = redis.call('GET', KEYS[1])
 if gap and (tonumber(gap) or 0) < started then return redis.call('DEL', KEYS[1]) end
-return 0`, []string{connectionGapKey, connectionGapClearedKey}, listedFrom.UnixMilli()).Err()
+return 0`, []string{connectionGapKey, connectionGapClearedKey, reconcileLockKey}, listedFrom.UnixMilli(), owner).Err()
 }
 func (s *PresenceStore) HasGap(ctx context.Context) (bool, error) {
 	n, err := s.Client.Exists(ctx, connectionGapKey).Result()

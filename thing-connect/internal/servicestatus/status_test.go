@@ -106,14 +106,26 @@ func TestReporterPublishesMetricsThroughAggregator(t *testing.T) {
 	client := testenv.OpenRedisOrSkip(t, cfg)
 	t.Cleanup(func() { _ = client.Close() })
 	t.Setenv("SERVICE_INSTANCE_ID", "presence-metrics-integration-test")
-	reporter, err := NewReporter(client, "device-server", map[string]DependencyProbe{"presence": func(context.Context) error { return errors.New("backlog overdue") }}, nil)
+	probes := map[string]DependencyProbe{
+		"presence":             func(context.Context) error { return nil },
+		"presence_connections": func(context.Context) error { return errors.New("backlog overdue") },
+	}
+	router := gin.New()
+	RegisterHealth(router, probes)
+	ready := httptest.NewRecorder()
+	router.ServeHTTP(ready, httptest.NewRequest(http.MethodGet, "/health/ready", nil))
+	if ready.Code != http.StatusServiceUnavailable || !strings.Contains(ready.Body.String(), `"failed_dependencies":["presence_connections"]`) {
+		t.Fatalf("unexpected readiness: %d %s", ready.Code, ready.Body.String())
+	}
+	reporter, err := NewReporter(client, "device-server", probes, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
 	t.Cleanup(func() { client.Del(ctx, reporter.key); client.SRem(ctx, instanceIndex, reporter.key) })
+	measured := time.Now().UnixMilli()
 	reporter.SetMetrics(func() map[string]int64 {
-		return map[string]int64{"connection_pending": 42, "connection_oldest_pending_age_ms": 151000}
+		return map[string]int64{"connection_pending": 42, "connection_oldest_pending_age_ms": 151000, "connection_backlog_measured_at_ms": measured}
 	})
 	reporter.report(ctx)
 	summaries, err := NewAggregator(client).List(ctx)
@@ -123,7 +135,8 @@ func TestReporterPublishesMetricsThroughAggregator(t *testing.T) {
 	for _, summary := range summaries {
 		for _, instance := range summary.Instances {
 			if instance.InstanceID == "presence-metrics-integration-test" {
-				if instance.Metrics["connection_pending"] != 42 || instance.Metrics["connection_oldest_pending_age_ms"] != 151000 || instance.Dependencies["presence"] != "unhealthy" {
+				if instance.Metrics["connection_pending"] != 42 || instance.Metrics["connection_oldest_pending_age_ms"] != 151000 ||
+					instance.Metrics["connection_backlog_measured_at_ms"] != measured || instance.Dependencies["presence"] != "healthy" || instance.Dependencies["presence_connections"] != "unhealthy" {
 					t.Fatalf("metrics or readiness lost: %+v", instance)
 				}
 				return

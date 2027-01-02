@@ -1172,7 +1172,7 @@ AI 识别媒体存储（`recognition.storage`）独立于公开的 `system/ota.s
 | 正式设备（ClientID `sn_{device_id}`，Username 为 `device_id`） | `device/sn_{device_id}/cmd`、`device/sn_{device_id}/notify` | `device/sn_{device_id}/ack`、`device/sn_{device_id}/up` |
 | 临时设备（ClientID = Username = `tmp_*`） | 自己的 `cmd` | 自己的 `ack`、`up` |
 | 临时设备，老固件（ClientID `mac_*`） | 按 ClientID 限定自己的 `cmd` | 按 ClientID 限定自己的 `ack`、`up` |
-| Device 服务账号 | `device/+/up`、`device/+/ack`、`$SYS/brokers/+/clients/+/connected`、`$SYS/brokers/+/clients/+/disconnected` | `device/+/cmd` |
+| Device 服务账号 | `device/+/up`、`device/+/ack`、`$SYS/brokers/+/clients/+/connected` | `device/+/cmd` |
 | User 服务账号 | `device/+/ack` | `device/+/cmd` |
 | VoIP、Call 服务账号 | — | `device/+/cmd`、`device/+/notify` |
 | Recognition 服务账号 | — | `device/+/notify` |
@@ -1200,14 +1200,14 @@ AI 和 Push 不连接 MQTT。其他设备的 Topic、系统主题和通配订阅
 ```mermaid
 flowchart LR
     Dev["设备"] -->|"心跳 device/+/up"| Broker["MQTT Broker"]
-    Broker -->|"共享订阅：心跳与 connected / disconnected 系统事件"| Device["Device 实例（可多个）"]
+    Broker -->|"共享订阅：心跳与 connected 系统事件"| Device["Device 实例（可多个）"]
     Device -->|"批量写在线状态与待写连接快照"| Redis[("Redis")]
     Device -->|"补写上线 IP"| MySQL[("MySQL")]
     Device -.->|"事件丢失后核对"| API["Broker 管理接口"]
     Others["User / VoIP / Call / Recognition"] -->|"查询在线状态"| Redis
 ```
 
-Device 以共享订阅 `$share/thing-connect-presence/<主题>` 订阅 `device/+/up`、`$SYS/brokers/+/clients/+/connected` 和 `disconnected`，维护 `online:{clientID}`。运行多个 Device 实例时，每条事件只投递给其中一个实例。
+Device 以共享订阅 `$share/thing-connect-presence/<主题>` 订阅 `device/+/up`、`$SYS/brokers/+/clients/+/connected`，维护 `online:{clientID}`。运行多个 Device 实例时，每条事件只投递给其中一个实例。
 
 | 连接类型 | 在线有效期 | 依赖 |
 |---|---|---|
@@ -1221,7 +1221,7 @@ Device 以共享订阅 `$share/thing-connect-presence/<主题>` 订阅 `device/+
 **写入语义**：
 
 - 在线状态只向后延长：只有新到期时间晚于现有记录时才写入；连接 IP 按连接时间保留较新的一条。重复、乱序和多个 Device 实例并发写入都不会缩短在线时间，也不会让旧连接覆盖新连接。
-- 设备心跳不带连接代次，断开事件不删除在线记录，避免迟到的断开事件误删新连接。离线由心跳 TTL 判定，最后一次有效观测后最多等待 150 秒。
+- Device 退订普通和共享的 `disconnected` 主题，忽略迟到的断开事件。正式设备离线由心跳 TTL 判定，最后一次有效观测后最多等待 150 秒。
 - 心跳有效期按原始观测时间计算，重试不会延长过期心跳；应用服务器与 Redis 须保持时钟同步。
 
 **故障排查：`presence subscription rejected`**
@@ -1230,7 +1230,7 @@ Device 以共享订阅 `$share/thing-connect-presence/<主题>` 订阅 `device/+
 |---|---|
 | 含义 | MQTT 连接认证成功，但必需主题未获订阅授权。仅在 Admin 中保存账号密码不代表主题权限已配置 |
 | 处理 | EMQX 按共享订阅中的实际主题做授权检查，按日志中的 `topic` 为 Device 专用账号授权。文件授权示例见 [`deploy/emqx/device-acl.conf`](deploy/emqx/device-acl.conf)，规则须位于通用拒绝规则前；数据库、HTTP 或云端授权在对应授权源配置相同权限。同时启用 Broker 系统连接事件发布 |
-| 预检 | Device 启动预检验证三个在线主题的 SUBACK，权限不足时在停服前拒绝完整更新。预检使用单独的共享组，不会分走运行中实例的事件 |
+| 预检 | Device 启动预检验证两个在线主题的 SUBACK，权限不足时在停服前拒绝完整更新。预检使用单独的共享组，不会分走运行中实例的事件 |
 
 #### 写入缓冲与 readiness
 
@@ -1249,17 +1249,17 @@ Device readiness 不通过的条件：
 | 丢失的事件带有上线 IP | 必须完成核对才恢复，见[连接 IP 缺口](#连接-ip-缺口) |
 | Redis 写入超过 5 秒没有进展 | 写入恢复后 |
 | MQTT 订阅失败 | 订阅成功后 |
-| 最老待写连接记录超过 150 秒 | 积压排空后；不以单次 SQL 写入成功掩盖积压 |
+| `presence_connections` 补写失败、缺少采样、采样超过 60 秒或最老待写超过 150 秒 | 任务成功且新样本确认无超时积压后恢复 |
 
 > [!IMPORTANT]
-> Admin 和 User 查询设备时共同检查 Device 心跳。在线记录缺失时，当前 Device 实例的 MQTT、presence 和 Redis 依赖须健康，且至少一个实例已完成启动后的 Broker 核对或已运行满 150 秒，才能确认离线。Admin 按设备显示[在线、离线或未知](admin/admin-server/API.md#管理资源)，User 在无法确认列表中的设备状态时返回 503。排查状态未知时，同时检查 Redis 连接和 Device readiness。
+> Admin 和 User 查询设备时共同检查 Device 心跳。在线记录缺失时，当前 Device 实例的 MQTT、presence 和 Redis 依赖须健康，且至少一个实例已完成或复用 Broker 核对结果，或已运行满 150 秒，才能确认离线。Admin 按设备显示[在线、离线或未知](admin/admin-server/API.md#管理资源)，User 在无法确认列表中的设备状态时返回 503。仅 `presence_connections` 异常会影响 Device readiness，不影响在线覆盖判断。
 
 #### 设备上线 IP 记录
 
 - **来源**：Broker `connected` 事件中的 `ipaddress`，只记录正式 `sn_` 连接，参考 [EMQX 系统主题定义](https://docs.emqx.com/en/emqx/latest/guides/observability/mqtt-system-topics.html)。
 - **时间校验**：`connected_at` 须为有效的正数毫秒时间戳，且不超过应用当前时间一分钟，用于防止较旧连接覆盖较新记录。缺失或异常时间的连接事件仍更新在线观测，但不记录 IP，已有可靠 IP 保留。
 - **暂存**：IP 与连接时间随在线状态原子写入 Redis 哈希 `presence:connections:pending`，每台设备只保留最新待写快照，不设 TTL。有序集合 `presence:connections:pending_since` 保存首次待写时间，更新快照不重置等待年龄，确认写入时一并删除。
-- **补写**：独立任务批量写入 MySQL，提交成功后比较快照再删除，避免旧任务删除新记录；MySQL 故障或应用重启后可继续补写已进入 Redis 的快照。心跳不写 MySQL，SQL 等待不阻塞 Redis 更新。Redis 要求见 [2.4](#24-验证-redis)。
+- **补写**：各实例按首次待写时间从早到晚领取最多 256 条，`presence:connections:inflight` 记录 15 秒租约，覆盖单批 MySQL 写入的 5 秒超时和 Redis 确认的 2 秒超时。租约过期后其他实例可接管。MySQL 提交成功且租约匹配时，快照相同则删除，快照变化则只释放租约。心跳不写 MySQL，SQL 等待不阻塞 Redis 更新。Redis 要求见 [2.4](#24-验证-redis)。
 - **局限**：事件未送达、尚未写入 Redis 时进程异常退出或 Redis 数据丢失仍可能导致缺失。此字段表示最近观测到的上线来源，不是完整连接审计。
 - **地址含义**：设备 IP 是 Broker 所见地址，NAT 或未透传原地址的 MQTT 代理可能使它显示出口或代理地址；不要用应用 HTTP 地址推测 MQTT 来源。注册 IP 和成功登录 IP 来自 HTTP 服务解析的客户端地址，反向代理部署必须设置 `server.trusted_proxies`，只有可信代理转发的来源头参与解析。
 
@@ -1289,9 +1289,12 @@ Device 多实例除满足[业务服务多实例](#multi-instance)的通用条件
 - 地址留空表示不自动核对。未发布 Admin 配置时读取 Device `config.yaml` 的 `broker_api`。修改后运行时生效。
 - 管理接口只供 Device 从内网访问，不得开放公网。
 
-**触发时机**：Device 启动时，以及事件丢失（接收队列溢出、待写缓冲溢出或订阅断线重连）后。
+**触发时机**：Device 启动或发生事件丢失（接收队列溢出、待写缓冲溢出或订阅断线重连）时，由持有 Redis 租约的实例核对，其他实例每 5 秒复查。每次 Redis 核对操作单独设置超时，最长 5 秒。续租失败时中止本轮核对。
 
-**核对内容**：分页读取 Broker 的全部在线连接，恢复 `sn_` 和 `tmp_` 设备的在线状态，用 Broker 记录的连接时间和地址补写正式设备的上线 IP。
+- 启动时须覆盖订阅空窗。只有对等实例在本机完成订阅后开始并成功完成全量核对，且没有未覆盖的缺口，才可复用结果。快速重启也须满足这一条件。
+- 运行期间，完整核对已覆盖缺口时，各实例直接恢复，不因核对耗时超过 60 秒重复读取。
+
+**核对内容**：分页读取 Broker 的全部在线连接，恢复 `sn_` 和 `tmp_` 设备的在线状态，按页批查正式设备的 `device_connection.last_online_at`。只有记录缺失或 Broker 连接时间更新时才补写 IP，比较精度为毫秒。
 
 | 接口 | 使用条件 | 读取方式 |
 |---|---|---|
@@ -1303,6 +1306,7 @@ Device 多实例除满足[业务服务多实例](#multi-instance)的通用条件
 
 | Redis 键 | 内容 | TTL |
 |---|---|---|
+| `presence:reconcile:lock` | 本轮核对的持有者，每 10 秒续租 | 30 秒 |
 | `presence:connections:gap` | 最近一次丢失时间 | 无 |
 | `presence:connections:gap_cleared` | 最近一次完成清除的读取开始时间；任一 Device 实例完成读取后，早于该时间的迟到丢失记录不会重建标记 | 无 |
 
@@ -1319,7 +1323,7 @@ Device 的服务状态实例包含以下 `metrics`，通过 Admin 服务状态�
 | `presence_rejected_total` | 累计丢弃的事件数 |
 | `presence_write_failures_total` | 累计 Redis 写入失败次数 |
 | `presence_subscription_gaps_total` | 累计订阅断线重连次数 |
-| `presence_reconcile_last_ms` | 最近一次核对完成时间（毫秒时间戳） |
+| `presence_reconcile_last_ms` | 本实例最近一次完成核对或复用核对结果的时间（毫秒时间戳） |
 | `presence_reconcile_clients` | 最近一次核对读到的设备连接数 |
 | `presence_reconcile_failures_total` | 累计核对失败次数 |
 | `presence_online_updates_total`、`presence_connection_updates_total` | Redis 已确认的在线和连接快照有效更新数；对应 `*_ignored_total` 包含同时间、旧时间及已过期的无效更新。网络中断而未收到脚本结果时不推测写入是否成功 |
@@ -1411,7 +1415,7 @@ Device 实例共享同一个 Redis SET `rate_ip_fps:<IP>`。固定窗口实例�
 
 | 服务 | 队列 | 指标前缀 | 降级条件 |
 |---|---|---|---|
-| Device | 上线 IP 补写 | `connection_` | 最老待写超过 150 秒时 readiness 不通过，见 [Device 状态指标](#device-状态指标) |
+| Device | 上线 IP 补写 | `connection_` | 见 [Device readiness](#写入缓冲与-readiness) |
 | User | `cleanup_outbox` 解绑清理 | `cleanup_` | 最老任务超过 15 分钟，或积压超过 1 分钟未能采样 |
 | User | `admin_user_commands` 管理员密码重置邮件 | `admin_user_command_` | 同下方通用条件；耗尽命令保留 1 小时，期间降级 |
 | Call | `remark_outbox` 备注通知 | `remark_` | 通用条件 |

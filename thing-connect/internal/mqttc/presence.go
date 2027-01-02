@@ -58,19 +58,17 @@ func presenceObservation(topic string, payload []byte, retained bool, now time.T
 		}
 		o.ClientID = parts[1]
 	} else if len(parts) == 6 && parts[0] == "$SYS" && parts[1] == "brokers" && parts[3] == "clients" {
-		if parts[5] != "connected" && parts[5] != "disconnected" {
+		if parts[5] != "connected" {
 			return o, false
 		}
 		o.ClientID = parts[4]
-		if parts[5] == "connected" {
-			var body struct {
-				IP          string `json:"ipaddress"`
-				ConnectedAt int64  `json:"connected_at"`
-			}
-			_ = json.Unmarshal(payload, &body)
-			return presence.Connected(o.ClientID, body.IP, time.UnixMilli(body.ConnectedAt), now)
+
+		var body struct {
+			IP          string `json:"ipaddress"`
+			ConnectedAt int64  `json:"connected_at"`
 		}
-		o.Offline = true
+		_ = json.Unmarshal(payload, &body)
+		return presence.Connected(o.ClientID, body.IP, time.UnixMilli(body.ConnectedAt), now)
 	} else {
 		return o, false
 	}

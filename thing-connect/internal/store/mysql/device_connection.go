@@ -4,6 +4,7 @@ import (
 	"context"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/jmoiron/sqlx"
 	"thing-connect/internal/presence"
@@ -13,6 +14,32 @@ type deviceConnectionStore struct{ db *sqlx.DB }
 
 func NewDeviceConnectionStore(db *sqlx.DB) presence.ConnectionStore {
 	return &deviceConnectionStore{db: db}
+}
+
+// LatestConnectedAt bounds each primary-key lookup even if a caller combines
+// several broker pages. SelectContext closes each result before the next query.
+func (s *deviceConnectionStore) LatestConnectedAt(ctx context.Context, ids []string) (map[string]time.Time, error) {
+	const pageSize = 1000
+	result := make(map[string]time.Time, len(ids))
+	for len(ids) > 0 {
+		n := min(len(ids), pageSize)
+		query, args, err := sqlx.In("SELECT device_id,last_online_at FROM device_connection WHERE device_id IN (?)", ids[:n])
+		if err != nil {
+			return nil, err
+		}
+		var rows []struct {
+			ID string    `db:"device_id"`
+			At time.Time `db:"last_online_at"`
+		}
+		if err := s.db.SelectContext(ctx, &rows, query, args...); err != nil {
+			return nil, err
+		}
+		for _, row := range rows {
+			result[row.ID] = row.At.UTC()
+		}
+		ids = ids[n:]
+	}
+	return result, nil
 }
 
 // SaveConnections persists only connection metadata, in a separate worker from heartbeat
