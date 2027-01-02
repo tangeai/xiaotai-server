@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -86,5 +87,88 @@ func TestConversationRoutes(t *testing.T) {
 		if w.Code != tc.status || strings.Contains(w.Body.String(), "private") {
 			t.Fatalf("%d %s", w.Code, w.Body.String())
 		}
+	}
+}
+
+type historyAccess struct {
+	owner, guest int64
+}
+
+func (a *historyAccess) CanOperateDevice(_ context.Context, device string, user int64) (bool, error) {
+	return device == "device" && (user == a.owner || user == a.guest), nil
+}
+
+func (a *historyAccess) IsDeviceOwner(_ context.Context, device string, user int64) (bool, error) {
+	return device == "device" && user == a.owner, nil
+}
+
+type historyCloud struct{ deletes int }
+
+func (*historyCloud) Scope() string { return "app" }
+func (*historyCloud) ListConversations(context.Context, string, int, int) ([]conversations.Entry, error) {
+	return []conversations.Entry{{DeviceID: "device", ID: "record"}}, nil
+}
+func (*historyCloud) ConversationDetail(context.Context, string) ([]conversations.Message, error) {
+	return []conversations.Message{{Content: "message"}}, nil
+}
+func (c *historyCloud) DeleteConversation(context.Context, string) error { c.deletes++; return nil }
+
+func TestConversationPermissions(t *testing.T) {
+	const path = "/v1/ai/device/device/conversations"
+	access := &historyAccess{owner: 1, guest: 2}
+	cloud := &historyCloud{}
+	r := gin.New()
+	RegisterConversations(r, "test-secret", conversations.New(access, func() conversations.Cloud { return cloud }, "test-secret"))
+	call := func(user int64, method, suffix, ref string, want int) string {
+		t.Helper()
+		req := httptest.NewRequest(method, path+suffix, nil)
+		req.Header.Set("Authorization", "Bearer "+makeToken(user))
+		req.Header.Set("X-Conversation-Reference", ref)
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		var response struct {
+			Code int
+			Data json.RawMessage
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil {
+			t.Fatal(err)
+		}
+		wantCode := 200
+		if want == http.StatusForbidden {
+			wantCode = 40300
+			if response.Data != nil {
+				t.Fatalf("forbidden response includes data: %s", response.Data)
+			}
+		}
+		if w.Code != want || response.Code != wantCode {
+			t.Fatalf("user=%d %s %s got HTTP %d %s", user, method, path+suffix, w.Code, w.Body.String())
+		}
+		if method == "GET" && suffix == "" && want == 200 {
+			var page conversations.Page
+			if err := json.Unmarshal(response.Data, &page); err != nil || len(page.Items) != 1 || page.Items[0].Reference == "" {
+				t.Fatalf("missing reference: %s", response.Data)
+			}
+			return page.Items[0].Reference
+		}
+		return ""
+	}
+	denied := func(user int64, ref string) {
+		t.Helper()
+		call(user, "GET", "", "", 403)
+		call(user, "GET", "/record", ref, 403)
+		call(user, "DELETE", "/record", ref, 403)
+	}
+	guestRef := call(2, "GET", "", "", 200)
+	call(2, "GET", "/record", guestRef, 200)
+	call(2, "DELETE", "/record", guestRef, 403)
+	access.guest = 0
+	denied(2, guestRef)
+	ownerRef := call(1, "GET", "", "", 200)
+	call(1, "GET", "/record", ownerRef, 200)
+	call(1, "DELETE", "/record", ownerRef, 200)
+	access.owner = 0
+	denied(1, ownerRef)
+	if cloud.deletes != 1 {
+		t.Fatalf("cloud deletes = %d, want only the owner's request", cloud.deletes)
 	}
 }

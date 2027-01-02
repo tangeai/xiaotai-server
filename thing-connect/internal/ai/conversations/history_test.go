@@ -8,11 +8,16 @@ import (
 )
 
 type ownerStub struct {
-	owned bool
-	err   error
+	owned  bool
+	shared bool
+	err    error
 }
 
 func (o *ownerStub) CanOperateDevice(context.Context, string, int64) (bool, error) {
+	return o.owned || o.shared, o.err
+}
+
+func (o *ownerStub) IsDeviceOwner(context.Context, string, int64) (bool, error) {
 	return o.owned, o.err
 }
 
@@ -87,6 +92,48 @@ func TestHistoryAccess(t *testing.T) {
 		t.Fatalf("expired: %v", err)
 	}
 }
+func TestHistoryPermissions(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		owner bool
+	}{{"owner", true}, {"guest", false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			h, access, cloud := fixture()
+			access.owned, access.shared = tc.owner, !tc.owner
+			page, err := h.List(ctx, 1, "device", 1, 10)
+			if err != nil || len(page.Items) != 1 {
+				t.Fatalf("list: %+v %v", page, err)
+			}
+			entry := page.Items[0]
+			detail := func() error {
+				_, err := h.Detail(ctx, 1, "device", entry.ID, entry.Reference)
+				return err
+			}
+			remove := func() error { return h.Delete(ctx, 1, "device", entry.ID, entry.Reference) }
+			if err := detail(); err != nil {
+				t.Fatal(err)
+			}
+			before := cloud.calls
+			if err := remove(); tc.owner {
+				if err != nil || cloud.calls != before+1 {
+					t.Fatalf("owner delete: %v calls=%d", err, cloud.calls)
+				}
+			} else if !errors.Is(err, ErrForbidden) || cloud.calls != before {
+				t.Fatalf("guest delete: %v calls=%d", err, cloud.calls)
+			}
+
+			// The same unexpired reference cannot outlive a share or a binding.
+			access.owned, access.shared = false, false
+			before = cloud.calls
+			_, err = h.List(ctx, 1, "device", 1, 10)
+			if !errors.Is(err, ErrForbidden) || !errors.Is(detail(), ErrForbidden) || !errors.Is(remove(), ErrForbidden) || cloud.calls != before {
+				t.Fatalf("access after revocation or unbind: calls=%d, want %d", cloud.calls, before)
+			}
+		})
+	}
+}
+
 func TestHistoryListFailsClosed(t *testing.T) {
 	h, o, c := fixture()
 	ctx := context.Background()
@@ -125,6 +172,9 @@ func TestHistoryDeleteRetryAndFailures(t *testing.T) {
 	}
 	o.err = errors.New("db offline")
 	before := c.calls
+	if err := h.Delete(ctx, 1, "device", "record", ref); !errors.Is(err, o.err) || c.calls != before {
+		t.Fatalf("owner lookup failure: %v", err)
+	}
 	if _, err := h.Detail(ctx, 1, "device", "record", ref); !errors.Is(err, o.err) || c.calls != before {
 		t.Fatal(err)
 	}

@@ -40,6 +40,7 @@ type Page struct {
 }
 type DeviceAccess interface {
 	CanOperateDevice(context.Context, string, int64) (bool, error)
+	IsDeviceOwner(context.Context, string, int64) (bool, error)
 }
 type Cloud interface {
 	Scope() string
@@ -58,10 +59,16 @@ func New(devices DeviceAccess, cloud func() Cloud, secret string) *History {
 	return &History{devices: devices, cloud: cloud, key: []byte(secret), now: time.Now}
 }
 func (h *History) authorize(ctx context.Context, user int64, device string) error {
+	return checkAccess(ctx, user, device, h.devices.CanOperateDevice)
+}
+func (h *History) authorizeOwner(ctx context.Context, user int64, device string) error {
+	return checkAccess(ctx, user, device, h.devices.IsDeviceOwner)
+}
+func checkAccess(ctx context.Context, user int64, device string, check func(context.Context, string, int64) (bool, error)) error {
 	if user <= 0 || device == "" || len(device) > 200 {
 		return ErrInvalid
 	}
-	ok, err := h.devices.CanOperateDevice(ctx, device, user)
+	ok, err := check(ctx, device, user)
 	if err != nil {
 		return err
 	}
@@ -151,7 +158,10 @@ func (h *History) verify(reference string, user int64, device, id, scope string)
 func (h *History) Detail(ctx context.Context, user int64, device, id, reference string) ([]Message, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	cloud, err := h.access(ctx, user, device, id, reference)
+	if err := h.authorize(ctx, user, device); err != nil {
+		return nil, err
+	}
+	cloud, err := h.verifiedCloud(user, device, id, reference)
 	if err != nil {
 		return nil, err
 	}
@@ -170,7 +180,10 @@ func (h *History) Detail(ctx context.Context, user int64, device, id, reference 
 func (h *History) Delete(ctx context.Context, user int64, device, id, reference string) error {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	cloud, err := h.access(ctx, user, device, id, reference)
+	if err := h.authorizeOwner(ctx, user, device); err != nil {
+		return err
+	}
+	cloud, err := h.verifiedCloud(user, device, id, reference)
 	if err != nil {
 		return err
 	}
@@ -180,10 +193,7 @@ func (h *History) Delete(ctx context.Context, user int64, device, id, reference 
 	}
 	return cloudError(err)
 }
-func (h *History) access(ctx context.Context, user int64, device, id, reference string) (Cloud, error) {
-	if err := h.authorize(ctx, user, device); err != nil {
-		return nil, err
-	}
+func (h *History) verifiedCloud(user int64, device, id, reference string) (Cloud, error) {
 	cloud := h.cloud()
 	if cloud == nil {
 		return nil, ErrUpstream

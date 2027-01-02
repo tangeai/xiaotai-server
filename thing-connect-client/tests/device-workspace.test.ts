@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { loadSource } from './helpers/load-source.ts';
 
 const flush = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
-function harness() {
+function harness(allowShared = false) {
   const state: any[] = [], refs: any[] = [], reads: boolean[] = [];
   let cursor = 0, refCursor = 0, mounted = false;
   let load = (_options: object) => {}, cleanup = () => {}, fail = false, owned = true, count = 0;
@@ -16,13 +16,13 @@ function harness() {
       useEffect(fn: () => () => void) { if (!mounted) cleanup = fn(); },
     },
     '@tarojs/taro': { useLoad(fn: typeof load) { load = fn; } },
-    '../services/api': { ApiError, errorText: (e: Error) => e.message },
+    '../services/api': { ApiError, errorText: (e: Error) => e.message, request: async () => [{ device_id: 'shared', status: 1, share_id: 'grant' }] },
     '../services/device-directory': { readDevices: async (fresh: boolean) => { reads.push(fresh); return owned ? [{ device_id: 'device', status: 1 }] : []; } },
   });
   const read = async () => { count++; if (fail) throw new ApiError(40300, '设备不属于当前用户'); return 'business-data'; };
-  function render() { cursor = 0; refCursor = 0; const result = source.useDeviceWorkspace(read); mounted = true; return result; }
+  function render() { cursor = 0; refCursor = 0; const result = source.useDeviceWorkspace(read, allowShared); mounted = true; return result; }
   render();
-  return { render, reads, start: () => load({ device_id: 'device' }), deny: () => { fail = true; }, unbind: () => { owned = false; }, count: () => count, unmount: () => cleanup() };
+  return { render, reads, start: (device_id = 'device') => load({ device_id }), deny: () => { fail = true; }, unbind: () => { owned = false; }, count: () => count, unmount: () => cleanup() };
 }
 test('功能页首次使用设备快照，显式刷新读取最新设备关系', async () => {
   const h = harness(); h.start(); await flush();
@@ -41,4 +41,15 @@ test('缓存存在也执行服务端业务读取，拒绝访问时显示错误',
 test('卸载后的设备快照读取不继续启动业务请求', async () => {
   const h = harness(); h.start(); h.unmount(); await flush();
   assert.equal(h.count(), 0);
+});
+test('历史页切换设备时仅当前自有设备允许删除会话', async () => {
+  const h = harness(true);
+  assert.equal(h.render().isOwner, false);
+  for (const id of ['device', 'shared', 'device', 'missing']) {
+    h.start(id);
+    await flush();
+    const workspace = h.render();
+    assert.equal(workspace.device?.device_id, id === 'missing' ? undefined : id);
+    assert.equal(workspace.isOwner, id === 'device');
+  }
 });

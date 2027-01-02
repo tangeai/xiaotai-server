@@ -304,6 +304,22 @@ type DeviceAccess struct{ db *sqlx.DB }
 
 func NewDeviceAccess(db *sqlx.DB) DeviceAccess { return DeviceAccess{db: db} }
 
+func (s DeviceAccess) IsDeviceBound(ctx context.Context, device string) (bool, error) {
+	var bound bool
+	err := s.db.GetContext(ctx, &bound, `SELECT EXISTS(
+		SELECT 1 FROM device_bind WHERE device_id=? AND user_id>0
+	)`, device)
+	return bound, err
+}
+
+func (s DeviceAccess) IsDeviceOwner(ctx context.Context, device string, user int64) (bool, error) {
+	var owner bool
+	err := s.db.GetContext(ctx, &owner, `SELECT EXISTS(
+		SELECT 1 FROM device_bind WHERE device_id=? AND user_id=? AND user_id>0
+	)`, device, user)
+	return owner, err
+}
+
 func (s DeviceAccess) CanOperateDevice(ctx context.Context, device string, user int64) (bool, error) {
 	var allowed bool
 	err := s.db.GetContext(ctx, &allowed, `SELECT EXISTS(

@@ -283,10 +283,15 @@ async function verifyAccessibilityScale(page, lang) {
 async function verifyAccountAndRecords(page) {
   const task = { public_id: 'sample', device_id: device.device_id, pipeline: 'audio_direct', status: 'succeeded', results: [] };
   const fulfill = (route, data) => route.fulfill({ json: { code: 200, data } });
+  const deletes = [];
   const history = site + '/v1/ai/device/fixture/conversations';
   await page.route(history + '?*', route => fulfill(route, { page: 1, items: [{ id: 'sample', reference: 'example' }] }));
   await page.route(history + '/sample', route => {
     assert.equal(route.request().headers()['x-conversation-reference'], 'example');
+    if (route.request().method() === 'DELETE') {
+      deletes.push(route.request().url());
+      return fulfill(route, {});
+    }
     return fulfill(route, { items: [{ role: 'assistant', content: '示例回答' }] });
   });
   await page.route(site + '/v1/recognition/records', route => fulfill(route, { items: [task] }));
@@ -338,6 +343,27 @@ async function verifyAccountAndRecords(page) {
   await page.locator('.history-entry').click();
   await page.getByText('示例回答').waitFor();
   await banner();
+  const remove = page.getByText('删除会话', { exact: true });
+  await remove.waitFor();
+  const shared = site + '/v1/ai/device/shared/conversations';
+  await page.route(site + '/v1/user/device/shares', route => fulfill(route, [{ ...device, device_id: 'shared', share_id: 'grant' }]));
+  await page.route(shared + '?*', route => fulfill(route, { page: 1, items: [{ id: 'sample', reference: 'guest' }] }));
+  await page.route(shared + '/sample', route => {
+    assert.equal(route.request().method(), 'GET');
+    assert.equal(route.request().headers()['x-conversation-reference'], 'guest');
+    return fulfill(route, { items: [{ role: 'assistant', content: '共享回答' }] });
+  });
+  await page.goto(site + '/history?device_id=shared');
+  await page.locator('.history-entry').click();
+  await page.getByText('共享回答').waitFor();
+  assert.equal(await remove.count(), 0);
+  await page.goto(site + '/history?device_id=fixture');
+  await page.locator('.history-entry').click();
+  await page.getByText('示例回答').waitFor();
+  await remove.click();
+  await page.locator('.confirm-modal-confirm').click();
+  await page.getByText('会话已删除', { exact: true }).waitFor();
+  assert.deepEqual(deletes, [history + '/sample']);
   await page.goto(site + '/account');
   const records = page.getByText('全部 AI 识别记录');
   await records.waitFor();

@@ -260,6 +260,18 @@ func TestDeviceShareLifecycle(t *testing.T) {
 		t.Fatalf("delegate recognition change: %+v %v", saved, err)
 	}
 	access := mysqlstore.NewDeviceAccess(db)
+	checkBinding := func(id string, user int64, wantBound, wantOwner bool) {
+		t.Helper()
+		if bound, err := access.IsDeviceBound(ctx, id); err != nil || bound != wantBound {
+			t.Fatalf("IsDeviceBound(%q) = %v, %v, want %v", id, bound, err, wantBound)
+		}
+		if owns, err := access.IsDeviceOwner(ctx, id, user); err != nil || owns != wantOwner {
+			t.Fatalf("IsDeviceOwner(%q, %d) = %v, %v, want %v", id, user, owns, err, wantOwner)
+		}
+	}
+	checkBinding(device, owner, true, true)
+	checkBinding(device, winner, true, false)
+	checkBinding("MISSING-SHARE-TEST", owner, false, false)
 	exec(`INSERT INTO ai_device_role(device_id,user_id,role_id,binding_revision)
 		SELECT device_id,user_id,'role-fixture',binding_revision FROM device_bind WHERE device_id=?`, device)
 	summary := ai.NewDeviceRoleSummary(access)
@@ -324,6 +336,9 @@ func TestDeviceShareLifecycle(t *testing.T) {
 	if _, err := history.Detail(ctx, winner, device, entry.ID, entry.Reference); err != nil {
 		t.Fatalf("delegate conversation detail: %v", err)
 	}
+	if err := history.Delete(ctx, winner, device, entry.ID, entry.Reference); !errors.Is(err, conversations.ErrForbidden) {
+		t.Fatalf("guest conversation delete: %v", err)
+	}
 	rooms, err := room.New(mysqlstore.NewRoomStore(db), roomTokenStub{}, roomSignalsStub{},
 		[]byte(strings.Repeat("p", 32)), room.DefaultPolicy())
 	if err != nil {
@@ -363,6 +378,7 @@ func TestDeviceShareLifecycle(t *testing.T) {
 	if ok, err := owned.UpdateDeviceName(ctx, winner, device, "仍可写"); err != nil || ok {
 		t.Fatalf("revoked rename: %v %v", ok, err)
 	}
+	checkBinding(device, winner, true, false)
 	if allowed, err := access.CanOperateDevice(ctx, device, winner); err != nil || allowed {
 		t.Fatalf("revoked device authorization: %v %v", allowed, err)
 	}
@@ -466,6 +482,8 @@ func TestDeviceShareLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkInvalidated(pending.ID)
+	checkBinding(device, owner, false, false)
+	checkBinding(device, 0, false, false)
 	checkQuota(owner, 9)
 	checkQuota(competitor, 1)
 	exec(`UPDATE device_bind SET user_id=? WHERE device_id=?`, unrelated, device)

@@ -1459,7 +1459,7 @@ Authorization: Bearer <user_jwt>
 
 ### 设备二维码分享
 
-默认领取窗口为 15 分钟，创建时确定截止时间。已领取的访问在撤销、退出、设备绑定失效或相关账号停用前有效。查看页面、预览或未登录扫码均保留邀请，领取由登录后的客户端发起。访客可查看设备当前使用的 AI 角色名称、修改设备名称、使用环境声音检测、AI 会议纪要及 AI 识图，独立订阅异常提醒，查看或删除该设备的 AI 对话记录，以及让设备创建、加入或退出多人对讲房间。访客使用本人微信授权发起和接听设备通话，也可[实时查看](#post-v1userdevicewatch)、按住说话和操作硬件。创建分享、管理分享和解绑设备由设备主人执行。
+默认领取窗口为 15 分钟，创建时确定截止时间。已领取的访问在撤销、退出、设备绑定失效或相关账号停用前有效。查看页面、预览或未登录扫码均保留邀请，领取由登录后的客户端发起。访客可查看设备当前使用的 AI 角色名称、修改设备名称、使用环境声音检测、AI 会议纪要及 AI 识图，独立订阅异常提醒，查看该设备的 [AI 对话记录](#会话记录)，以及让设备创建、加入或退出多人对讲房间。访客使用本人微信授权发起和接听设备通话，也可[实时查看](#post-v1userdevicewatch)、按住说话和操作硬件。创建分享、管理分享、删除 AI 对话记录和解绑设备由设备主人执行。
 
 下列分享接口均要求用户 JWT，成功返回 HTTP 200 和 `code=200`。常用错误如下。
 
@@ -3506,7 +3506,7 @@ H5 智能体管理页面由 user-server 的 `GET /agent?device_id=xxx` 提供。
 | [列出角色类型](#get-v1airole-types) | Web（含小程序内嵌页面） | GET | `/v1/ai/role-types` | 必需：用户 JWT（user_jwt） |
 | [查询会话记录](#get-v1aidevicedevice_idconversations) | Web（含小程序内嵌页面） | GET | `/v1/ai/device/:device_id/conversations` | 必需：用户 JWT（user_jwt） |
 | [查看会话详情](#get-v1aidevicedevice_idconversationsid) | Web（含小程序内嵌页面） | GET | `/v1/ai/device/:device_id/conversations/:id` | 必需：用户 JWT 与会话记录凭证 |
-| [删除会话记录](#delete-v1aidevicedevice_idconversationsid) | Web（含小程序内嵌页面） | DELETE | `/v1/ai/device/:device_id/conversations/:id` | 必需：用户 JWT 与会话记录凭证 |
+| [删除会话记录](#delete-v1aidevicedevice_idconversationsid) | Web（含小程序内嵌页面） | DELETE | `/v1/ai/device/:device_id/conversations/:id` | 必需：设备主人的用户 JWT 与会话记录凭证 |
 | [查询 TTS 音色](#get-v1aivoiceslanguagezh-cn) | Web（含小程序内嵌页面） | GET | `/v1/ai/voices` | 必需：用户 JWT（user_jwt） |
 | [列出全局 MCP 工具](#get-v1aimcptools) | Web（含小程序内嵌页面） | GET | `/v1/ai/mcp/tools` | 必需：用户 JWT（user_jwt） |
 | [查询全局 MCP 工具](#get-v1aimcptoolsid) | Web（含小程序内嵌页面） | GET | `/v1/ai/mcp/tools/:id` | 必需：用户 JWT（user_jwt） |
@@ -3539,9 +3539,9 @@ H5 智能体管理页面由 user-server 的 `GET /agent?device_id=xxx` 提供。
 
 **调用方**：设备。
 
-获取 AI 连接凭证。
+获取 AI 连接凭证。服务端每次请求都在读取凭证缓存前检查设备是否仍绑定用户。
 
-**鉴权**：`Authorization: Bearer <mqtt_token>`（设备 JWT，需含 `device_id` claim）
+**鉴权**：`Authorization: Bearer <mqtt_token>`（正式设备 JWT，需含 `device_id` claim）
 
 **请求头**
 
@@ -3571,16 +3571,17 @@ H5 智能体管理页面由 user-server 的 `GET /agent?device_id=xxx` 提供。
 | token | TiRTC JWT token，用于建立 WHIP 连接 |
 | role_id | 当前使用的角色 ID（优先设备绑定角色，否则 default_role_id） |
 
-> 角色优先使用[设置设备角色](#put-v1aidevicedevice_idrole)保存的绑定。没有绑定、绑定读取失败或未配置数据库时，使用 `default_role_id`。批量角色接口管理的云端绑定不参与这里的角色选择。同一设备、同一角色的成功凭证缓存 60 秒。
+> 角色优先使用[设置设备角色](#put-v1aidevicedevice_idrole)保存的绑定。设备已绑定用户但未指定角色或角色读取失败时，使用 `default_role_id`。批量角色接口管理的云端绑定不参与这里的角色选择。同一设备、同一角色的成功凭证缓存 60 秒。
 
 **错误码**
 
 | code | HTTP | 含义 |
 |------|------|------|
 | 401 | 401 | 缺少 Authorization 头、JWT 无效或缺少 device_id claim |
+| 6006 | 410 | 设备已解绑或无绑定记录，响应不含 `data`。停止重试，重新签名上报并完成绑定后再获取凭证 |
 | -1 | 200 | 上游探鸽云 API 网络/解析错误 |
 | 上游透传 | 200 | 探鸽云返回的非零业务码直接透传给客户端 |
-| 50000 | 500 | 服务器内部错误 |
+| 50000 | 500 | 无法确认设备绑定状态等内部错误，稍后重试 |
 
 **返回字段说明**
 
@@ -4730,7 +4731,9 @@ HTTP 200、业务码 200 时返回 `data.using_default`（布尔值）。当前�
 
 ### 会话记录
 
-设备卡片的“更多 → 会话记录”和 AI 角色页的“会话记录”打开同一历史对话窗口。桌面左侧选择会话、右侧阅读；手机先选择会话，再进入详情。打开窗口、翻页和点击“刷新”时请求数据，不定时轮询。记录按设备查询，包含该设备使用不同角色时的会话，不按当前正在编辑的角色筛选。
+从设备卡片的“更多 → AI 对话记录”进入列表，选择会话查看详情。记录按设备查询，包含该设备使用不同角色时的会话。打开页面、翻页和点击“刷新列表”时请求数据，不定时轮询。
+
+设备主人和有效分享访客均可查看列表和详情。仅设备主人可删除会话，H5 和微信小程序对访客隐藏“删除会话”。分享撤销后该访客失去访问权限，设备解绑后原主人和访客均失去访问权限。
 
 <a id="get-v1aidevicedevice_idconversations"></a>
 
@@ -4805,11 +4808,11 @@ HTTP 200、业务码 200 时返回 `data.using_default`（布尔值）。当前�
 
 **接口**：`DELETE /v1/ai/device/:device_id/conversations/:id`
 
-**调用方**：Web（含小程序内嵌页面）。鉴权和路径参数同详情接口，无请求体。用户确认后删除，成功为 HTTP 200、`{"code":200,"msg":"ok"}`。上游已不存在的记录视为删除成功；网络失败时保留当前记录，允许重试。删除成功后刷新当前页，当前页只剩该条且不是第一页时返回上一页。
+**调用方**：Web（含小程序内嵌页面）。仅限当前设备主人。携带用户 JWT，并在 `X-Conversation-Reference` 请求头中传入列表返回的 `reference`，无请求体。用户确认后删除，成功为 HTTP 200、`{"code":200,"msg":"ok"}`。上游已不存在的记录视为删除成功；网络失败时保留当前记录，允许重试。删除成功后刷新当前页，当前页只剩该条且不是第一页时返回上一页。
 
 | 路径参数 | 类型 | 说明 |
 |---|---|---|
-| device_id | string | 本人绑定或已获共享访问的设备 ID |
+| device_id | string | 本人绑定的设备 ID |
 | id | string | 列表返回的会话 ID |
 
 三个接口的错误处理：
@@ -4818,7 +4821,7 @@ HTTP 200、业务码 200 时返回 `data.using_default`（布尔值）。当前�
 |---|---|
 | 400 / 40000 | 参数不正确，检查设备、分页参数 |
 | 401 / 401 | 用户 JWT 无效，重新登录 |
-| 403 / 40300 | 当前账号没有设备访问权限，或会话凭证无效、过期；刷新列表，仍失败时停止访问 |
+| 403 / 40300 | 当前账号无权访问设备、访客尝试删除会话，或会话凭证无效、过期。访客应停止删除，其他情况刷新列表后仍失败时停止访问 |
 | 404 / 40400 | 会话不存在，刷新列表 |
 | 502 / 50200 | 上游服务失败或超时，稍后手动重试 |
 | 500 / 50000 | 内部错误，稍后重试 |
@@ -7687,7 +7690,7 @@ DELETE /v1/call/device/contacts?peer_id=TIRZ00000002
 | 6002 | 409 | [通知设备检查固件](#post-v1internalotanotifycheck)时设备离线 |
 | 6002 | 503 | 设备离线（bind-by-id 无主设备无临时 MQTT 连接） |
 | 6004 | 409 | 设备已被其他用户绑定 |
-| 6006 | 410 | 设备已解绑（user_id=0） |
+| 6006 | 410 | 设备已解绑，获取 AI 对话凭证时无绑定记录也返回此码 |
 | 6008 | 401 | HMAC 签名校验失败、签名 Header 不完整、时间戳无效/偏差过大或 Nonce 重放；具体原因见 `msg` |
 | 6010 | 400 | mac 为空 |
 | 6011 | 403 | MAC 不符，疑似克隆 |

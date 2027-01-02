@@ -59,6 +59,10 @@ func failConversation(c *gin.Context, err error) {
 	case errors.Is(err, conversations.ErrInvalid):
 		apiresp.BadParam(c, "会话记录参数不正确")
 	case errors.Is(err, conversations.ErrForbidden):
+		if c.Request.Method == http.MethodDelete {
+			apiresp.Fail(c, http.StatusForbidden, 40300, "仅设备主人可删除会话，请确认设备归属并刷新列表")
+			return
+		}
 		apiresp.Fail(c, http.StatusForbidden, 40300, "无权查看该会话或记录凭证已过期，请刷新列表")
 	case errors.Is(err, conversations.ErrNotFound):
 		apiresp.Fail(c, http.StatusNotFound, 40400, "会话已不存在，请刷新列表")

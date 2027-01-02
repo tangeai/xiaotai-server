@@ -61,6 +61,7 @@ func main() {
 		log.Fatalf("redis: %v", err)
 	}
 
+	deviceAccess := mysqlstore.NewDeviceAccess(sqlDB)
 	roleStore := mysqlstore.NewRoleBindingStore(sqlDB)
 	userRoleStore := mysqlstore.NewUserRoleStore(sqlDB)
 	userResourceStore := mysqlstore.NewUserResourceStore(sqlDB)
@@ -84,6 +85,7 @@ func main() {
 		cfg.Tirtc.AppID,
 		cfg.Tirtc.SecretKeyID,
 		roleStore,
+		deviceAccess,
 	)
 	collector := analytics.New("ai-server", mysqlstore.NewAnalytics(sqlDB), cache.NewAnalyticsHLL(rdb))
 	legacyAI.RecordUsage = func(id string) { collector.Record(analytics.AITalk, id) }
@@ -106,7 +108,7 @@ func main() {
 	roleLifecycleStore := mysqlstore.NewRoleLifecycleStore(sqlDB)
 	roleLifecycle := ai.NewRoles(roleLifecycleStore, roleCloud.Snapshot)
 	agentHTTP.SetRoles(roleLifecycle)
-	agentHTTP.SetDeviceRoleSummary(ai.NewDeviceRoleSummary(mysqlstore.NewDeviceAccess(sqlDB)))
+	agentHTTP.SetDeviceRoleSummary(ai.NewDeviceRoleSummary(deviceAccess))
 	agentHTTP.SetRoleFileStore(roleLifecycleStore)
 	roleTypes, err := adminclient.NewRoleTypes(cfg.Admin.ServerURL, cfg.Internal.Key)
 	if err != nil {
@@ -114,7 +116,7 @@ func main() {
 	}
 	agentHTTP.SetRoleTypes(roleTypes)
 	agentHTTP.Register(r, cfg.JWTSecret)
-	aihandler.RegisterConversations(r, cfg.JWTSecret, conversations.New(mysqlstore.NewDeviceAccess(sqlDB), roleCloud.ConversationSnapshot, cfg.JWTSecret))
+	aihandler.RegisterConversations(r, cfg.JWTSecret, conversations.New(deviceAccess, roleCloud.ConversationSnapshot, cfg.JWTSecret))
 	dynamicClient, dynamicRefs, err := aiDynamicConfig(cfg, rdb, legacyAI, agentHTTP, roleCloud)
 	if err != nil {
 		log.Fatalf("dynamic config: %v", err)

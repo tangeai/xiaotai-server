@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -11,6 +12,8 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/golang-jwt/jwt/v5"
 	gocache "github.com/patrickmn/go-cache"
+
+	"thing-connect/internal/apiresp"
 )
 
 func makeJWT(t *testing.T, deviceID, secret string, expiry time.Duration) string {
@@ -28,12 +31,77 @@ func makeJWT(t *testing.T, deviceID, secret string, expiry time.Duration) string
 	return signed
 }
 
+type bindingStub struct {
+	bound   bool
+	err     error
+	checked []string
+}
+
+func (b *bindingStub) IsDeviceBound(_ context.Context, device string) (bool, error) {
+	b.checked = append(b.checked, device)
+	return b.bound, b.err
+}
+
 func newTestServer(fn fetchFn) *Server {
 	return &Server{
 		jwtSecret:     "test-secret",
 		defaultRoleID: "fin63bby1og0",
 		cache:         gocache.New(60*time.Second, 120*time.Second),
 		fetch:         fn,
+		bindings:      &bindingStub{bound: true},
+	}
+}
+
+func TestAITokenBindingBeforeCache(t *testing.T) {
+	const internal = "服务器内部错误，请稍后重试"
+	const unbound = "设备已解绑，请重新绑定"
+	for _, tc := range []struct {
+		name         string
+		checker      DeviceBindingChecker
+		status, code int
+		msg          string
+	}{
+		{"unbound", &bindingStub{}, 410, 6006, unbound},
+		{"missing checker", nil, 500, 50000, internal},
+		{"lookup failed", &bindingStub{bound: true, err: errors.New("private database detail")}, 500, 50000, internal},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := 0
+			srv := newTestServer(func(context.Context, string, string) (string, string, int32, string, error) {
+				calls++
+				return "peer", "token", 0, "", nil
+			})
+			r := gin.New()
+			srv.Register(r)
+			token := makeJWT(t, "dev1", "test-secret", time.Hour)
+			request := func() (int, apiresp.JSON) {
+				t.Helper()
+				w := doRequest(r, http.MethodGet, "/v1/ai/token", "", token)
+				var resp apiresp.JSON
+				if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+					t.Fatal(err)
+				}
+				return w.Code, resp
+			}
+			denied := func(wantCalls int) {
+				t.Helper()
+				srv.bindings = tc.checker
+				status, resp := request()
+				if status != tc.status || resp.Code != tc.code || resp.Msg != tc.msg || resp.Data != nil || calls != wantCalls {
+					t.Fatalf("status=%d response=%+v upstream=%d", status, resp, calls)
+				}
+			}
+			denied(0)
+			checker := &bindingStub{bound: true}
+			srv.bindings = checker
+			if status, resp := request(); status != 200 || resp.Code != 200 || resp.Data == nil || srv.cache.ItemCount() != 1 {
+				t.Fatalf("cache not primed: %d %+v", status, resp)
+			}
+			if len(checker.checked) != 1 || checker.checked[0] != "dev1" {
+				t.Fatal(checker.checked)
+			}
+			denied(1)
+		})
 	}
 }
 
@@ -225,6 +293,8 @@ func TestAITokenRejectsInvalidDeviceClaims(t *testing.T) {
 				t.Error("invalid identity reached upstream")
 				return "", "", 0, "", nil
 			})
+			checker := &bindingStub{}
+			srv.bindings = checker
 			claims := jwt.MapClaims{"device_id": "dev1", "exp": time.Now().Add(time.Hour).Unix()}
 			method := jwt.SigningMethodHS256
 			switch name {
@@ -250,7 +320,7 @@ func TestAITokenRejectsInvalidDeviceClaims(t *testing.T) {
 			req.Header.Set("Authorization", "Bearer "+token)
 			w := httptest.NewRecorder()
 			r.ServeHTTP(w, req)
-			if w.Code != http.StatusUnauthorized {
+			if w.Code != http.StatusUnauthorized || len(checker.checked) != 0 {
 				t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
 			}
 		})
