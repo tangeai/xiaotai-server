@@ -78,6 +78,8 @@ Admin 配置中心管理 `device-server`、`user-server`、`voip-server`、`ai-s
 
 滚动升级时先升级所有 `user-server` 实例，再升级 `admin-server`。Admin 的 `user_internal_url` 指向用户服务内网地址，默认 `http://127.0.0.1:9002`，两端使用相同的 `internal.key`。禁止将内部接口加入公网代理。
 
+配置包校验要求 `user_internal_url` 和 `device_internal_url` 为 HTTP 或 HTTPS 基础地址，可带端口和路径前缀，不能包含用户凭证、查询串或片段（包括末尾的 `?` 或 `#`）。
+
 在“设备管理 → 用户设备”核对当前主人，点击“强制解绑”并确认。用户服务按实际配置安排业务清理并尝试通知设备。若请求超时，先刷新设备状态并核对绑定日志。若重新绑定持续返回 6016，按[解绑清理排查手册](../../deployment.md#unbind-cleanup)检查积压和未知目标。
 
 ## 设备池任务

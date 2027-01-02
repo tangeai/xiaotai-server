@@ -1,8 +1,10 @@
 package admin
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -63,39 +65,61 @@ func TestDeviceServiceForceUnbindAudit(t *testing.T) {
 	if len(a.events) != 1 || a.events[0] != want {
 		t.Fatalf("audit=%+v", a.events)
 	}
-	a.err = errors.New("audit failed")
+	var logs bytes.Buffer
+	old := slog.Default()
+	defer slog.SetDefault(old)
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
+	a.err = errors.New("audit storage unavailable")
 	if _, err := svc.ForceUnbind(context.Background(), input); !errors.Is(err, a.err) {
 		t.Errorf("audit error=%v", err)
+	}
+	if !strings.Contains(logs.String(), `"err":"audit storage unavailable"`) {
+		t.Errorf("audit cause missing from log: %s", &logs)
 	}
 }
 
 func TestForceUnbindAdminHTTP(t *testing.T) {
+	var logs bytes.Buffer
+	old := slog.Default()
+	defer slog.SetDefault(old)
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
+	maxID := strings.Repeat("字", 64)
 	for _, tc := range []struct {
-		name   string
-		result ForceUnbindResult
-		err    error
-		status int
+		name, id string
+		result   ForceUnbindResult
+		err      error
+		status   int
 	}{
-		{"missing", ForceUnbindResult{}, ErrNotFound, 404},
-		{"conflict", ForceUnbindResult{}, ErrConflict, 409},
-		{"timeout", ForceUnbindResult{}, context.DeadlineExceeded, 500},
-		{"wrong device", ForceUnbindResult{"other", true, []string{}}, nil, 500},
-		{"not confirmed", ForceUnbindResult{"device-1", false, []string{}}, nil, 500},
-		{"no targets field", ForceUnbindResult{"device-1", true, nil}, nil, 500},
-		{"core", ForceUnbindResult{"device-1", true, []string{}}, nil, 200},
+		{"missing", "device-1", ForceUnbindResult{}, ErrNotFound, 404},
+		{"conflict", "device-1", ForceUnbindResult{}, ErrConflict, 409},
+		{"timeout", "device-1", ForceUnbindResult{}, context.DeadlineExceeded, 500},
+		{"wrong device", "device-1", ForceUnbindResult{"other", true, []string{}}, nil, 500},
+		{"not confirmed", "device-1", ForceUnbindResult{"device-1", false, []string{}}, nil, 500},
+		{"no targets field", "device-1", ForceUnbindResult{"device-1", true, nil}, nil, 500},
+		{"core", "device-1", ForceUnbindResult{"device-1", true, []string{}}, nil, 200},
+		{"limit", maxID, ForceUnbindResult{maxID, true, []string{}}, nil, 200},
+		{"too long", maxID + "a", ForceUnbindResult{maxID + "a", true, []string{}}, nil, 400},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a := &deviceAudit{}
-			s := &HTTPServer{devices: NewDeviceService(&fakeUnbinder{result: tc.result, err: tc.err}, a)}
+			u := &fakeUnbinder{result: tc.result, err: tc.err}
+			s := &HTTPServer{devices: NewDeviceService(u, a)}
+			logs.Reset()
 			r := gin.New()
 			r.POST("/v1/admin/devices/:device_id/force-unbind", func(c *gin.Context) {
 				c.Set(identityKey, AccessIdentity{UserID: 7})
 				s.forceUnbind(c)
 			})
 			w := httptest.NewRecorder()
-			r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/v1/admin/devices/device-1/force-unbind", strings.NewReader(`{"expected_user_id":42,"reason":"test","confirm":true}`)))
+			r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/v1/admin/devices/"+tc.id+"/force-unbind", strings.NewReader(`{"expected_user_id":42,"reason":"test","confirm":true}`)))
 			if w.Code != tc.status {
 				t.Fatalf("status=%d body=%s", w.Code, w.Body)
+			}
+			if tc.status == 400 && u.id != "" {
+				t.Fatal("invalid device ID reached user-server")
+			}
+			if tc.status == 500 && tc.err != nil && (!strings.Contains(logs.String(), tc.err.Error()) || strings.Contains(w.Body.String(), tc.err.Error()) || !strings.Contains(w.Body.String(), `"code":50000`)) {
+				t.Fatal("server error not logged or exposed to client")
 			}
 			if tc.status == 200 {
 				if len(a.events) != 1 || !strings.Contains(w.Body.String(), `"cleanup_targets":[]`) {

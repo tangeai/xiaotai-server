@@ -7,10 +7,10 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"net/url"
 	"strings"
 	"time"
 
+	adminapp "thing-connect/internal/admin"
 	"thing-connect/internal/ota"
 )
 
@@ -20,8 +20,7 @@ type deviceOTANotifier struct {
 }
 
 func newDeviceOTANotifier(base, key string) (*deviceOTANotifier, error) {
-	u, err := url.Parse(base)
-	if err != nil || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+	if !adminapp.ValidInternalURL(base) {
 		return nil, errors.New("设备服务内网地址无效")
 	}
 	return &deviceOTANotifier{strings.TrimRight(base, "/") + "/v1/internal/ota/notify-check", key, &http.Client{Timeout: 12 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}, nil

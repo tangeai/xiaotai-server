@@ -1884,7 +1884,7 @@ Admin 经内网向 user-server 提交 JSON，请求头 `X-Internal-Key` 使用�
 
 | 必填字段 | 类型 | 说明 |
 |---|---|---|
-| `device_id` | string | 非空设备 ID |
+| `device_id` | string | 非空设备 ID，最多 64 个字符 |
 | `expected_user_id` | integer | 管理员确认的当前主人 ID，须为正整数 |
 
 ```json

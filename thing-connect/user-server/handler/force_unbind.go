@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
 
@@ -32,11 +33,15 @@ func RegisterForceUnbind(r *gin.Engine, key string, bind *service.BindService, t
 		}
 		dec := json.NewDecoder(http.MaxBytesReader(c.Writer, c.Request.Body, 4096))
 		dec.DisallowUnknownFields()
-		if dec.Decode(&req) != nil || dec.Decode(new(any)) != io.EOF || strings.TrimSpace(req.DeviceID) == "" || req.ExpectedUserID <= 0 {
+		if dec.Decode(&req) != nil || dec.Decode(new(any)) != io.EOF || req.ExpectedUserID <= 0 {
 			apiresp.BadParam(c, "请提供非空设备 ID 和正整数用户 ID")
 			return
 		}
 		deviceID := strings.TrimSpace(req.DeviceID)
+		if deviceID == "" || utf8.RuneCountInString(deviceID) > 64 {
+			apiresp.BadParam(c, "设备 ID 长度应为 1 至 64 个字符")
+			return
+		}
 		err := bind.ForceResetWithCleanup(c.Request.Context(), deviceID, req.ExpectedUserID, cleanupTargets)
 		switch {
 		case errors.Is(err, service.ErrDeviceNotFound):
@@ -44,7 +49,7 @@ func RegisterForceUnbind(r *gin.Engine, key string, bind *service.BindService, t
 		case errors.Is(err, service.ErrBindingChanged):
 			apiresp.Fail(c, http.StatusConflict, 409, "设备归属已变化，请刷新后重试")
 		case err != nil:
-			apiresp.Internal(c, "强制解绑失败")
+			apiresp.Internal(c, err.Error())
 		default:
 			apiresp.OK(c, gin.H{"device_id": deviceID, "unbound": true, "cleanup_targets": cleanupTargets})
 		}

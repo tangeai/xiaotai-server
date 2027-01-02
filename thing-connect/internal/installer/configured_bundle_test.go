@@ -2,7 +2,12 @@ package installer
 
 import (
 	"context"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
+
+	baseconfig "thing-connect/internal/config"
 )
 
 func TestDatabaseTargetIdentityIgnoresCredentialsButNotTarget(t *testing.T) {
@@ -23,6 +28,27 @@ func TestDatabaseTargetIdentityIgnoresCredentialsButNotTarget(t *testing.T) {
 	}
 	if different == first {
 		t.Fatal("different database names produced the same identity")
+	}
+}
+
+func TestValidateConfiguredServiceBundleRejectsInvalidInternalURL(t *testing.T) {
+	options := testOptions(t)
+	if _, err := NewFileBundleStore(options).Publish(context.Background(), testDraft(), "operation-1"); err != nil {
+		t.Fatal(err)
+	}
+	path := baseconfig.ResolvePath(filepath.Join(options.DeployRoot, "admin-server", "config.yaml"))
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, field := range []string{"user_internal_url", "device_internal_url"} {
+		body := string(raw) + "\n" + field + ": \"http://host#\"\n"
+		if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := ValidateConfiguredServiceBundle(options.DeployRoot); err == nil || !strings.Contains(err.Error(), field) {
+			t.Fatalf("expected %s validation error, got %v", field, err)
+		}
 	}
 }
 

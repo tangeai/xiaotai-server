@@ -206,7 +206,7 @@ Admin 按设备返回状态：
 
 关联设备可通过 `GET /v1/admin/devices`、`GET /v1/admin/device-pool` 和 `GET /v1/admin/voip/apps/:app_id/devices` 按精确用户 ID 查询。设备的用户邮箱字段为空且绑定用户 ID 大于零时，Admin Web 显示用户 ID。
 
-强制解绑使用 `POST /v1/admin/devices/:device_id/force-unbind`，需要 `device.unbind` 权限。请提交当前主人 ID、非空原因（最多 512 字符）和二次确认。
+强制解绑使用 `POST /v1/admin/devices/:device_id/force-unbind`，需要 `device.unbind` 权限。路径中的 `device_id` 为 1 至 64 个字符。请提交当前主人 ID、非空原因（最多 512 字符）和二次确认。
 
 ```json
 {"expected_user_id":42,"reason":"主人申请解除绑定","confirm":true}
@@ -214,7 +214,7 @@ Admin 按设备返回状态：
 
 HTTP 200 的 `data` 包含 `device_id`、`unbound: true` 和 `cleanup_targets` 数组。目标由[用户服务](../../api-reference.md#post-v1internaldevicesforceunbind)决定，核心模式为 `[]`，全量模式为 `["ai","voip","call"]`。仅在用户服务明确确认成功后记录成功审计。
 
-设备不存在返回 HTTP 404（`404`），已解绑或归属变更返回 HTTP 409（`409`）。参数无效或未确认返回 HTTP 400（`40000`）。下游超时或审计失败返回 HTTP 500（`50000`），绑定可能已解除，请先刷新设备并核对绑定日志。
+设备不存在返回 HTTP 404（`404`），已解绑或归属变更返回 HTTP 409（`409`）。参数无效或未确认返回 HTTP 400（`40000`）。下游超时、响应无效（如网关返回 HTML 404）或审计失败返回 HTTP 500（`50000`），绑定可能已解除，请先刷新设备并核对绑定日志。
 
 页码分页使用 `OFFSET`。数据量较大时应限制深翻页，不要通过连续遍历高页码完成大批量导出或无限滚动。
 

@@ -374,7 +374,7 @@ func (s *HTTPServer) forceUnbind(c *gin.Context) {
 		apiresp.BadParam(c, "解绑请求无效")
 		return
 	case err != nil:
-		apiresp.Internal(c, "强制解绑失败")
+		apiresp.Internal(c, err.Error())
 		return
 	}
 	apiresp.OK(c, result)

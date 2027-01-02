@@ -52,7 +52,7 @@ func NewDeviceService(unbinder Unbinder, audit Auditor) *DeviceService {
 func (s *DeviceService) ForceUnbind(ctx context.Context, input ForceUnbindInput) (ForceUnbindResult, error) {
 	deviceID := strings.TrimSpace(input.DeviceID)
 	reason := strings.TrimSpace(input.Reason)
-	if deviceID == "" || input.ExpectedUserID <= 0 || input.Actor.UserID <= 0 || reason == "" {
+	if deviceID == "" || utf8.RuneCountInString(deviceID) > 64 || input.ExpectedUserID <= 0 || input.Actor.UserID <= 0 || reason == "" {
 		return ForceUnbindResult{}, ErrInvalidDeviceCommand
 	}
 	// Reject oversized audit fields before authorizing an irreversible remote change.
@@ -92,7 +92,7 @@ func (s *DeviceService) ForceUnbind(ctx context.Context, input ForceUnbindInput)
 		Success:     true,
 	})
 	if err != nil {
-		slog.ErrorContext(auditCtx, "device unbound but audit failed", "device_id", deviceID, "request_id", input.RequestID)
+		slog.ErrorContext(auditCtx, "device unbound but audit failed", "device_id", deviceID, "request_id", input.RequestID, "err", err)
 		return ForceUnbindResult{}, fmt.Errorf("audit device unbind: %w", err)
 	}
 	return result, nil
