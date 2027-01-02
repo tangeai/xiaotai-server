@@ -87,7 +87,7 @@ To add a device, scan a [binding QR code](thing-connect-client/README.md#绑定�
 ## Self-hosting
 
 - **[Docker Compose (Chinese)](deploy/docker/README.md)** is recommended for a quick trial or container-based hosting. It includes MySQL, Redis and EMQX.
-- [Host installation (Chinese)](thing-connect/deployment.md) covers Ubuntu 22.04/24.04, upgrades, recovery and OTA setup.
+- [Host installation (Chinese)](thing-connect/deployment.md) covers Ubuntu 22.04/24.04, upgrades, recovery and OTA setup. The first-time installer listens only on `127.0.0.1:9000` by default. For remote access, run `ssh -N -L 9000:127.0.0.1:9000 user@server` locally and open `http://127.0.0.1:9000/admin/` while the tunnel is active. See the guide for remote binding and Supervisor account setup.
 - [Local development (Chinese)](thing-connect/deployment-local.md) covers Linux and WSL.
 
 For a fresh install, get the complete repository at the matching release tag and run these four steps from its root in the same shell with Docker Engine, Compose v2 and Python 3. The image supports `linux/amd64` and `linux/arm64`. Pin a tested version in production, such as `v1.10.1`.

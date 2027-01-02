@@ -35,7 +35,11 @@ git checkout v1.10.1
    docker compose config -q
    ```
 
-   用本地编辑器设置 `.env` 中的 `ADMIN_INIT_EMAIL`，保管随机生成的 `ADMIN_INIT_PASSWORD`。建议追加 `APP_IMAGE=ghcr.io/tangeai/xiaotai-server:v1.10.1`（按实际镜像填写），避免新终端回退到 `latest`。[Shell 环境变量优先于 .env](https://docs.docker.com/compose/how-tos/environment-variables/variable-interpolation/)，升级时同步更新或取消旧的导出值。避免把 `docker compose config` 的展开结果写入日志。生成器保留密钥和自定义项，按模式管理默认互访地址。其他模板变动需人工同步。部署用户独占 `.env` 和 `configs/` 目录，容器通过只读挂载读取各自的文件。加密备份两者，丢失 AES 密钥将无法解密数据库里的动态配置。
+   用本地编辑器设置 `.env` 中的 `ADMIN_INIT_EMAIL`，保管随机生成的 `ADMIN_INIT_PASSWORD`。建议追加 `APP_IMAGE=ghcr.io/tangeai/xiaotai-server:v1.10.1`（按实际镜像填写），避免新终端回退到 `latest`。[Shell 环境变量优先于 .env](https://docs.docker.com/compose/how-tos/environment-variables/variable-interpolation/)，升级时同步更新或取消旧的导出值。避免把 `docker compose config` 的展开结果写入日志。生成器保留密钥和自定义项，按模式管理默认互访地址。其他模板变动需人工同步。
+
+   部署用户独占 `.env` 和 `configs/` 目录，容器通过只读挂载读取各自的文件。将两者加密备份，与数据库备份分开保管。恢复时保留原 `.env` 的 `AES_KEY` 和 `configs/admin-server.yaml` 中匹配的 `security.config_encryption_key` 及 `security.config_encryption_key_id`。
+
+   该密钥保护管理员 TOTP 和 3 项只写凭据，另有 12 项动态凭据在 MySQL 中以明文 JSON 保存。按[部署安全基线](../../SECURITY.md#deployment-baseline)保护数据卷和备份。详见 [Admin 凭据清单](../../thing-connect/admin/admin-server/README.md#动态凭据存储与查看权限)和[密钥恢复说明](../../thing-connect/admin/admin-server/README.md#加密密钥与恢复)。
 
    `.env` 每行写一个 `名称=值`，支持空白行和整行 `#` 注释。名称由字母、数字、下划线组成，不能以数字开头或重复。生成器管理的凭据和邮箱只接受 ASCII 字母、数字和 `@._+/=-`，不要添加引号、内部空格或行尾注释。保留生成的强密码和 AES 密钥，避免在 Shell 中覆盖 `USER_LINKS_MODE`。
 

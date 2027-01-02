@@ -18,7 +18,9 @@ admin:
   mfa_enabled: true
   cookie_secure: false
 security:
+  # Keep this ID and the original AES_KEY together, separate from the database backup.
   config_encryption_key_id: docker-v1
+  # Protects admin TOTP and 3 write-only credential sets. 12 others are plaintext JSON.
   config_encryption_key: "$AES_KEY"
 job: {storage_dir: /data/admin-jobs, max_bytes: 10485760}
 external_data: {directory: /data/external}

@@ -13,9 +13,10 @@
 ## Deployment baseline
 
 - 所有公网流量使用 HTTPS，MQTT 使用 TLS。
-- MySQL、Redis、MQTT 和 `/v1/internal/*` 不直接暴露到公网。
+- MySQL、Redis、MQTT 和 `/v1/internal/*` 仅限受信内网访问。内部配置接口可返回明文凭据，禁止通过公网代理转发。
 - 七个业务服务共享业务 JWT 密钥，Admin 使用独立 JWT 密钥；所有公开占位值必须替换。
 - `trusted_proxies` 只填写实际反向代理地址。
-- Admin 配置密钥以明文 JSON 存储，应用未提供配置密钥的静态加密保护。限制数据库、备份及 Admin 密钥读取权限；需要静态加密时，在部署层配置存储与备份加密。包含凭证的配置文件权限设为 `0600`。
-- 应用数据库账号只授予运行需要的 DML 权限，迁移使用独立账号。
+- Admin 的 `security.config_encryption_key` 保护管理员 TOTP 和 3 项只写动态凭据。另有 12 项动态凭据以明文 JSON 存储在 MySQL，详见[字段清单与查看权限](thing-connect/admin/admin-server/README.md#动态凭据存储与查看权限)。
+- MySQL 使用独立的应用运行账号，只授予目标库所需的最小 DML 权限。DDL 使用独立迁移账号。Admin RBAC 按职责最小授权，定期复核可查看凭据原值的角色及继承权限。
+- 加密宿主机磁盘或数据卷，限制数据库、配置目录和备份的访问。含凭据的独立配置文件权限设为 `0600`，容器挂载遵循 [Docker 部署说明](deploy/docker/README.md)。加密备份数据库和配置，将密钥及其 ID 与数据库分开保管，定期演练[恢复](thing-connect/admin/admin-server/README.md#加密密钥与恢复)。
 - 定期检查登录日志、操作日志、服务状态和依赖告警。

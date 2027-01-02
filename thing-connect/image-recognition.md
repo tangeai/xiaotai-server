@@ -97,7 +97,7 @@ AI 识图复用 `recognition.storage` 私有读 Bucket，对象路径为 `<key_p
 1. **模型与密钥配置**（管理后台「服务配置 → AI 识别 → 服务配置 → `recognition.models`」）：
    - 默认留空 `vision_base_url` 与 `vision_api_key` 时，AI 识图自动复用主配置 `base_url`（默认 `https://dashscope.aliyuncs.com/compatible-mode/v1`）与主 `api_key`。
    - 需要隔离视觉计费或切换独立百炼账号/网关时，单独填写 `vision_base_url` 与 `vision_api_key` 并发布，配置原子热生效且随心跳上报 revision。
-   - 密钥仅加密存储于 Admin 配置表，不下发设备、不进入用户接口、不写入审计日志与前端页面。
+   - 模型密钥以明文 JSON 存储在 MySQL，授权管理员可查看原值。密钥不下发设备，不进入用户接口和配置发布审计记录。按[动态凭据存储与查看权限](admin/admin-server/README.md#动态凭据存储与查看权限)核对角色授权。
 2. **监控与巡检指标**：
    - **服务健康**：巡检 `recognition-server` 的 `/health/ready` 与管理后台服务状态页，确认 MySQL、Redis、MQTT、动态配置 revision 与队列积压无异常。
    - **设备双配额**：在「业务管理 → AI 识别 → 设备用量与上限」核对设备本月识别次数（`monthly_limit`，默认 100）与本月识图张数（`monthly_image_limit`，默认 300）。
