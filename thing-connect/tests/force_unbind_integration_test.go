@@ -106,7 +106,7 @@ func testForceUnbind(t *testing.T, want []string, failPublish bool) {
 		return nil
 	}}
 	bindings := mysqlstore.NewBindStore(sqlDB)
-	bind := service.NewBindService(bindings, nil, mqtt, struct{ service.BindAttempts }{}, service.DefaultServiceConfig())
+	bind := service.NewBindService(bindings, nil, mqtt, struct{ service.BindAttempts }{}, service.DefaultServiceConfig(), testenv.DiscardWatchRevokes{})
 	var configured []cleanup.Target
 	for _, name := range []string{"ai", "voip", "call"} {
 		target := cleanup.Target{Name: name}

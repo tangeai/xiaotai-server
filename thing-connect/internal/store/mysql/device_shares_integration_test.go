@@ -68,7 +68,7 @@ func TestDeviceShareLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = redis.Del(ctx, "online:sn_"+device).Err() })
-	service, err := deviceshare.New(mysqlstore.NewDeviceShares(db), redisview.DeviceList{Client: redis}, deviceshare.Policy{InviteTTLMinutes: deviceshare.DefaultMinutes})
+	service, err := deviceshare.New(mysqlstore.NewDeviceShares(db), redisview.DeviceList{Client: redis}, deviceshare.Policy{InviteTTLMinutes: deviceshare.DefaultMinutes}, testenv.DiscardWatchRevokes{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -461,7 +461,7 @@ func TestDeviceShareLifecycle(t *testing.T) {
 	if _, err := tx.ExecContext(ctx, `UPDATE users SET status=0 WHERE id=?`, full); err != nil {
 		t.Fatal(err)
 	}
-	if err := mysqlstore.InvalidateDeviceSharesForUserTx(ctx, tx, full); err != nil {
+	if _, err := mysqlstore.InvalidateDeviceSharesForUserTx(ctx, tx, full); err != nil {
 		t.Fatal(err)
 	}
 	if err := tx.Commit(); err != nil {

@@ -88,7 +88,11 @@ flowchart TB
 
 ### 2. 实时观看与硬件控制
 
-[播放器](../thing-connect-client/player/api.ts)向 [User](../thing-connect/user-server/handler/rtc.go) 提交 `POST /v1/user/device/watch`，取得连接票据、媒体能力和合并后的按键配置，再用 TiRTC 订阅设备媒体。开麦和遥控通过同一实时连接发送。旧 `rtc-token` 仅限主人。历史字段 `watch_lease_v1` 仅作兼容，不能据此判断观看权限。小程序的 [playback 页面](../thing-connect-client/src/pages/playback/index.tsx)打开实时播放器，仓库未见历史监控录像检索或回放入口。识别原声回放走独立的记录媒体接口。
+[播放器](../thing-connect-client/player/api.ts)向 [User](../thing-connect/user-server/handler/rtc.go) 提交 `POST /v1/user/device/watch`，取得连接票据、媒体能力和合并后的按键配置，再用 TiRTC 订阅设备媒体。开麦和遥控通过同一实时连接发送。旧 `rtc-token` 仅限主人。两种建连票据均有效 120 秒。
+
+分享撤销或退出、解绑、账号禁用会触发[设备端观看中断](../thing-connect/device-h5-live.md#权限撤销与实时中断)。Admin 和 User 将任务写入共享 Redis，User 等待设备 ACK 并在 180 秒内补发。已签票据和上游 `signalingServerToken` 在各自有效期内仍可能被复用。
+
+历史字段 `watch_lease_v1` 仅作兼容，不能据此判断观看权限。小程序的 [playback 页面](../thing-connect-client/src/pages/playback/index.tsx)打开实时播放器，仓库未见历史监控录像检索或回放入口。识别原声回放走独立的记录媒体接口。
 
 ### 3. 三种通话入口
 

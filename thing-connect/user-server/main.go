@@ -131,7 +131,8 @@ func main() {
 	if err != nil {
 		log.Fatalf("bind attempt limiter: %v", err)
 	}
-	bindSvc := service.NewBindService(bindStore, cacheStore, broker, bindAttempts, svcCfg)
+	revoker := devicewatch.NewRevokeDispatcher(cache.NewWatchRevokeQueue(rdb), broker)
+	bindSvc := service.NewBindService(bindStore, cacheStore, broker, bindAttempts, svcCfg, revoker)
 	profileSvc := deviceprofile.NewService(mysqlstore.NewDeviceProfileStore(sqlDB))
 	dynamicClient, dynamicRefs, err := userDynamicConfig(dynamicClient, cfg.Tirtc, userSvc, bindSvc, phoneAuth)
 	if err != nil {
@@ -148,7 +149,7 @@ func main() {
 		return bindAttempts.Update(policy)
 	}})
 	presenceReader := redisview.DeviceList{Client: rdb}
-	shareSvc, err := deviceshare.New(mysqlstore.NewDeviceShares(sqlDB), presenceReader, cfg.DeviceShare)
+	shareSvc, err := deviceshare.New(mysqlstore.NewDeviceShares(sqlDB), presenceReader, cfg.DeviceShare, revoker)
 	if err != nil {
 		log.Fatalf("device share service: %v", err)
 	}
@@ -240,6 +241,7 @@ func main() {
 	// A cleanup backlog is reported as degraded status but must not fail
 	// /health/ready: draining user-server would not help a stuck target.
 	statusProbes := maps.Clone(probes)
+	statusProbes["watch_revoke"] = revoker.Health
 	statusProbes["analytics"] = collector.Health
 	statusProbes["cleanup_outbox"] = outbox.Health
 	statusProbes["admin_user_commands"] = commandBacklog.Health
@@ -252,7 +254,7 @@ func main() {
 	if err != nil {
 		log.Fatalf("service status: %v", err)
 	}
-	reporter.SetMetrics(servicestatus.MergeMetrics(broker.Metrics, outbox.Metrics, commandBacklog.Metrics, guard.Metrics, collector.Metrics, phoneAuth.Metrics, servicestatus.PoolMetrics(sqlDB, rdb)))
+	reporter.SetMetrics(servicestatus.MergeMetrics(revoker.Metrics, broker.Metrics, outbox.Metrics, commandBacklog.Metrics, guard.Metrics, collector.Metrics, phoneAuth.Metrics, servicestatus.PoolMetrics(sqlDB, rdb)))
 	watch := devicewatch.New(mysqlstore.NewDeviceWatch(sqlDB))
 	watch.RecordOpen = func(device string, owner bool) {
 		role := "guest"
@@ -266,7 +268,7 @@ func main() {
 	go func() { defer close(collectorDone); collector.Run(statusCtx) }()
 	workerCtx, stopWorkers := context.WithCancel(context.Background())
 	var workers sync.WaitGroup
-	for _, run := range []func(context.Context){outbox.Run, passwordResetMailQueue.Run, phoneAuth.Run, commands.run, mailWorker.Run, commandBacklog.Run, reporter.Run, func(ctx context.Context) { dynamicClient.Run(ctx, dynamicRefs) }} {
+	for _, run := range []func(context.Context){revoker.Run, outbox.Run, passwordResetMailQueue.Run, phoneAuth.Run, commands.run, mailWorker.Run, commandBacklog.Run, reporter.Run, func(ctx context.Context) { dynamicClient.Run(ctx, dynamicRefs) }} {
 		workers.Add(1)
 		go func(work func(context.Context)) {
 			defer workers.Done()

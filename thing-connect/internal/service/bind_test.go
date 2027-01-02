@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"thing-connect/internal/devicewatch"
 	"thing-connect/internal/model"
 	"thing-connect/internal/mqttc"
 	"thing-connect/internal/store"
@@ -174,7 +175,7 @@ func (unlimitedBindAttempts) Verify(_ context.Context, _ int64, check func() err
 }
 
 func newBindSvc(bs *fakeBindStore, cache *fakeCache3) *BindService {
-	return NewBindService(bs, cache, nil, unlimitedBindAttempts{}, DefaultServiceConfig())
+	return NewBindService(bs, cache, nil, unlimitedBindAttempts{}, DefaultServiceConfig(), bindWatchStub{})
 }
 
 // ── Scan (no device_id) tests ─────────────────────────────────────────────
@@ -256,7 +257,7 @@ func TestBind_CaseA_AckTimeout_ReportsFailure(t *testing.T) {
 	}
 	cache := newFakeCache3("123456", "BB:CC", "", "", true)
 	mqtt := &fakeMQTT{ackErr: mqttc.ErrACKTimeout}
-	svc := NewBindService(bs, cache, mqtt, unlimitedBindAttempts{}, DefaultServiceConfig())
+	svc := NewBindService(bs, cache, mqtt, unlimitedBindAttempts{}, DefaultServiceConfig(), bindWatchStub{})
 
 	id, err := svc.Bind(context.Background(), 2, "123456")
 	if !errors.Is(err, ErrMQTTTimeout) {
@@ -280,7 +281,7 @@ func TestBind_CaseA_MQTTPublishFailure_ReportsActionableFailure(t *testing.T) {
 	}
 	cache := newFakeCache3("123456", "BB:CC", "", "", true)
 	mqtt := &fakeMQTT{ackErr: mqttc.ErrPublishFailed}
-	svc := NewBindService(bs, cache, mqtt, unlimitedBindAttempts{}, DefaultServiceConfig())
+	svc := NewBindService(bs, cache, mqtt, unlimitedBindAttempts{}, DefaultServiceConfig(), bindWatchStub{})
 
 	_, err := svc.Bind(context.Background(), 2, "123456")
 	if !errors.Is(err, ErrMQTTPublishFailed) || !errors.Is(err, ErrMQTTTimeout) {
@@ -590,7 +591,7 @@ func TestUnbindPublishFailureWarnsAfterCommit(t *testing.T) {
 	slog.SetDefault(slog.New(slog.NewJSONHandler(&output, nil)))
 	defer slog.SetDefault(previous)
 	bs := &fakeBindStore{bindByID: &model.DeviceBind{UserID: 1}}
-	svc := NewBindService(bs, nil, &failingUnbindMQTT{}, unlimitedBindAttempts{}, DefaultServiceConfig())
+	svc := NewBindService(bs, nil, &failingUnbindMQTT{}, unlimitedBindAttempts{}, DefaultServiceConfig(), bindWatchStub{})
 	if err := svc.ResetWithCleanup(context.Background(), "device", 1, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -598,5 +599,68 @@ func TestUnbindPublishFailureWarnsAfterCommit(t *testing.T) {
 		if !strings.Contains(output.String(), field) {
 			t.Errorf("missing %s in %s", field, output.String())
 		}
+	}
+}
+
+type bindWatchStub struct{}
+
+func (bindWatchStub) EnqueueBatch(context.Context, []devicewatch.RevokeEvent) error { return nil }
+func (bindWatchStub) CancelUnbound(context.Context, string, int64) error            { return nil }
+
+type captureBindingRevokes struct {
+	bindWatchStub
+	canceled []string
+}
+
+func (c *captureBindingRevokes) CancelUnbound(ctx context.Context, id string, at int64) error {
+	if _, ok := ctx.Deadline(); ok && at > 0 {
+		c.canceled = append(c.canceled, id)
+	}
+	return nil
+}
+
+func TestBindingCancelsOnlyAfterSuccess(t *testing.T) {
+	const id = "new-dev-001"
+	own := &model.DeviceBind{DeviceID: id, UserID: 1}
+	free := &model.DeviceBind{DeviceID: id, LastUserID: 1}
+	for _, tc := range []struct {
+		name                    string
+		fingerprint, byID       *model.DeviceBind
+		preburned, direct, fail bool
+	}{
+		{name: "A"},
+		{name: "B", fingerprint: own},
+		{name: "D", fingerprint: free},
+		{name: "pre-burned", preburned: true},
+		{name: "E", direct: true},
+		{name: "F", direct: true, byID: own},
+		{name: "G", direct: true, byID: free},
+		{name: "failed claim", direct: true, byID: free, fail: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bs := &fakeBindStore{bindByFP: tc.fingerprint, bindByID: tc.byID, devKey: &model.DevicePool{DeviceID: id, DeviceKey: "fixture"}}
+			if tc.fail {
+				bs.claimErr = store.ErrCleanupPending
+			}
+			cache := newFakeCache3("123456", "AA:BB", "", "", true)
+			if tc.preburned {
+				cache.deviceID = id
+			}
+			watch := &captureBindingRevokes{}
+			svc := NewBindService(bs, cache, nil, unlimitedBindAttempts{}, DefaultServiceConfig(), watch)
+			var err error
+			if tc.direct {
+				err = svc.BindByDeviceID(context.Background(), 1, id, model.Fingerprint{})
+			} else {
+				_, err = svc.Bind(context.Background(), 1, "123456")
+			}
+			if tc.fail {
+				if !errors.Is(err, store.ErrCleanupPending) || len(watch.canceled) != 0 {
+					t.Fatal(err, watch.canceled)
+				}
+			} else if err != nil || len(watch.canceled) != 1 || watch.canceled[0] != id {
+				t.Fatal(err, watch.canceled)
+			}
+		})
 	}
 }

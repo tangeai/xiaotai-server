@@ -36,3 +36,17 @@ func checkRevocation(values []any, issuedAt int64) (bool, error) {
 	revokedAfter, err := strconv.ParseInt(raw, 10, 64)
 	return issuedAt <= revokedAfter, err
 }
+
+func (r UserRevocations) RevokeUserSessions(ctx context.Context, userID, at int64, disabled bool) error {
+	id := strconv.FormatInt(userID, 10)
+	pipe := r.Client.TxPipeline()
+	pipe.Set(ctx, "thingconnect:user:revoked_after:"+id, at, 0)
+	key := "thingconnect:user:disabled:" + id
+	if disabled {
+		pipe.Set(ctx, key, "1", 0)
+	} else {
+		pipe.Del(ctx, key)
+	}
+	_, err := pipe.Exec(ctx)
+	return err
+}

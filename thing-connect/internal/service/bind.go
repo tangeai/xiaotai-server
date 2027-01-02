@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"thing-connect/internal/devicewatch"
 	"thing-connect/internal/model"
 	"thing-connect/internal/mqttc"
 	"thing-connect/internal/physid"
@@ -36,14 +37,18 @@ type BindService struct {
 	cache    store.CacheStore
 	mqtt     MQTTPublisher // nil = no MQTT (test / offline mode)
 	attempts BindAttempts
+	revoker  devicewatch.BindingRevoker
 	cfg      atomic.Value
 }
 
-func NewBindService(bind store.BindStore, cache store.CacheStore, mqtt MQTTPublisher, attempts BindAttempts, cfg ServiceConfig) *BindService {
+func NewBindService(bind store.BindStore, cache store.CacheStore, mqtt MQTTPublisher, attempts BindAttempts, cfg ServiceConfig, revoker devicewatch.BindingRevoker) *BindService {
+	if revoker == nil {
+		panic("service: watch revoker is required")
+	}
 	if attempts == nil {
 		panic("service: bind attempt limiter is required")
 	}
-	service := &BindService{bind: bind, cache: cache, mqtt: mqtt, attempts: attempts}
+	service := &BindService{revoker: revoker, bind: bind, cache: cache, mqtt: mqtt, attempts: attempts}
 	service.cfg.Store(cfg)
 	return service
 }
@@ -151,6 +156,7 @@ func (s *BindService) Bind(ctx context.Context, userID int64, code string) (stri
 
 	// Case B: own active device — re-deliver
 	if row != nil && row.UserID == userID {
+		s.bound(ctx, row.DeviceID)
 		deviceID, err := s.redeliverCredentials(ctx, row.DeviceID, vdata.TempClientID)
 		if err == nil {
 			s.cache.DelVerifyAndCode(ctx, physHash, vdata.generation()) //nolint:errcheck
@@ -170,6 +176,7 @@ func (s *BindService) Bind(ctx context.Context, userID int64, code string) (stri
 			}
 			return "", fmt.Errorf("service.Bind CommitClaim(D): %w", err)
 		}
+		s.bound(ctx, row.DeviceID)
 		deviceID, err := s.redeliverCredentials(ctx, row.DeviceID, vdata.TempClientID)
 		if err == nil {
 			s.cache.DelVerifyAndCode(ctx, physHash, vdata.generation()) //nolint:errcheck
@@ -206,6 +213,7 @@ func (s *BindService) Bind(ctx context.Context, userID int64, code string) (stri
 		return "", fmt.Errorf("service.Bind CommitBindFromPool: %w", err)
 	}
 
+	s.bound(ctx, newDevID)
 	gpool, err := s.bind.GetDeviceKey(ctx, newDevID)
 	if err != nil || gpool == nil {
 		return "", fmt.Errorf("service.Bind GetDeviceKey: %w", err)
@@ -343,6 +351,7 @@ func (s *BindService) bindByDeviceIDInternal(ctx context.Context, userID int64, 
 			}
 			return fmt.Errorf("service.BindByDeviceID CommitBindByDeviceID(E): %w", err)
 		}
+		s.bound(ctx, deviceID)
 		// Use MAC from fingerprint; if empty the device has no temp MQTT connection to notify.
 		if notify {
 			s.notifyBindSuccess(ctx, deviceID, fp.MAC)
@@ -355,7 +364,11 @@ func (s *BindService) bindByDeviceIDInternal(ctx context.Context, userID int64, 
 		if macConflicts(row.MAC, fp.MAC) {
 			return ErrCloneConflict // iron law 1
 		}
-		return s.bind.TouchRebind(ctx, deviceID, userID)
+		if err := s.bind.TouchRebind(ctx, deviceID, userID); err != nil {
+			return err
+		}
+		s.bound(ctx, deviceID)
+		return nil
 	}
 
 	if row.UserID == 0 {
@@ -395,6 +408,7 @@ func (s *BindService) bindByDeviceIDInternal(ctx context.Context, userID int64, 
 			}
 			return fmt.Errorf("service.BindByDeviceID CommitClaim(G): %w", err)
 		}
+		s.bound(ctx, deviceID)
 		if notify {
 			// Prefer fp.MAC (new board's MAC); fall back to old row.MAC if fp has no MAC.
 			notifyMAC := fp.MAC
@@ -414,6 +428,18 @@ func (s *BindService) bindByDeviceIDInternal(ctx context.Context, userID int64, 
 		return ErrCloneConflict
 	}
 	return ErrBoundByOther
+}
+
+// Cancel stale retries as soon as ownership commits, even if auth_grant fails.
+func (s *BindService) bound(ctx context.Context, id string) {
+	now := time.Now()
+	effect, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+	defer cancel()
+	if err := s.revoker.CancelUnbound(effect, id, now.Unix()); err != nil {
+		if err := s.revoker.CancelUnbound(effect, id, now.Unix()); err != nil {
+			slog.ErrorContext(effect, "watch revoke cancellation failed after bind")
+		}
+	}
 }
 
 // Reset unbinds a device from the user.
@@ -445,6 +471,7 @@ func (s *BindService) ForceResetWithCleanup(ctx context.Context, deviceID string
 	case err != nil:
 		return fmt.Errorf("commit device unbind: %w", err)
 	}
+	committed := time.Now()
 	if s.mqtt != nil {
 		// A disconnected HTTP caller cannot cancel a committed notification.
 		publishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
@@ -453,6 +480,7 @@ func (s *BindService) ForceResetWithCleanup(ctx context.Context, deviceID string
 			slog.WarnContext(publishCtx, "unbind notification failed after commit", "device_id", deviceID, "err", err)
 		}
 	}
+	devicewatch.RevokeAfterCommit(ctx, s.revoker, devicewatch.Unbound, committed, deviceID)
 	return nil
 }
 

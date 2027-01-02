@@ -17,7 +17,6 @@ import (
 
 	"thing-connect/internal/apiresp"
 	"thing-connect/internal/logging"
-	mysqlstore "thing-connect/internal/store/mysql"
 )
 
 type pageResult struct {
@@ -138,39 +137,15 @@ func (s *HTTPServer) updateUserStatus(c *gin.Context) {
 		return
 	}
 	identity, _ := identityFromContext(c)
-	tx, err := s.store.db.BeginTxx(ctx, nil)
-	if err != nil {
-		apiresp.Internal(c, err.Error())
-		return
-	}
-	defer tx.Rollback()
-	result, err := tx.ExecContext(ctx, `UPDATE users SET status=?,disabled_at=IF(?=0,NOW(),NULL),auth_revision=auth_revision+1 WHERE id=? AND status=?`, request.Status, request.Status, id, *request.ExpectedStatus)
-	if err != nil {
-		apiresp.Internal(c, err.Error())
-		return
-	}
-	if n, _ := result.RowsAffected(); n != 1 {
+	audit := requestAudit(c, identity, "", "", "", request.Reason, "", "")
+	err = s.userStatus.Update(ctx, id, *request.ExpectedStatus, request.Status, audit)
+	if errors.Is(err, ErrConflict) {
 		c.JSON(http.StatusConflict, apiresp.JSON{Code: 409, Msg: "用户状态已变化，请刷新后重试"})
 		return
 	}
-	if request.Status == 0 {
-		if err := mysqlstore.InvalidateDeviceSharesForUserTx(ctx, tx, id); err != nil {
-			apiresp.Internal(c, err.Error())
-			return
-		}
-	}
-	if err := s.auditTx(c, tx, identity, "user.status.write", "user", strconv.FormatInt(id, 10), request.Reason, fmt.Sprintf(`{"status":%d}`, *request.ExpectedStatus), fmt.Sprintf(`{"status":%d}`, request.Status)); err != nil || tx.Commit() != nil {
-		apiresp.Internal(c, "commit user status")
+	if err != nil {
+		apiresp.Internal(c, err.Error())
 		return
-	}
-	effectCtx, cancel := committedEffectContext(ctx)
-	defer cancel()
-	key := fmt.Sprintf("thingconnect:user:disabled:%d", id)
-	_ = s.redis.Set(effectCtx, fmt.Sprintf("thingconnect:user:revoked_after:%d", id), strconv.FormatInt(time.Now().Unix(), 10), 0).Err()
-	if request.Status == 0 {
-		_ = s.redis.Set(effectCtx, key, "1", 0).Err()
-	} else {
-		_ = s.redis.Del(effectCtx, key).Err()
 	}
 	apiresp.OK(c, gin.H{"id": id, "status": request.Status})
 }

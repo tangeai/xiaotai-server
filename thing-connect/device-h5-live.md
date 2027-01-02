@@ -14,6 +14,7 @@
 - [媒体格式与默认约定](#媒体格式与默认约定)
 - [链路概览](#链路概览)
 - [HTTP 接口与返回](#http-接口与返回)
+- [权限撤销与实时中断](#权限撤销与实时中断)
 - [H5 端接入](#h5-端接入)
 - [TiRTC 连接与媒体流](#tirtc-连接与媒体流)
 - [设备侧接入](#设备侧接入)
@@ -26,10 +27,11 @@
 
 ## 快速接入
 
-H5 实时查看只需要设备完成两件事：
+设备按以下步骤接入实时查看。
 
 1. 按 [device-integration.md](device-integration.md) 完成设备上线，拿到 `device_id`、`device_key`、`mqtt_token`
 2. 使用 `device_id + device_key` 启动 TiRTC 常驻监听，等待 H5 连接和订阅后发送对应实时媒体
+3. 收到 [`watch_revoke`](#权限撤销与实时中断) 时断开全部实时查看连接并回复 ACK
 
 H5 页面默认使用以下 stream（下文表格和设备示例均按默认值演示）：
 
@@ -113,7 +115,7 @@ sequenceDiagram
 
 ## HTTP 接口与返回
 
-播放器调用 [`POST /v1/user/device/watch`](api-reference.md#post-v1userdevicewatch) 申请有效期为 1 小时的票据。每次申请都校验权限。权限失效后无法申请新票据，已签票据不会立即作废，已建立的连接不会被强制断开。
+播放器调用 [`POST /v1/user/device/watch`](api-reference.md#post-v1userdevicewatch) 申请有效期为 2 分钟（120 秒）的建连票据。每次申请都校验权限。票据到期不影响已建立的连接。
 
 ```http
 POST /v1/user/device/watch
@@ -140,6 +142,29 @@ Content-Type: application/json
 - H5 拿到 token 后直接通过 TiRTC 连接设备
 
 ---
+
+## 权限撤销与实时中断
+
+权限变更提交后，服务端向 `device/sn_<device_id>/cmd` 发送 QoS 1、非保留指令。设备无需上报额外能力。
+
+```json
+{"type":"watch_revoke","payload":{"reason":"share_revoked","revoked_at":1735800000}}
+```
+
+| `payload.reason` | 触发条件 |
+|---|---|
+| `share_revoked` | 主人撤销已领取的分享。取消未领取邀请不触发 |
+| `share_left` | 访客退出分享 |
+| `unbound` | 普通或强制解绑，服务端先发送独立的 `unbind` 通知 |
+| `account_disabled` | 管理员禁用账号，覆盖其名下设备和已领取分享的设备 |
+
+1. 设备停止所有实时查看连接的媒体、对讲和硬件控制，逐一断开这些 `hconn`。保留正式绑定、MQTT 订阅、1v1 Call、多人对讲、微信 VoIP 和 AI 会话。独立收到 `unbind` 时按解绑流程处理。
+2. 处理完毕后向 `device/sn_<device_id>/ack` 回复 `{"ack":true}`（QoS 1，非保留）。没有观看连接或收到重复指令时也应确认。`revoked_at` 为事件发生时的 Unix 整数秒，同一事件重试时保持不变。同一秒可有多个撤权事件，不能仅按秒去重。
+3. 服务端等待设备 ACK 2 秒。未确认时在 180 秒窗口内按 2、4、6 秒退避，此后保持 6 秒，间隔有 ±10% 抖动。短暂离线的设备使用 clean session 重连并重新订阅，在窗口剩余至少 15 秒、服务正常且无积压时，应在 SUBACK 后 15 秒内收到补发。重绑成功会取消待补发的旧 `unbound`。
+
+前台播放器在已收到首帧后断流时关闭麦克风并禁用控制，1 秒后重新申请票据。仍有权限的主人和访客在新首帧到达后恢复观看。失权访客收到 HTTP 403、业务码 `40300` 后停止重试并清除冻结帧。
+
+**剩余窗口**　改造过的客户端仍可能使用已签票据在最长 2 分钟内重连，或在上游 `signalingServerToken` 有效期内绕过重新取票。设备未实现断流、指令未入队或窗口内未送达时，现有连接可能持续到主动断开。ACK 仅证明收到设备回执，不能独立证明媒体已停止。
 
 ## H5 端接入
 

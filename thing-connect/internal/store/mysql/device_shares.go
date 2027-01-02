@@ -208,28 +208,31 @@ func (s *deviceShares) CancelInvite(ctx context.Context, owner, id int64) error 
 	return requireDeletedShare(result)
 }
 
-func (s *deviceShares) RevokeShare(ctx context.Context, owner, id int64) error {
+func (s *deviceShares) RevokeShare(ctx context.Context, owner, id int64) (string, error) {
 	return s.invalidateShare(ctx, `id=? AND owner_id=? AND claimed_by IS NOT NULL`, id, owner)
 }
 
-func (s *deviceShares) LeaveShare(ctx context.Context, recipient, id int64) error {
+func (s *deviceShares) LeaveShare(ctx context.Context, recipient, id int64) (string, error) {
 	return s.invalidateShare(ctx, `id=? AND claimed_by=?`, id, recipient)
 }
 
-func (s *deviceShares) invalidateShare(ctx context.Context, predicate string, id, user int64) error {
+func (s *deviceShares) invalidateShare(ctx context.Context, predicate string, id, user int64) (string, error) {
 	tx, err := s.db.BeginTxx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer tx.Rollback()
-	result, err := invalidateDeviceSharesTx(ctx, tx, predicate, id, user)
+	devices, err := invalidateDeviceSharesTx(ctx, tx, predicate, id, user)
 	if err != nil {
-		return err
+		return "", err
 	}
-	if err := requireDeletedShare(result); err != nil {
-		return err
+	if len(devices) != 1 {
+		return "", deviceshare.ErrUnavailable
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return "", err
+	}
+	return devices[0], nil
 }
 
 func requireDeletedShare(result sql.Result) error {
@@ -251,30 +254,43 @@ func (s *deviceShares) ReceivedDevices(ctx context.Context, recipient int64) ([]
 	return result, err
 }
 
-func InvalidateDeviceSharesForUserTx(ctx context.Context, tx *sqlx.Tx, user int64) error {
-	if _, err := invalidateDeviceSharesTx(ctx, tx, `owner_id=?`, user); err != nil {
-		return err
+func InvalidateDeviceSharesForUserTx(ctx context.Context, tx *sqlx.Tx, user int64) ([]string, error) {
+	owned, err := invalidateDeviceSharesTx(ctx, tx, "owner_id=?", user)
+	if err != nil {
+		return nil, err
 	}
-	_, err := invalidateDeviceSharesTx(ctx, tx, `claimed_by=?`, user)
-	return err
+	received, err := invalidateDeviceSharesTx(ctx, tx, "claimed_by=?", user)
+	return append(owned, received...), err
 }
 
 // Lock the grants before recording their invalidation. Room creation holds a
 // shared lock on its grant, so it either commits before this write or sees the
 // grant gone. The caller commits the event together with the access change.
-func invalidateDeviceSharesTx(ctx context.Context, tx *sqlx.Tx, predicate string, args ...any) (sql.Result, error) {
-	var ids []int64
-	if err := tx.SelectContext(ctx, &ids, `SELECT id FROM device_shares WHERE `+predicate+` FOR UPDATE`, args...); err != nil {
+func invalidateDeviceSharesTx(ctx context.Context, tx *sqlx.Tx, predicate string, args ...any) ([]string, error) {
+	var grants []struct {
+		Device  string `db:"device_id"`
+		Claimed bool   `db:"claimed"`
+	}
+	if err := tx.SelectContext(ctx, &grants, `SELECT device_id,claimed_by IS NOT NULL AS claimed FROM device_shares WHERE `+predicate+` FOR UPDATE`, args...); err != nil {
 		return nil, err
 	}
-	if len(ids) > 0 {
+	if len(grants) > 0 {
 		if _, err := tx.ExecContext(ctx, `INSERT INTO device_share_invalidations (share_id,invalidated_at)
 			SELECT s.id,CURRENT_TIMESTAMP(6) FROM device_shares s WHERE s.claimed_by IS NOT NULL AND (`+predicate+`)
 			AND EXISTS (SELECT 1 FROM voip_shared_rooms r WHERE r.share_id=s.id AND r.ended_at IS NULL FOR SHARE)`, args...); err != nil {
 			return nil, err
 		}
 	}
-	return tx.ExecContext(ctx, `DELETE FROM device_shares WHERE `+predicate, args...)
+	if _, err := tx.ExecContext(ctx, `DELETE FROM device_shares WHERE `+predicate, args...); err != nil {
+		return nil, err
+	}
+	var devices []string
+	for _, g := range grants {
+		if g.Claimed {
+			devices = append(devices, g.Device)
+		}
+	}
+	return devices, nil
 }
 
 // lockDeviceShare checks a grant in the same transaction as a device operation.

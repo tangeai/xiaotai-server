@@ -1566,7 +1566,7 @@ Authorization: Bearer <user_jwt>
 |---|---|---|
 | `id` | string | 设备主人从管理列表获得的已领取共享编号 |
 
-成功返回 `code=200`，无 `data`。
+成功返回 `code=200`，无 `data`。提交后触发[观看中断](device-h5-live.md#权限撤销与实时中断)（`share_revoked`）。
 
 <a id="delete-received-device-share"></a>
 
@@ -1580,7 +1580,7 @@ Authorization: Bearer <user_jwt>
 |---|---|---|
 | `id` | string | 接收账号从列表获得的分享编号 `share_id` |
 
-成功返回 `code=200`，无 `data`。对应分享已经失效或当前账号已无此分享时，返回 HTTP 404 和 `code=40401`。客户端可从当前列表和缓存移除对应卡片。其他失败按错误提示处理，可再次尝试退出。
+成功返回 `code=200`，无 `data`。提交后触发[观看中断](device-h5-live.md#权限撤销与实时中断)（`share_left`）。对应分享已经失效或当前账号已无此分享时，返回 HTTP 404 和 `code=40401`。客户端可从当前列表和缓存移除对应卡片。其他失败按错误提示处理，可再次尝试退出。
 
 ---
 
@@ -1818,7 +1818,7 @@ Authorization: Bearer <user_jwt>
 
 **调用方**：Web、小程序。
 
-解绑设备并释放配额，服务端尝试发送 `unbind` 通知，由设备处理通知并断开连接；服务端不通过删除在线缓存模拟断开。成功响应表示绑定关系已解除、配额已释放，设备名称和 VoIP profile 在同一事务内清除，其他设备 profile 保留。VoIP 授权、AI 角色绑定及通话关系通过后台任务清理，响应时这些任务可能尚未完成；清理失败会重试。该设备仍有清理任务时，重新绑定返回 HTTP 409、业务码 6016，等待清理完成后可重试。
+解绑设备并释放配额。提交后服务端先尝试发送 `unbind`，再触发[观看中断](device-h5-live.md#权限撤销与实时中断)（`unbound`）。由设备处理解绑通知并断开连接，服务端不通过删除在线缓存模拟断开。成功响应表示绑定关系已解除、配额已释放，设备名称和 VoIP profile 在同一事务内清除，其他设备 profile 保留。VoIP 授权、AI 角色绑定及通话关系通过后台任务清理，响应时这些任务可能尚未完成；清理失败会重试。该设备仍有清理任务时，重新绑定返回 HTTP 409、业务码 6016，等待清理完成后可重试。
 
 **鉴权**： ✅
 
@@ -1891,7 +1891,7 @@ Admin 经内网向 user-server 提交 JSON，请求头 `X-Internal-Key` 使用�
 {"device_id":"TIRZ00000001","expected_user_id":42}
 ```
 
-user-server 在[解绑事务](#delete-v1userdevicereset)内核对归属并使分享失效。仅为配置了非空 `server_url` 的 `ai`、`voip`、`call` 写入清理任务。提交后向 `device/sn_<device_id>/cmd` 发布 QoS 1 消息 `{"type":"unbind"}`。成功表示事务已提交，设备可能离线，通知发布失败会记录告警。
+user-server 在[解绑事务](#delete-v1userdevicereset)内核对归属并使分享失效。仅为配置了非空 `server_url` 的 `ai`、`voip`、`call` 写入清理任务。提交后向 `device/sn_<device_id>/cmd` 发布 QoS 1 消息 `{"type":"unbind"}`，随后触发[观看中断](device-h5-live.md#权限撤销与实时中断)（`unbound`）。成功表示事务已提交，设备可能离线，通知发布失败会记录告警。
 
 HTTP 200 返回本次入队的目标列表。核心模式不写清理任务，返回空数组。
 
@@ -2001,7 +2001,7 @@ HTTP 200 返回本次入队的目标列表。核心模式不写清理任务，�
 
 | 字段 | 类型 | 说明 |
 |---|---|---|
-| `data.token` | string | 连接设备所需的 TiRTC 凭证，有效期 1 小时，scope=`connect:device://{device_id}` |
+| `data.token` | string | 连接设备所需的 TiRTC 建连凭证，有效期 2 分钟（120 秒），scope=`connect:device://{device_id}` |
 | `data.app_id` | string | TiRTC 应用 ID |
 | `data.endpoint` | string | TiRTC API 地址 |
 | `data.in_call` | boolean | 设备是否正在进行一对一通话（对讲）。`true` 时仍正常签发 token，H5 自行决定是否提示用户 |
@@ -2030,7 +2030,7 @@ HTTP 200 返回本次入队的目标列表。核心模式不写清理任务，�
 
 请求体包含必填字符串 `device_id`，例如 `{"device_id":"TIRZ00000001"}`。每次申请都校验当前绑定和账号状态。仅账号正常的当前主人或持有效分享的访客可领取票据。访客与主人账号均须为 `status=1`，分享须匹配设备、当前主人、绑定记录和绑定代次。设备无需上报 `profiles`。
 
-TiRTC 连接票据有效期为 1 小时。播放器连接后直接订阅媒体。主人撤销分享、访客退出分享、设备解绑或任一方账号停用后，失去权限的账号无法领取新票据。已签发的票据在有效期内仍可能用于连接，服务端不会强制断开已建立的连接。
+TiRTC 建连票据有效期为 2 分钟（120 秒），到期不影响已建立的连接。撤销或退出分享、解绑或账号停用后，失权账号无法领取新票据。服务端发送 `watch_revoke` 指示设备断开全部实时查看连接，未收到设备 ACK 时在 180 秒内补发。已签票据在剩余有效期内和上游 `signalingServerToken` 在其有效期内仍可能用于重连。详见[权限撤销与实时中断](device-h5-live.md#权限撤销与实时中断)。
 
 **访客成功响应**（HTTP 200）
 
@@ -2039,7 +2039,7 @@ TiRTC 连接票据有效期为 1 小时。播放器连接后直接订阅媒体�
   "code":200,
   "msg":"ok",
   "data":{
-    "token":"<有效期 1 小时的 TiRTC 连接票据>",
+    "token":"<有效期 120 秒的 TiRTC 连接票据>",
     "app_id":"<TiRTC app ID>",
     "endpoint":"<TiRTC 地址>",
     "in_call":false,

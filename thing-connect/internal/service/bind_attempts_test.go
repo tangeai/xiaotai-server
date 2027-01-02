@@ -58,7 +58,7 @@ func TestBindCountsOnlyWrongCodesAndLocksPerUser(t *testing.T) {
 		bindByFP: &model.DeviceBind{DeviceID: "dev-001", UserID: 1},
 		devKey:   &model.DevicePool{DeviceID: "dev-001", DeviceKey: "key-001"},
 	}
-	svc := NewBindService(bs, newFakeCache3("123456", "AA:BB", "", "", true), nil, limiter, DefaultServiceConfig())
+	svc := NewBindService(bs, newFakeCache3("123456", "AA:BB", "", "", true), nil, limiter, DefaultServiceConfig(), bindWatchStub{})
 	ctx := context.Background()
 
 	for i := 0; i < 5; i++ {
@@ -91,10 +91,10 @@ func TestBindByDeviceIDSharesFailureBudgetWithCodeBinding(t *testing.T) {
 		t.Fatal(err)
 	}
 	pool := &model.DevicePool{DeviceID: "dev-001", DeviceKey: "key-001"}
-	byCode := NewBindService(&fakeBindStore{devKey: pool}, newFakeCache3("123456", "AA:BB", "", "", true), nil, limiter, DefaultServiceConfig())
-	missing := NewBindService(&fakeBindStore{}, newFakeCache3("", "", "", "", true), nil, limiter, DefaultServiceConfig())
-	offline := NewBindService(&fakeBindStore{devKey: pool}, newFakeCache3("", "", "", "", false), nil, limiter, DefaultServiceConfig())
-	own := NewBindService(&fakeBindStore{devKey: pool, bindByID: &model.DeviceBind{DeviceID: "dev-001", UserID: 1}}, newFakeCache3("", "", "", "", true), nil, limiter, DefaultServiceConfig())
+	byCode := NewBindService(&fakeBindStore{devKey: pool}, newFakeCache3("123456", "AA:BB", "", "", true), nil, limiter, DefaultServiceConfig(), bindWatchStub{})
+	missing := NewBindService(&fakeBindStore{}, newFakeCache3("", "", "", "", true), nil, limiter, DefaultServiceConfig(), bindWatchStub{})
+	offline := NewBindService(&fakeBindStore{devKey: pool}, newFakeCache3("", "", "", "", false), nil, limiter, DefaultServiceConfig(), bindWatchStub{})
+	own := NewBindService(&fakeBindStore{devKey: pool, bindByID: &model.DeviceBind{DeviceID: "dev-001", UserID: 1}}, newFakeCache3("", "", "", "", true), nil, limiter, DefaultServiceConfig(), bindWatchStub{})
 	ctx := context.Background()
 
 	if _, err := byCode.Bind(ctx, 1, "000000"); !errors.Is(err, ErrCodeExpired) {
