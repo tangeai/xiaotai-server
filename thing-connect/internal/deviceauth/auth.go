@@ -25,7 +25,8 @@ func ParseTemp(raw, secret string) (string, error) {
 func identity(claims map[string]any, temporary bool) (string, error) {
 	id, _ := claims["device_id"].(string)
 	_, mixed := claims["user_id"]
-	if mixed || id == "" || len(id) > 64 || strings.HasPrefix(id, "tmp_") != temporary {
+	suffix, isTemp := strings.CutPrefix(id, "tmp_")
+	if mixed || id == "" || len(id) > 64 || isTemp != temporary || (isTemp && suffix == "") {
 		return "", ErrUnauthorized
 	}
 	return id, nil

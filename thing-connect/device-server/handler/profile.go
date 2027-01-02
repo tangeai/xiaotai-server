@@ -11,7 +11,6 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"thing-connect/internal/apiresp"
-	"thing-connect/internal/bearer"
 	"thing-connect/internal/deviceauth"
 	"thing-connect/internal/deviceprofile"
 )
@@ -68,7 +67,7 @@ func RegisterDeviceProfile(r *gin.Engine, reporter ProfileReporter, secret strin
 }
 
 func deviceIdentity(c *gin.Context, secret string) (string, bool) {
-	deviceID, err := deviceauth.ParseFormal(bearer.Token(c), secret)
+	deviceID, err := deviceauth.FormalFromRequest(c, secret)
 	if err != nil {
 		apiresp.Unauthorized(c)
 		return "", false

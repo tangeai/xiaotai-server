@@ -103,3 +103,21 @@ func TestGetTTSRequiresMatchingTempToken(t *testing.T) {
 		t.Fatal("WAV response is missing RIFF header")
 	}
 }
+
+func TestTTSRequiresBearerBeforeCodeValidation(t *testing.T) {
+	r := gin.New()
+	NewServer(service.NewDeviceService(nil, &handlerTTSCache{}, "fixture", service.DefaultServiceConfig())).Register(r)
+	raw := mintTempToken(t, "fixture", "tmp_test")
+	for _, header := range []string{"", "Bearer ", raw, "Basic " + raw, "Token " + raw, "bearer " + raw} {
+		for _, query := range []string{"", "?code=bad", "?code=123456"} {
+			req := httptest.NewRequest(http.MethodGet, "/v1/device/tts"+query, nil)
+			req.Header.Set("Authorization", header)
+			w := httptest.NewRecorder()
+			r.ServeHTTP(w, req)
+			var body struct{ Code int }
+			if json.Unmarshal(w.Body.Bytes(), &body) != nil || w.Code != 401 || body.Code != 401 {
+				t.Errorf("invalid TTS credentials: HTTP %d code %d", w.Code, body.Code)
+			}
+		}
+	}
+}

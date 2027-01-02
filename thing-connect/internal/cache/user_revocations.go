@@ -2,6 +2,7 @@ package cache
 
 import (
 	"context"
+	"errors"
 	"strconv"
 
 	"github.com/redis/go-redis/v9"
@@ -10,10 +11,20 @@ import (
 type UserRevocations struct{ Client *redis.Client }
 
 func (r UserRevocations) Revoked(ctx context.Context, userID, issuedAt int64) (bool, error) {
+	if r.Client == nil {
+		return false, errors.New("user revocations: missing Redis client")
+	}
 	id := strconv.FormatInt(userID, 10)
 	values, err := r.Client.MGet(ctx, "thingconnect:user:disabled:"+id, "thingconnect:user:revoked_after:"+id).Result()
 	if err != nil {
 		return false, err
+	}
+	return checkRevocation(values, issuedAt)
+}
+
+func checkRevocation(values []any, issuedAt int64) (bool, error) {
+	if len(values) < 2 {
+		return false, errors.New("user revocations: incomplete MGET response")
 	}
 	if values[0] != nil {
 		return true, nil

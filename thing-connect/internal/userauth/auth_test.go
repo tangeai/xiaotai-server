@@ -71,3 +71,13 @@ func TestParse(t *testing.T) {
 		}
 	}
 }
+
+func TestUserEmptySecret(t *testing.T) {
+	raw, err := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{"user_id": 1, "exp": time.Now().Add(time.Hour).Unix()}).SignedString([]byte{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Parse(raw, ""); !errors.Is(err, ErrUnauthorized) {
+		t.Fatal("expected rejection for empty secret")
+	}
+}

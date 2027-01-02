@@ -10,7 +10,10 @@ import (
 )
 
 func Token(c *gin.Context) string {
-	raw, _ := strings.CutPrefix(c.GetHeader("Authorization"), "Bearer ")
+	raw, ok := strings.CutPrefix(c.GetHeader("Authorization"), "Bearer ")
+	if !ok {
+		return ""
+	}
 	return raw
 }
 

@@ -19,6 +19,8 @@ func TestDeviceJWT(t *testing.T) {
 	}{
 		{"formal", "dev", true, false},
 		{"temporary", "tmp_12345678", false, true},
+		{"empty temporary suffix", "tmp_", false, false},
+		{"short temporary suffix", "tmp_x", false, true},
 		{"64 bytes", strings.Repeat("é", 32), true, false},
 		{"65 bytes", strings.Repeat("é", 32) + "x", false, false},
 		{"long temporary", "tmp_" + strings.Repeat("x", 61), false, false},
@@ -78,5 +80,19 @@ func TestDeviceJWT(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestDeviceEmptySecret(t *testing.T) {
+	for _, id := range []string{"dev", "tmp_12345678"} {
+		raw, err := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{"device_id": id, "exp": time.Now().Add(time.Hour).Unix()}).SignedString([]byte{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, parse := range []func(string, string) (string, error){ParseFormal, ParseTemp} {
+			if _, err := parse(raw, ""); !errors.Is(err, ErrUnauthorized) {
+				t.Errorf("accepted empty secret for %q", id)
+			}
+		}
 	}
 }

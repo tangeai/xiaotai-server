@@ -2,6 +2,7 @@ package userauth
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -90,6 +91,118 @@ func TestEnforceStateLegacyTokenCompatibility(t *testing.T) {
 			}
 			if getter.calls != test.wantCalls {
 				t.Fatalf("state lookups = %d, want %d", getter.calls, test.wantCalls)
+			}
+		})
+	}
+}
+
+func signedHeader(t *testing.T, method jwt.SigningMethod, claims jwt.MapClaims) string {
+	t.Helper()
+	raw, err := jwt.NewWithClaims(method, claims).SignedString([]byte(testJWTSecret))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return "Bearer " + raw
+}
+
+func TestEnforceStateDelegatesToRoutes(t *testing.T) {
+	future := time.Now().Add(time.Hour).Unix()
+	for _, tc := range []struct{ name, header string }{
+		{"missing", ""},
+		{"mixed", signedHeader(t, jwt.SigningMethodHS256, jwt.MapClaims{"user_id": 7, "device_id": "dev", "exp": future})},
+		{"missing exp", signedHeader(t, jwt.SigningMethodHS256, jwt.MapClaims{"user_id": 7})},
+		{"expired", signedHeader(t, jwt.SigningMethodHS256, jwt.MapClaims{"user_id": 7, "exp": 1})},
+		{"wrong algorithm", signedHeader(t, jwt.SigningMethodHS384, jwt.MapClaims{"user_id": 7, "exp": future})},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db := &fakeStateGetter{}
+			r := gin.New()
+			r.Use(EnforceState(db, testJWTSecret))
+			ok := func(c *gin.Context) { c.Status(http.StatusOK) }
+			r.GET("/public", ok)
+			r.GET("/user", Middleware(testJWTSecret), ok)
+			r.GET("/call", CallMiddleware(testJWTSecret), ok)
+			for path, want := range map[string]int{"/public": 200, "/user": 401, "/call": 401} {
+				req := httptest.NewRequest("GET", path, nil)
+				if tc.header != "" {
+					req.Header.Set("Authorization", tc.header)
+				}
+				w := httptest.NewRecorder()
+				r.ServeHTTP(w, req)
+				if w.Code != want {
+					t.Errorf("%s HTTP %d want %d", path, w.Code, want)
+				}
+			}
+			if db.calls != 0 {
+				t.Errorf("unexpected state queries: %d", db.calls)
+			}
+		})
+	}
+}
+
+type stubRevocations struct {
+	disabled         bool
+	err              error
+	calls            int
+	userID, issuedAt int64
+}
+
+func (s *stubRevocations) Revoked(_ context.Context, id, issuedAt int64) (bool, error) {
+	s.calls++
+	s.userID, s.issuedAt = id, issuedAt
+	return s.disabled || issuedAt <= 100, s.err
+}
+
+func TestSessionChecksBeforeActivity(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		issuedAt        int64
+		stale, disabled bool
+		redisErr        error
+		wantStatus      int
+	}{
+		{"stale revision", 101, true, false, nil, 401},
+		{"Redis error", 101, false, false, errors.New("unavailable"), 401},
+		{"disabled", 101, false, true, nil, 401},
+		{"before cutoff", 99, false, false, nil, 401},
+		{"at cutoff", 100, false, false, nil, 401},
+		{"after cutoff", 101, false, false, nil, 200},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db := &fakeStateGetter{state: accountState{Status: 1, AuthRevision: 1}}
+			if tc.stale {
+				db.state.AuthRevision++
+			}
+			rev := &stubRevocations{disabled: tc.disabled, err: tc.redisErr}
+			active := 0
+			r := gin.New()
+			auth := Session(testJWTSecret, db, rev, func(id int64) {
+				if id != 7 || db.calls != 1 || rev.calls != 1 {
+					t.Error("activity recorded before state checks or for wrong user")
+				}
+				active++
+			})
+			r.GET("/", auth, func(c *gin.Context) {
+				if UserID(c) != 7 || active != 1 {
+					t.Error("session missing user or activity")
+				}
+				c.Status(200)
+			})
+			req := httptest.NewRequest("GET", "/", nil)
+			req.Header.Set("Authorization", signedHeader(t, jwt.SigningMethodHS256, jwt.MapClaims{"user_id": 7, "iat": tc.issuedAt, "exp": time.Now().Add(time.Hour).Unix()}))
+			w := httptest.NewRecorder()
+			r.ServeHTTP(w, req)
+			if w.Code != tc.wantStatus || db.calls != 1 {
+				t.Fatalf("HTTP %d, state queries %d", w.Code, db.calls)
+			}
+			if tc.stale && rev.calls != 0 {
+				t.Error("stale token reached Redis")
+			}
+			if !tc.stale && (rev.calls != 1 || rev.userID != 7 || rev.issuedAt != tc.issuedAt) {
+				t.Error("unexpected revocation lookup")
+			}
+			if tc.wantStatus == 401 && active != 0 {
+				t.Error("denied request recorded activity")
 			}
 		})
 	}

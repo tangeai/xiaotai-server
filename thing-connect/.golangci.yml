@@ -25,7 +25,7 @@ linters:
             - "**/internal/admin/*_http.go"
             - "!**/*_test.go"
           deny:
-            - pkg: "github.com/golang-jwt/jwt/v5$"
+            - pkg: "github.com/golang-jwt/jwt"
               desc: "请通过 deviceauth 或 userauth 鉴权"
         # 存量债务，禁止新增，逐步清理
         handler-sql:
