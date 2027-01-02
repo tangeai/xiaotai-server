@@ -161,3 +161,40 @@ func TestConnectionIPsLegacyUserAndConcurrentUpdates(t *testing.T) {
 		t.Fatalf("temporary connection persisted: count=%d err=%v", count, err)
 	}
 }
+
+func TestLatestConnectedAtChunksLargeLookup(t *testing.T) {
+	cfg := testenv.LoadConfigOrSkip(t, "../../../tests/testdata/config.yaml")
+	db := testenv.OpenDBOrSkip(t, cfg)
+	defer db.Close()
+	if err := migrate.Migrate(db); err != nil {
+		t.Fatal(err)
+	}
+	store := mysqlstore.NewDeviceConnectionStore(db)
+	ctx := context.Background()
+	if got, err := store.LatestConnectedAt(ctx, nil); err != nil || len(got) != 0 {
+		t.Fatalf("empty lookup: %v %v", got, err)
+	}
+	// More placeholders than one MySQL prepared statement permits.
+	ids := make([]string, 65536)
+	for i := range ids {
+		ids[i] = "connection-lookup-missing"
+	}
+	const first, last = "connection-lookup-first", "connection-lookup-last"
+	ids[0], ids[len(ids)-1] = first, last
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	_, err := db.Exec("DELETE FROM device_connection WHERE device_id IN (?,?)", first, last)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Exec("DELETE FROM device_connection WHERE device_id IN (?,?)", first, last)
+	if err := store.SaveConnections(ctx, []presence.Observation{
+		{ClientID: "sn_" + first, ConnectedAt: now, IP: "192.0.2.1"},
+		{ClientID: "sn_" + last, ConnectedAt: now.Add(time.Millisecond), IP: "192.0.2.2"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := store.LatestConnectedAt(ctx, ids)
+	if err != nil || len(got) != 2 || !got[first].Equal(now) || !got[last].Equal(now.Add(time.Millisecond)) {
+		t.Fatalf("incomplete lookup: %v %v", got, err)
+	}
+}

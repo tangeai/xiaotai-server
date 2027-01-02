@@ -419,7 +419,7 @@ func TestConnectionClaimsFIFOConcurrentWorkersAndTakeover(t *testing.T) {
 	close(start)
 	wg.Wait()
 	seen := map[string]bool{}
-	var abandoned presence.ConnectionClaim
+	var abandoned, slow presence.ConnectionClaim
 	for _, claim := range claims {
 		if len(claim.Batch) != presence.BatchSize {
 			t.Fatalf("batch size %d", len(claim.Batch))
@@ -438,6 +438,8 @@ func TestConnectionClaimsFIFOConcurrentWorkersAndTakeover(t *testing.T) {
 		}
 		if offset == 0 {
 			abandoned = claim
+		} else if offset == presence.BatchSize {
+			slow = claim
 		} else if err := s.Ack(ctx, claim); err != nil {
 			t.Fatal(err)
 		}
@@ -451,10 +453,20 @@ func TestConnectionClaimsFIFOConcurrentWorkersAndTakeover(t *testing.T) {
 		t.Fatal(err)
 	}
 	wait := time.UnixMilli(until).Sub(serverNow)
-	if wait <= 0 || wait > 5*time.Second {
+	if wait < 13*time.Second || wait > 15*time.Second {
 		t.Fatalf("invalid lease remaining %v", wait)
 	}
-	time.Sleep(wait + 20*time.Millisecond)
+	// Keep one batch unacknowledged across the entire slow SQL write
+	// and Redis ACK budgets. A second worker must still see no work.
+	const slowWriteAndAck = 5*time.Second + 2*time.Second
+	time.Sleep(slowWriteAndAck)
+	if other, err := s.ClaimPending(ctx); err != nil || len(other.Batch) != 0 {
+		t.Fatalf("slow write reclaimed before Ack: %d %v", len(other.Batch), err)
+	}
+	if err := s.Ack(ctx, slow); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(wait - slowWriteAndAck + 20*time.Millisecond)
 	successor, err := s.ClaimPending(ctx)
 	if err != nil || len(successor.Batch) != presence.BatchSize || successor.Lease == abandoned.Lease {
 		t.Fatalf("takeover failed: %v", err)

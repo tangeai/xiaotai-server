@@ -20,6 +20,14 @@ type ConnectionQueue interface {
 	Backlog(context.Context) (ConnectionBacklog, error)
 }
 
+// ConnectionClaimLease leaves headroom for a slow save, its acknowledgement
+// and network latency before another worker can replay the batch.
+const (
+	ConnectionClaimLease  = 15 * time.Second
+	connectionSaveTimeout = 5 * time.Second
+	connectionAckTimeout  = 2 * time.Second
+)
+
 // ConnectionClaim binds an immutable batch to the lease that read it.
 type ConnectionClaim struct {
 	Lease string
@@ -113,12 +121,12 @@ func (r *connectionRecorder) flush(parent context.Context) (bool, error) {
 	if err != nil || len(claim.Batch) == 0 {
 		return false, err
 	}
-	saveCtx, stop := context.WithTimeout(parent, 5*time.Second)
+	saveCtx, stop := context.WithTimeout(parent, connectionSaveTimeout)
 	defer stop()
 	if err := r.store.SaveConnections(saveCtx, claim.Batch); err != nil {
 		return false, err
 	}
-	ackCtx, finish := context.WithTimeout(parent, 2*time.Second)
+	ackCtx, finish := context.WithTimeout(parent, connectionAckTimeout)
 	defer finish()
 	return len(claim.Batch) == BatchSize, r.queue.Ack(ackCtx, claim)
 }

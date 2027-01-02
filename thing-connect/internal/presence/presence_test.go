@@ -257,7 +257,7 @@ func TestReconcileRestoresBrokerStateAndResolvesEarlierLoss(t *testing.T) {
 		{{ClientID: "sn_a", IP: "192.0.2.9", ConnectedAt: connectedAt}},
 		{{ClientID: "tmp_a1b2c3d4"}},
 	}}
-	if err := p.Reconcile(context.Background(), list); err != nil {
+	if err := p.Reconcile(context.Background(), list, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	written := projection.snapshot()
@@ -292,7 +292,7 @@ func TestLossDuringReconcileStaysUnresolved(t *testing.T) {
 		p.lose(Observation{ClientID: "sn_b", IP: "192.0.2.2"})
 		_ = p.apply(context.Background(), nil)
 	}}
-	if err := p.Reconcile(context.Background(), list); err != nil {
+	if err := p.Reconcile(context.Background(), list, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if !p.NeedsReconcile() {
@@ -309,7 +309,7 @@ func TestResolvedLossPersistedLateDoesNotResurrectGap(t *testing.T) {
 	// The writer has not persisted the loss yet when the listing completes.
 	p.lose(Observation{ClientID: "sn_a", IP: "192.0.2.1"})
 	time.Sleep(2 * time.Millisecond)
-	if err := p.Reconcile(context.Background(), &brokerList{pages: [][]Observation{{{ClientID: "sn_a"}}}}); err != nil {
+	if err := p.Reconcile(context.Background(), &brokerList{pages: [][]Observation{{{ClientID: "sn_a"}}}}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if err := p.apply(context.Background(), nil); err != nil {
@@ -337,7 +337,7 @@ func TestRestartKeepsSharedGapUntilLastBrokerPageSucceeds(t *testing.T) {
 	restarted.lastSuccess.Store(time.Now().UnixNano())
 	restarted.connections.healthy.Store(true)
 	list := &brokerList{pages: [][]Observation{{{ClientID: "sn_seen"}}}, err: errors.New("final page unavailable")}
-	if err := restarted.Reconcile(ctx, list); err == nil {
+	if err := restarted.Reconcile(ctx, list, time.Now()); err == nil {
 		t.Fatal("partial listing cleared a shared gap")
 	}
 	if _, err := restarted.connections.flush(ctx); err != nil {
@@ -348,7 +348,7 @@ func TestRestartKeepsSharedGapUntilLastBrokerPageSucceeds(t *testing.T) {
 	}
 	list.err = nil
 	list.pages = append(list.pages, []Observation{{ClientID: "sn_lost", IP: "192.0.2.8", ConnectedAt: time.Now().Add(-time.Hour)}})
-	if err := restarted.Reconcile(ctx, list); err != nil {
+	if err := restarted.Reconcile(ctx, list, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := restarted.connections.flush(ctx); err != nil {
@@ -362,7 +362,7 @@ func TestRestartKeepsSharedGapUntilLastBrokerPageSucceeds(t *testing.T) {
 func TestFailedReconcileKeepsLoss(t *testing.T) {
 	p := New(&memoryStore{}, nil, nil)
 	p.lose(Observation{ClientID: "sn_a"})
-	if err := p.Reconcile(context.Background(), &brokerList{err: errors.New("api down")}); err == nil {
+	if err := p.Reconcile(context.Background(), &brokerList{err: errors.New("api down")}, time.Now()); err == nil {
 		t.Fatal("broker failure hidden")
 	}
 	if !p.NeedsReconcile() || p.Metrics()["presence_reconcile_failures_total"] != 1 {
@@ -401,7 +401,7 @@ func TestSubscriptionGapRequestsReconciliation(t *testing.T) {
 		t.Fatal("subscription gap not reported")
 	}
 	time.Sleep(2 * time.Millisecond)
-	if err := p.Reconcile(context.Background(), &brokerList{}); err != nil {
+	if err := p.Reconcile(context.Background(), &brokerList{}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if p.NeedsReconcile() || p.Ping(context.Background()) != nil {
@@ -427,18 +427,18 @@ func TestReconcileRequiresFreshBoundaryAndSuccessfulPageRead(t *testing.T) {
 	db := &failingConnections{fail: true}
 	p := New(projection, db, nil)
 	page := &brokerList{pages: [][]Observation{{{ClientID: "sn_test", ConnectedAt: time.Now(), IP: "192.0.2.2"}}}}
-	if err := p.Reconcile(ctx, page); err == nil || len(projection.snapshot()) != 0 || p.reconcileLast.Load() != 0 {
+	if err := p.Reconcile(ctx, page, time.Now()); err == nil || len(projection.snapshot()) != 0 || p.reconcileLast.Load() != 0 {
 		t.Fatal("old boundary or failed lookup marked startup complete")
 	}
 	if err := projection.MarkGap(ctx, time.Now().Add(-time.Second)); err != nil {
 		t.Fatal(err)
 	}
 	projection.cleared = time.Now().Add(-2 * time.Second)
-	if err := p.Reconcile(ctx, page); err == nil || !p.NeedsReconcile() {
+	if err := p.Reconcile(ctx, page, time.Now()); err == nil || !p.NeedsReconcile() {
 		t.Fatal("fresh boundary suppressed a later shared gap")
 	}
 	db.fail = false
-	if err := p.Reconcile(ctx, page); err != nil || len(projection.snapshot()) != 1 {
+	if err := p.Reconcile(ctx, page, time.Now()); err != nil || len(projection.snapshot()) != 1 {
 		t.Fatal("recovery failed", err)
 	}
 }

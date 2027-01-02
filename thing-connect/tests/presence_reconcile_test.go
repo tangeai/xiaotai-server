@@ -120,8 +120,9 @@ func TestReconcileLeaderFiltersPersistedPages(t *testing.T) {
 	if err := store.MarkGap(ctx, time.Now().Add(-time.Second)); err != nil {
 		t.Fatal(err)
 	}
+	subscribedAt := time.Now().Add(-time.Second)
 	done := make(chan error, 1)
-	go func() { done <- leader.Reconcile(ctx, broker) }()
+	go func() { done <- leader.Reconcile(ctx, broker, subscribedAt) }()
 	select {
 	case <-entered:
 	case err := <-done:
@@ -129,7 +130,7 @@ func TestReconcileLeaderFiltersPersistedPages(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("leader timeout")
 	}
-	if err := follower.Reconcile(ctx, broker); err == nil || requests.Load() != 1 {
+	if err := follower.Reconcile(ctx, broker, subscribedAt); err == nil || requests.Load() != 1 {
 		t.Fatal("follower listed while leader held lease", err)
 	}
 	unblock.Do(func() { close(release) })
@@ -141,7 +142,7 @@ func TestReconcileLeaderFiltersPersistedPages(t *testing.T) {
 	if ok, err := store.TryAcquireReconcileLock(ctx, "peer", 30*time.Second); !ok || err != nil {
 		t.Fatal("peer lease", err)
 	}
-	err = follower.Reconcile(ctx, broker)
+	err = follower.Reconcile(ctx, broker, subscribedAt)
 	if releaseErr := store.ReleaseReconcileLock(ctx, "peer"); releaseErr != nil {
 		t.Fatal(releaseErr)
 	}
@@ -166,11 +167,11 @@ func TestReconcileLeaderFiltersPersistedPages(t *testing.T) {
 	incremental.Store(true)
 	follower.SubscriptionGap()
 	time.Sleep(2 * time.Millisecond)
-	if err := follower.Reconcile(ctx, broker); err != nil {
+	if err := follower.Reconcile(ctx, broker, time.Time{}); err != nil {
 		t.Fatal(err)
 	}
 	if follower.NeedsReconcile() || requests.Load() != 4 || connections.reads.Load() != 4 {
-		t.Fatal("real gap suppressed by startup cooldown")
+		t.Fatal("real gap suppressed by an earlier listing")
 	}
 	claim, err := store.ClaimPending(ctx)
 	if err != nil || len(claim.Batch) != 2 || claim.Batch[0].ClientID != ids[0] || claim.Batch[1].ClientID != ids[1000] {

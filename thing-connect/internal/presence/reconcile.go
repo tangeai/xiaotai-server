@@ -10,7 +10,10 @@ import (
 	"github.com/google/uuid"
 )
 
-const reconcileLease = 30 * time.Second
+const (
+	reconcileLease        = 30 * time.Second
+	reconcileRedisTimeout = 5 * time.Second
+)
 
 var errReconcileBusy = errors.New("presence: another instance is reconciling")
 
@@ -26,17 +29,25 @@ type ReconcileStore interface {
 
 // Reconcile elects one broker reader. Check shared state after trying the
 // lease so all followers can adopt the same completed listing on one retry.
-func (p *Projector) Reconcile(ctx context.Context, clients BrokerClients) (err error) {
+// subscribedAt is fixed across startup retries. Once startup converges,
+// a zero value asks only whether outstanding losses have been covered.
+func (p *Projector) Reconcile(ctx context.Context, clients BrokerClients, subscribedAt time.Time) (err error) {
 	defer func() {
 		if err != nil && !errors.Is(err, errReconcileBusy) {
 			p.reconcileFailures.Add(1)
 		}
 	}()
 	owner := uuid.NewString()
-	acquired, err := p.store.TryAcquireReconcileLock(ctx, owner, reconcileLease)
+	acquireCtx, stopAcquire := context.WithTimeout(ctx, reconcileRedisTimeout)
+	acquired, err := p.store.TryAcquireReconcileLock(acquireCtx, owner, reconcileLease)
+	stopAcquire()
 	if err != nil {
 		return err
 	}
+	// Count the Redis boundary and gap reads against the first renewal
+	// interval so a slow startup cannot consume the lease's safety margin.
+	ticker := time.NewTicker(reconcileLease / 3)
+	defer ticker.Stop()
 	if acquired {
 		defer func() {
 			release, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -47,21 +58,28 @@ func (p *Projector) Reconcile(ctx context.Context, clients BrokerClients) (err e
 		}()
 	}
 
-	covered, err := p.store.ReconcileBoundary(ctx)
+	boundaryCtx, stopBoundary := context.WithTimeout(ctx, reconcileRedisTimeout)
+	covered, err := p.store.ReconcileBoundary(boundaryCtx)
+	stopBoundary()
 	if err != nil {
 		return err
 	}
-	if !covered.IsZero() && !covered.After(time.Now()) {
+	validBoundary := !covered.IsZero() && !covered.After(time.Now())
+	if validBoundary {
 		recordLatest(&p.reconciledFrom, covered.UnixMilli())
 	}
 	if p.connections != nil {
-		gap, err := p.store.HasGap(ctx)
+		gapCtx, stopGap := context.WithTimeout(ctx, reconcileRedisTimeout)
+		gap, err := p.store.HasGap(gapCtx)
+		stopGap()
 		if err != nil {
 			return err
 		}
 		p.connections.gap.Store(gap)
 	}
-	if age := time.Since(covered); age >= 0 && age < time.Minute && !p.NeedsReconcile() {
+	// The start of a completed listing must cover the subscription gap.
+	// Its age says nothing about coverage, especially for long listings.
+	if validBoundary && (subscribedAt.IsZero() || !covered.Before(subscribedAt)) && !p.NeedsReconcile() {
 		// The reporter uses this instance's convergence time for cold starts.
 		p.reconcileLast.Store(time.Now().UnixMilli())
 		return nil
@@ -75,14 +93,15 @@ func (p *Projector) Reconcile(ctx context.Context, clients BrokerClients) (err e
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		ticker := time.NewTicker(reconcileLease / 3)
-		defer ticker.Stop()
 		for {
 			select {
 			case <-listCtx.Done():
 				return
 			case <-ticker.C:
-				if err := p.store.RenewReconcileLock(listCtx, owner, reconcileLease); err != nil {
+				renewCtx, stopRenew := context.WithTimeout(listCtx, reconcileRedisTimeout)
+				err := p.store.RenewReconcileLock(renewCtx, owner, reconcileLease)
+				stopRenew()
+				if err != nil {
 					cancel(err)
 					return
 				}
@@ -141,7 +160,10 @@ func (p *Projector) listConnections(ctx context.Context, clients BrokerClients, 
 		}
 		for start := 0; start < len(batch); start += BatchSize {
 			chunk := batch[start:min(start+BatchSize, len(batch))]
-			if err := p.store.Project(ctx, chunk); err != nil {
+			projectCtx, stopProject := context.WithTimeout(ctx, reconcileRedisTimeout)
+			err := p.store.Project(projectCtx, chunk)
+			stopProject()
+			if err != nil {
 				return err
 			}
 			for _, o := range chunk {
@@ -151,9 +173,15 @@ func (p *Projector) listConnections(ctx context.Context, clients BrokerClients, 
 		count += int64(len(batch))
 		return nil
 	})
-	if err == nil {
-		err = p.store.ClearGap(ctx, owner, listedFrom)
+	if err != nil {
+		return err
 	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	clearCtx, stopClear := context.WithTimeout(ctx, reconcileRedisTimeout)
+	err = p.store.ClearGap(clearCtx, owner, listedFrom)
+	stopClear()
 	if err != nil {
 		return err
 	}
@@ -170,7 +198,9 @@ func (p *Projector) listConnections(ctx context.Context, clients BrokerClients, 
 func (p *Projector) RunReconciler(ctx context.Context, clients func() BrokerClients) {
 	const interval = 5 * time.Second
 	delay := time.Duration(0)
-	startup := true
+	// Both callers start this loop only after the broker confirms SUBACK.
+	// Compare the full instant against the millisecond boundary conservatively.
+	subscribedAt := time.Now()
 	consecutive := time.Duration(0)
 	for {
 		timer := time.NewTimer(delay)
@@ -182,11 +212,11 @@ func (p *Projector) RunReconciler(ctx context.Context, clients func() BrokerClie
 		}
 		delay = interval
 		source := clients()
-		if source == nil || (!startup && !p.NeedsReconcile()) {
+		if source == nil || (subscribedAt.IsZero() && !p.NeedsReconcile()) {
 			continue
 		}
 		callCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-		err := p.Reconcile(callCtx, source)
+		err := p.Reconcile(callCtx, source, subscribedAt)
 		cancel()
 		if errors.Is(err, errReconcileBusy) {
 			continue
@@ -197,6 +227,6 @@ func (p *Projector) RunReconciler(ctx context.Context, clients func() BrokerClie
 			delay = min(consecutive*interval, time.Minute)
 			continue
 		}
-		startup, consecutive = false, 0
+		subscribedAt, consecutive = time.Time{}, 0
 	}
 }

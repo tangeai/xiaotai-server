@@ -227,3 +227,9 @@ func TestRecorderContinuesFullBatchImmediately(t *testing.T) {
 		t.Fatalf("full batch stalled: %v", s.calls)
 	}
 }
+
+func TestConnectionClaimOutlastsWriteAndAck(t *testing.T) {
+	if ConnectionClaimLease != 15*time.Second || ConnectionClaimLease <= connectionSaveTimeout+connectionAckTimeout {
+		t.Fatalf("lease %v must outlast save %v and Ack %v", ConnectionClaimLease, connectionSaveTimeout, connectionAckTimeout)
+	}
+}

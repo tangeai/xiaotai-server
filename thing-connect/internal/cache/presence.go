@@ -150,8 +150,8 @@ local clock = redis.call('TIME')
 -- Keep sub-millisecond precision so a released, updated snapshot can
 -- receive a distinct lease even when reclaimed in the same millisecond.
 local now = clock[1]*1000 + clock[2]/1000
-redis.call('ZREMRANGEBYSCORE',KEYS[3],'-inf',now)
-local deadline = now + 5000
+redis.call('ZREMRANGEBYSCORE',KEYS[3],'-inf',string.format("%.3f",now))
+local deadline = string.format("%.3f",now + tonumber(ARGV[3]))
 local rows = {cursor,''}
 local last = redis.call('ZCARD',KEYS[3]) + limit - 1
 for _,id in ipairs(redis.call('ZRANGE',KEYS[2],0,last)) do
@@ -173,7 +173,7 @@ return rows`)
 var connectionKeys = []string{connectionPendingKey, connectionPendingSinceKey, connectionInflightKey}
 
 func (s *PresenceStore) ClaimPending(ctx context.Context) (presence.ConnectionClaim, error) {
-	rows, err := claimConnections.Run(ctx, s.Client, connectionKeys, presence.BatchSize, s.legacyCursor.Load()).StringSlice()
+	rows, err := claimConnections.Run(ctx, s.Client, connectionKeys, presence.BatchSize, s.legacyCursor.Load(), presence.ConnectionClaimLease.Milliseconds()).StringSlice()
 	if err != nil {
 		return presence.ConnectionClaim{}, err
 	}

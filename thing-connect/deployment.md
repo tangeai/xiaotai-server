@@ -1259,7 +1259,7 @@ Device readiness 不通过的条件：
 - **来源**：Broker `connected` 事件中的 `ipaddress`，只记录正式 `sn_` 连接，参考 [EMQX 系统主题定义](https://docs.emqx.com/en/emqx/latest/guides/observability/mqtt-system-topics.html)。
 - **时间校验**：`connected_at` 须为有效的正数毫秒时间戳，且不超过应用当前时间一分钟，用于防止较旧连接覆盖较新记录。缺失或异常时间的连接事件仍更新在线观测，但不记录 IP，已有可靠 IP 保留。
 - **暂存**：IP 与连接时间随在线状态原子写入 Redis 哈希 `presence:connections:pending`，每台设备只保留最新待写快照，不设 TTL。有序集合 `presence:connections:pending_since` 保存首次待写时间，更新快照不重置等待年龄，确认写入时一并删除。
-- **补写**：各实例按首次待写时间从早到晚领取最多 256 条，`presence:connections:inflight` 记录 5 秒租约。租约过期后其他实例可接管。MySQL 提交成功且租约匹配时，快照相同则删除，快照变化则只释放租约。心跳不写 MySQL，SQL 等待不阻塞 Redis 更新。Redis 要求见 [2.4](#24-验证-redis)。
+- **补写**：各实例按首次待写时间从早到晚领取最多 256 条，`presence:connections:inflight` 记录 15 秒租约，覆盖单批 MySQL 写入的 5 秒超时和 Redis 确认的 2 秒超时。租约过期后其他实例可接管。MySQL 提交成功且租约匹配时，快照相同则删除，快照变化则只释放租约。心跳不写 MySQL，SQL 等待不阻塞 Redis 更新。Redis 要求见 [2.4](#24-验证-redis)。
 - **局限**：事件未送达、尚未写入 Redis 时进程异常退出或 Redis 数据丢失仍可能导致缺失。此字段表示最近观测到的上线来源，不是完整连接审计。
 - **地址含义**：设备 IP 是 Broker 所见地址，NAT 或未透传原地址的 MQTT 代理可能使它显示出口或代理地址；不要用应用 HTTP 地址推测 MQTT 来源。注册 IP 和成功登录 IP 来自 HTTP 服务解析的客户端地址，反向代理部署必须设置 `server.trusted_proxies`，只有可信代理转发的来源头参与解析。
 
@@ -1289,7 +1289,10 @@ Device 多实例除满足[业务服务多实例](#multi-instance)的通用条件
 - 地址留空表示不自动核对。未发布 Admin 配置时读取 Device `config.yaml` 的 `broker_api`。修改后运行时生效。
 - 管理接口只供 Device 从内网访问，不得开放公网。
 
-**触发时机**：Device 启动或发生事件丢失（接收队列溢出、待写缓冲溢出或订阅断线重连）时，由持有 Redis 租约的实例核对，其他实例每 5 秒复查。最近一次完整核对的开始时间距今不足 60 秒且无未覆盖缺口时，可复用核对结果。
+**触发时机**：Device 启动或发生事件丢失（接收队列溢出、待写缓冲溢出或订阅断线重连）时，由持有 Redis 租约的实例核对，其他实例每 5 秒复查。每次 Redis 核对操作单独设置超时，最长 5 秒。续租失败时中止本轮核对。
+
+- 启动时须覆盖订阅空窗。只有对等实例在本机完成订阅后开始并成功完成全量核对，且没有未覆盖的缺口，才可复用结果。快速重启也须满足这一条件。
+- 运行期间，完整核对已覆盖缺口时，各实例直接恢复，不因核对耗时超过 60 秒重复读取。
 
 **核对内容**：分页读取 Broker 的全部在线连接，恢复 `sn_` 和 `tmp_` 设备的在线状态，按页批查正式设备的 `device_connection.last_online_at`。只有记录缺失或 Broker 连接时间更新时才补写 IP，比较精度为毫秒。
 
