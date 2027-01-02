@@ -32,8 +32,10 @@ admin:
   cookie_secure: false  # Set true only when Admin is accessed through HTTPS.
 
 security:
+  # Keep the original ID and key together. Back them up separately from MySQL.
   config_encryption_key_id: "local-v1"
-  # Base64-encoded 32 random bytes for administrator MFA data and legacy config migration.
+  # Base64-encoded 32 random bytes for admin TOTP and 3 write-only credential sets.
+  # 12 other dynamic credential sets are plaintext JSON in MySQL. See README.md.
   config_encryption_key: "replace-with-base64-32-byte-random-key"
 
 job:

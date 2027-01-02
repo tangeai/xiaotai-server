@@ -13,12 +13,12 @@
 - Redis 地址、密码和 DB。
 - 所有已安装服务共享的 `internal.key`。
 - 独立的 `admin.jwt_secret`。
-- MFA 数据使用的 `security.config_encryption_key`。
+- 保护管理员 TOTP 和部分动态凭据的 `security.config_encryption_key` 及其标识 `security.config_encryption_key_id`。
 - Admin 任务文件目录。
 
 公开示例中的 `replace-with-*` 和 `your-*` 是不可运行的占位值。生产首次安装应由 Web 安装器生成正式配置和共享密钥，不要手工复制示例密钥。
 
-`security.config_encryption_key` 是 Base64 编码的 32 字节随机值，用于管理员 MFA 因子和旧版配置密钥迁移。不能直接覆盖已有实例的密钥，否则已有加密数据无法读取。
+已有实例须保留原密钥和 ID。备份、升级或恢复前请核对[加密密钥与恢复](#加密密钥与恢复)。
 
 ## 管理员初始化
 
@@ -48,9 +48,61 @@ Admin 配置中心管理 `device-server`、`user-server`、`voip-server`、`ai-s
 - 普通配置在运行期热加载；MQTT 和 TiRTC 的 `reload` 为 `restart`，发布后通过服务器进程管理命令重启对应服务。
 - 运行期间 Admin 短暂不可达时，业务服务继续使用内存中的最后有效值并重试。
 
-普通字段和密钥字段都以明文 JSON 存储在 MySQL。Admin Web 对密钥使用密码控件，默认显示 `*`；具备相应权限的管理员可点击眼睛查看原值。数据库账号、备份、网络和审计必须覆盖这些明文凭据。
-
 内置配置使用中文表单。扩展配置时，应同时在后端注册表登记中文名称、说明、默认值、必填/阻塞属性、密钥路径、字段定义和校验规则；否则页面只提供“高级配置”JSON 编辑入口。
+
+### 动态凭据存储与查看权限
+
+Admin 将普通字段以明文 JSON 写入 MySQL 的 `config_entries.value`。下表按配置项列出 `secrets` 中的字段及其在 `config_entries.secret_value` 中的存储方式。Admin Web 密码框的掩码只控制页面显示。
+
+**加密保存的 3 项**对管理员只写。配置列表、详情和保存响应只通过 `secret_configured` 表示凭据是否已配置，即使超级管理员也无法回显原值。
+
+| 命名空间/配置键 | 加密字段 |
+|---|---|
+| `system/ota.storage` | `access_key_secret` |
+| `recognition-server/recognition.storage` | `access_key_id`、`access_key_secret` |
+| `user-server/sms.aliyun` | `access_key_id`、`access_key_secret` |
+
+固件存储的 `access_key_id` 在普通字段中，随 `value` 返回。固件存储凭据仅供 Admin 使用。[内部读取接口](API.md#内部读取接口)拒绝读取该项，持有内部密钥的服务可以通过该接口取得解密后的识别存储和短信凭据。
+
+**明文 JSON 保存的 12 项**可由授权管理员在配置列表和详情中查看原值。通过[配置读取权限](API.md#配置读写与在线测试)检查后，还需下表中的权限才会收到 `secrets`，否则只返回凭据配置状态。
+
+| 命名空间/配置键 | 明文字段 | 查看原值所需的额外权限 |
+|---|---|---|
+| `common/tirtc` | `access_key_id`、`secret_key_id` | `config.secret.write` |
+| `device-server/mqtt.connection` | `password` | `config.secret.write` |
+| `user-server/mqtt.connection` | `password` | `config.secret.write` |
+| `voip-server/mqtt.connection` | `password` | `config.secret.write` |
+| `call-server/mqtt.connection` | `password` | `config.secret.write` |
+| `recognition-server/mqtt.connection` | `password` | `config.secret.write` |
+| `device-server/mqtt.broker_api` | `api_secret` | `config.secret.write` |
+| `user-server/smtp` | `password` | `config.secret.write` |
+| `user-server/captcha` | `secret_id`、`secret_key`、`app_secret_key`、`mini_program_secret_key` | `config.secret.write` |
+| `voip-server/wechat.apps` | `apps.*.secret`、`apps.*.token`、`apps.*.encoding_aes_key` | `voip.app.write` |
+| `push-server/wechat.notifications` | `app_secret` | `config.secret.write` |
+| `recognition-server/recognition.models` | `api_key`、`asr_api_key`、`vision_api_key` | `config.secret.write` |
+
+能查询该表或读取未加密备份的人可以直接查看这些明文凭据。按[部署安全基线](../../../SECURITY.md#deployment-baseline)限制访问。
+
+### 加密密钥与恢复
+
+`security.config_encryption_key` 是经 Base64 编码的 32 字节随机值。Admin 使用 AES-256-GCM 加密以下数据，并在解密时验证附加认证数据（AAD）。
+
+| 数据 | AAD 绑定的内容 |
+|---|---|
+| 管理员 MFA 的 TOTP 种子（`admin_mfa_factors.secret_enc`） | 管理员 ID 和 TOTP 因子类型 |
+| `config_entries.secret_value` 中的 3 项只写凭据 | 命名空间、配置键、作用域类型和作用域 ID |
+
+将密钥和 `security.config_encryption_key_id` 一起加密备份，与数据库备份分开保管。恢复时使用与数据库匹配的原密钥和 ID，在隔离环境验证 TOTP 登录及相关服务读取凭据的能力。
+
+缺少 ID 或密钥格式无效时，Admin 无法通过启动配置校验。解密时，密文中的 `key_id` 必须与当前 ID 完全一致。只改 ID 或换用同 ID 的其他密钥都会导致原密文无法解密，Admin 不会自动尝试其他密钥。
+
+| 受影响的操作 | 处理办法 |
+|---|---|
+| 启动时迁移旧列 `secret_value_enc` | 若有待迁移的密文，解密失败会阻止启动。恢复原密钥和 ID 后重试。 |
+| 已有 TOTP 验证失败 | Admin 能正常启动时，可在登录的 MFA 步骤单独提交尚未使用的恢复码，恢复码按哈希校验。若无法找回原密钥，由另一名具有 `security.mfa.write` 权限的管理员重置该账号的 MFA，再重新绑定 TOTP 并保存新恢复码。 |
+| 只写凭据无法加载或发布 | 发布时会先解密旧值，直接填写新凭据也无法覆盖。若无法恢复原密钥，须由授权运维在备份后受控重置受影响的凭据记录，再由管理员重新录入、发布并验证。 |
+
+12 项明文凭据的读取不依赖该密钥。
 
 ## 菜单与数据分类
 

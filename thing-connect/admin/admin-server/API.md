@@ -449,7 +449,7 @@ Content-Type: multipart/form-data; boundary=...
 
 ### 配置读写与在线测试
 
-读取 `voip-server` 命名空间需要 `voip.app.read`，其他读取使用 `config.read`。验证、测试和发布 `voip-server/wechat.apps` 需要 `voip.app.write`，其余写入使用 `config.write`。提交 `secrets` 还需 `config.secret.write`，但 `voip-server/wechat.apps` 使用 `voip.app.write`。发布 `system/mfa.policy` 还需 `security.mfa.write` 和当前密码 `current_password`。
+指定 `voip-server` 命名空间读取时需要 `voip.app.read`，其他读取（包括未指定命名空间的全量列表）使用 `config.read`。验证、测试和发布 `voip-server/wechat.apps` 需要 `voip.app.write`，其余写入使用 `config.write`。提交 `secrets` 还需 `config.secret.write`，但 `voip-server/wechat.apps` 使用 `voip.app.write`。发布 `system/mfa.policy` 还需 `security.mfa.write` 和当前密码 `current_password`。
 
 | 方法 | 路径 | 权限码 | 说明 |
 |---|---|---|---|
@@ -481,7 +481,9 @@ Device、User、VoIP、Call、Recognition 的 `mqtt.connection` 支持连接测�
 
 连接、TLS 或认证失败时返回 `503` 和可操作的中文提示。Broker 客户端原始错误及内网地址只写入受保护日志。
 
-配置响应中的 `using_default=true` 表示数据库尚无发布记录，`value` 是当前有效的注册表默认值，`revision` 为 `0`。配置密钥以明文 JSON 存储。具有 `config.secret.write` 的管理员读取普通配置、具有 `voip.app.write` 的管理员读取微信应用配置时，响应额外包含 `secrets` 原值；其他管理员只看到 `secret_configured`。Admin Web 用默认隐藏且可点击眼睛切换的密码控件展示这些值。
+配置响应中的 `using_default=true` 表示数据库尚无发布记录，`value` 是当前有效的注册表默认值，`revision` 为 `0`。
+
+配置列表和详情按项检查密钥权限。只写凭据和无权查看的凭据仅返回 `secret_configured` 状态。可查看且已配置的凭据在 `secrets` 中返回原值。保存响应不含 `secrets`。详见[动态凭据存储与查看权限](README.md#动态凭据存储与查看权限)。
 
 系统只定义 `scope_type=global`。管理接口和内部读取接口都会拒绝 `instance` 等未注册范围。增加新的配置范围前，需要先在配置注册表定义其语义和生效目标。
 
@@ -529,7 +531,7 @@ Device、User、VoIP、Call、Recognition 的 `mqtt.connection` 支持连接测�
 - 更新普通配置不改变现有用户会话。
 - 修改管理员昵称、备注或角色显示名称不撤销登录会话；密码、邮箱、账号状态、角色成员、角色继承和权限变化会撤销受影响管理员会话。
 - 更新 `jwt_secret` 会使所有使用该业务密钥的现有令牌失效。
-- 密钥原值只向具有对应密钥修改权限的管理员和持有 `internal.key` 的内部服务返回；所有相关响应均禁止缓存。
+- 密钥原值的返回范围见[配置读写与在线测试](#配置读写与在线测试)和[内部读取接口](#内部读取接口)。所有相关响应均禁止缓存。
 - 管理员密码、MFA、角色、菜单、用户状态和设备解绑等操作写入审计日志。密码重置邮件返回 HTTP 202 时，命令及关联审计均已提交，可通过审计中的 `command_id` 核对投递。
 - 角色或权限变更已保存、权限快照暂时无法加载时返回 HTTP 503。稍后刷新查看结果；服务重新读到已提交的策略后恢复受保护操作。
 
@@ -580,7 +582,7 @@ Device、User、VoIP、Call、Recognition 的 `mqtt.connection` 支持连接测�
 
 通过标准 `/v1/admin/configs/recognition-server/:config_key` 管理（含密钥读写权限与审计）：
 
-- `recognition.models`：`base_url`（分析/总结 OpenAI 兼容接口）、`asr_base_url`（百炼异步文件转写根地址）、`tts_url`、`tts_model`、可选 `vision_base_url`（AI 识图独立多模态接口，留空复用 `base_url`）及加密密钥 `api_key`、可选独立 `asr_api_key`、可选独立 `vision_api_key`（留空复用 `api_key`，均运行时热生效）。
+- `recognition.models`：`base_url`（分析/总结 OpenAI 兼容接口）、`asr_base_url`（百炼异步文件转写根地址）、`tts_url`、`tts_model`、可选 `vision_base_url`（AI 识图独立多模态接口，留空复用 `base_url`）及明文 JSON 保存的 `api_key`、可选独立 `asr_api_key`、可选独立 `vision_api_key`（留空复用 `api_key`，均运行时热生效）。
 - `recognition.storage`：私有读对象存储（`enabled`、`endpoint`、`region`、`bucket`、`key_prefix`、`force_path_style`、`signed_url_ttl_seconds`、`asr_url_ttl_seconds` 及加密密钥 `access_key_id`、`access_key_secret`），支持 `POST /v1/admin/configs/recognition-server/recognition.storage/test` 一键连通探测（Put/PresignGet/Delete，运行时热生效）。
 - `mqtt.connection`：MQTT 连接配置，支持连接测试，发布后需重启 `recognition-server`。
 
